@@ -5,11 +5,22 @@ An Omarchy agent companion in development. The first implemented increment is a
 companion. It integrates with the agent/harness, not ChatGPT web conversations.
 Claude and other providers are deferred; the shared state module is provider-independent.
 
-The expanded companion now targets an **upstream-tracked headless T3 engine**
-paired with a Tomigarchy companion aggregator, custom avatar packs, and a native
-Omarchy Quickshell plugin, recorded in
-[ADR-0004](docs/adr/0004-headless-t3-engine-and-omarchy-companion.md)
+The expanded companion now runs above an **upstream-tracked headless T3 engine**
+(`vendor/t3code`, MIT-licensed from `pingdotgg/t3code` without Electron/React/mobile/marketing
+apps) paired with the `@tomigarchy/companion` `WatchedSubject` aggregator (`companion/`),
+recorded in [ADR-0004](docs/adr/0004-headless-t3-engine-and-omarchy-companion.md)
 (superseding [ADR-0003](docs/adr/0003-shared-codex-owner-with-omarchy-panel.md)).
+The headless engine and companion use Tomigarchy's own identity (`tomigarchy` / `Tomigarchy`,
+`tomigarchy://pair`, and private `0700`/`0600` XDG paths under `tomigarchy/`), never reading
+`~/.t3` directly unless explicitly pointed at a running local server endpoint.
+
+```bash
+pnpm run install:workspace
+pnpm run typecheck
+pnpm run test
+pnpm run build:engine
+```
+
 The Python stdio bridge below remains an earlier read-only experiment.
 
 ## Use with a harness

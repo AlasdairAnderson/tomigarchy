@@ -1,0 +1,16 @@
+{
+  "name": "tomigarchy",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "install:workspace": "pnpm --dir vendor/t3code install",
+    "typecheck": "pnpm --dir vendor/t3code run typecheck",
+    "build:engine": "pnpm --dir vendor/t3code run build",
+    "test": "pnpm --dir vendor/t3code --filter @tomigarchy/companion run test && python3 -m unittest discover -s tests -v",
+    "test:companion": "pnpm --dir vendor/t3code --filter @tomigarchy/companion run test",
+    "test:python": "python3 -m unittest discover -s tests -v",
+    "start:engine": "node vendor/t3code/apps/server/src/bin.ts"
+  }
+}
