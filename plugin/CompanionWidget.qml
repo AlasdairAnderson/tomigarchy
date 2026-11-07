@@ -140,29 +140,21 @@ Panel {
   }
 
   function loadManifestFromDir(dirPath, isBundled) {
-    avatarReader.targetDir = dirPath
-    avatarReader.isBundled = isBundled
-    avatarReader.command = ["cat", dirPath + "/avatar.json"]
-    avatarReader.running = true
-  }
-
-  Process {
-    id: avatarReader
-    property string targetDir: ""
-    property bool isBundled: false
-    stdout: StdioCollector {
-      id: avatarStdout
-      waitForEnd: true
-    }
-    onExited: function(code) {
-      if (code === 0 && avatarStdout.text) {
-        var raw = Loader.safeJsonParse(avatarStdout.text, null)
-        var validated = Loader.validateManifest(raw, avatarReader.targetDir)
+    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
+    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
+    proc.stdout = collector
+    proc.command = ["cat", dirPath + "/avatar.json"]
+    proc.onExited.connect(function(code) {
+      if (code === 0 && collector.text) {
+        var raw = Loader.safeJsonParse(collector.text, null)
+        var validated = Loader.validateManifest(raw, dirPath)
         if (validated) {
-          addPack(validated, avatarReader.isBundled)
+          addPack(validated, isBundled)
         }
       }
-    }
+      proc.destroy()
+    })
+    proc.running = true
   }
 
   function addPack(manifest, isBundled) {
@@ -184,7 +176,7 @@ Panel {
     id: userPackScanner
     command: [
       "bash", "-c",
-      "mkdir -p \"$0\" 2>/dev/null; for d in \"$0\"/*/; do [[ -f \"$d/avatar.json\" ]] && printf '%s\\n' \"${d%/}\"; done; true",
+      "mkdir -m 700 -p \"$0\" 2>/dev/null; for d in \"$0\"/*/; do [[ -f \"$d/avatar.json\" ]] && printf '%s\\n' \"${d%/}\"; done; true",
       root.userAvatarsDir
     ]
     stdout: SplitParser {
@@ -207,7 +199,8 @@ Panel {
   }
 
   function saveSettings() {
-    var script = "mkdir -p \"$(dirname \"$0\")\" && printf '{\"avatarPack\":\"%s\"}\\n' \"$1\" > \"$0\""
+    // Enforce 0700 dir and 0600 file permissions matching ADR-0004
+    var script = "mkdir -m 700 -p \"$(dirname \"$0\")\" 2>/dev/null && (umask 077 && printf '{\"avatarPack\":\"%s\"}\\n' \"$1\" > \"$0\")"
     settingsSaver.command = ["bash", "-c", script, root.settingsPath, root.selectedAvatarId]
     settingsSaver.running = true
   }
@@ -235,10 +228,12 @@ Panel {
       root.companionSummary = Loader.statusSummary(root.snapshot)
     }
 
-    // Dispatch via tomigarchy-companion CLI
+    // Dispatch via tomigarchy-companion CLI with fallback path discovery
     var cmd = "if command -v tomigarchy-companion >/dev/null 2>&1; then tomigarchy-companion acknowledge \"$0\"; "
+      + "elif [[ -x \"$HOME/.local/bin/tomigarchy-companion\" ]]; then \"$HOME/.local/bin/tomigarchy-companion\" acknowledge \"$0\"; "
+      + "elif [[ -x \"$1/../bin/tomigarchy-companion\" ]]; then \"$1/../bin/tomigarchy-companion\" acknowledge \"$0\"; "
       + "elif [[ -x \"$1/bin/tomigarchy-companion\" ]]; then \"$1/bin/tomigarchy-companion\" acknowledge \"$0\"; fi"
-    ackProcess.command = ["bash", "-c", cmd, subjectId, root.pluginSourceDir + "/.."]
+    ackProcess.command = ["bash", "-c", cmd, subjectId, root.pluginSourceDir]
     ackProcess.running = true
   }
 

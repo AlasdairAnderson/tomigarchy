@@ -43,10 +43,10 @@ An avatar pack folder contains:
 
 | State | Role | Fallback behavior |
 |---|---|---|
-| `idle` | Base calm state when no priority tasks need attention | **Mandatory.** Base fallback for all other states. |
-| `running` | Coding agent or managed task currently executing a turn | Falls back to `idle`. |
+| `idle` | Base calm state when no priority watched subjects need attention | **Mandatory.** Base fallback for all other states. |
+| `running` | A managed or observed thread currently executing a turn | Falls back to `idle`. |
 | `attention` | Unresolved user approval, question, or intervention request | Falls back to `idle`. |
-| `unread` | A turn or task finished with an unread outcome waiting for user review | Falls back to `idle`. |
+| `unread` | A thread turn completed with an unread outcome waiting for user review | Falls back to `idle`. |
 | `failed` | Agent run or turn failed or encountered an error | Falls back to `idle`. |
 | `stale` | Daemon disconnected, socket lost, or observation stream stale | Falls back to `idle`. |
 
