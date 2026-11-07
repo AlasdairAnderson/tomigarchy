@@ -1,0 +1,19 @@
+{
+  "repository": "https://github.com/pingdotgg/t3code",
+  "commit": "25bf84ab07f53f141c20239c63e383823a9d5ea0",
+  "license": "MIT",
+  "licenseFile": "LICENSE",
+  "scope": [
+    "apps/server",
+    "packages/*",
+    "scripts/lib"
+  ],
+  "excluded": [
+    "apps/desktop",
+    "apps/web",
+    "apps/mobile",
+    "apps/marketing",
+    "evals",
+    "infra"
+  ]
+}
