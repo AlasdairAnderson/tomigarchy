@@ -131,6 +131,14 @@ function resolveCompanionState(snapshot) {
     return "stale";
   }
 
+  // TTL freshness check: if snapshot has not been updated within 30s, treat as stale
+  if (snapshot.generatedAt) {
+    var generatedMs = Date.parse(snapshot.generatedAt);
+    if (!isNaN(generatedMs) && (Date.now() - generatedMs) > 30000) {
+      return "stale";
+    }
+  }
+
   var pri = agg.priority;
   if (pri === "attention") return "attention";
   if (pri === "failed") return "failed";
@@ -145,19 +153,22 @@ function statusSummary(snapshot) {
   if (!snapshot || !snapshot.engine || snapshot.engine.connected === false) {
     return "Offline · Stale";
   }
+  if (snapshot.generatedAt) {
+    var generatedMs = Date.parse(snapshot.generatedAt);
+    if (!isNaN(generatedMs) && (Date.now() - generatedMs) > 30000) {
+      return "Offline · Stale (Snapshot Expired)";
+    }
+  }
   var agg = snapshot.aggregate || {};
   var counts = agg.counts || {};
-  if (agg.priority === "attention") {
-    return counts.attention + " Needs Attention";
-  }
-  if (agg.priority === "failed") {
-    return counts.failed + " Failed Turn" + (counts.failed > 1 ? "s" : "");
-  }
-  if (agg.priority === "unread_outcome") {
-    return counts.unreadOutcome + " Unread Outcome" + (counts.unreadOutcome > 1 ? "s" : "");
-  }
-  if (agg.priority === "running") {
-    return counts.running + " Running";
+  var priorityMap = {
+    attention: (counts.attention || 0) + " Needs Attention",
+    failed: (counts.failed || 0) + " Failed Turn" + ((counts.failed || 0) > 1 ? "s" : ""),
+    unread_outcome: (counts.unreadOutcome || 0) + " Unread Outcome" + ((counts.unreadOutcome || 0) > 1 ? "s" : ""),
+    running: (counts.running || 0) + " Running"
+  };
+  if (priorityMap[agg.priority]) {
+    return priorityMap[agg.priority];
   }
   return counts.total > 0 ? counts.total + " Watched (" + counts.idle + " Idle)" : "Idle";
 }

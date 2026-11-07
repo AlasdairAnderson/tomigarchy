@@ -85,6 +85,14 @@ cat > "$TEST_DIR/home/.local/state/tomigarchy/snapshot.json" <<'SNAPSHOT'
 }
 SNAPSHOT
 
+node -e "
+const fs = require('fs');
+const p = '$TEST_DIR/home/.local/state/tomigarchy/snapshot.json';
+const data = JSON.parse(fs.readFileSync(p, 'utf8'));
+data.generatedAt = new Date().toISOString();
+fs.writeFileSync(p, JSON.stringify(data, null, 2));
+"
+
 ln -s "$OMARCHY_PATH/shell/Commons" "$TEST_DIR/Commons"
 ln -s "$OMARCHY_PATH/shell/Ui" "$TEST_DIR/Ui"
 cp -r "$REPO_DIR/plugin"/* "$TEST_DIR/"
@@ -110,31 +118,59 @@ ShellRoot {
       return;
     }
 
-    var instance = component.createObject(scene, {
+    // --- Cycle 1: First instantiation ---
+    console.log("Cycle 1: Instantiating CompanionWidget...");
+    var instance1 = component.createObject(scene, {
       moduleName: "tomigarchy.companion"
     });
 
-    if (!instance) {
-      console.error("SMOKE FAIL: could not instantiate CompanionWidget");
+    if (!instance1) {
+      console.error("SMOKE FAIL: could not instantiate CompanionWidget (cycle 1)");
       harness.passed = false;
       Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
       return;
     }
 
-    console.log("CompanionWidget instantiated successfully. Checking properties...");
-    if (instance.moduleName !== "tomigarchy.companion") {
-      console.error("SMOKE FAIL: unexpected moduleName: " + instance.moduleName);
+    if (instance1.moduleName !== "tomigarchy.companion") {
+      console.error("SMOKE FAIL: unexpected moduleName in cycle 1: " + instance1.moduleName);
       harness.passed = false;
     }
 
-    console.log("Checking focus-safety: state changes must not steal focus");
-    // Verify that activeFocusOnTab or focus theft is not happening
-    if (instance.activeFocus) {
-      console.error("SMOKE FAIL: CompanionWidget stole active focus!");
+    if (instance1.activeFocus) {
+      console.error("SMOKE FAIL: CompanionWidget stole active focus in cycle 1!");
       harness.passed = false;
     }
 
-    console.log("COMPANION PLUGIN SMOKE PASS");
+    console.log("Cycle 1: Destroying / unloading CompanionWidget...");
+    instance1.destroy();
+
+    // --- Cycle 2: Repeatable reload ---
+    console.log("Cycle 2: Re-instantiating CompanionWidget...");
+    var instance2 = component.createObject(scene, {
+      moduleName: "tomigarchy.companion"
+    });
+
+    if (!instance2) {
+      console.error("SMOKE FAIL: could not instantiate CompanionWidget (cycle 2)");
+      harness.passed = false;
+      Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
+      return;
+    }
+
+    if (instance2.moduleName !== "tomigarchy.companion") {
+      console.error("SMOKE FAIL: unexpected moduleName in cycle 2: " + instance2.moduleName);
+      harness.passed = false;
+    }
+
+    if (instance2.activeFocus) {
+      console.error("SMOKE FAIL: CompanionWidget stole active focus in cycle 2!");
+      harness.passed = false;
+    }
+
+    console.log("Cycle 2: Destroying CompanionWidget...");
+    instance2.destroy();
+
+    console.log("COMPANION PLUGIN SMOKE PASS (REPEATABLE LOAD/UNLOAD VERIFIED)");
     Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
   }
 

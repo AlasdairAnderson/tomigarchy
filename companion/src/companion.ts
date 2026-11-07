@@ -205,31 +205,18 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
 
   let currentSnapshot = buildSnapshot(0);
 
-  const persist = () => {
-    if (!options.stateFile) return;
-    const temporaryFile = `${options.stateFile}.${randomUUID()}.tmp`;
+  const atomicWriteJsonFile = (filePath: string, data: unknown, errorMsg: string) => {
+    const temporaryFile = `${filePath}.${randomUUID()}.tmp`;
     try {
-      FS.mkdirSync(Path.dirname(options.stateFile), { recursive: true, mode: 0o700 });
+      FS.mkdirSync(Path.dirname(filePath), { recursive: true, mode: 0o700 });
       FS.writeFileSync(
         temporaryFile,
-        JSON.stringify({
-          schemaVersion: 1,
-          revision,
-          records: Array.from(records.values(), (record) => ({
-            ...record,
-            completedTurnIds: Array.from(record.completedTurnIds),
-          })),
-          sources: Array.from(sources, ([sourceId, source]) => ({
-            sourceId,
-            epoch: source.epoch,
-            lastSequence: source.lastSequence,
-          })),
-        }),
+        JSON.stringify(data, null, 2),
         { mode: 0o600, flag: "wx" },
       );
-      FS.renameSync(temporaryFile, options.stateFile);
+      FS.renameSync(temporaryFile, filePath);
     } catch {
-      emitLog("error", "Could not persist companion checkpoint");
+      emitLog("error", errorMsg);
     } finally {
       try {
         FS.unlinkSync(temporaryFile);
@@ -239,26 +226,34 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     }
   };
 
+  const persist = () => {
+    if (!options.stateFile) return;
+    atomicWriteJsonFile(
+      options.stateFile,
+      {
+        schemaVersion: 1,
+        revision,
+        records: Array.from(records.values(), (record) => ({
+          ...record,
+          completedTurnIds: Array.from(record.completedTurnIds),
+        })),
+        sources: Array.from(sources, ([sourceId, source]) => ({
+          sourceId,
+          epoch: source.epoch,
+          lastSequence: source.lastSequence,
+        })),
+      },
+      "Could not persist companion checkpoint",
+    );
+  };
+
   const persistSnapshot = () => {
     if (!options.snapshotFile) return;
-    const temporaryFile = `${options.snapshotFile}.${randomUUID()}.tmp`;
-    try {
-      FS.mkdirSync(Path.dirname(options.snapshotFile), { recursive: true, mode: 0o700 });
-      FS.writeFileSync(
-        temporaryFile,
-        JSON.stringify(currentSnapshot, null, 2),
-        { mode: 0o600, flag: "wx" },
-      );
-      FS.renameSync(temporaryFile, options.snapshotFile);
-    } catch {
-      emitLog("error", "Could not persist companion presentation snapshot");
-    } finally {
-      try {
-        FS.unlinkSync(temporaryFile);
-      } catch {
-        /* Already renamed or not created. */
-      }
-    }
+    atomicWriteJsonFile(
+      options.snapshotFile,
+      currentSnapshot,
+      "Could not persist companion presentation snapshot",
+    );
   };
 
   const publish = () => {
