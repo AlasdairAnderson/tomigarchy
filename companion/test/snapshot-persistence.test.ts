@@ -1,0 +1,144 @@
+import * as FS from "node:fs";
+import * as OS from "node:os";
+import * as Path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+
+import {
+  createCompanion,
+  formatSubjectKey,
+  type CompanionSnapshot,
+  type SubjectKey,
+} from "../src/index.ts";
+
+describe("Companion snapshot presentation persistence and acknowledge handling", () => {
+  let tempDir: string;
+  let snapshotFile: string;
+  let stateFile: string;
+
+  beforeEach(() => {
+    tempDir = FS.mkdtempSync(Path.join(OS.tmpdir(), "tomigarchy-snap-test-"));
+    snapshotFile = Path.join(tempDir, "state", "snapshot.json");
+    stateFile = Path.join(tempDir, "state", "companion.json");
+  });
+
+  afterEach(() => {
+    FS.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  const testSubjectKey: SubjectKey = {
+    environmentId: "env-1",
+    kind: "agent-thread",
+    providerId: "codex",
+    providerInstanceId: "default",
+    nativeId: "thread-abc",
+  };
+
+  it("atomically writes initial presentation snapshot with 0600 file mode and 0700 dir mode", () => {
+    const companion = createCompanion({ snapshotFile, stateFile });
+
+    expect(FS.existsSync(snapshotFile)).toBe(true);
+    const stat = FS.statSync(snapshotFile);
+    expect(stat.mode & 0o777).toBe(0o600);
+
+    const dirStat = FS.statSync(Path.dirname(snapshotFile));
+    expect(dirStat.mode & 0o777).toBe(0o700);
+
+    const content = JSON.parse(FS.readFileSync(snapshotFile, "utf8")) as CompanionSnapshot;
+    expect(content.schemaVersion).toBe(1);
+    expect(content.engine.connected).toBe(true);
+    expect(content.aggregate.priority).toBe("idle");
+    expect(content.subjects).toHaveLength(0);
+  });
+
+  it("updates snapshot atomically upon subject observation and acknowledge dispatch", async () => {
+    const companion = createCompanion({ snapshotFile, stateFile });
+
+    companion.ingestSourceSnapshot({
+      sourceId: "t3-engine",
+      epoch: 1,
+      sequence: 1,
+      subjects: [
+        {
+          key: testSubjectKey,
+          coverage: "managed",
+          freshness: "current",
+          execution: "running",
+          currentTurnId: "turn-10",
+          attention: [
+            {
+              requestId: "req-1",
+              kind: "approval",
+              turnId: "turn-10",
+              live: true,
+              summary: "Execute command in terminal",
+            },
+          ],
+          turnOutcome: {
+            turnId: "turn-9",
+            result: "completed",
+          },
+          capabilities: ["prompt", "approve"],
+          title: "Building next open issue",
+          workspaceLabel: "tomigarchy",
+        },
+      ],
+    });
+
+    const snap1 = JSON.parse(FS.readFileSync(snapshotFile, "utf8")) as CompanionSnapshot;
+    expect(snap1.aggregate.priority).toBe("attention");
+    expect(snap1.subjects).toHaveLength(1);
+    expect(snap1.subjects[0]?.unreadOutcome?.unread).toBe(true);
+    expect(snap1.subjects[0]?.capabilities).toContain("acknowledge");
+
+    // Dispatch acknowledge
+    const result = await companion.dispatch({
+      type: "acknowledge",
+      subjectKey: testSubjectKey,
+    });
+
+    expect(result.type).toBe("acknowledged");
+
+    const snap2 = JSON.parse(FS.readFileSync(snapshotFile, "utf8")) as CompanionSnapshot;
+    expect(snap2.subjects[0]?.unreadOutcome?.unread).toBe(false);
+    expect(snap2.subjects[0]?.capabilities).not.toContain("acknowledge");
+    // Attention remains live even though unread outcome was acknowledged
+    expect(snap2.subjects[0]?.attention[0]?.live).toBe(true);
+    expect(snap2.aggregate.priority).toBe("attention");
+
+    await companion.dispose();
+  });
+
+  it("honestly marks engine offline and subjects stale when engine disconnects", async () => {
+    const companion = createCompanion({ snapshotFile, stateFile });
+
+    companion.ingestSourceSnapshot({
+      sourceId: "t3-engine",
+      epoch: 1,
+      sequence: 1,
+      subjects: [
+        {
+          key: testSubjectKey,
+          coverage: "managed",
+          freshness: "current",
+          execution: "idle",
+          attention: [],
+          capabilities: ["prompt"],
+          title: "Idle task",
+        },
+      ],
+    });
+
+    companion.markSourceDisconnected("t3-engine", {
+      diagnostic: "Local daemon stopped",
+    });
+
+    const snap = JSON.parse(FS.readFileSync(snapshotFile, "utf8")) as CompanionSnapshot;
+    expect(snap.engine.connected).toBe(false);
+    expect(snap.engine.diagnostic).toBe("Local daemon stopped");
+    expect(snap.aggregate.freshness).toBe("stale");
+    expect(snap.subjects[0]?.freshness).toBe("stale");
+    expect(snap.subjects[0]?.capabilities).not.toContain("prompt");
+
+    await companion.dispose();
+  });
+});

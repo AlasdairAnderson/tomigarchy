@@ -39,3 +39,15 @@ export {
   type WatchedSubject,
   type WatchedSubjectKind,
 } from "./types.ts";
+export {
+  discoverAvatarPacks,
+  isValidAnimationDef,
+  resolveAvatarAnimation,
+  validateAvatarManifest,
+  type AvatarAnimationDef,
+  type AvatarManifest,
+  type AvatarState,
+  type ResolvedAnimation,
+  type ValidatedAvatarPack,
+  type ValidationResult,
+} from "./avatarPack.ts";

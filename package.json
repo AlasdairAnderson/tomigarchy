@@ -8,8 +8,9 @@
     "install:workspace": "pnpm --dir vendor/t3code install",
     "typecheck": "pnpm --dir vendor/t3code run typecheck",
     "build:engine": "pnpm --dir vendor/t3code run build",
-    "test": "pnpm --dir vendor/t3code --filter @tomigarchy/companion run test && python3 -m unittest discover -s tests -v",
+    "test": "pnpm --dir vendor/t3code --filter @tomigarchy/companion run test && python3 -m unittest discover -s tests -v && ./tests/test_omarchy_plugin.sh",
     "test:companion": "pnpm --dir vendor/t3code --filter @tomigarchy/companion run test",
+    "test:plugin": "./tests/test_omarchy_plugin.sh",
     "test:python": "python3 -m unittest discover -s tests -v",
     "start:engine": "node vendor/t3code/apps/server/src/bin.ts"
   }

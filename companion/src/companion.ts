@@ -239,10 +239,33 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     }
   };
 
+  const persistSnapshot = () => {
+    if (!options.snapshotFile) return;
+    const temporaryFile = `${options.snapshotFile}.${randomUUID()}.tmp`;
+    try {
+      FS.mkdirSync(Path.dirname(options.snapshotFile), { recursive: true, mode: 0o700 });
+      FS.writeFileSync(
+        temporaryFile,
+        JSON.stringify(currentSnapshot, null, 2),
+        { mode: 0o600, flag: "wx" },
+      );
+      FS.renameSync(temporaryFile, options.snapshotFile);
+    } catch {
+      emitLog("error", "Could not persist companion presentation snapshot");
+    } finally {
+      try {
+        FS.unlinkSync(temporaryFile);
+      } catch {
+        /* Already renamed or not created. */
+      }
+    }
+  };
+
   const publish = () => {
     revision += 1;
     currentSnapshot = buildSnapshot(revision);
     persist();
+    persistSnapshot();
     for (const listener of listeners) {
       listener(currentSnapshot);
     }
@@ -402,6 +425,8 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       emitLog("warn", "Could not restore companion checkpoint");
     }
   }
+
+  persistSnapshot();
 
   return {
     getSnapshot() {
