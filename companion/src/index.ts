@@ -1,6 +1,7 @@
 export { createCompanion, formatSubjectKey } from "./companion.ts";
 export { redactSecrets, sanitizeDisplayLabel, sanitizeEndpointUrl } from "./privacy.ts";
 export {
+  T3_ENGINE_SOURCE_ID,
   mapThreadShellToObservation,
   startCompanionRuntime,
   type CompanionRuntime,

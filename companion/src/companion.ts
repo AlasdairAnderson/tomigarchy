@@ -305,13 +305,28 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     }
 
     const sanitizedAttention: ReadonlyArray<AttentionRequest> = obs.attention.map((item) => {
+      const requestId = item.requestId ?? item.id ?? "req-unknown";
       const summary = sanitizeOptionalLabel(item.summary);
+      const operation = sanitizeOptionalLabel(item.operation);
+      const resource = sanitizeOptionalLabel(item.resource);
+      const scope = sanitizeOptionalLabel(item.scope);
+      const prompt = sanitizeOptionalLabel(item.prompt);
+      const choices = item.choices?.map((c) => ({
+        id: c.id,
+        label: sanitizeDisplayLabel(c.label, c.id),
+      }));
       return {
-        requestId: item.requestId,
+        ...(item.id !== undefined ? { id: item.id } : {}),
+        requestId,
         kind: item.kind,
         ...(item.turnId !== undefined ? { turnId: item.turnId } : {}),
         live: freshness === "current" ? item.live : false,
         ...(summary !== undefined ? { summary } : {}),
+        ...(operation !== undefined ? { operation } : {}),
+        ...(resource !== undefined ? { resource } : {}),
+        ...(scope !== undefined ? { scope } : {}),
+        ...(prompt !== undefined ? { prompt } : {}),
+        ...(choices !== undefined ? { choices } : {}),
       };
     });
 
@@ -463,6 +478,11 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
             ? { environmentId: engineStatus.environmentId }
             : {}),
         ...(diagnostic !== undefined ? { diagnostic } : {}),
+        ...(status.providers !== undefined
+          ? { providers: status.providers }
+          : engineStatus.providers !== undefined
+            ? { providers: engineStatus.providers }
+            : {}),
       };
       publish();
     },
@@ -621,6 +641,86 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         });
         const subjectKey = await handlers.start(command);
         return { type: "started", subjectKey };
+      }
+
+      if (command.type === "configureProvider") {
+        if (!engineStatus.connected) {
+          throw new CompanionCommandError(
+            "engine_unavailable",
+            "Cannot configure provider while the engine is disconnected.",
+          );
+        }
+        const handlers = handlersBySource.get("t3-engine");
+        if (!handlers?.configureProvider) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            "No connected engine handler supports configuring providers.",
+          );
+        }
+        const result = await handlers.configureProvider(command);
+        return {
+          type: "provider_configured",
+          providerId: command.providerId,
+          setupMode: result.setupMode,
+        };
+      }
+
+      if (command.type === "authStart") {
+        if (!engineStatus.connected) {
+          throw new CompanionCommandError(
+            "engine_unavailable",
+            "Cannot start authentication while the engine is disconnected.",
+          );
+        }
+        const handlers = handlersBySource.get("t3-engine");
+        if (!handlers?.authStart) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            "No connected engine handler supports provider authentication.",
+          );
+        }
+        const result = await handlers.authStart(command);
+        return {
+          type: "auth_started",
+          providerId: command.providerId,
+          ...(result.authUrl !== undefined ? { authUrl: result.authUrl } : {}),
+        };
+      }
+
+      if (command.type === "authCancel") {
+        if (!engineStatus.connected) {
+          throw new CompanionCommandError(
+            "engine_unavailable",
+            "Cannot cancel authentication while the engine is disconnected.",
+          );
+        }
+        const handlers = handlersBySource.get("t3-engine");
+        if (!handlers?.authCancel) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            "No connected engine handler supports cancelling provider authentication.",
+          );
+        }
+        await handlers.authCancel(command);
+        return { type: "auth_cancelled", providerId: command.providerId };
+      }
+
+      if (command.type === "authLogout") {
+        if (!engineStatus.connected) {
+          throw new CompanionCommandError(
+            "engine_unavailable",
+            "Cannot logout provider while the engine is disconnected.",
+          );
+        }
+        const handlers = handlersBySource.get("t3-engine");
+        if (!handlers?.authLogout) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            "No connected engine handler supports provider logout.",
+          );
+        }
+        await handlers.authLogout(command);
+        return { type: "auth_logged_out", providerId: command.providerId };
       }
 
       const subjectId = formatSubjectKey(command.subjectKey);
