@@ -63,13 +63,7 @@ import {
 
 const T3_ENGINE_SOURCE_ID = "t3-engine";
 
-const LIVE_RUN_STATUSES = new Set([
-  "preparing",
-  "queued",
-  "starting",
-  "running",
-  "waiting",
-]);
+const LIVE_RUN_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 
 export interface ManagedHeadlessEngineConfig {
   readonly mode?: "managed-headless";
@@ -207,9 +201,7 @@ export function mapThreadShellToObservation(input: {
   let turnOutcome: SourceSubjectObservation["turnOutcome"];
   if (
     thread.latestRunId !== null &&
-    (thread.status === "completed" ||
-      thread.status === "failed" ||
-      thread.status === "interrupted")
+    (thread.status === "completed" || thread.status === "failed" || thread.status === "interrupted")
   ) {
     const visitedMs =
       thread.lastVisitedAt != null ? DateTime.toEpochMillis(thread.lastVisitedAt) : null;
@@ -226,12 +218,12 @@ export function mapThreadShellToObservation(input: {
   }
 
   const capabilities: Array<Exclude<SubjectCapability, "acknowledge">> = [];
-  if (coverage === "managed") {
+  if (coverage === "managed" && providerId === "codex") {
     capabilities.push("prompt");
     if (attention.some((item) => item.live)) {
       capabilities.push("approve");
     }
-  } else if (coverage === "historical") {
+  } else if (coverage === "historical" && providerId === "codex") {
     capabilities.push("resume");
   }
 
@@ -349,19 +341,19 @@ export async function startCompanionRuntime(
 ): Promise<CompanionRuntime> {
   const engineCfg: T3EngineConnectionConfig = options.engine ?? { mode: "managed-headless" };
   const mode = engineCfg.mode ?? "managed-headless";
-  const companion =
-    options.companion ??
-    createCompanion({
-      ...options.companionOptions,
-      engineMode: mode,
-    });
 
   let managedServerFiber: Fiber.Fiber<never, unknown> | undefined;
   let origin: string;
   let bearerToken: string;
+  let stateFile: string;
 
   if (engineCfg.mode === "external-local") {
     origin = normalizeHttpOrigin(engineCfg.endpoint);
+    stateFile = NodePath.join(
+      process.env.XDG_STATE_HOME ?? NodePath.join(NodeOS.homedir(), ".local", "state"),
+      "tomigarchy",
+      `companion-${NodeCrypto.createHash("sha256").update(origin).digest("hex").slice(0, 16)}.json`,
+    );
     if (engineCfg.bearerToken && engineCfg.bearerToken.trim().length > 0) {
       bearerToken = engineCfg.bearerToken.trim();
     } else if (engineCfg.bootstrapToken && engineCfg.bootstrapToken.trim().length > 0) {
@@ -413,8 +405,7 @@ export async function startCompanionRuntime(
           mode: Option.some("desktop"),
           port: Option.some(engineCfg.port ?? 0),
           host: Option.some(engineCfg.host ?? "127.0.0.1"),
-          baseDir:
-            engineCfg.baseDir !== undefined ? Option.some(engineCfg.baseDir) : Option.none(),
+          baseDir: engineCfg.baseDir !== undefined ? Option.some(engineCfg.baseDir) : Option.none(),
           cwd: Option.some(cwd),
           devUrl: Option.none(),
           noBrowser: Option.some(true),
@@ -435,6 +426,7 @@ export async function startCompanionRuntime(
       desktopBootstrapToken: bootstrapToken,
     };
 
+    stateFile = NodePath.join(serverConfig.stateDir, "companion.json");
     await NodeFS.rm(serverConfig.serverRuntimeStatePath, { force: true });
 
     managedServerFiber = Effect.runFork(
@@ -453,6 +445,14 @@ export async function startCompanionRuntime(
       throw error;
     }
   }
+
+  const companion =
+    options.companion ??
+    createCompanion({
+      stateFile,
+      ...options.companionOptions,
+      engineMode: mode,
+    });
 
   let disposed = false;
   const cleanupManagedServer = async () => {
@@ -520,7 +520,7 @@ export async function startCompanionRuntime(
 
   const projectsById = new Map<string, OrchestrationProjectShell>();
   const threadsById = new Map<string, OrchestrationV2ThreadShell>();
-  let epoch = 0;
+  let epoch = Date.now();
   let lastEngineSequence = 0;
   let adapterSequence = 0;
 
@@ -547,7 +547,10 @@ export async function startCompanionRuntime(
 
       const observations: SourceSubjectObservation[] = [];
       for (const thread of threadsById.values()) {
-        if (!isListedThreadLineage(thread.lineage) && thread.lineage.relationshipToParent !== "subagent") {
+        if (
+          !isListedThreadLineage(thread.lineage) &&
+          thread.lineage.relationshipToParent !== "subagent"
+        ) {
           continue;
         }
         const mapped = mapThreadShellToObservation({
@@ -578,8 +581,7 @@ export async function startCompanionRuntime(
       return;
     }
 
-    const hasSequenceGap =
-      lastEngineSequence > 0 && item.sequence > lastEngineSequence + 1;
+    const hasSequenceGap = lastEngineSequence > 0 && item.sequence > lastEngineSequence + 1;
     lastEngineSequence = item.sequence;
 
     if (item.kind === "project.updated") {
@@ -628,7 +630,11 @@ export async function startCompanionRuntime(
     }
 
     if (item.kind === "thread.updated") {
-      if (item.location === "archive" || item.thread.deletedAt !== null || item.thread.archivedAt !== null) {
+      if (
+        item.location === "archive" ||
+        item.thread.deletedAt !== null ||
+        item.thread.archivedAt !== null
+      ) {
         const existing = threadsById.get(item.thread.id);
         threadsById.delete(item.thread.id);
         const instanceId = existing?.providerInstanceId ?? item.thread.providerInstanceId;
@@ -694,7 +700,10 @@ export async function startCompanionRuntime(
       }
     }
     const projectId = ProjectId.make(NodeCrypto.randomUUID());
-    const title = sanitizeDisplayLabel(NodePath.basename(normalizedCwd) || "workspace", "workspace");
+    const title = sanitizeDisplayLabel(
+      NodePath.basename(normalizedCwd) || "workspace",
+      "workspace",
+    );
     await Effect.runPromise(
       rpcClient["projects.mutate"]({
         type: "project.create",
@@ -709,13 +718,16 @@ export async function startCompanionRuntime(
 
   const unregisterHandlers = companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
     start: async (input) => {
+      if (input.providerId !== "codex") {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          "Only Codex is enabled in this Tomigarchy increment.",
+        );
+      }
       const projectId = await ensureProjectForCwd(input.cwd);
       const instanceId = ProviderInstanceId.make(input.providerInstanceId ?? input.providerId);
       const threadId = ThreadId.make(NodeCrypto.randomUUID());
-      const title = sanitizeDisplayLabel(
-        input.title ?? (input.prompt || "Companion thread"),
-        "Companion thread",
-      );
+      const title = sanitizeDisplayLabel(input.title ?? "Companion thread", "Companion thread");
 
       if (input.prompt.trim().length > 0) {
         await Effect.runPromise(

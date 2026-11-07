@@ -13,13 +13,7 @@ export type SubjectFreshness = "current" | "stale" | "unknown";
 export type SubjectExecution = "running" | "idle" | "unknown";
 export type TurnResult = "completed" | "failed" | "interrupted";
 export type AttentionKind = "approval" | "answer";
-export type SubjectCapability =
-  | "focus"
-  | "acknowledge"
-  | "prompt"
-  | "approve"
-  | "start"
-  | "resume";
+export type SubjectCapability = "focus" | "acknowledge" | "prompt" | "approve" | "start" | "resume";
 
 export interface AttentionRequest {
   readonly requestId: string;
@@ -54,12 +48,7 @@ export interface WatchedSubject {
   readonly observedAt?: string;
 }
 
-export type CompanionPriorityState =
-  | "attention"
-  | "failed"
-  | "unread_outcome"
-  | "running"
-  | "idle";
+export type CompanionPriorityState = "attention" | "failed" | "unread_outcome" | "running" | "idle";
 
 export interface CompanionAggregateStatus {
   readonly priority: CompanionPriorityState;
@@ -238,6 +227,8 @@ export interface CompanionLogEntry {
 }
 
 export interface CompanionOptions {
+  /** Private atomic checkpoint; omitted for an in-memory companion. */
+  readonly stateFile?: string;
   readonly now?: () => Date;
   readonly engineMode?: CompanionEngineMode;
   readonly onLog?: (entry: CompanionLogEntry) => void;

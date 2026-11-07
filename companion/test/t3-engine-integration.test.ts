@@ -108,6 +108,15 @@ describe("Live headless T3 engine and external-local companion integration", () 
     });
     activeDisposers.push(() => runtime.dispose());
 
+    await expect(
+      runtime.companion.dispatch({
+        type: "start",
+        providerId: "claudeAgent",
+        cwd: workspaceDir,
+        prompt: "",
+      }),
+    ).rejects.toMatchObject({ code: "capability_unavailable" });
+
     const connectedSnap = await waitForSnapshot(
       runtime,
       (s) => s.engine.connected && Boolean(s.engine.environmentId),
@@ -127,16 +136,16 @@ describe("Live headless T3 engine and external-local companion integration", () 
       providerId: "codex",
       cwd: workspaceDir,
       prompt: "",
-      title: "Live headless companion thread\nHidden second transcript line sk-proj-1234567890abcdefghij",
+      title:
+        "Live headless companion thread\nHidden second transcript line sk-proj-1234567890abcdefghij",
     });
     expect(startResult.type).toBe("started");
     if (startResult.type !== "started") {
       throw new Error("Expected started result");
     }
 
-    const withThreadSnap = await waitForSnapshot(
-      runtime,
-      (s) => s.subjects.some((subj) => subj.key.nativeId === startResult.subjectKey.nativeId),
+    const withThreadSnap = await waitForSnapshot(runtime, (s) =>
+      s.subjects.some((subj) => subj.key.nativeId === startResult.subjectKey.nativeId),
     );
     const projected = withThreadSnap.subjects.find(
       (subj) => subj.key.nativeId === startResult.subjectKey.nativeId,
@@ -232,6 +241,7 @@ describe("Live headless T3 engine and external-local companion integration", () 
     const tokenJson = (await tokenResp.json()) as { access_token: string };
 
     const runtime = await startCompanionRuntime({
+      companionOptions: { stateFile: NodePath.join(companionHome, "companion.json") },
       engine: {
         mode: "external-local",
         endpoint: runtimeState.origin,
@@ -274,8 +284,7 @@ describe("Live headless T3 engine and external-local companion integration", () 
       (s) =>
         !s.engine.connected &&
         s.subjects.some(
-          (subj) =>
-            subj.key.nativeId === started.subjectKey.nativeId && subj.freshness === "stale",
+          (subj) => subj.key.nativeId === started.subjectKey.nativeId && subj.freshness === "stale",
         ),
     );
     expect(staleSnap.aggregate.freshness).toBe("stale");

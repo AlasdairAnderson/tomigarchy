@@ -21,6 +21,15 @@ pnpm run test
 pnpm run build:engine
 ```
 
+The companion package exports `createCompanion()` for deterministic state aggregation
+and `startCompanionRuntime()` for the default headless engine. Pass an engine configuration
+with `mode: "external-local"`, `endpoint`, and an explicit `bearerToken` or `bootstrapToken`
+to connect to an existing local server. Only Codex execution is enabled in this increment.
+The runtime writes a private atomic companion checkpoint under Tomigarchy's XDG state
+folder, preserving acknowledgements and restoring retained subjects as stale until a
+fresh engine snapshot arrives. Standalone `createCompanion()` is in memory unless given
+`stateFile`. A disconnected runtime retains stale subjects; recreate the runtime to reconnect.
+
 The Python stdio bridge below remains an earlier read-only experiment.
 
 ## Use with a harness

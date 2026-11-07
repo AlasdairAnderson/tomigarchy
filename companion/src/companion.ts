@@ -1,3 +1,7 @@
+import * as FS from "node:fs";
+import * as Path from "node:path";
+import { randomUUID } from "node:crypto";
+
 import {
   sanitizeDisplayLabel,
   sanitizeEndpointUrl,
@@ -28,13 +32,7 @@ import {
 } from "./types.ts";
 
 export function formatSubjectKey(key: SubjectKey): string {
-  const parts = [
-    key.environmentId,
-    key.kind,
-    key.providerId,
-    key.providerInstanceId,
-    key.nativeId,
-  ];
+  const parts = [key.environmentId, key.kind, key.providerId, key.providerInstanceId, key.nativeId];
   return parts.map((part) => encodeURIComponent(part)).join(":");
 }
 
@@ -207,9 +205,44 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
 
   let currentSnapshot = buildSnapshot(0);
 
+  const persist = () => {
+    if (!options.stateFile) return;
+    const temporaryFile = `${options.stateFile}.${randomUUID()}.tmp`;
+    try {
+      FS.mkdirSync(Path.dirname(options.stateFile), { recursive: true, mode: 0o700 });
+      FS.writeFileSync(
+        temporaryFile,
+        JSON.stringify({
+          schemaVersion: 1,
+          revision,
+          records: Array.from(records.values(), (record) => ({
+            ...record,
+            completedTurnIds: Array.from(record.completedTurnIds),
+          })),
+          sources: Array.from(sources, ([sourceId, source]) => ({
+            sourceId,
+            epoch: source.epoch,
+            lastSequence: source.lastSequence,
+          })),
+        }),
+        { mode: 0o600, flag: "wx" },
+      );
+      FS.renameSync(temporaryFile, options.stateFile);
+    } catch {
+      emitLog("error", "Could not persist companion checkpoint");
+    } finally {
+      try {
+        FS.unlinkSync(temporaryFile);
+      } catch {
+        /* Already renamed or not created. */
+      }
+    }
+  };
+
   const publish = () => {
     revision += 1;
     currentSnapshot = buildSnapshot(revision);
+    persist();
     for (const listener of listeners) {
       listener(currentSnapshot);
     }
@@ -309,8 +342,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       const nextAttention = prev.attention.map((item) =>
         item.live ? { ...item, live: false } : item,
       );
-      const nextFreshness: SubjectFreshness =
-        prev.coverage === "historical" ? "unknown" : "stale";
+      const nextFreshness: SubjectFreshness = prev.coverage === "historical" ? "unknown" : "stale";
       const nextCapabilities = normalizeCapabilities(
         prev.coverage,
         prev.capabilities,
@@ -332,6 +364,44 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     }
     return changed;
   };
+
+  if (options.stateFile && FS.existsSync(options.stateFile)) {
+    try {
+      const saved = JSON.parse(FS.readFileSync(options.stateFile, "utf8")) as {
+        schemaVersion: number;
+        revision: number;
+        records: Array<
+          Omit<StoredSubjectRecord, "completedTurnIds"> & { completedTurnIds: string[] }
+        >;
+        sources: Array<{ sourceId: string; epoch: number; lastSequence: number }>;
+      };
+      if (saved.schemaVersion !== 1 || !Number.isSafeInteger(saved.revision)) {
+        throw new Error("Invalid companion checkpoint");
+      }
+      for (const record of saved.records) {
+        records.set(formatSubjectKey(record.subject.key), {
+          ...record,
+          completedTurnIds: new Set(record.completedTurnIds),
+        });
+      }
+      for (const source of saved.sources) {
+        sources.set(source.sourceId, {
+          epoch: source.epoch,
+          lastSequence: source.lastSequence,
+          disconnected: true,
+          seenEventIds: new Set(),
+        });
+        markSourceSubjectsStale(source.sourceId, false);
+      }
+      revision = saved.revision;
+      engineStatus = { ...engineStatus, connected: false };
+      currentSnapshot = buildSnapshot(revision);
+    } catch {
+      records.clear();
+      sources.clear();
+      emitLog("warn", "Could not restore companion checkpoint");
+    }
+  }
 
   return {
     getSnapshot() {
@@ -379,7 +449,11 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
 
     ingestSourceSnapshot(input: SourceSnapshotInput) {
       const existingSource = sources.get(input.sourceId);
-      if (existingSource && input.epoch < existingSource.epoch) {
+      if (
+        existingSource &&
+        (input.epoch < existingSource.epoch ||
+          (input.epoch === existingSource.epoch && input.sequence < existingSource.lastSequence))
+      ) {
         emitLog("warn", "Rejected obsolete source snapshot epoch", {
           sourceId: input.sourceId,
           epoch: input.epoch,
@@ -433,6 +507,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       }
       if (input.epoch > activeSource.epoch) {
         // Epoch jumped without a snapshot -> mark source stale until reconciled by snapshot
+        activeSource.disconnected = true;
         activeSource.epoch = input.epoch;
         activeSource.lastSequence = input.sequence;
         activeSource.seenEventIds.clear();
@@ -440,6 +515,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         publish();
         return;
       }
+      if (activeSource.disconnected) return;
       if (activeSource.seenEventIds.has(input.eventId)) {
         return;
       }
@@ -449,6 +525,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           expectedSequence: activeSource.lastSequence + 1,
           receivedSequence: input.sequence,
         });
+        activeSource.disconnected = true;
         activeSource.lastSequence = input.sequence;
         activeSource.seenEventIds.add(input.eventId);
         markSourceSubjectsStale(input.sourceId, false);
@@ -657,7 +734,6 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         }
         emitLog("info", "Routing prompt to subject", {
           subjectId,
-          text: command.text,
         });
         await handlers.prompt(command.subjectKey, command.text);
         return { type: "prompted", subjectId };

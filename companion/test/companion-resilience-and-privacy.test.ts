@@ -1,3 +1,6 @@
+import * as FS from "node:fs";
+import * as OS from "node:os";
+import * as Path from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -24,6 +27,51 @@ describe("Companion resilience, command safety, ordering guards, and privacy", (
     providerInstanceId: "default",
     nativeId: "ghostty-window-9",
   };
+
+  it("restores retained subjects as stale and preserves acknowledgement across broker restarts", async () => {
+    const directory = FS.mkdtempSync(Path.join(OS.tmpdir(), "tomigarchy-checkpoint-"));
+    const stateFile = Path.join(directory, "companion.json");
+    try {
+      const original = createCompanion({ stateFile });
+      const observation = {
+        key: managedKey,
+        coverage: "managed" as const,
+        freshness: "current" as const,
+        execution: "idle" as const,
+        attention: [
+          { requestId: "old-request", kind: "approval" as const, turnId: "done", live: true },
+        ],
+        capabilities: ["prompt" as const, "approve" as const],
+        title: "Retained subject",
+        turnOutcome: { turnId: "done", result: "completed" as const },
+      };
+      original.ingestSourceSnapshot({
+        sourceId: "t3-engine",
+        epoch: 1,
+        sequence: 1,
+        subjects: [observation],
+      });
+      await original.dispatch({ type: "acknowledge", subjectKey: managedKey });
+      await original.dispose();
+      const restored = createCompanion({ stateFile });
+      expect(restored.getSnapshot().subjects[0]?.freshness).toBe("stale");
+      expect(restored.getSnapshot().subjects[0]?.capabilities).not.toContain("prompt");
+      expect(restored.getSnapshot().subjects[0]?.attention[0]?.live).toBe(false);
+      expect(restored.getSnapshot().subjects[0]?.unreadOutcome?.unread).toBe(false);
+      expect(FS.statSync(stateFile).mode & 0o777).toBe(0o600);
+      restored.ingestSourceSnapshot({
+        sourceId: "t3-engine",
+        epoch: 2,
+        sequence: 1,
+        subjects: [observation],
+      });
+      expect(restored.getSnapshot().subjects[0]?.freshness).toBe("current");
+      expect(restored.getSnapshot().subjects[0]?.unreadOutcome?.unread).toBe(false);
+      await restored.dispose();
+    } finally {
+      FS.rmSync(directory, { recursive: true, force: true });
+    }
+  });
 
   it("acknowledging an unread outcome clears unreadOutcome.unread without resolving live attention requests", async () => {
     const companion = createCompanion();
@@ -467,6 +515,43 @@ describe("Companion resilience, command safety, ordering guards, and privacy", (
       },
     });
     expect(companion.getSnapshot().subjects[0]!.freshness).toBe("stale");
+
+    companion.ingestSourceEvent({
+      sourceId: "t3-engine",
+      epoch: 2,
+      sequence: 15,
+      eventId: "after-gap",
+      kind: "subject.upsert",
+      subject: {
+        key: managedKey,
+        coverage: "managed",
+        freshness: "current",
+        execution: "idle",
+        attention: [],
+        capabilities: ["prompt"],
+        title: "Still unreconciled",
+      },
+    });
+    expect(companion.getSnapshot().subjects[0]!.freshness).toBe("stale");
+    expect(companion.getSnapshot().subjects[0]!.capabilities).not.toContain("prompt");
+    companion.ingestSourceSnapshot({
+      sourceId: "t3-engine",
+      epoch: 2,
+      sequence: 15,
+      subjects: [
+        {
+          key: managedKey,
+          coverage: "managed",
+          freshness: "current",
+          execution: "idle",
+          attention: [],
+          capabilities: ["prompt"],
+          title: "Reconciled",
+        },
+      ],
+    });
+    expect(companion.getSnapshot().subjects[0]!.freshness).toBe("current");
+    expect(companion.getSnapshot().subjects[0]!.capabilities).toContain("prompt");
   });
 
   it("excludes OAuth tokens, API keys, URL credentials, and raw multi-line transcripts from snapshots and logs", async () => {
@@ -529,10 +614,14 @@ describe("Companion resilience, command safety, ordering guards, and privacy", (
       text: `Please inspect ${fakeOpenAiKey} and ${fakeJwt} in full transcript`,
     });
 
+    const privateReply = "The confidential customer launch is Tuesday";
+    await companion.dispatch({ type: "prompt", subjectKey: managedKey, text: privateReply });
+
     const serializedSnapshot = JSON.stringify(companion.getSnapshot());
     const serializedLogs = JSON.stringify(logs);
 
     for (const forbidden of [
+      privateReply,
       fakeJwt,
       fakeOpenAiKey,
       fakeGithubPat,
