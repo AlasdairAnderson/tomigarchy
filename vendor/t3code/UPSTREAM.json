@@ -1,0 +1,13 @@
+{
+  "repository": "https://github.com/pingdotgg/t3code",
+  "commit": "25bf84ab07f53f141c20239c63e383823a9d5ea0",
+  "license": "MIT",
+  "licenseFile": "LICENSE",
+  "scope": ["apps/server", "packages/*", "scripts/lib"],
+  "excluded": ["apps/desktop", "apps/web", "apps/mobile", "apps/marketing", "evals", "infra"],
+  "tomigarchyChanges": [
+    "Headless-only workspace and build entry points; companion workspace package",
+    "Tomigarchy client/OAuth identity and isolated private XDG paths",
+    "Codex-only provider policy until additional authentication routes are validated (ADR-0004)"
+  ]
+}

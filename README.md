@@ -5,11 +5,31 @@ An Omarchy agent companion in development. The first implemented increment is a
 companion. It integrates with the agent/harness, not ChatGPT web conversations.
 Claude and other providers are deferred; the shared state module is provider-independent.
 
-The expanded companion now targets an **upstream-tracked headless T3 engine**
-paired with a Tomigarchy companion aggregator, custom avatar packs, and a native
-Omarchy Quickshell plugin, recorded in
-[ADR-0004](docs/adr/0004-headless-t3-engine-and-omarchy-companion.md)
+The expanded companion now runs above an **upstream-tracked headless T3 engine**
+(`vendor/t3code`, MIT-licensed from `pingdotgg/t3code` without Electron/React/mobile/marketing
+apps) paired with the `@tomigarchy/companion` `WatchedSubject` aggregator (`companion/`),
+recorded in [ADR-0004](docs/adr/0004-headless-t3-engine-and-omarchy-companion.md)
 (superseding [ADR-0003](docs/adr/0003-shared-codex-owner-with-omarchy-panel.md)).
+The headless engine and companion use Tomigarchy's own identity (`tomigarchy` / `Tomigarchy`,
+`tomigarchy://pair`, and private `0700`/`0600` XDG paths under `tomigarchy/`), never reading
+`~/.t3` directly unless explicitly pointed at a running local server endpoint.
+
+```bash
+pnpm run install:workspace
+pnpm run typecheck
+pnpm run test
+pnpm run build:engine
+```
+
+The companion package exports `createCompanion()` for deterministic state aggregation
+and `startCompanionRuntime()` for the default headless engine. Pass an engine configuration
+with `mode: "external-local"`, `endpoint`, and an explicit `bearerToken` or `bootstrapToken`
+to connect to an existing local server. Only Codex execution is enabled in this increment.
+The runtime writes a private atomic companion checkpoint under Tomigarchy's XDG state
+folder, preserving acknowledgements and restoring retained subjects as stale until a
+fresh engine snapshot arrives. Standalone `createCompanion()` is in memory unless given
+`stateFile`. A disconnected runtime retains stale subjects; recreate the runtime to reconnect.
+
 The Python stdio bridge below remains an earlier read-only experiment.
 
 ## Use with a harness
