@@ -1,0 +1,58 @@
+# Tomigarchy Avatar Packs
+
+Custom avatar packs allow users and artists to replace the desktop/bar companion character with custom animations without modifying application code.
+
+## Directory layout
+
+- **Bundled starter avatar:** Shipped with Tomigarchy at `avatars/starter/` (and inside the Quickshell plugin at `plugin/avatars/starter/`).
+- **User custom packs:** Stored under `$XDG_DATA_HOME/tomigarchy/avatars/<pack-id>/` (default `~/.local/share/tomigarchy/avatars/<pack-id>/`).
+- **Active selection:** Selected in the companion tray or stored in `~/.config/tomigarchy/settings.json`.
+
+An avatar pack folder contains:
+- `avatar.json`: Manifest declaring metadata, frame dimensions, and animation rows.
+- Sprite sheet: PNG or WebP image containing the animation frames organized by row.
+
+## Manifest specification (`avatar.json`)
+
+```json
+{
+  "$schema": "https://tomigarchy.dev/schemas/avatar-v1.json",
+  "schemaVersion": 1,
+  "id": "starter-sentinel",
+  "name": "Tomigarchy Sentinel",
+  "version": "1.0.0",
+  "author": "Tomigarchy",
+  "license": "CC0-1.0",
+  "description": "Original pixel-art companion sentinel",
+  "spriteSheet": "sprites.png",
+  "frameWidth": 32,
+  "frameHeight": 32,
+  "fps": 8,
+  "animations": {
+    "idle": { "row": 0, "frameCount": 4, "fps": 4, "loop": true },
+    "running": { "row": 1, "frameCount": 4, "fps": 8, "loop": true },
+    "attention": { "row": 2, "frameCount": 4, "fps": 6, "loop": true },
+    "unread": { "row": 3, "frameCount": 4, "fps": 6, "loop": true },
+    "failed": { "row": 4, "frameCount": 4, "fps": 4, "loop": true },
+    "stale": { "row": 5, "frameCount": 4, "fps": 2, "loop": true }
+  }
+}
+```
+
+### Supported animation states
+
+| State | Role | Fallback behavior |
+|---|---|---|
+| `idle` | Base calm state when no priority tasks need attention | **Mandatory.** Base fallback for all other states. |
+| `running` | Coding agent or managed task currently executing a turn | Falls back to `idle`. |
+| `attention` | Unresolved user approval, question, or intervention request | Falls back to `idle`. |
+| `unread` | A turn or task finished with an unread outcome waiting for user review | Falls back to `idle`. |
+| `failed` | Agent run or turn failed or encountered an error | Falls back to `idle`. |
+| `stale` | Daemon disconnected, socket lost, or observation stream stale | Falls back to `idle`. |
+
+### Validation & graceful fallback rules
+
+1. **Missing optional animation row:** If `running`, `attention`, `unread`, `failed`, or `stale` is not declared or has invalid row/frame numbers, the loader falls back to the pack's `idle` animation. Quickshell will never crash.
+2. **Missing or malformed asset:** If the sprite sheet file is missing, unreadable, or invalid image format, the loader falls back to the bundled starter avatar pack (`starter-sentinel`).
+3. **Missing or malformed pack:** If a custom pack in `~/.local/share/tomigarchy/avatars/` has invalid JSON or an unreadable manifest, it is safely skipped during discovery and the active avatar falls back to the starter pack.
+4. **Boundary safety:** In Quickshell, frame clipping checks `(row + 1) * frameHeight <= image.height` and `frameCount * frameWidth <= image.width`. If an animation exceeds sheet bounds, it clamps or defaults to frame 0 of row 0.

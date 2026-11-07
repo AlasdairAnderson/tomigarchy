@@ -1,0 +1,163 @@
+// Pure JS helpers for avatar manifest validation, animation resolution, and companion status logic.
+.pragma library
+
+var DEFAULT_ANIMATION = {
+  row: 0,
+  frameCount: 1,
+  fps: 2,
+  loop: true,
+  effectiveState: "idle"
+};
+
+function safeJsonParse(text, fallback) {
+  if (typeof text !== "string" || text.trim() === "") return fallback;
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    return fallback;
+  }
+}
+
+function isValidAnimationDef(def) {
+  if (!def || typeof def !== "object") return false;
+  if (typeof def.row !== "number" || !isFinite(def.row) || def.row < 0 || Math.floor(def.row) !== def.row) {
+    return false;
+  }
+  if (typeof def.frameCount !== "number" || !isFinite(def.frameCount) || def.frameCount < 1 || Math.floor(def.frameCount) !== def.frameCount) {
+    return false;
+  }
+  if (def.fps !== undefined && (typeof def.fps !== "number" || !isFinite(def.fps) || def.fps <= 0)) {
+    return false;
+  }
+  if (def.loop !== undefined && typeof def.loop !== "boolean") {
+    return false;
+  }
+  return true;
+}
+
+function validateManifest(raw, sourceDir) {
+  if (!raw || typeof raw !== "object") return null;
+
+  if (raw.schemaVersion !== 1) return null;
+  if (typeof raw.id !== "string" || !/^[a-zA-Z0-9_-]+$/.test(raw.id)) return null;
+  if (typeof raw.name !== "string" || raw.name.trim() === "") return null;
+  if (typeof raw.spriteSheet !== "string" || raw.spriteSheet.trim() === "") return null;
+  if (typeof raw.frameWidth !== "number" || raw.frameWidth <= 0) return null;
+  if (typeof raw.frameHeight !== "number" || raw.frameHeight <= 0) return null;
+
+  var anims = raw.animations;
+  if (!anims || typeof anims !== "object") return null;
+  if (!isValidAnimationDef(anims.idle)) return null;
+
+  var validAnims = {};
+  for (var key in anims) {
+    if (isValidAnimationDef(anims[key])) {
+      validAnims[key] = {
+        row: anims[key].row,
+        frameCount: anims[key].frameCount,
+        fps: anims[key].fps !== undefined ? anims[key].fps : (raw.fps || 8),
+        loop: anims[key].loop !== undefined ? anims[key].loop : true
+      };
+    }
+  }
+
+  var base = String(sourceDir || "").replace(/\/$/, "");
+  var spritePath = raw.spriteSheet;
+  if (base !== "" && spritePath.indexOf("/") !== 0 && spritePath.indexOf("file://") !== 0) {
+    spritePath = base + "/" + spritePath;
+  }
+
+  return {
+    schemaVersion: 1,
+    id: raw.id,
+    name: raw.name,
+    version: raw.version || "1.0.0",
+    author: raw.author || "Unknown",
+    license: raw.license || "CC0-1.0",
+    description: raw.description || "",
+    spriteSheet: spritePath,
+    frameWidth: Math.floor(raw.frameWidth),
+    frameHeight: Math.floor(raw.frameHeight),
+    fps: raw.fps && raw.fps > 0 ? raw.fps : 8,
+    animations: validAnims
+  };
+}
+
+function resolveAnimation(manifest, requestedState) {
+  if (!manifest || !manifest.animations) {
+    return DEFAULT_ANIMATION;
+  }
+
+  var packFps = manifest.fps || 8;
+  var target = manifest.animations[requestedState];
+
+  if (isValidAnimationDef(target)) {
+    return {
+      row: target.row,
+      frameCount: target.frameCount,
+      fps: target.fps || packFps,
+      loop: target.loop !== undefined ? target.loop : true,
+      effectiveState: requestedState
+    };
+  }
+
+  // Fallback to idle
+  var idle = manifest.animations.idle;
+  if (isValidAnimationDef(idle)) {
+    return {
+      row: idle.row,
+      frameCount: idle.frameCount,
+      fps: idle.fps || packFps,
+      loop: idle.loop !== undefined ? idle.loop : true,
+      effectiveState: "idle"
+    };
+  }
+
+  return DEFAULT_ANIMATION;
+}
+
+function resolveCompanionState(snapshot) {
+  if (!snapshot || typeof snapshot !== "object") {
+    return "stale";
+  }
+
+  var engine = snapshot.engine || {};
+  if (engine.connected === false) {
+    return "stale";
+  }
+
+  var agg = snapshot.aggregate || {};
+  if (agg.freshness === "stale") {
+    return "stale";
+  }
+
+  var pri = agg.priority;
+  if (pri === "attention") return "attention";
+  if (pri === "failed") return "failed";
+  if (pri === "unread_outcome") return "unread";
+  if (pri === "running") return "running";
+  if (pri === "idle") return "idle";
+
+  return agg.freshness === "stale" ? "stale" : "idle";
+}
+
+function statusSummary(snapshot) {
+  if (!snapshot || !snapshot.engine || snapshot.engine.connected === false) {
+    return "Offline · Stale";
+  }
+  var agg = snapshot.aggregate || {};
+  var counts = agg.counts || {};
+  if (agg.priority === "attention") {
+    return counts.attention + " Needs Attention";
+  }
+  if (agg.priority === "failed") {
+    return counts.failed + " Failed Turn" + (counts.failed > 1 ? "s" : "");
+  }
+  if (agg.priority === "unread_outcome") {
+    return counts.unreadOutcome + " Unread Outcome" + (counts.unreadOutcome > 1 ? "s" : "");
+  }
+  if (agg.priority === "running") {
+    return counts.running + " Running";
+  }
+  return counts.total > 0 ? counts.total + " Watched (" + counts.idle + " Idle)" : "Idle";
+}

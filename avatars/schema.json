@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tomigarchy.dev/schemas/avatar-v1.json",
+  "title": "TomigarchyAvatarManifest",
+  "description": "Schema definition for Tomigarchy custom companion avatar packs",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "id",
+    "name",
+    "version",
+    "author",
+    "license",
+    "spriteSheet",
+    "frameWidth",
+    "frameHeight",
+    "animations"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1,
+      "description": "Manifest schema version, must be 1"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "description": "Unique avatar pack identifier"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Human-readable display name"
+    },
+    "version": {
+      "type": "string",
+      "description": "Semver version string of the avatar pack"
+    },
+    "author": {
+      "type": "string",
+      "description": "Author or artist name"
+    },
+    "license": {
+      "type": "string",
+      "description": "SPDX license identifier (e.g. CC0-1.0, MIT)"
+    },
+    "description": {
+      "type": "string",
+      "description": "Brief description of character or art style"
+    },
+    "spriteSheet": {
+      "type": "string",
+      "description": "Relative path to PNG or WebP sprite sheet"
+    },
+    "frameWidth": {
+      "type": "integer",
+      "minimum": 8,
+      "maximum": 512,
+      "description": "Pixel width of each animation cell"
+    },
+    "frameHeight": {
+      "type": "integer",
+      "minimum": 8,
+      "maximum": 512,
+      "description": "Pixel height of each animation cell"
+    },
+    "fps": {
+      "type": "number",
+      "minimum": 1,
+      "maximum": 60,
+      "default": 8,
+      "description": "Default animation frame rate"
+    },
+    "animations": {
+      "type": "object",
+      "required": ["idle"],
+      "properties": {
+        "idle": { "$ref": "#/$defs/animationDef" },
+        "running": { "$ref": "#/$defs/animationDef" },
+        "attention": { "$ref": "#/$defs/animationDef" },
+        "unread": { "$ref": "#/$defs/animationDef" },
+        "failed": { "$ref": "#/$defs/animationDef" },
+        "stale": { "$ref": "#/$defs/animationDef" }
+      },
+      "additionalProperties": { "$ref": "#/$defs/animationDef" }
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "animationDef": {
+      "type": "object",
+      "required": ["row", "frameCount"],
+      "properties": {
+        "row": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "0-indexed row on the sprite sheet"
+        },
+        "frameCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64,
+          "description": "Number of horizontal frames in this animation"
+        },
+        "fps": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 60,
+          "description": "Animation playback speed override"
+        },
+        "loop": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether the animation loops continuously"
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}

@@ -229,6 +229,8 @@ export interface CompanionLogEntry {
 export interface CompanionOptions {
   /** Private atomic checkpoint; omitted for an in-memory companion. */
   readonly stateFile?: string;
+  /** Atomic public presentation snapshot written for Quickshell/tray. */
+  readonly snapshotFile?: string;
   readonly now?: () => Date;
   readonly engineMode?: CompanionEngineMode;
   readonly onLog?: (entry: CompanionLogEntry) => void;
