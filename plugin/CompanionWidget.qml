@@ -53,6 +53,10 @@ Panel {
     function resume(subjectId: string, prompt: string): void { root.resumeSubject(subjectId, prompt) }
     function approve(subjectId: string, requestId: string, turnId: string, decision: string): void { root.approveSubject(subjectId, requestId, turnId, decision) }
     function answer(subjectId: string, requestId: string, turnId: string, text: string): void { root.answerSubject(subjectId, requestId, turnId, text) }
+    function startThread(workspace: string, prompt: string): void { root.startThread(workspace, prompt) }
+    function configureProvider(setupMode: string): void { root.configureProvider(setupMode) }
+    function authLogin(): void { root.authLogin() }
+    function authLogout(): void { root.authLogout() }
   }
 
   // ------------------------------------------------------- State Ingestion
@@ -263,9 +267,36 @@ Panel {
     dispatchCli(["approve", subjectId, requestId, turnId, decision || "accept"])
   }
 
-  function answerSubject(subjectId, requestId, turnId, answer) {
+  function answerSubject(subjectId, requestId, turnId, answer, questionId) {
     if (!subjectId || !requestId || !turnId || !answer) return
-    dispatchCli(["answer", subjectId, requestId, turnId, answer])
+    var args = ["answer", subjectId, requestId, turnId, answer]
+    if (questionId) {
+      args.push("--question-id=" + questionId)
+    }
+    dispatchCli(args)
+  }
+
+  function startThread(workspace, prompt) {
+    var args = ["start"]
+    if (workspace && workspace.trim() !== "") {
+      args.push("--workspace=" + workspace.trim())
+    }
+    if (prompt && prompt.trim() !== "") {
+      args.push("--prompt=" + prompt.trim())
+    }
+    dispatchCli(args)
+  }
+
+  function configureProvider(setupMode) {
+    dispatchCli(["auth", "setup", setupMode === "managed" ? "--managed" : "--existing"])
+  }
+
+  function authLogin() {
+    dispatchCli(["auth", "login"])
+  }
+
+  function authLogout() {
+    dispatchCli(["auth", "logout"])
   }
 
   Component.onCompleted: {
@@ -540,6 +571,225 @@ Panel {
                     font.pixelSize: Style.font.caption
                     wrapMode: Text.Wrap
                     width: parent.width
+                  }
+
+                  // Provider interactive actions
+                  Row {
+                    spacing: Style.space(6)
+                    visible: root.snapshot && root.snapshot.engine && root.snapshot.engine.connected
+
+                    // Sign In / Re-auth
+                    Rectangle {
+                      visible: modelData.status !== "ready"
+                      height: Style.space(22)
+                      width: signInText.implicitWidth + Style.space(12)
+                      radius: Style.space(4)
+                      color: Commons.Color.accent
+
+                      Text {
+                        id: signInText
+                        anchors.centerIn: parent
+                        text: "Sign In (ChatGPT)"
+                        color: Commons.Color.background
+                        font.family: root.bar ? root.bar.fontFamily : Style.font.family
+                        font.pixelSize: Style.font.caption
+                        font.bold: true
+                      }
+
+                      MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.authLogin()
+                      }
+                    }
+
+                    // Switch Mode / Setup
+                    Rectangle {
+                      height: Style.space(22)
+                      width: switchModeText.implicitWidth + Style.space(12)
+                      radius: Style.space(4)
+                      color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.12)
+                      border.width: 1
+                      border.color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.2)
+
+                      Text {
+                        id: switchModeText
+                        anchors.centerIn: parent
+                        text: modelData.setupMode === "managed" ? "Use Codex CLI" : "Use ChatGPT (Managed)"
+                        color: Commons.Color.foreground
+                        font.family: root.bar ? root.bar.fontFamily : Style.font.family
+                        font.pixelSize: Style.font.caption
+                      }
+
+                      MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.configureProvider(modelData.setupMode === "managed" ? "existing" : "managed")
+                      }
+                    }
+
+                    // Logout
+                    Rectangle {
+                      visible: modelData.status === "ready"
+                      height: Style.space(22)
+                      width: logoutText.implicitWidth + Style.space(12)
+                      radius: Style.space(4)
+                      color: Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.15)
+                      border.width: 1
+                      border.color: Commons.Color.urgent
+
+                      Text {
+                        id: logoutText
+                        anchors.centerIn: parent
+                        text: "Sign Out"
+                        color: Commons.Color.urgent
+                        font.family: root.bar ? root.bar.fontFamily : Style.font.family
+                        font.pixelSize: Style.font.caption
+                        font.bold: true
+                      }
+
+                      MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.authLogout()
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          // ---------------------------- New Managed Thread
+          Column {
+            width: parent.width
+            spacing: Style.space(6)
+            visible: root.snapshot && root.snapshot.engine && root.snapshot.engine.connected
+
+            Text {
+              text: "NEW MANAGED THREAD"
+              color: Commons.Color.muted
+              font.family: root.bar ? root.bar.fontFamily : Style.font.family
+              font.pixelSize: Style.font.caption
+              font.bold: true
+            }
+
+            Rectangle {
+              width: parent.width
+              implicitHeight: newThreadCol.implicitHeight + Style.space(16)
+              radius: Style.space(6)
+              color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.04)
+              border.width: 1
+              border.color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.08)
+
+              Column {
+                id: newThreadCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Style.space(8)
+                spacing: Style.space(6)
+
+                // Workspace path input
+                Rectangle {
+                  width: parent.width
+                  height: Style.space(26)
+                  radius: Style.space(4)
+                  color: Qt.rgba(Commons.Color.background.r, Commons.Color.background.g, Commons.Color.background.b, 0.6)
+                  border.width: 1
+                  border.color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.2)
+
+                  TextInput {
+                    id: workspaceInput
+                    anchors.fill: parent
+                    anchors.margins: Style.space(4)
+                    verticalAlignment: TextInput.AlignVCenter
+                    color: Commons.Color.foreground
+                    font.family: root.bar ? root.bar.fontFamily : Style.font.family
+                    font.pixelSize: Style.font.caption
+                    clip: true
+                    focus: false
+                    text: ""
+
+                    Text {
+                      text: "Workspace directory (e.g. ~/projects/my-app)"
+                      color: Commons.Color.muted
+                      visible: !workspaceInput.text && !workspaceInput.activeFocus
+                      font.family: root.bar ? root.bar.fontFamily : Style.font.family
+                      font.pixelSize: Style.font.caption
+                      anchors.verticalCenter: parent.verticalCenter
+                    }
+                  }
+                }
+
+                // Initial prompt & Launch
+                Row {
+                  width: parent.width
+                  spacing: Style.space(6)
+
+                  Rectangle {
+                    width: parent.width - launchBtn.width - Style.space(6)
+                    height: Style.space(26)
+                    radius: Style.space(4)
+                    color: Qt.rgba(Commons.Color.background.r, Commons.Color.background.g, Commons.Color.background.b, 0.6)
+                    border.width: 1
+                    border.color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.2)
+
+                    TextInput {
+                      id: promptInput
+                      anchors.fill: parent
+                      anchors.margins: Style.space(4)
+                      verticalAlignment: TextInput.AlignVCenter
+                      color: Commons.Color.foreground
+                      font.family: root.bar ? root.bar.fontFamily : Style.font.family
+                      font.pixelSize: Style.font.caption
+                      clip: true
+                      focus: false
+                      text: ""
+
+                      Text {
+                        text: "Prompt (optional)"
+                        color: Commons.Color.muted
+                        visible: !promptInput.text && !promptInput.activeFocus
+                        font.family: root.bar ? root.bar.fontFamily : Style.font.family
+                        font.pixelSize: Style.font.caption
+                        anchors.verticalCenter: parent.verticalCenter
+                      }
+
+                      onAccepted: {
+                        root.startThread(workspaceInput.text.trim(), promptInput.text.trim())
+                        workspaceInput.text = ""
+                        promptInput.text = ""
+                      }
+                    }
+                  }
+
+                  Rectangle {
+                    id: launchBtn
+                    width: launchText.implicitWidth + Style.space(16)
+                    height: Style.space(26)
+                    radius: Style.space(4)
+                    color: Commons.Color.accent
+
+                    Text {
+                      id: launchText
+                      anchors.centerIn: parent
+                      text: "Launch"
+                      color: Commons.Color.background
+                      font.family: root.bar ? root.bar.fontFamily : Style.font.family
+                      font.pixelSize: Style.font.caption
+                      font.bold: true
+                    }
+
+                    MouseArea {
+                      anchors.fill: parent
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: {
+                        root.startThread(workspaceInput.text.trim(), promptInput.text.trim())
+                        workspaceInput.text = ""
+                        promptInput.text = ""
+                      }
+                    }
                   }
                 }
               }
@@ -885,12 +1135,22 @@ Panel {
                                   anchors.fill: parent
                                   cursorShape: Qt.PointingHandCursor
                                   onClicked: {
-                                    root.approveSubject(
-                                      subjectCard.modelData.id,
-                                      attnCard.modelData.id,
-                                      attnCard.modelData.turnId || "",
-                                      choiceBtn.modelData.id
-                                    )
+                                    if (attnCard.modelData.kind === "answer") {
+                                      root.answerSubject(
+                                        subjectCard.modelData.id,
+                                        attnCard.modelData.id,
+                                        attnCard.modelData.turnId || "",
+                                        choiceBtn.modelData.id,
+                                        attnCard.modelData.questionId || ""
+                                      )
+                                    } else {
+                                      root.approveSubject(
+                                        subjectCard.modelData.id,
+                                        attnCard.modelData.id,
+                                        attnCard.modelData.turnId || "",
+                                        choiceBtn.modelData.id
+                                      )
+                                    }
                                   }
                                 }
                               }
@@ -920,13 +1180,15 @@ Panel {
                                 font.family: root.bar ? root.bar.fontFamily : Style.font.family
                                 font.pixelSize: Style.font.caption
                                 clip: true
+                                focus: false
                                 onAccepted: {
                                   if (text.trim() !== "") {
                                     root.answerSubject(
                                       subjectCard.modelData.id,
                                       attnCard.modelData.id,
                                       attnCard.modelData.turnId || "",
-                                      text.trim()
+                                      text.trim(),
+                                      attnCard.modelData.questionId || ""
                                     )
                                     text = ""
                                   }
@@ -960,7 +1222,8 @@ Panel {
                                       subjectCard.modelData.id,
                                       attnCard.modelData.id,
                                       attnCard.modelData.turnId || "",
-                                      answerInput.text.trim()
+                                      answerInput.text.trim(),
+                                      attnCard.modelData.questionId || ""
                                     )
                                     answerInput.text = ""
                                   }

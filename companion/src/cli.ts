@@ -194,13 +194,18 @@ export async function runDaemon(): Promise<void> {
             socket.write(JSON.stringify({ ok: false, error: "invalid_subject_id" }) + "\n");
             return;
           }
+          let answers = req.answers as Record<string, unknown> | undefined;
+          if (!answers && req.answer !== undefined) {
+            const qId = req.questionId ? String(req.questionId) : undefined;
+            answers = qId ? { [qId]: String(req.answer) } : { answer: String(req.answer) };
+          }
           const result = await companion.dispatch({
             type: "approve",
             subjectKey: key,
             turnId: String(req.turnId || ""),
             requestId: String(req.requestId || ""),
             decision: (req.decision || "accept") as ApprovalDecision,
-            answers: (req.answers as any) ?? (req.answer ? { answer: String(req.answer) } : undefined),
+            ...(answers !== undefined ? { answers } : {}),
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "resume") {
@@ -405,9 +410,20 @@ export async function runCli(args: string[]): Promise<void> {
       const subjectId = args[1];
       const requestId = args[2];
       const turnId = args[3];
-      const answer = args.slice(4).join(" ");
+      let questionId: string | undefined;
+      const answerTokens: string[] = [];
+      for (let i = 4; i < args.length; i++) {
+        if (args[i].startsWith("--question-id=")) {
+          questionId = args[i].slice("--question-id=".length);
+        } else if (args[i].startsWith("--question=")) {
+          questionId = args[i].slice("--question=".length);
+        } else {
+          answerTokens.push(args[i]);
+        }
+      }
+      const answer = answerTokens.join(" ");
       if (!subjectId || !requestId || !turnId || !answer) {
-        console.error("Usage: tomigarchy-companion answer <subjectId> <requestId> <turnId> <answer>");
+        console.error("Usage: tomigarchy-companion answer <subjectId> <requestId> <turnId> <answer> [--question-id=<id>]");
         process.exit(1);
       }
       try {
@@ -417,7 +433,9 @@ export async function runCli(args: string[]): Promise<void> {
           requestId,
           turnId,
           decision: "accept",
-          answers: { answer },
+          answer,
+          ...(questionId !== undefined ? { questionId } : {}),
+          answers: questionId ? { [questionId]: answer } : { answer },
         });
         console.log(JSON.stringify(resp, null, 2));
       } catch (e: any) {

@@ -128,8 +128,9 @@ export function mapThreadShellToObservation(input: {
   readonly thread: OrchestrationV2ThreadShell;
   readonly projectsById: ReadonlyMap<string, OrchestrationProjectShell>;
   readonly threadsById?: ReadonlyMap<string, OrchestrationV2ThreadShell>;
+  readonly questionsByRequestId?: ReadonlyMap<string, ReadonlyArray<any>>;
 }): SourceSubjectObservation | null {
-  const { environmentId, thread, projectsById, threadsById } = input;
+  const { environmentId, thread, projectsById, threadsById, questionsByRequestId } = input;
   if (thread.deletedAt !== null || thread.archivedAt !== null) {
     return null;
   }
@@ -188,31 +189,59 @@ export function mapThreadShellToObservation(input: {
     const isUserInput = thread.pendingRuntimeRequest.kind === "user_input";
     const reqKind = isUserInput ? "answer" : "approval";
     const boundTurnId = thread.activeRunId ?? thread.latestRunId ?? undefined;
-    const choices = isUserInput
-      ? undefined
-      : [
-          { id: "accept", label: "Approve" },
-          { id: "acceptForSession", label: "Approve for Session" },
-          { id: "decline", label: "Deny" },
-        ];
+
+    const pendingSummary = thread.pendingRuntimeRequest as any;
+    const questionsList =
+      pendingSummary.questions ??
+      questionsByRequestId?.get(thread.pendingRuntimeRequest.id);
+    const firstQuestion = questionsList && questionsList.length > 0 ? questionsList[0] : undefined;
+
+    let choices: Array<{ readonly id: string; readonly label: string }> | undefined;
+    let summary: string;
+    let prompt: string;
+    let questionId: string | undefined;
+    let questionHeader: string | undefined;
+
+    if (isUserInput) {
+      if (firstQuestion) {
+        summary = firstQuestion.header || "Question awaiting response";
+        prompt = firstQuestion.question || firstQuestion.header || `Question awaiting response on ${thread.title}`;
+        questionId = firstQuestion.id;
+        questionHeader = firstQuestion.header;
+        if (firstQuestion.options && firstQuestion.options.length > 0) {
+          choices = firstQuestion.options.map((opt: any) => ({
+            id: opt.value ?? opt.label,
+            label: opt.label,
+          }));
+        }
+      } else {
+        summary = "Question awaiting response";
+        prompt = `Question awaiting response on ${thread.title}`;
+      }
+    } else {
+      summary = `Approval required (${thread.pendingRuntimeRequest.kind})`;
+      prompt = `Approve ${thread.pendingRuntimeRequest.kind} operation for ${thread.title}?`;
+      choices = [
+        { id: "accept", label: "Approve" },
+        { id: "acceptForSession", label: "Approve for Session" },
+        { id: "decline", label: "Deny" },
+      ];
+    }
+
     attention.push({
       id: thread.pendingRuntimeRequest.id,
       requestId: thread.pendingRuntimeRequest.id,
       kind: reqKind,
       ...(boundTurnId !== undefined ? { turnId: boundTurnId } : {}),
       live: !isHistoricalImport,
-      summary:
-        reqKind === "answer"
-          ? "Question awaiting response"
-          : `Approval required (${thread.pendingRuntimeRequest.kind})`,
+      summary,
       operation: thread.pendingRuntimeRequest.kind,
       resource: thread.title,
       scope: isUserInput ? "turn" : "permission",
-      prompt:
-        isUserInput
-          ? `Question awaiting response on ${thread.title}`
-          : `Approve ${thread.pendingRuntimeRequest.kind} operation for ${thread.title}?`,
+      prompt,
       ...(choices !== undefined ? { choices } : {}),
+      ...(questionId !== undefined ? { questionId } : {}),
+      ...(questionHeader !== undefined ? { questionHeader } : {}),
     });
   }
 
@@ -260,7 +289,9 @@ export function mapThreadShellToObservation(input: {
     capabilities,
     title: thread.title,
     ...(workspaceLabel !== undefined ? { workspaceLabel } : {}),
-    observedAt: DateTime.formatIso(thread.updatedAt),
+    observedAt: DateTime.isDateTime(thread.updatedAt)
+      ? DateTime.formatIso(thread.updatedAt)
+      : new Date(thread.updatedAt as any).toISOString(),
   };
 }
 
@@ -938,6 +969,13 @@ export async function startCompanionRuntime(
         throw new CompanionCommandError(
           "expired_attention_handle",
           `Attention request ${input.requestId} is no longer pending on thread ${input.subjectKey.nativeId}.`,
+        );
+      }
+      const boundTurnId = thread.activeRunId ?? thread.latestRunId;
+      if (!boundTurnId || input.turnId !== boundTurnId) {
+        throw new CompanionCommandError(
+          "turn_mismatch",
+          `Approval turn mismatch: expected ${boundTurnId ?? "active turn"}, received ${input.turnId}.`,
         );
       }
       try {

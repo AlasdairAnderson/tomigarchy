@@ -315,6 +315,8 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         id: c.id,
         label: sanitizeDisplayLabel(c.label, c.id),
       }));
+      const questionId = item.questionId;
+      const questionHeader = sanitizeOptionalLabel(item.questionHeader);
       return {
         ...(item.id !== undefined ? { id: item.id } : {}),
         requestId,
@@ -327,6 +329,8 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         ...(scope !== undefined ? { scope } : {}),
         ...(prompt !== undefined ? { prompt } : {}),
         ...(choices !== undefined ? { choices } : {}),
+        ...(questionId !== undefined ? { questionId } : {}),
+        ...(questionHeader !== undefined ? { questionHeader } : {}),
       };
     });
 
@@ -805,7 +809,21 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           requestId: command.requestId,
           decision: command.decision,
         });
-        await handlers.approve(command);
+        const normalizedAnswers: Record<string, unknown> | undefined =
+          command.answers !== undefined
+            ? matchingRequest.questionId &&
+              "answer" in command.answers &&
+              !(matchingRequest.questionId in command.answers)
+              ? {
+                  ...command.answers,
+                  [matchingRequest.questionId]: command.answers.answer,
+                }
+              : command.answers
+            : undefined;
+        await handlers.approve({
+          ...command,
+          ...(normalizedAnswers !== undefined ? { answers: normalizedAnswers } : {}),
+        });
         const latestRecord = records.get(subjectId);
         if (latestRecord) {
           const updatedAttention = latestRecord.subject.attention.map((req) =>

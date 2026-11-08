@@ -32,6 +32,8 @@ export interface AttentionRequest {
   readonly scope?: string;
   readonly prompt?: string;
   readonly choices?: ReadonlyArray<AttentionChoice>;
+  readonly questionId?: string;
+  readonly questionHeader?: string;
 }
 
 export interface UnreadOutcome {
@@ -154,7 +156,7 @@ export type SourceEventInput =
 
 export type ApprovalDecision = "accept" | "acceptForSession" | "decline" | "cancel";
 
-export type CompanionCommand =
+export type SubjectCommand =
   | {
       readonly type: "acknowledge";
       readonly subjectKey: SubjectKey;
@@ -174,7 +176,7 @@ export type CompanionCommand =
       readonly turnId: string;
       readonly requestId: string;
       readonly decision: ApprovalDecision;
-      readonly answers?: Readonly<Record<string, string | ReadonlyArray<string>>>;
+      readonly answers?: Readonly<Record<string, unknown>>;
     }
   | {
       readonly type: "start";
@@ -189,7 +191,9 @@ export type CompanionCommand =
       readonly type: "resume";
       readonly subjectKey: SubjectKey;
       readonly prompt?: string;
-    }
+    };
+
+export type ProviderAdminCommand =
   | {
       readonly type: "configureProvider";
       readonly providerId: "codex";
@@ -214,6 +218,8 @@ export type CompanionCommand =
       readonly providerId: "codex";
       readonly instanceId?: string;
     };
+
+export type CompanionCommand = SubjectCommand | ProviderAdminCommand;
 
 export type CompanionCommandResult =
   | { readonly type: "acknowledged"; readonly subjectId: string }
@@ -246,28 +252,7 @@ export class CompanionCommandError extends Error {
   }
 }
 
-export interface SubjectSourceCommandHandlers {
-  readonly focus?: (subjectKey: SubjectKey, focusTargetId: string | undefined) => Promise<void>;
-  readonly prompt?: (subjectKey: SubjectKey, text: string) => Promise<void>;
-  readonly approve?: (input: {
-    readonly subjectKey: SubjectKey;
-    readonly turnId: string;
-    readonly requestId: string;
-    readonly decision: ApprovalDecision;
-    readonly answers?: Readonly<Record<string, string | ReadonlyArray<string>>>;
-  }) => Promise<void>;
-  readonly start?: (input: {
-    readonly environmentId?: string;
-    readonly providerId: string;
-    readonly providerInstanceId?: string;
-    readonly cwd: string;
-    readonly prompt: string;
-    readonly title?: string;
-  }) => Promise<SubjectKey>;
-  readonly resume?: (input: {
-    readonly subjectKey: SubjectKey;
-    readonly prompt?: string;
-  }) => Promise<void>;
+export interface ProviderAdminCommandHandlers {
   readonly configureProvider?: (input: {
     readonly providerId: "codex";
     readonly setupMode: "existing" | "managed";
@@ -287,6 +272,30 @@ export interface SubjectSourceCommandHandlers {
   readonly authLogout?: (input: {
     readonly providerId: "codex";
     readonly instanceId?: string;
+  }) => Promise<void>;
+}
+
+export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandlers {
+  readonly focus?: (subjectKey: SubjectKey, focusTargetId: string | undefined) => Promise<void>;
+  readonly prompt?: (subjectKey: SubjectKey, text: string) => Promise<void>;
+  readonly approve?: (input: {
+    readonly subjectKey: SubjectKey;
+    readonly turnId: string;
+    readonly requestId: string;
+    readonly decision: ApprovalDecision;
+    readonly answers?: Readonly<Record<string, unknown>>;
+  }) => Promise<void>;
+  readonly start?: (input: {
+    readonly environmentId?: string;
+    readonly providerId: string;
+    readonly providerInstanceId?: string;
+    readonly cwd: string;
+    readonly prompt: string;
+    readonly title?: string;
+  }) => Promise<SubjectKey>;
+  readonly resume?: (input: {
+    readonly subjectKey: SubjectKey;
+    readonly prompt?: string;
   }) => Promise<void>;
 }
 
