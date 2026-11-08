@@ -13,6 +13,7 @@ import {
   type SourceSubjectObservation,
   type SubjectKey,
 } from "../src/index.ts";
+import { parseApprovalDecision } from "../src/cli.ts";
 
 const tempDirs: string[] = [];
 
@@ -270,7 +271,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
           prompt: "Approve shell_exec operation for rm -rf /tmp/cache?",
           choices: [
             { id: "accept", label: "Approve" },
-            { id: "reject", label: "Deny" },
+            { id: "decline", label: "Deny" },
           ],
         },
       ],
@@ -300,7 +301,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     expect(approval.resource).toBe("rm -rf /tmp/cache");
     expect(approval.choices).toHaveLength(2);
     expect(approval.choices![0].id).toBe("accept");
-    expect(approval.choices![1].id).toBe("reject");
+    expect(approval.choices![1].id).toBe("decline");
 
     // 1. Submit answer for user-input question
     const answerResult = await companion.dispatch({
@@ -331,7 +332,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       subjectKey: threadKey,
       turnId: "turn-p",
       requestId: "req-perm-1",
-      decision: "reject",
+      decision: "decline",
     });
     expect(denyResult.type).toBe("approved");
     expect(denyResult).toMatchObject({
@@ -343,7 +344,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       subjectKey: threadKey,
       turnId: "turn-p",
       requestId: "req-perm-1",
-      decision: "reject",
+      decision: "decline",
     });
   });
 
@@ -861,5 +862,17 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     // Watched subjects contain only subject domain models
     expect(snapshot.subjects).toHaveLength(1);
     expect(snapshot.subjects[0].id).toBe(formatSubjectKey(recordedFixtureEvents[0].thread.key));
+  });
+
+  it("accepts only domain ApprovalDecision values at the CLI boundary", () => {
+    expect(parseApprovalDecision(undefined)).toBe("accept");
+    expect(parseApprovalDecision("")).toBe("accept");
+    expect(parseApprovalDecision("accept")).toBe("accept");
+    expect(parseApprovalDecision("acceptForSession")).toBe("acceptForSession");
+    expect(parseApprovalDecision("decline")).toBe("decline");
+    expect(parseApprovalDecision("cancel")).toBe("cancel");
+    expect(parseApprovalDecision("approved")).toBeUndefined();
+    expect(parseApprovalDecision("denied")).toBeUndefined();
+    expect(parseApprovalDecision("reject")).toBeUndefined();
   });
 });

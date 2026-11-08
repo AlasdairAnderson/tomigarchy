@@ -158,6 +158,25 @@ describe("Live headless T3 engine and external-local companion integration", () 
     expect(projected.title).toContain("Live headless companion thread");
     expect(JSON.stringify(withThreadSnap)).not.toContain("Hidden second transcript line");
     expect(JSON.stringify(withThreadSnap)).not.toContain("sk-proj-1234567890abcdefghij");
+
+    // Reply to the live managed thread through the real engine dispatch path
+    const promptResult = await runtime.companion.dispatch({
+      type: "prompt",
+      subjectKey: projected.key,
+      text: "Please inspect the workspace",
+    });
+    expect(promptResult.type).toBe("prompted");
+
+    // Approving a request the engine never issued is rejected cleanly, not forwarded
+    await expect(
+      runtime.companion.dispatch({
+        type: "approve",
+        subjectKey: projected.key,
+        turnId: "turn-never-issued",
+        requestId: "req-never-issued",
+        decision: "accept",
+      }),
+    ).rejects.toMatchObject({ code: "expired_attention_handle" });
   }, 25_000);
 
   it("connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect", async () => {

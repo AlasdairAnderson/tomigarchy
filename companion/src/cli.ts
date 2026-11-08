@@ -14,6 +14,20 @@ import type {
   SubjectKey,
 } from "./types.ts";
 
+const APPROVAL_DECISIONS: ReadonlyArray<ApprovalDecision> = [
+  "accept",
+  "acceptForSession",
+  "decline",
+  "cancel",
+];
+
+export function parseApprovalDecision(value: unknown): ApprovalDecision | undefined {
+  const decision = value === undefined || value === null || value === "" ? "accept" : String(value);
+  return (APPROVAL_DECISIONS as ReadonlyArray<string>).includes(decision)
+    ? (decision as ApprovalDecision)
+    : undefined;
+}
+
 export function resolveXdgPaths(): {
   configDir: string;
   dataDir: string;
@@ -194,6 +208,11 @@ export async function runDaemon(): Promise<void> {
             socket.write(JSON.stringify({ ok: false, error: "invalid_subject_id" }) + "\n");
             return;
           }
+          const decision = parseApprovalDecision(req.decision);
+          if (!decision) {
+            socket.write(JSON.stringify({ ok: false, error: "invalid_decision" }) + "\n");
+            return;
+          }
           let answers = req.answers as Record<string, unknown> | undefined;
           if (!answers && req.answer !== undefined) {
             const qId = req.questionId ? String(req.questionId) : undefined;
@@ -204,7 +223,7 @@ export async function runDaemon(): Promise<void> {
             subjectKey: key,
             turnId: String(req.turnId || ""),
             requestId: String(req.requestId || ""),
-            decision: (req.decision || "accept") as ApprovalDecision,
+            decision,
             ...(answers !== undefined ? { answers } : {}),
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
@@ -385,9 +404,15 @@ export async function runCli(args: string[]): Promise<void> {
       const subjectId = args[1];
       const requestId = args[2];
       const turnId = args[3];
-      const decision = (args[4] || "accept") as ApprovalDecision;
+      const decision = parseApprovalDecision(args[4]);
       if (!subjectId || !requestId || !turnId) {
         console.error("Usage: tomigarchy-companion approve <subjectId> <requestId> <turnId> [decision]");
+        process.exit(1);
+      }
+      if (!decision) {
+        console.error(
+          `Invalid decision "${args[4]}". Expected one of: ${APPROVAL_DECISIONS.join(", ")}`,
+        );
         process.exit(1);
       }
       try {
@@ -536,7 +561,7 @@ Commands:
   acknowledge <subjectId>                 Acknowledge an unread outcome for a watched subject
   start [--workspace=DIR] [--prompt=TEXT] Start a new managed Codex thread
   reply <subjectId> <message>             Send a prompt or steer to a managed thread
-  approve <subjectId> <reqId> <turnId>    Submit an approval decision (accept|decline)
+  approve <subjectId> <reqId> <turnId>    Submit an approval decision (accept|acceptForSession|decline|cancel)
   resume <subjectId> [message]            Resume an imported historical thread
   auth status                             Show Codex provider and authentication status
   auth setup <cli|chatgpt>                Configure Codex auth mode (CLI login or ChatGPT sharing)
