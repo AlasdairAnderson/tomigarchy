@@ -6,7 +6,13 @@ import { fileURLToPath } from "node:url";
 
 import { discoverAvatarPacks } from "./avatarPack.ts";
 import { createCompanion, formatSubjectKey } from "./companion.ts";
-import type { CompanionCommandResult, CompanionSnapshot, SubjectKey } from "./types.ts";
+import { startCompanionRuntime } from "./t3EngineAdapter.ts";
+import type {
+  ApprovalDecision,
+  CompanionCommandResult,
+  CompanionSnapshot,
+  SubjectKey,
+} from "./types.ts";
 
 export function resolveXdgPaths(): {
   configDir: string;
@@ -101,7 +107,7 @@ export async function sendSocketCommand(
       reject(err);
     });
 
-    client.setTimeout(5000, () => {
+    client.setTimeout(8000, () => {
       client.destroy(new Error("Socket command timed out"));
     });
   });
@@ -112,10 +118,23 @@ export async function runDaemon(): Promise<void> {
   FS.mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 });
   FS.mkdirSync(paths.runtimeDir, { recursive: true, mode: 0o700 });
 
-  const companion = createCompanion({
-    stateFile: paths.statePath,
-    snapshotFile: paths.snapshotPath,
-  });
+  let runtime: any;
+  let companion: any;
+  try {
+    runtime = await startCompanionRuntime({
+      companionOptions: {
+        stateFile: paths.statePath,
+        snapshotFile: paths.snapshotPath,
+      },
+    });
+    companion = runtime.companion;
+  } catch (err: any) {
+    console.warn(`[tomigarchy-companion] Managed engine startup deferred (${err?.message}); running standalone aggregator.`);
+    companion = createCompanion({
+      stateFile: paths.statePath,
+      snapshotFile: paths.snapshotPath,
+    });
+  }
 
   // Clean up existing dead socket
   try {
@@ -145,6 +164,94 @@ export async function runDaemon(): Promise<void> {
             return;
           }
           const result = await companion.dispatch({ type: "acknowledge", subjectKey: key });
+          socket.write(JSON.stringify({ ok: true, result }) + "\n");
+        } else if (req.command === "start") {
+          const result = await companion.dispatch({
+            type: "start",
+            providerId: "codex",
+            cwd: String(req.cwd || process.cwd()),
+            prompt: String(req.prompt || ""),
+            title: req.title ? String(req.title) : undefined,
+          });
+          socket.write(JSON.stringify({ ok: true, result }) + "\n");
+        } else if (req.command === "reply" || req.command === "prompt") {
+          const subjectId = String(req.subjectId || "");
+          const key = parseSubjectIdToKey(subjectId);
+          if (!key) {
+            socket.write(JSON.stringify({ ok: false, error: "invalid_subject_id" }) + "\n");
+            return;
+          }
+          const result = await companion.dispatch({
+            type: "prompt",
+            subjectKey: key,
+            text: String(req.text || req.message || ""),
+          });
+          socket.write(JSON.stringify({ ok: true, result }) + "\n");
+        } else if (req.command === "approve") {
+          const subjectId = String(req.subjectId || "");
+          const key = parseSubjectIdToKey(subjectId);
+          if (!key) {
+            socket.write(JSON.stringify({ ok: false, error: "invalid_subject_id" }) + "\n");
+            return;
+          }
+          let answers = req.answers as Record<string, unknown> | undefined;
+          if (!answers && req.answer !== undefined) {
+            const qId = req.questionId ? String(req.questionId) : undefined;
+            answers = qId ? { [qId]: String(req.answer) } : { answer: String(req.answer) };
+          }
+          const result = await companion.dispatch({
+            type: "approve",
+            subjectKey: key,
+            turnId: String(req.turnId || ""),
+            requestId: String(req.requestId || ""),
+            decision: (req.decision || "accept") as ApprovalDecision,
+            ...(answers !== undefined ? { answers } : {}),
+          });
+          socket.write(JSON.stringify({ ok: true, result }) + "\n");
+        } else if (req.command === "resume") {
+          const subjectId = String(req.subjectId || "");
+          const key = parseSubjectIdToKey(subjectId);
+          if (!key) {
+            socket.write(JSON.stringify({ ok: false, error: "invalid_subject_id" }) + "\n");
+            return;
+          }
+          const result = await companion.dispatch({
+            type: "resume",
+            subjectKey: key,
+            prompt: req.prompt ? String(req.prompt) : undefined,
+          });
+          socket.write(JSON.stringify({ ok: true, result }) + "\n");
+        } else if (req.command === "configureProvider") {
+          const result = await companion.dispatch({
+            type: "configureProvider",
+            providerId: "codex",
+            setupMode: req.setupMode === "managed" ? "managed" : "existing",
+            binaryPath: req.binaryPath ? String(req.binaryPath) : undefined,
+            homePath: req.homePath ? String(req.homePath) : undefined,
+            shadowHomePath: req.shadowHomePath ? String(req.shadowHomePath) : undefined,
+            launchArgs: req.launchArgs ? String(req.launchArgs) : undefined,
+          });
+          socket.write(JSON.stringify({ ok: true, result }) + "\n");
+        } else if (req.command === "authStart") {
+          const result = await companion.dispatch({
+            type: "authStart",
+            providerId: "codex",
+            instanceId: req.instanceId ? String(req.instanceId) : undefined,
+          });
+          socket.write(JSON.stringify({ ok: true, result }) + "\n");
+        } else if (req.command === "authCancel") {
+          const result = await companion.dispatch({
+            type: "authCancel",
+            providerId: "codex",
+            instanceId: req.instanceId ? String(req.instanceId) : undefined,
+          });
+          socket.write(JSON.stringify({ ok: true, result }) + "\n");
+        } else if (req.command === "authLogout") {
+          const result = await companion.dispatch({
+            type: "authLogout",
+            providerId: "codex",
+            instanceId: req.instanceId ? String(req.instanceId) : undefined,
+          });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "getSnapshot") {
           socket.write(JSON.stringify({ ok: true, snapshot: companion.getSnapshot() }) + "\n");
@@ -179,7 +286,11 @@ export async function runDaemon(): Promise<void> {
     } catch {
       /* ignore */
     }
-    await companion.dispose();
+    if (runtime) {
+      await runtime.dispose();
+    } else {
+      await companion.dispose();
+    }
     process.exit(0);
   };
 
@@ -216,6 +327,190 @@ export async function runCli(args: string[]): Promise<void> {
       break;
     }
 
+    case "start": {
+      let workspace = process.cwd();
+      let prompt = "";
+      let title: string | undefined;
+
+      for (let i = 1; i < args.length; i++) {
+        if (args[i].startsWith("--workspace=")) {
+          workspace = args[i].slice("--workspace=".length);
+        } else if (args[i].startsWith("--prompt=")) {
+          prompt = args[i].slice("--prompt=".length);
+        } else if (args[i].startsWith("--title=")) {
+          title = args[i].slice("--title=".length);
+        } else if (!prompt) {
+          prompt = args[i];
+        }
+      }
+
+      try {
+        const resp = await sendSocketCommand(paths.socketPath, {
+          command: "start",
+          cwd: workspace,
+          prompt,
+          title,
+        });
+        console.log(JSON.stringify(resp, null, 2));
+      } catch (e: any) {
+        console.error(`Error communicating with companion daemon: ${e.message}`);
+        process.exit(1);
+      }
+      break;
+    }
+
+    case "reply":
+    case "prompt": {
+      const subjectId = args[1];
+      const message = args.slice(2).join(" ");
+      if (!subjectId || !message) {
+        console.error("Usage: tomigarchy-companion reply <subjectId> <message>");
+        process.exit(1);
+      }
+      try {
+        const resp = await sendSocketCommand(paths.socketPath, {
+          command: "reply",
+          subjectId,
+          text: message,
+        });
+        console.log(JSON.stringify(resp, null, 2));
+      } catch (e: any) {
+        console.error(`Error communicating with companion daemon: ${e.message}`);
+        process.exit(1);
+      }
+      break;
+    }
+
+    case "approve": {
+      const subjectId = args[1];
+      const requestId = args[2];
+      const turnId = args[3];
+      const decision = (args[4] || "accept") as ApprovalDecision;
+      if (!subjectId || !requestId || !turnId) {
+        console.error("Usage: tomigarchy-companion approve <subjectId> <requestId> <turnId> [decision]");
+        process.exit(1);
+      }
+      try {
+        const resp = await sendSocketCommand(paths.socketPath, {
+          command: "approve",
+          subjectId,
+          requestId,
+          turnId,
+          decision,
+        });
+        console.log(JSON.stringify(resp, null, 2));
+      } catch (e: any) {
+        console.error(`Error communicating with companion daemon: ${e.message}`);
+        process.exit(1);
+      }
+      break;
+    }
+
+    case "answer": {
+      const subjectId = args[1];
+      const requestId = args[2];
+      const turnId = args[3];
+      let questionId: string | undefined;
+      const answerTokens: string[] = [];
+      for (let i = 4; i < args.length; i++) {
+        if (args[i].startsWith("--question-id=")) {
+          questionId = args[i].slice("--question-id=".length);
+        } else if (args[i].startsWith("--question=")) {
+          questionId = args[i].slice("--question=".length);
+        } else {
+          answerTokens.push(args[i]);
+        }
+      }
+      const answer = answerTokens.join(" ");
+      if (!subjectId || !requestId || !turnId || !answer) {
+        console.error("Usage: tomigarchy-companion answer <subjectId> <requestId> <turnId> <answer> [--question-id=<id>]");
+        process.exit(1);
+      }
+      try {
+        const resp = await sendSocketCommand(paths.socketPath, {
+          command: "approve",
+          subjectId,
+          requestId,
+          turnId,
+          decision: "accept",
+          answer,
+          ...(questionId !== undefined ? { questionId } : {}),
+          answers: questionId ? { [questionId]: answer } : { answer },
+        });
+        console.log(JSON.stringify(resp, null, 2));
+      } catch (e: any) {
+        console.error(`Error communicating with companion daemon: ${e.message}`);
+        process.exit(1);
+      }
+      break;
+    }
+
+    case "resume": {
+      const subjectId = args[1];
+      const message = args.slice(2).join(" ") || undefined;
+      if (!subjectId) {
+        console.error("Usage: tomigarchy-companion resume <subjectId> [message]");
+        process.exit(1);
+      }
+      try {
+        const resp = await sendSocketCommand(paths.socketPath, {
+          command: "resume",
+          subjectId,
+          prompt: message,
+        });
+        console.log(JSON.stringify(resp, null, 2));
+      } catch (e: any) {
+        console.error(`Error communicating with companion daemon: ${e.message}`);
+        process.exit(1);
+      }
+      break;
+    }
+
+    case "auth": {
+      const sub = args[1] || "status";
+      if (sub === "status") {
+        try {
+          const resp = await sendSocketCommand(paths.socketPath, { command: "status" });
+          console.log(JSON.stringify(resp, null, 2));
+        } catch (e: any) {
+          console.error(`Error communicating with companion daemon: ${e.message}`);
+          process.exit(1);
+        }
+      } else if (sub === "setup") {
+        const mode = args[2] === "chatgpt" ? "managed" : "existing";
+        try {
+          const resp = await sendSocketCommand(paths.socketPath, {
+            command: "configureProvider",
+            setupMode: mode,
+          });
+          console.log(JSON.stringify(resp, null, 2));
+        } catch (e: any) {
+          console.error(`Error communicating with companion daemon: ${e.message}`);
+          process.exit(1);
+        }
+      } else if (sub === "login") {
+        try {
+          const resp = await sendSocketCommand(paths.socketPath, { command: "authStart" });
+          console.log(JSON.stringify(resp, null, 2));
+        } catch (e: any) {
+          console.error(`Error communicating with companion daemon: ${e.message}`);
+          process.exit(1);
+        }
+      } else if (sub === "logout") {
+        try {
+          const resp = await sendSocketCommand(paths.socketPath, { command: "authLogout" });
+          console.log(JSON.stringify(resp, null, 2));
+        } catch (e: any) {
+          console.error(`Error communicating with companion daemon: ${e.message}`);
+          process.exit(1);
+        }
+      } else {
+        console.error("Usage: tomigarchy-companion auth <status|setup|login|logout>");
+        process.exit(1);
+      }
+      break;
+    }
+
     case "snapshot": {
       if (!FS.existsSync(paths.snapshotPath)) {
         console.error(`Snapshot file not found at ${paths.snapshotPath}`);
@@ -237,10 +532,18 @@ export async function runCli(args: string[]): Promise<void> {
       console.log(`Tomigarchy Companion CLI
 
 Commands:
-  daemon                  Run the companion daemon and publish snapshot
-  acknowledge <subjectId> Acknowledge an unread outcome for a watched subject
-  snapshot                Print the current public presentation snapshot
-  avatars                 List available bundled and user avatar packs
+  daemon                                  Run the companion daemon and publish snapshot
+  acknowledge <subjectId>                 Acknowledge an unread outcome for a watched subject
+  start [--workspace=DIR] [--prompt=TEXT] Start a new managed Codex thread
+  reply <subjectId> <message>             Send a prompt or steer to a managed thread
+  approve <subjectId> <reqId> <turnId>    Submit an approval decision (accept|decline)
+  resume <subjectId> [message]            Resume an imported historical thread
+  auth status                             Show Codex provider and authentication status
+  auth setup <cli|chatgpt>                Configure Codex auth mode (CLI login or ChatGPT sharing)
+  auth login                              Start ChatGPT OAuth sign-in flow
+  auth logout                             Log out Codex provider instance
+  snapshot                                Print the current public presentation snapshot
+  avatars                                 List available bundled and user avatar packs
 `);
       break;
     }

@@ -15,12 +15,25 @@ export type TurnResult = "completed" | "failed" | "interrupted";
 export type AttentionKind = "approval" | "answer";
 export type SubjectCapability = "focus" | "acknowledge" | "prompt" | "approve" | "start" | "resume";
 
+export interface AttentionChoice {
+  readonly id: string;
+  readonly label: string;
+}
+
 export interface AttentionRequest {
+  readonly id?: string;
   readonly requestId: string;
   readonly kind: AttentionKind;
   readonly turnId?: string;
   readonly live: boolean;
   readonly summary?: string;
+  readonly operation?: string;
+  readonly resource?: string;
+  readonly scope?: string;
+  readonly prompt?: string;
+  readonly choices?: ReadonlyArray<AttentionChoice>;
+  readonly questionId?: string;
+  readonly questionHeader?: string;
 }
 
 export interface UnreadOutcome {
@@ -69,12 +82,23 @@ export interface CompanionAggregateStatus {
 
 export type CompanionEngineMode = "managed-headless" | "external-local" | "custom";
 
+export interface CompanionProviderStatus {
+  readonly providerId: string;
+  readonly setupMode: "existing" | "managed";
+  readonly status: "ready" | "unconfigured" | "unauthenticated" | "error";
+  readonly authMethod?: "cli" | "chatgpt";
+  readonly accountLabel?: string;
+  readonly message?: string;
+  readonly subscriptionSharing?: boolean;
+}
+
 export interface CompanionEngineStatus {
   readonly mode: CompanionEngineMode;
   readonly connected: boolean;
   readonly endpoint?: string;
   readonly environmentId?: string;
   readonly diagnostic?: string;
+  readonly providers?: ReadonlyArray<CompanionProviderStatus>;
 }
 
 export interface CompanionSnapshot {
@@ -132,7 +156,7 @@ export type SourceEventInput =
 
 export type ApprovalDecision = "accept" | "acceptForSession" | "decline" | "cancel";
 
-export type CompanionCommand =
+export type SubjectCommand =
   | {
       readonly type: "acknowledge";
       readonly subjectKey: SubjectKey;
@@ -152,7 +176,7 @@ export type CompanionCommand =
       readonly turnId: string;
       readonly requestId: string;
       readonly decision: ApprovalDecision;
-      readonly answers?: Readonly<Record<string, string | ReadonlyArray<string>>>;
+      readonly answers?: Readonly<Record<string, unknown>>;
     }
   | {
       readonly type: "start";
@@ -169,13 +193,45 @@ export type CompanionCommand =
       readonly prompt?: string;
     };
 
+export type ProviderAdminCommand =
+  | {
+      readonly type: "configureProvider";
+      readonly providerId: "codex";
+      readonly setupMode: "existing" | "managed";
+      readonly binaryPath?: string;
+      readonly homePath?: string;
+      readonly shadowHomePath?: string;
+      readonly launchArgs?: string;
+    }
+  | {
+      readonly type: "authStart";
+      readonly providerId: "codex";
+      readonly instanceId?: string;
+    }
+  | {
+      readonly type: "authCancel";
+      readonly providerId: "codex";
+      readonly instanceId?: string;
+    }
+  | {
+      readonly type: "authLogout";
+      readonly providerId: "codex";
+      readonly instanceId?: string;
+    };
+
+export type CompanionCommand = SubjectCommand | ProviderAdminCommand;
+
 export type CompanionCommandResult =
   | { readonly type: "acknowledged"; readonly subjectId: string }
   | { readonly type: "focused"; readonly subjectId: string }
   | { readonly type: "prompted"; readonly subjectId: string }
   | { readonly type: "approved"; readonly subjectId: string; readonly requestId: string }
   | { readonly type: "started"; readonly subjectKey: SubjectKey }
-  | { readonly type: "resumed"; readonly subjectId: string };
+  | { readonly type: "resumed"; readonly subjectId: string }
+  | { readonly type: "provider_configured"; readonly providerId: string; readonly setupMode: "existing" | "managed" }
+  | { readonly type: "auth_started"; readonly providerId: string; readonly authUrl?: string }
+  | { readonly type: "auth_cancelled"; readonly providerId: string }
+  | { readonly type: "auth_logged_out"; readonly providerId: string };
 
 export type CompanionCommandErrorCode =
   | "subject_not_found"
@@ -196,7 +252,30 @@ export class CompanionCommandError extends Error {
   }
 }
 
-export interface SubjectSourceCommandHandlers {
+export interface ProviderAdminCommandHandlers {
+  readonly configureProvider?: (input: {
+    readonly providerId: "codex";
+    readonly setupMode: "existing" | "managed";
+    readonly binaryPath?: string;
+    readonly homePath?: string;
+    readonly shadowHomePath?: string;
+    readonly launchArgs?: string;
+  }) => Promise<{ setupMode: "existing" | "managed" }>;
+  readonly authStart?: (input: {
+    readonly providerId: "codex";
+    readonly instanceId?: string;
+  }) => Promise<{ authUrl?: string }>;
+  readonly authCancel?: (input: {
+    readonly providerId: "codex";
+    readonly instanceId?: string;
+  }) => Promise<void>;
+  readonly authLogout?: (input: {
+    readonly providerId: "codex";
+    readonly instanceId?: string;
+  }) => Promise<void>;
+}
+
+export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandlers {
   readonly focus?: (subjectKey: SubjectKey, focusTargetId: string | undefined) => Promise<void>;
   readonly prompt?: (subjectKey: SubjectKey, text: string) => Promise<void>;
   readonly approve?: (input: {
@@ -204,7 +283,7 @@ export interface SubjectSourceCommandHandlers {
     readonly turnId: string;
     readonly requestId: string;
     readonly decision: ApprovalDecision;
-    readonly answers?: Readonly<Record<string, string | ReadonlyArray<string>>>;
+    readonly answers?: Readonly<Record<string, unknown>>;
   }) => Promise<void>;
   readonly start?: (input: {
     readonly environmentId?: string;

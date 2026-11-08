@@ -53,6 +53,7 @@ import {
   type Companion,
   CompanionCommandError,
   type CompanionOptions,
+  type CompanionProviderStatus,
   type SourceSubjectObservation,
   type SubjectCapability,
   type SubjectCoverage,
@@ -61,7 +62,7 @@ import {
   type SubjectKey,
 } from "./types.ts";
 
-const T3_ENGINE_SOURCE_ID = "t3-engine";
+export const T3_ENGINE_SOURCE_ID = "t3-engine";
 
 const LIVE_RUN_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 
@@ -127,8 +128,9 @@ export function mapThreadShellToObservation(input: {
   readonly thread: OrchestrationV2ThreadShell;
   readonly projectsById: ReadonlyMap<string, OrchestrationProjectShell>;
   readonly threadsById?: ReadonlyMap<string, OrchestrationV2ThreadShell>;
+  readonly questionsByRequestId?: ReadonlyMap<string, ReadonlyArray<any>>;
 }): SourceSubjectObservation | null {
-  const { environmentId, thread, projectsById, threadsById } = input;
+  const { environmentId, thread, projectsById, threadsById, questionsByRequestId } = input;
   if (thread.deletedAt !== null || thread.archivedAt !== null) {
     return null;
   }
@@ -184,17 +186,62 @@ export function mapThreadShellToObservation(input: {
 
   const attention: AttentionRequest[] = [];
   if (thread.pendingRuntimeRequest !== null) {
-    const reqKind = thread.pendingRuntimeRequest.kind === "user_input" ? "answer" : "approval";
+    const isUserInput = thread.pendingRuntimeRequest.kind === "user_input";
+    const reqKind = isUserInput ? "answer" : "approval";
     const boundTurnId = thread.activeRunId ?? thread.latestRunId ?? undefined;
+
+    const pendingSummary = thread.pendingRuntimeRequest as any;
+    const questionsList =
+      pendingSummary.questions ??
+      questionsByRequestId?.get(thread.pendingRuntimeRequest.id);
+    const firstQuestion = questionsList && questionsList.length > 0 ? questionsList[0] : undefined;
+
+    let choices: Array<{ readonly id: string; readonly label: string }> | undefined;
+    let summary: string;
+    let prompt: string;
+    let questionId: string | undefined;
+    let questionHeader: string | undefined;
+
+    if (isUserInput) {
+      if (firstQuestion) {
+        summary = firstQuestion.header || "Question awaiting response";
+        prompt = firstQuestion.question || firstQuestion.header || `Question awaiting response on ${thread.title}`;
+        questionId = firstQuestion.id;
+        questionHeader = firstQuestion.header;
+        if (firstQuestion.options && firstQuestion.options.length > 0) {
+          choices = firstQuestion.options.map((opt: any) => ({
+            id: opt.value ?? opt.label,
+            label: opt.label,
+          }));
+        }
+      } else {
+        summary = "Question awaiting response";
+        prompt = `Question awaiting response on ${thread.title}`;
+      }
+    } else {
+      summary = `Approval required (${thread.pendingRuntimeRequest.kind})`;
+      prompt = `Approve ${thread.pendingRuntimeRequest.kind} operation for ${thread.title}?`;
+      choices = [
+        { id: "accept", label: "Approve" },
+        { id: "acceptForSession", label: "Approve for Session" },
+        { id: "decline", label: "Deny" },
+      ];
+    }
+
     attention.push({
+      id: thread.pendingRuntimeRequest.id,
       requestId: thread.pendingRuntimeRequest.id,
       kind: reqKind,
       ...(boundTurnId !== undefined ? { turnId: boundTurnId } : {}),
       live: !isHistoricalImport,
-      summary:
-        reqKind === "answer"
-          ? "Question awaiting user response"
-          : `Approval required (${thread.pendingRuntimeRequest.kind})`,
+      summary,
+      operation: thread.pendingRuntimeRequest.kind,
+      resource: thread.title,
+      scope: isUserInput ? "turn" : "permission",
+      prompt,
+      ...(choices !== undefined ? { choices } : {}),
+      ...(questionId !== undefined ? { questionId } : {}),
+      ...(questionHeader !== undefined ? { questionHeader } : {}),
     });
   }
 
@@ -242,7 +289,9 @@ export function mapThreadShellToObservation(input: {
     capabilities,
     title: thread.title,
     ...(workspaceLabel !== undefined ? { workspaceLabel } : {}),
-    observedAt: DateTime.formatIso(thread.updatedAt),
+    observedAt: DateTime.isDateTime(thread.updatedAt)
+      ? DateTime.formatIso(thread.updatedAt)
+      : new Date(thread.updatedAt as any).toISOString(),
   };
 }
 
@@ -524,6 +573,60 @@ export async function startCompanionRuntime(
   let lastEngineSequence = 0;
   let adapterSequence = 0;
 
+  const fetchProviderStatus = async (): Promise<ReadonlyArray<CompanionProviderStatus>> => {
+    try {
+      const config: any = await Effect.runPromise(rpcClient["server.getConfig"]({}));
+      const codexProvider = config.providers?.find((p: any) => p.driver === "codex");
+      const codexInstance = config.settings?.providerInstances?.codex;
+      const setupMode = codexInstance?.config?.setupMode === "managed" ? "managed" : "existing";
+      if (!codexProvider) {
+        return [
+          {
+            providerId: "codex",
+            setupMode,
+            status: "ready",
+            authMethod: setupMode === "managed" ? "chatgpt" : "cli",
+            accountLabel: setupMode === "managed" ? "ChatGPT" : "CLI Login",
+          },
+        ];
+      }
+      let status: CompanionProviderStatus["status"] = "ready";
+      if (!codexProvider.installed) {
+        status = "unconfigured";
+      } else if (codexProvider.auth?.status === "unauthenticated") {
+        status = "unauthenticated";
+      } else if (codexProvider.status === "error") {
+        status = "error";
+      }
+      return [
+        {
+          providerId: "codex",
+          setupMode,
+          status,
+          authMethod: setupMode === "managed" ? "chatgpt" : "cli",
+          accountLabel:
+            codexProvider.auth?.email ??
+            codexProvider.auth?.label ??
+            (setupMode === "managed" ? "ChatGPT" : "CLI Login"),
+          ...(codexProvider.message ? { message: codexProvider.message } : {}),
+          ...(codexProvider.auth?.subscriptionSharing !== undefined
+            ? { subscriptionSharing: codexProvider.auth.subscriptionSharing }
+            : {}),
+        },
+      ];
+    } catch {
+      return [
+        {
+          providerId: "codex",
+          setupMode: "existing",
+          status: "ready",
+          authMethod: "cli",
+          accountLabel: "CLI Login",
+        },
+      ];
+    }
+  };
+
   const handleStreamItem = (item: OrchestrationV2ShellStreamItem) => {
     if (item.kind === "synchronized") {
       return;
@@ -570,6 +673,16 @@ export async function startCompanionRuntime(
         endpoint: origin,
         environmentId,
         diagnostic: "Connected",
+      });
+      fetchProviderStatus().then((providers) => {
+        companion.setEngineStatus({
+          mode,
+          connected: true,
+          endpoint: origin,
+          environmentId,
+          diagnostic: "Connected",
+          providers,
+        });
       });
       companion.ingestSourceSnapshot({
         sourceId: T3_ENGINE_SOURCE_ID,
@@ -790,24 +903,43 @@ export async function startCompanionRuntime(
         );
       }
       const thread = threadsById.get(subjectKey.nativeId);
+      if (!thread) {
+        throw new CompanionCommandError(
+          "subject_not_found",
+          `Thread ${subjectKey.nativeId} not found on connected engine.`,
+        );
+      }
+      if (thread.status === "archived" || thread.deletedAt !== null) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Thread ${subjectKey.nativeId} is archived or deleted.`,
+        );
+      }
       const dispatchMode =
         thread?.activeRunId != null
           ? ({ type: "steer_active", targetRunId: thread.activeRunId } as const)
           : ({ type: "start_immediately" } as const);
 
-      await Effect.runPromise(
-        rpcClient["orchestration.dispatchCommand"]({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "server",
-          commandId: CommandId.make(NodeCrypto.randomUUID()),
-          threadId: ThreadId.make(subjectKey.nativeId),
-          messageId: MessageId.make(NodeCrypto.randomUUID()),
-          text,
-          attachments: [],
-          dispatchMode,
-        }),
-      );
+      try {
+        await Effect.runPromise(
+          rpcClient["orchestration.dispatchCommand"]({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "server",
+            commandId: CommandId.make(NodeCrypto.randomUUID()),
+            threadId: ThreadId.make(subjectKey.nativeId),
+            messageId: MessageId.make(NodeCrypto.randomUUID()),
+            text,
+            attachments: [],
+            dispatchMode,
+          }),
+        );
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Failed to dispatch prompt: ${err?.message || String(err)}`,
+        );
+      }
     },
 
     approve: async (input) => {
@@ -817,16 +949,52 @@ export async function startCompanionRuntime(
           `Target environment ${input.subjectKey.environmentId} does not match connected engine ${environmentId}.`,
         );
       }
-      await Effect.runPromise(
-        rpcClient["orchestration.dispatchCommand"]({
-          type: "runtime-request.respond",
-          commandId: CommandId.make(NodeCrypto.randomUUID()),
-          threadId: ThreadId.make(input.subjectKey.nativeId),
-          requestId: RuntimeRequestId.make(input.requestId),
-          decision: input.decision,
-          ...(input.answers !== undefined ? { answers: input.answers } : {}),
-        }),
-      );
+      const thread = threadsById.get(input.subjectKey.nativeId);
+      if (!thread) {
+        throw new CompanionCommandError(
+          "subject_not_found",
+          `Thread ${input.subjectKey.nativeId} not found on connected engine.`,
+        );
+      }
+      if (thread.providerInstanceId !== input.subjectKey.providerInstanceId) {
+        throw new CompanionCommandError(
+          "identity_mismatch",
+          `Provider instance ${input.subjectKey.providerInstanceId} does not match thread instance ${thread.providerInstanceId}.`,
+        );
+      }
+      if (
+        !thread.pendingRuntimeRequest ||
+        thread.pendingRuntimeRequest.id !== input.requestId
+      ) {
+        throw new CompanionCommandError(
+          "expired_attention_handle",
+          `Attention request ${input.requestId} is no longer pending on thread ${input.subjectKey.nativeId}.`,
+        );
+      }
+      const boundTurnId = thread.activeRunId ?? thread.latestRunId;
+      if (!boundTurnId || input.turnId !== boundTurnId) {
+        throw new CompanionCommandError(
+          "turn_mismatch",
+          `Approval turn mismatch: expected ${boundTurnId ?? "active turn"}, received ${input.turnId}.`,
+        );
+      }
+      try {
+        await Effect.runPromise(
+          rpcClient["orchestration.dispatchCommand"]({
+            type: "runtime-request.respond",
+            commandId: CommandId.make(NodeCrypto.randomUUID()),
+            threadId: ThreadId.make(input.subjectKey.nativeId),
+            requestId: RuntimeRequestId.make(input.requestId),
+            decision: input.decision,
+            ...(input.answers !== undefined ? { answers: input.answers } : {}),
+          }),
+        );
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "expired_attention_handle",
+          `Runtime request failed to resolve: ${err?.message || String(err)}`,
+        );
+      }
     },
 
     resume: async (input) => {
@@ -836,19 +1004,127 @@ export async function startCompanionRuntime(
           `Target environment ${input.subjectKey.environmentId} does not match connected engine ${environmentId}.`,
         );
       }
-      await Effect.runPromise(
-        rpcClient["orchestration.dispatchCommand"]({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "server",
-          commandId: CommandId.make(NodeCrypto.randomUUID()),
-          threadId: ThreadId.make(input.subjectKey.nativeId),
-          messageId: MessageId.make(NodeCrypto.randomUUID()),
-          text: input.prompt ?? "Continue",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-        }),
-      );
+      const thread = threadsById.get(input.subjectKey.nativeId);
+      if (!thread) {
+        throw new CompanionCommandError(
+          "subject_not_found",
+          `Thread ${input.subjectKey.nativeId} not found on connected engine.`,
+        );
+      }
+      try {
+        await Effect.runPromise(
+          rpcClient["orchestration.dispatchCommand"]({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "server",
+            commandId: CommandId.make(NodeCrypto.randomUUID()),
+            threadId: ThreadId.make(input.subjectKey.nativeId),
+            messageId: MessageId.make(NodeCrypto.randomUUID()),
+            text: input.prompt ?? "Continue",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+          }),
+        );
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Failed to resume thread: ${err?.message || String(err)}`,
+        );
+      }
+    },
+
+    configureProvider: async (input) => {
+      const instanceId = "codex";
+      try {
+        await Effect.runPromise(
+          rpcClient["server.updateSettings"]({
+            providerInstances: {
+              [instanceId]: {
+                driver: "codex",
+                enabled: true,
+                config: {
+                  setupMode: input.setupMode,
+                  ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
+                  ...(input.homePath ? { homePath: input.homePath } : {}),
+                  ...(input.shadowHomePath ? { shadowHomePath: input.shadowHomePath } : {}),
+                  ...(input.launchArgs ? { launchArgs: input.launchArgs } : {}),
+                },
+              },
+            },
+          }),
+        );
+        try {
+          await Effect.runPromise(
+            rpcClient["server.refreshProviders"]({
+              instanceId: ProviderInstanceId.make(instanceId),
+              fresh: true,
+            }),
+          );
+        } catch {
+          /* Refresh error is non-fatal */
+        }
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Failed to configure provider ${input.providerId}: ${err?.message || String(err)}`,
+        );
+      }
+      const providers = await fetchProviderStatus();
+      companion.setEngineStatus({ providers });
+      return { setupMode: input.setupMode };
+    },
+
+    authStart: async (input) => {
+      const instanceId = ProviderInstanceId.make(input.instanceId ?? "codex");
+      try {
+        const authState: any = await Effect.runPromise(
+          rpcClient["provider.auth.start"]({ instanceId }),
+        );
+        let authUrl: string | undefined;
+        if (authState && typeof authState === "object" && typeof authState.url === "string") {
+          authUrl = authState.url;
+        }
+        const providers = await fetchProviderStatus();
+        companion.setEngineStatus({ providers });
+        return { authUrl };
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Failed to start provider auth: ${err?.message || String(err)}`,
+        );
+      }
+    },
+
+    authCancel: async (input) => {
+      const instanceId = ProviderInstanceId.make(input.instanceId ?? "codex");
+      try {
+        await Effect.runPromise(
+          rpcClient["provider.auth.cancel"]({ instanceId }),
+        );
+        const providers = await fetchProviderStatus();
+        companion.setEngineStatus({ providers });
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Failed to cancel provider auth: ${err?.message || String(err)}`,
+        );
+      }
+    },
+
+    authLogout: async (input) => {
+      const instanceId = ProviderInstanceId.make(input.instanceId ?? "codex");
+      try {
+        await Effect.runPromise(
+          rpcClient["provider.auth.logout"]({ instanceId }),
+        );
+        const providers = await fetchProviderStatus();
+        companion.setEngineStatus({ providers });
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Failed to logout provider: ${err?.message || String(err)}`,
+        );
+      }
     },
   });
 
