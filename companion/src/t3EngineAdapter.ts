@@ -197,6 +197,19 @@ function validatePendingRequestPreconditions(input: {
   return { thread, boundTurnId };
 }
 
+function spawnDetachedFallback(command: string, args: string[]): void {
+  try {
+    const child = NodeChildProcess.spawn(command, args, {
+      detached: true,
+      stdio: "ignore",
+    });
+    child.on("error", () => {});
+    child.unref();
+  } catch {
+    /* ignore */
+  }
+}
+
 export function launchDesktopBrowser(url: string): void {
   if (process.env.NODE_ENV === "test" || process.env.TOMIGARCHY_NO_BROWSER === "1") {
     return;
@@ -207,33 +220,16 @@ export function launchDesktopBrowser(url: string): void {
       stdio: "ignore",
     });
     child.on("error", () => {
-      try {
-        const fallback = NodeChildProcess.spawn("xdg-open", [url], {
-          detached: true,
-          stdio: "ignore",
-        });
-        fallback.on("error", () => {});
-        fallback.unref();
-      } catch {
-        /* ignore */
-      }
+      spawnDetachedFallback("xdg-open", [url]);
     });
     child.unref();
   } catch {
-    try {
-      const fallback = NodeChildProcess.spawn("xdg-open", [url], {
-        detached: true,
-        stdio: "ignore",
-      });
-      fallback.on("error", () => {});
-      fallback.unref();
-    } catch {
-      /* ignore */
-    }
+    spawnDetachedFallback("xdg-open", [url]);
   }
 }
 
-function inferProviderId(providerInstanceId: string): string {
+function inferProviderId(providerInstanceId?: string): string {
+  if (!providerInstanceId) return "codex";
   const separatorIdx = providerInstanceId.indexOf(":");
   const base = separatorIdx >= 0 ? providerInstanceId.slice(0, separatorIdx) : providerInstanceId;
   return base.trim() || "codex";
@@ -250,7 +246,7 @@ export function mapThreadShellToObservation(input: {
   if (thread.deletedAt !== null || thread.archivedAt !== null) {
     return null;
   }
-  if (thread.lineage.sideChat === true) {
+  if (thread.lineage?.sideChat === true) {
     return null;
   }
 
@@ -264,7 +260,7 @@ export function mapThreadShellToObservation(input: {
   };
 
   let parent: SubjectKey | undefined;
-  if (thread.lineage.parentThreadId !== null) {
+  if (thread.lineage?.parentThreadId != null) {
     const parentThread = threadsById?.get(thread.lineage.parentThreadId);
     const parentInstanceId = parentThread?.providerInstanceId ?? thread.providerInstanceId;
     parent = {
@@ -384,7 +380,7 @@ export function mapThreadShellToObservation(input: {
     }
   }
 
-  const capabilities: Array<Exclude<SubjectCapability, "acknowledge">> = [];
+  const capabilities: Array<Exclude<SubjectCapability, "acknowledge">> = ["focus"];
   if (coverage === "managed" && providerId === "codex") {
     capabilities.push("prompt");
     if (attention.some((item) => item.live && item.kind === "approval")) {
@@ -1138,7 +1134,6 @@ export async function startCompanionRuntime(
             threadId: ThreadId.make(input.subjectKey.nativeId),
             requestId: RuntimeRequestId.make(input.requestId),
             decision: input.decision,
-            ...(input.answers !== undefined ? { answers: input.answers } : {}),
           }),
         );
       } catch (err: any) {
@@ -1191,6 +1186,22 @@ export async function startCompanionRuntime(
         throw new CompanionCommandError(
           "subject_not_found",
           `Thread ${input.subjectKey.nativeId} not found on connected engine.`,
+        );
+      }
+      if (
+        input.subjectKey.providerInstanceId &&
+        thread.modelSelection?.instanceId &&
+        String(thread.modelSelection.instanceId) !== input.subjectKey.providerInstanceId
+      ) {
+        throw new CompanionCommandError(
+          "identity_mismatch",
+          `Thread ${input.subjectKey.nativeId} instance ${thread.modelSelection.instanceId} does not match target instance ${input.subjectKey.providerInstanceId}.`,
+        );
+      }
+      if (thread.archivedAt !== null || thread.deletedAt !== null) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Thread ${input.subjectKey.nativeId} is archived or deleted.`,
         );
       }
       try {

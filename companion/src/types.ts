@@ -183,7 +183,6 @@ export type SubjectCommand =
       readonly turnId: string;
       readonly requestId: string;
       readonly decision: ApprovalDecision;
-      readonly answers?: Readonly<Record<string, unknown>>;
     }
   | {
       readonly type: "answer";
@@ -306,7 +305,6 @@ export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandle
     readonly turnId: string;
     readonly requestId: string;
     readonly decision: ApprovalDecision;
-    readonly answers?: Readonly<Record<string, unknown>>;
   }) => Promise<void>;
   readonly answer?: (input: {
     readonly subjectKey: SubjectKey;

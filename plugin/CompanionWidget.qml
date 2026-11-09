@@ -1169,7 +1169,7 @@ Panel {
                                     if (attnCard.modelData.kind === "answer") {
                                       root.answerSubject(
                                         subjectCard.modelData.id,
-                                        attnCard.modelData.requestId || attnCard.modelData.id,
+                                        attnCard.modelData.requestId,
                                         attnCard.modelData.turnId || "",
                                         choiceBtn.modelData.id,
                                         attnCard.modelData.questionId || ""
@@ -1177,7 +1177,7 @@ Panel {
                                     } else {
                                       root.approveSubject(
                                         subjectCard.modelData.id,
-                                        attnCard.modelData.requestId || attnCard.modelData.id,
+                                        attnCard.modelData.requestId,
                                         attnCard.modelData.turnId || "",
                                         choiceBtn.modelData.id
                                       )
@@ -1216,7 +1216,7 @@ Panel {
                                   if (text.trim() !== "") {
                                     root.answerSubject(
                                       subjectCard.modelData.id,
-                                      attnCard.modelData.requestId || attnCard.modelData.id,
+                                      attnCard.modelData.requestId,
                                       attnCard.modelData.turnId || "",
                                       text.trim(),
                                       attnCard.modelData.questionId || ""
@@ -1251,7 +1251,7 @@ Panel {
                                   if (answerInput.text.trim() !== "") {
                                     root.answerSubject(
                                       subjectCard.modelData.id,
-                                      attnCard.modelData.requestId || attnCard.modelData.id,
+                                      attnCard.modelData.requestId,
                                       attnCard.modelData.turnId || "",
                                       answerInput.text.trim(),
                                       attnCard.modelData.questionId || ""

@@ -199,6 +199,42 @@ function clearAttentionRequestAndRecalculate(
   publish();
 }
 
+function validateAttentionPreconditions(
+  subject: WatchedSubject,
+  command: { requestId: string; turnId: string },
+  requiredCapability: "approve" | "answer",
+  actionLabel: string,
+): AttentionRequest {
+  if (subject.coverage === "observed") {
+    throw new CompanionCommandError(
+      "ownership_rejected",
+      `Cannot ${actionLabel.toLowerCase()} on an externally observed subject without lifecycle ownership.`,
+    );
+  }
+  const matchingRequest = subject.attention.find((req) => req.requestId === command.requestId);
+  if (!matchingRequest || !matchingRequest.live) {
+    throw new CompanionCommandError(
+      "expired_attention_handle",
+      `Attention request ${command.requestId} is no longer live.`,
+    );
+  }
+  if (!matchingRequest.turnId || !command.turnId || matchingRequest.turnId !== command.turnId) {
+    throw new CompanionCommandError(
+      "turn_mismatch",
+      `${actionLabel} turn mismatch: expected ${matchingRequest.turnId ?? "<none>"}, received ${command.turnId || "<none>"}.`,
+    );
+  }
+  if (!subject.capabilities.includes(requiredCapability)) {
+    throw new CompanionCommandError(
+      "capability_unavailable",
+      requiredCapability === "approve"
+        ? "Subject cannot accept approval responses in its current state."
+        : "Subject cannot accept answers in its current state.",
+    );
+  }
+  return matchingRequest;
+}
+
 export function createCompanion(options: CompanionOptions = {}): Companion {
   const now = options.now ?? (() => new Date());
   const records = new Map<string, StoredSubjectRecord>();
@@ -342,7 +378,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     }
 
     const sanitizedAttention: ReadonlyArray<AttentionRequest> = obs.attention.map((item) => {
-      const requestId = item.requestId ?? item.id ?? "req-unknown";
+      const requestId = item.requestId || item.id || "req-unknown";
       const summary = sanitizeOptionalLabel(item.summary);
       const operation = sanitizeOptionalLabel(item.operation);
       const resource = sanitizeOptionalLabel(item.resource);
@@ -807,33 +843,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       }
 
       if (command.type === "approve") {
-        if (subject.coverage === "observed") {
-          throw new CompanionCommandError(
-            "ownership_rejected",
-            "Cannot approve requests on an externally observed subject without lifecycle ownership.",
-          );
-        }
-        const matchingRequest = subject.attention.find(
-          (req) => req.requestId === command.requestId,
-        );
-        if (!matchingRequest || !matchingRequest.live) {
-          throw new CompanionCommandError(
-            "expired_attention_handle",
-            `Attention request ${command.requestId} is no longer live.`,
-          );
-        }
-        if (!matchingRequest.turnId || !command.turnId || matchingRequest.turnId !== command.turnId) {
-          throw new CompanionCommandError(
-            "turn_mismatch",
-            `Approval turn mismatch: expected ${matchingRequest.turnId ?? "<none>"}, received ${command.turnId || "<none>"}.`,
-          );
-        }
-        if (!subject.capabilities.includes("approve")) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "Subject cannot accept approval responses in its current state.",
-          );
-        }
+        validateAttentionPreconditions(subject, command, "approve", "Approval");
         const handlers = handlersBySource.get(sourceId);
         if (!handlers?.approve) {
           throw new CompanionCommandError(
@@ -847,41 +857,23 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           decision: command.decision,
         });
         await handlers.approve({
-          ...command,
-          ...(command.answers !== undefined ? { answers: command.answers } : {}),
+          type: "approve",
+          subjectKey: command.subjectKey,
+          turnId: command.turnId,
+          requestId: command.requestId,
+          decision: command.decision,
         });
         clearAttentionRequestAndRecalculate(records, subjectId, command.requestId, publish);
         return { type: "approved", subjectId, requestId: command.requestId };
       }
 
       if (command.type === "answer") {
-        if (subject.coverage === "observed") {
-          throw new CompanionCommandError(
-            "ownership_rejected",
-            "Cannot answer questions on an externally observed subject without lifecycle ownership.",
-          );
-        }
-        if (!subject.capabilities.includes("answer")) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "Subject cannot accept answers in its current state.",
-          );
-        }
-        const matchingRequest = subject.attention.find(
-          (req) => req.requestId === command.requestId,
+        const matchingRequest = validateAttentionPreconditions(
+          subject,
+          command,
+          "answer",
+          "Answer",
         );
-        if (!matchingRequest || !matchingRequest.live) {
-          throw new CompanionCommandError(
-            "expired_attention_handle",
-            `Attention request ${command.requestId} is no longer live.`,
-          );
-        }
-        if (!matchingRequest.turnId || !command.turnId || matchingRequest.turnId !== command.turnId) {
-          throw new CompanionCommandError(
-            "turn_mismatch",
-            `Answer turn mismatch: expected ${matchingRequest.turnId ?? "<none>"}, received ${command.turnId || "<none>"}.`,
-          );
-        }
         const handlers = handlersBySource.get(sourceId);
         if (!handlers?.answer) {
           throw new CompanionCommandError(

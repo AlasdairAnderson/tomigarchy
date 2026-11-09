@@ -15,7 +15,14 @@ import {
   type SourceSubjectObservation,
   type SubjectKey,
 } from "../src/index.ts";
-import { parseApprovalDecision } from "../src/cli.ts";
+import {
+  decodeAnswerRequest,
+  decodeApproveRequest,
+  decodePromptRequest,
+  decodeResumeRequest,
+  decodeStartRequest,
+  parseApprovalDecision,
+} from "../src/cli.ts";
 
 const tempDirs: string[] = [];
 
@@ -1171,5 +1178,87 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     expect(() => validateWorkspaceDirectory(testFile)).toThrow(
       /Workspace path is not a directory/,
     );
+  });
+
+  it("advertises 'focus' capability on managed thread observations per ADR-0001", async () => {
+    const threadShell: any = {
+      id: "thread-focus-test",
+      projectId: "proj-1",
+      title: "Focus Test Thread",
+      providerInstanceId: "codex:default",
+      modelSelection: { instanceId: "codex:default", model: "gpt-4o" },
+      activeRunId: null,
+      activityRunStatus: "idle",
+      status: "idle",
+      hasActionableProposedPlan: false,
+      itemCount: 1,
+      visibleItemCount: 1,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      archivedAt: null,
+      deletedAt: null,
+      lastVisitedAt: null,
+      latestRunCompletedAt: null,
+      pendingRuntimeRequest: null,
+      lineage: { sideChat: false, parentThreadId: null, branchPointTurnId: null } as any,
+    };
+
+    const obs = mapThreadShellToObservation({
+      environmentId: "env-test",
+      thread: threadShell,
+      projectsById: new Map([["proj-1", { id: "proj-1", title: "Project", workspaceRoot: "/workspace" } as any]]),
+    });
+
+    expect(obs).not.toBeNull();
+    expect(obs!.capabilities).toContain("focus");
+  });
+
+  it("decodes and validates daemon socket request payloads using centralized helpers", async () => {
+    const validSubjectId = "env-local:agent-thread:codex:codex%3Adefault:thread-10";
+
+    // 1. decodeApproveRequest enforces valid decision
+    const approveReq = decodeApproveRequest({
+      subjectId: validSubjectId,
+      turnId: "turn-1",
+      requestId: "req-1",
+      decision: "accept",
+    });
+    expect(approveReq.decision).toBe("accept");
+    expect(approveReq.turnId).toBe("turn-1");
+    expect(approveReq.requestId).toBe("req-1");
+
+    expect(() =>
+      decodeApproveRequest({
+        subjectId: validSubjectId,
+        turnId: "turn-1",
+        requestId: "req-1",
+        decision: "invalid_choice",
+      }),
+    ).toThrow("invalid_decision");
+
+    // 2. decodeAnswerRequest normalizes answers map
+    const answerReq = decodeAnswerRequest({
+      subjectId: validSubjectId,
+      turnId: "turn-1",
+      requestId: "req-2",
+      answer: "my-response",
+      questionId: "q-db",
+    });
+    expect(answerReq.text).toBe("my-response");
+    expect(answerReq.questionId).toBe("q-db");
+    expect(answerReq.answers).toEqual({ "q-db": "my-response" });
+
+    // 3. decodePromptRequest and decodeResumeRequest
+    const promptReq = decodePromptRequest({
+      subjectId: validSubjectId,
+      text: "hello world",
+    });
+    expect(promptReq.text).toBe("hello world");
+
+    const resumeReq = decodeResumeRequest({
+      subjectId: validSubjectId,
+      prompt: "continue task",
+    });
+    expect(resumeReq.prompt).toBe("continue task");
   });
 });
