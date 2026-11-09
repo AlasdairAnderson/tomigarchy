@@ -81,7 +81,7 @@ def main():
         if not monitors or any(not m["dpmsStatus"] or "LOCK" in m.get("solitaryBlockedBy", []) for m in monitors):
             raise RuntimeError("Desktop must be unlocked and awake; unlock it and retry with a new output directory")
         original = read_hypr("activewindow").get("address")
-        with tempfile.TemporaryDirectory(prefix="tf-") as runtime, tempfile.TemporaryDirectory(prefix="tomigarchy-focus-") as state, ExitStack() as fixtures:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="t-") as runtime, tempfile.TemporaryDirectory(prefix="tomigarchy-focus-") as state, ExitStack() as fixtures:
             # Stop processes before temporary HOME/XDG directories are removed,
             # including when a product assertion fails midway through the probe.
             fixtures.callback(stop_processes, processes)

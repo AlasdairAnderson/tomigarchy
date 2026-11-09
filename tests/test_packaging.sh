@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-sandbox=$(mktemp -d)
+sandbox=$(mktemp -d -p /tmp tg-pkg-XXXXXX)
 trap 'rm -rf -- "$sandbox"' EXIT
 "$repo/packaging/install-runtime.sh" "$sandbox/stage"
 export XDG_CONFIG_HOME="$sandbox/config"

@@ -12,7 +12,7 @@ const exec = promisify(execFile);
 
 describe("terminal hooks over the daemon socket and CLI", () => {
   it("registers, focuses, and removes an external session through installed CLI commands", async () => {
-    const root = await mkdtemp(Path.join(tmpdir(), "tomigarchy-hooks-"));
+    const root = await mkdtemp(Path.join(tmpdir(), "th-"));
     const runtime = Path.join(root, "tomigarchy");
     await mkdir(runtime, { mode: 0o700 });
     const companion = createCompanion();

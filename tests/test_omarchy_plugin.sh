@@ -25,7 +25,7 @@ console.log("Manifest valid: id =", manifest.id, ", entryPoint =", manifest.entr
 NODE_CHECK
 
 echo "=== 2. Testing Quickshell compilation and instantiation ==="
-TEST_DIR=$(mktemp -d)
+TEST_DIR=$(mktemp -d -p /tmp tg-plugin-XXXXXX)
 trap 'rm -rf -- "$TEST_DIR"' EXIT
 
 mkdir -m 700 "$TEST_DIR/runtime"
