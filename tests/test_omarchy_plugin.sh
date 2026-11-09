@@ -95,7 +95,7 @@ fs.writeFileSync(p, JSON.stringify(data, null, 2));
 
 ln -s "$OMARCHY_PATH/shell/Commons" "$TEST_DIR/Commons"
 ln -s "$OMARCHY_PATH/shell/Ui" "$TEST_DIR/Ui"
-cp -r "$REPO_DIR/plugin"/* "$TEST_DIR/"
+cp -r "${TOMIGARCHY_PLUGIN_DIR:-$REPO_DIR/plugin}"/* "$TEST_DIR/"
 
 cat > "$TEST_DIR/shell.qml" <<'QML'
 import Quickshell

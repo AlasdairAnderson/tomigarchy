@@ -6,9 +6,11 @@ import { fileURLToPath } from "node:url";
 
 import { discoverAvatarPacks } from "./avatarPack.ts";
 import { createCompanion, formatSubjectKey } from "./companion.ts";
+import { createTerminalObserver } from "./terminalObserver.ts";
 import { startCompanionRuntime } from "./t3EngineAdapter.ts";
 import type {
   ApprovalDecision,
+  Companion,
   CompanionCommandResult,
   CompanionSnapshot,
   SubjectKey,
@@ -77,15 +79,15 @@ export function resolveXdgPaths(): {
 
 export function parseSubjectIdToKey(subjectId: string): SubjectKey | undefined {
   const parts = subjectId.split(":").map((p) => decodeURIComponent(p));
-  if (parts.length !== 5) return undefined;
+  if (parts.length !== 5 || parts.some((part) => !part)) return undefined;
   const [environmentId, kind, providerId, providerInstanceId, nativeId] = parts;
   if (kind !== "agent-thread" && kind !== "application") return undefined;
   return {
-    environmentId,
+    environmentId: environmentId!,
     kind,
-    providerId,
-    providerInstanceId,
-    nativeId,
+    providerId: providerId!,
+    providerInstanceId: providerInstanceId!,
+    nativeId: nativeId!,
   };
 }
 
@@ -159,10 +161,39 @@ export async function runDaemon(): Promise<void> {
     /* ignore */
   }
 
-  const server = Net.createServer((socket) => {
+  const observer = createTerminalObserver(companion);
+  const leaseTimer = setInterval(() => observer.expire(), 1000);
+  const server = createCommandServer(companion, observer);
+  server.listen(paths.socketPath, () => {
+    FS.chmodSync(paths.socketPath, 0o600);
+    console.log(`[tomigarchy-companion] Daemon listening on ${paths.socketPath}`);
+  });
+
+  const cleanup = async () => {
+    clearInterval(leaseTimer);
+    observer.dispose();
+    server.close();
+    FS.rmSync(paths.socketPath, { force: true });
+    if (runtime) await runtime.dispose();
+    else await companion.dispose();
+    process.exit(0);
+  };
+  process.on("SIGINT", cleanup);
+  process.on("SIGTERM", cleanup);
+}
+
+export function createCommandServer(
+  companion: Companion,
+  observer: ReturnType<typeof createTerminalObserver>,
+): Net.Server {
+  return Net.createServer((socket) => {
     let buf = "";
     socket.on("data", async (chunk) => {
       buf += chunk.toString("utf8");
+      if (Buffer.byteLength(buf) > 65536) {
+        socket.end(JSON.stringify({ ok: false, error: "request_too_large" }) + "\n");
+        return;
+      }
       const newlineIndex = buf.indexOf("\n");
       if (newlineIndex === -1) return;
       const line = buf.slice(0, newlineIndex).trim();
@@ -170,7 +201,15 @@ export async function runDaemon(): Promise<void> {
 
       try {
         const req = JSON.parse(line) as { command: string; [k: string]: unknown };
-        if (req.command === "acknowledge") {
+        if (req.command === "observe") {
+          observer.receive(req.observation);
+          socket.write(JSON.stringify({ ok: true }) + "\n");
+        } else if (req.command === "focus") {
+          const key = parseSubjectIdToKey(String(req.subjectId || ""));
+          if (!key) throw new Error("invalid_subject_id");
+          const result = await companion.dispatch({ type: "focus", subjectKey: key });
+          socket.write(JSON.stringify({ ok: true, result }) + "\n");
+        } else if (req.command === "acknowledge") {
           const subjectId = String(req.subjectId || "");
           const key = parseSubjectIdToKey(subjectId);
           if (!key) {
@@ -185,7 +224,7 @@ export async function runDaemon(): Promise<void> {
             providerId: "codex",
             cwd: String(req.cwd || process.cwd()),
             prompt: String(req.prompt || ""),
-            title: req.title ? String(req.title) : undefined,
+            ...(req.title ? { title: String(req.title) } : {}),
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "reply" || req.command === "prompt") {
@@ -237,7 +276,7 @@ export async function runDaemon(): Promise<void> {
           const result = await companion.dispatch({
             type: "resume",
             subjectKey: key,
-            prompt: req.prompt ? String(req.prompt) : undefined,
+            ...(req.prompt ? { prompt: String(req.prompt) } : {}),
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "configureProvider") {
@@ -245,31 +284,31 @@ export async function runDaemon(): Promise<void> {
             type: "configureProvider",
             providerId: "codex",
             setupMode: req.setupMode === "managed" ? "managed" : "existing",
-            binaryPath: req.binaryPath ? String(req.binaryPath) : undefined,
-            homePath: req.homePath ? String(req.homePath) : undefined,
-            shadowHomePath: req.shadowHomePath ? String(req.shadowHomePath) : undefined,
-            launchArgs: req.launchArgs ? String(req.launchArgs) : undefined,
+            ...(req.binaryPath ? { binaryPath: String(req.binaryPath) } : {}),
+            ...(req.homePath ? { homePath: String(req.homePath) } : {}),
+            ...(req.shadowHomePath ? { shadowHomePath: String(req.shadowHomePath) } : {}),
+            ...(req.launchArgs ? { launchArgs: String(req.launchArgs) } : {}),
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "authStart") {
           const result = await companion.dispatch({
             type: "authStart",
             providerId: "codex",
-            instanceId: req.instanceId ? String(req.instanceId) : undefined,
+            ...(req.instanceId ? { instanceId: String(req.instanceId) } : {}),
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "authCancel") {
           const result = await companion.dispatch({
             type: "authCancel",
             providerId: "codex",
-            instanceId: req.instanceId ? String(req.instanceId) : undefined,
+            ...(req.instanceId ? { instanceId: String(req.instanceId) } : {}),
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "authLogout") {
           const result = await companion.dispatch({
             type: "authLogout",
             providerId: "codex",
-            instanceId: req.instanceId ? String(req.instanceId) : undefined,
+            ...(req.instanceId ? { instanceId: String(req.instanceId) } : {}),
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "getSnapshot") {
@@ -285,36 +324,6 @@ export async function runDaemon(): Promise<void> {
     });
   });
 
-  server.listen(paths.socketPath, () => {
-    try {
-      FS.chmodSync(paths.socketPath, 0o600);
-    } catch {
-      /* ignore */
-    }
-    console.log(`[tomigarchy-companion] Daemon listening on ${paths.socketPath}`);
-    console.log(`[tomigarchy-companion] Presentation snapshot: ${paths.snapshotPath}`);
-  });
-
-  const cleanup = async () => {
-    console.log("[tomigarchy-companion] Shutting down...");
-    server.close();
-    try {
-      if (FS.existsSync(paths.socketPath)) {
-        FS.unlinkSync(paths.socketPath);
-      }
-    } catch {
-      /* ignore */
-    }
-    if (runtime) {
-      await runtime.dispose();
-    } else {
-      await companion.dispose();
-    }
-    process.exit(0);
-  };
-
-  process.on("SIGINT", cleanup);
-  process.on("SIGTERM", cleanup);
 }
 
 export async function runCli(args: string[]): Promise<void> {
@@ -324,6 +333,25 @@ export async function runCli(args: string[]): Promise<void> {
   switch (command) {
     case "daemon": {
       await runDaemon();
+      break;
+    }
+
+    case "observe": {
+      const raw = args[1] ?? FS.readFileSync(0, "utf8");
+      if (Buffer.byteLength(raw) > 32768) throw new Error("Observation too large");
+      const response = await sendSocketCommand(paths.socketPath, {
+        command: "observe", observation: JSON.parse(raw),
+      });
+      console.log(JSON.stringify(response));
+      if (!response.ok) process.exitCode = 1;
+      break;
+    }
+
+    case "focus": {
+      if (!args[1]) throw new Error("Usage: tomigarchy-companion focus <subjectId>");
+      const response = await sendSocketCommand(paths.socketPath, { command: "focus", subjectId: args[1] });
+      console.log(JSON.stringify(response));
+      if (!response.ok) process.exitCode = 1;
       break;
     }
 
@@ -352,14 +380,14 @@ export async function runCli(args: string[]): Promise<void> {
       let title: string | undefined;
 
       for (let i = 1; i < args.length; i++) {
-        if (args[i].startsWith("--workspace=")) {
-          workspace = args[i].slice("--workspace=".length);
-        } else if (args[i].startsWith("--prompt=")) {
-          prompt = args[i].slice("--prompt=".length);
-        } else if (args[i].startsWith("--title=")) {
-          title = args[i].slice("--title=".length);
+        if (args[i]!.startsWith("--workspace=")) {
+          workspace = args[i]!.slice("--workspace=".length);
+        } else if (args[i]!.startsWith("--prompt=")) {
+          prompt = args[i]!.slice("--prompt=".length);
+        } else if (args[i]!.startsWith("--title=")) {
+          title = args[i]!.slice("--title=".length);
         } else if (!prompt) {
-          prompt = args[i];
+          prompt = args[i]!;
         }
       }
 
@@ -438,12 +466,12 @@ export async function runCli(args: string[]): Promise<void> {
       let questionId: string | undefined;
       const answerTokens: string[] = [];
       for (let i = 4; i < args.length; i++) {
-        if (args[i].startsWith("--question-id=")) {
-          questionId = args[i].slice("--question-id=".length);
-        } else if (args[i].startsWith("--question=")) {
-          questionId = args[i].slice("--question=".length);
+        if (args[i]!.startsWith("--question-id=")) {
+          questionId = args[i]!.slice("--question-id=".length);
+        } else if (args[i]!.startsWith("--question=")) {
+          questionId = args[i]!.slice("--question=".length);
         } else {
-          answerTokens.push(args[i]);
+          answerTokens.push(args[i]!);
         }
       }
       const answer = answerTokens.join(" ");
@@ -557,6 +585,8 @@ export async function runCli(args: string[]): Promise<void> {
       console.log(`Tomigarchy Companion CLI
 
 Commands:
+  observe [JSON]                          Report terminal status/exit (JSON argument or stdin)
+  focus <subjectId>                       Focus an observed terminal window/pane
   daemon                                  Run the companion daemon and publish snapshot
   acknowledge <subjectId>                 Acknowledge an unread outcome for a watched subject
   start [--workspace=DIR] [--prompt=TEXT] Start a new managed Codex thread

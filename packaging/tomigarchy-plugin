@@ -1,0 +1,29 @@
+#!/bin/bash
+# Install/remove only our symlink; preserve avatar packs and companion state.
+set -euo pipefail
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+plugins="$config/omarchy/plugins"
+target="$plugins/tomigarchy.companion"
+source_dir=${TOMIGARCHY_PLUGIN_SOURCE:-/usr/lib/tomigarchy/plugin}
+case ${1:-} in
+  install)
+    [[ -f $source_dir/manifest.json ]] || { echo "Plugin source missing: $source_dir" >&2; exit 1; }
+    mkdir -p "$plugins"
+    if [[ -e $target || -L $target ]]; then
+      [[ -L $target && $(readlink -- "$target") == "$source_dir" ]] || {
+        echo "Refusing to replace an existing plugin: $target" >&2; exit 1;
+      }
+    else
+      ln -s -- "$source_dir" "$target"
+    fi
+    echo "Installed $target. Enable with: omarchy plugin enable tomigarchy.companion"
+    ;;
+  uninstall)
+    if [[ -L $target && $(readlink -- "$target") == "$source_dir" ]]; then
+      rm -- "$target"
+    elif [[ -e $target || -L $target ]]; then
+      echo "Refusing to remove a plugin not installed by this script: $target" >&2; exit 1
+    fi
+    ;;
+  *) echo "Usage: tomigarchy-plugin <install|uninstall>" >&2; exit 1 ;;
+esac

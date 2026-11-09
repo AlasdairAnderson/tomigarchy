@@ -28,6 +28,8 @@ Panel {
     return url.replace(/^file:\/\//, "")
   }
 
+  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+
   // Presentation snapshot state
   property var snapshot: null
   property string companionState: "stale"
@@ -854,6 +856,7 @@ Panel {
                       spacing: Style.space(2)
 
                       Text {
+                        textFormat: Text.PlainText
                         text: subjectCard.modelData.title || subjectCard.modelData.id
                         color: Commons.Color.foreground
                         font.family: root.bar ? root.bar.fontFamily : Style.font.family
@@ -865,6 +868,7 @@ Panel {
 
                       Text {
                         visible: subjectCard.modelData.workspaceLabel !== undefined && subjectCard.modelData.workspaceLabel !== ""
+                        textFormat: Text.PlainText
                         text: subjectCard.modelData.workspaceLabel || ""
                         color: Commons.Color.muted
                         font.family: root.bar ? root.bar.fontFamily : Style.font.family
@@ -877,6 +881,27 @@ Panel {
                     Row {
                       id: actionButtons
                       spacing: Style.space(6)
+
+                      Rectangle {
+                        visible: (subjectCard.modelData.capabilities || []).indexOf("focus") !== -1
+                        height: Style.space(24)
+                        width: focusText.implicitWidth + Style.space(16)
+                        radius: Style.space(4)
+                        color: Commons.Color.accent
+                        Text {
+                          id: focusText
+                          textFormat: Text.PlainText
+                          anchors.centerIn: parent
+                          text: strings.t("subject.focus")
+                          color: Commons.Color.background
+                          font.pixelSize: Style.font.caption
+                        }
+                        MouseArea {
+                          anchors.fill: parent
+                          cursorShape: Qt.PointingHandCursor
+                          onClicked: root.dispatchCli(["focus", subjectCard.modelData.id])
+                        }
+                      }
 
                       // Resume Button for historical subjects
                       Rectangle {
@@ -1094,9 +1119,19 @@ Panel {
                             width: parent.width
                           }
 
+                          Text {
+                            visible: subjectCard.modelData.coverage === "observed"
+                            textFormat: Text.PlainText
+                            text: strings.t("subject.terminalAttention")
+                            color: Commons.Color.foreground
+                            font.pixelSize: Style.font.caption
+                            width: parent.width
+                            wrapMode: Text.Wrap
+                          }
+
                           // Choices Buttons (for permission approvals or multiple choice questions)
                           Flow {
-                            visible: attnCard.modelData.choices !== undefined && attnCard.modelData.choices.length > 0
+                            visible: (subjectCard.modelData.capabilities || []).indexOf("approve") !== -1 && attnCard.modelData.choices !== undefined && attnCard.modelData.choices.length > 0
                             width: parent.width
                             spacing: Style.space(6)
 
@@ -1159,7 +1194,7 @@ Panel {
 
                           // Freeform Text Input (for user_input questions without choices)
                           Row {
-                            visible: attnCard.modelData.kind === "answer" && (!attnCard.modelData.choices || attnCard.modelData.choices.length === 0)
+                            visible: (subjectCard.modelData.capabilities || []).indexOf("approve") !== -1 && attnCard.modelData.kind === "answer" && (!attnCard.modelData.choices || attnCard.modelData.choices.length === 0)
                             width: parent.width
                             spacing: Style.space(6)
 

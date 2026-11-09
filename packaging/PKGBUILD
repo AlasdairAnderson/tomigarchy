@@ -1,0 +1,30 @@
+# Maintainer: Alasdair Anderson
+pkgname=tomigarchy-git
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Native Omarchy avatar companion above a headless T3 engine'
+arch=('x86_64' 'aarch64')
+url='https://github.com/AlasdairAnderson/tomigarchy'
+license=('MIT')
+depends=('nodejs>=24.10' 'hyprland' 'quickshell' 'bash')
+makedepends=('git' 'pnpm>=12')
+optdepends=('codex: managed Codex threads' 'tmux: focus observed tmux panes' 'omarchy: companion shell host')
+provides=('tomigarchy')
+conflicts=('tomigarchy')
+source=('tomigarchy::git+https://github.com/AlasdairAnderson/tomigarchy.git')
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$srcdir/tomigarchy"
+  printf '0.1.0.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+  cd "$srcdir/tomigarchy"
+  pnpm --dir vendor/t3code install --prod --frozen-lockfile
+}
+
+package() {
+  cd "$srcdir/tomigarchy"
+  ./packaging/install-runtime.sh "$pkgdir"
+}

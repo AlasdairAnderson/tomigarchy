@@ -52,3 +52,5 @@ export {
   type ValidatedAvatarPack,
   type ValidationResult,
 } from "./avatarPack.ts";
+
+export { createTerminalObserver, focusTerminal } from "./terminalObserver.ts";
