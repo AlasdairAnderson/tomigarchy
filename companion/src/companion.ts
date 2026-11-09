@@ -850,6 +850,98 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         return { type: "approved", subjectId, requestId: command.requestId };
       }
 
+      if (command.type === "answer") {
+        if (subject.coverage === "observed") {
+          throw new CompanionCommandError(
+            "ownership_rejected",
+            "Cannot answer questions on an externally observed subject without lifecycle ownership.",
+          );
+        }
+        const matchingRequest = subject.attention.find(
+          (req) => req.requestId === command.requestId,
+        );
+        if (!matchingRequest || !matchingRequest.live) {
+          throw new CompanionCommandError(
+            "expired_attention_handle",
+            `Attention request ${command.requestId} is no longer live.`,
+          );
+        }
+        if (matchingRequest.turnId !== undefined && matchingRequest.turnId !== command.turnId) {
+          throw new CompanionCommandError(
+            "turn_mismatch",
+            `Answer turn mismatch: expected ${matchingRequest.turnId}, received ${command.turnId}.`,
+          );
+        }
+        const handlers = handlersBySource.get(sourceId);
+        if (!handlers?.answer && !handlers?.approve) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            "Source adapter does not support answering questions.",
+          );
+        }
+        emitLog("info", "Routing question answer", {
+          subjectId,
+          requestId: command.requestId,
+          turnId: command.turnId,
+        });
+
+        const effectiveQuestionId =
+          command.questionId ?? matchingRequest.questionId ?? "answer";
+        const normalizedAnswers: Record<string, unknown> =
+          command.answers !== undefined
+            ? { ...command.answers }
+            : { [effectiveQuestionId]: command.text };
+        if (command.text && !(effectiveQuestionId in normalizedAnswers)) {
+          normalizedAnswers[effectiveQuestionId] = command.text;
+        }
+
+        if (handlers.answer) {
+          await handlers.answer({
+            ...command,
+            answers: normalizedAnswers,
+          });
+        } else if (handlers.approve) {
+          await handlers.approve({
+            subjectKey: command.subjectKey,
+            turnId: command.turnId,
+            requestId: command.requestId,
+            decision: "accept",
+            answers: normalizedAnswers,
+          });
+        }
+
+        const latestRecord = records.get(subjectId);
+        if (latestRecord) {
+          const updatedAttention = latestRecord.subject.attention.map((req) =>
+            req.requestId === command.requestId ? { ...req, live: false } : req,
+          );
+          const updatedCapabilities = normalizeCapabilities(
+            latestRecord.subject.coverage,
+            latestRecord.subject.capabilities,
+            latestRecord.subject.unreadOutcome,
+            updatedAttention,
+            latestRecord.subject.freshness === "stale",
+            latestRecord.subject.coverage === "observed",
+          );
+          records.set(subjectId, {
+            ...latestRecord,
+            subject: {
+              ...latestRecord.subject,
+              attention: updatedAttention,
+              capabilities: updatedCapabilities,
+            },
+          });
+          publish();
+        }
+        return {
+          type: "answered",
+          subjectId,
+          requestId: command.requestId,
+          turnId: command.turnId,
+          answers: normalizedAnswers,
+        };
+      }
+
       if (command.type === "prompt") {
         if (subject.coverage === "observed") {
           throw new CompanionCommandError(

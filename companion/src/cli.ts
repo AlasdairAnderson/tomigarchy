@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { discoverAvatarPacks } from "./avatarPack.ts";
 import { createCompanion, formatSubjectKey } from "./companion.ts";
-import { startCompanionRuntime } from "./t3EngineAdapter.ts";
+import { resolveWorkspacePath, startCompanionRuntime } from "./t3EngineAdapter.ts";
 import type {
   ApprovalDecision,
   CompanionCommandResult,
@@ -79,6 +79,7 @@ export function parseSubjectIdToKey(subjectId: string): SubjectKey | undefined {
   const parts = subjectId.split(":").map((p) => decodeURIComponent(p));
   if (parts.length !== 5) return undefined;
   const [environmentId, kind, providerId, providerInstanceId, nativeId] = parts;
+  if (!environmentId || !kind || !providerId || !providerInstanceId || !nativeId) return undefined;
   if (kind !== "agent-thread" && kind !== "application") return undefined;
   return {
     environmentId,
@@ -180,10 +181,20 @@ export async function runDaemon(): Promise<void> {
           const result = await companion.dispatch({ type: "acknowledge", subjectKey: key });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "start") {
+          const resolvedCwd = resolveWorkspacePath(String(req.cwd || process.cwd()));
+          if (!FS.existsSync(resolvedCwd)) {
+            socket.write(
+              JSON.stringify({
+                ok: false,
+                error: `Workspace directory does not exist: ${resolvedCwd}`,
+              }) + "\n",
+            );
+            return;
+          }
           const result = await companion.dispatch({
             type: "start",
             providerId: "codex",
-            cwd: String(req.cwd || process.cwd()),
+            cwd: resolvedCwd,
             prompt: String(req.prompt || ""),
             title: req.title ? String(req.title) : undefined,
           });
@@ -224,6 +235,29 @@ export async function runDaemon(): Promise<void> {
             turnId: String(req.turnId || ""),
             requestId: String(req.requestId || ""),
             decision,
+            ...(answers !== undefined ? { answers } : {}),
+          });
+          socket.write(JSON.stringify({ ok: true, result }) + "\n");
+        } else if (req.command === "answer") {
+          const subjectId = String(req.subjectId || "");
+          const key = parseSubjectIdToKey(subjectId);
+          if (!key) {
+            socket.write(JSON.stringify({ ok: false, error: "invalid_subject_id" }) + "\n");
+            return;
+          }
+          const text = String(req.answer ?? req.text ?? "");
+          const questionId = req.questionId ? String(req.questionId) : undefined;
+          let answers = req.answers as Record<string, unknown> | undefined;
+          if (!answers && text) {
+            answers = questionId ? { [questionId]: text } : { answer: text };
+          }
+          const result = await companion.dispatch({
+            type: "answer",
+            subjectKey: key,
+            turnId: String(req.turnId || ""),
+            requestId: String(req.requestId || ""),
+            text,
+            ...(questionId !== undefined ? { questionId } : {}),
             ...(answers !== undefined ? { answers } : {}),
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
@@ -352,21 +386,29 @@ export async function runCli(args: string[]): Promise<void> {
       let title: string | undefined;
 
       for (let i = 1; i < args.length; i++) {
-        if (args[i].startsWith("--workspace=")) {
-          workspace = args[i].slice("--workspace=".length);
-        } else if (args[i].startsWith("--prompt=")) {
-          prompt = args[i].slice("--prompt=".length);
-        } else if (args[i].startsWith("--title=")) {
-          title = args[i].slice("--title=".length);
+        const arg = args[i];
+        if (!arg) continue;
+        if (arg.startsWith("--workspace=")) {
+          workspace = arg.slice("--workspace=".length);
+        } else if (arg.startsWith("--prompt=")) {
+          prompt = arg.slice("--prompt=".length);
+        } else if (arg.startsWith("--title=")) {
+          title = arg.slice("--title=".length);
         } else if (!prompt) {
-          prompt = args[i];
+          prompt = arg;
         }
+      }
+
+      const resolvedWorkspace = resolveWorkspacePath(workspace);
+      if (!FS.existsSync(resolvedWorkspace)) {
+        console.error(`Workspace directory does not exist: ${resolvedWorkspace}`);
+        process.exit(1);
       }
 
       try {
         const resp = await sendSocketCommand(paths.socketPath, {
           command: "start",
-          cwd: workspace,
+          cwd: resolvedWorkspace,
           prompt,
           title,
         });
@@ -438,26 +480,29 @@ export async function runCli(args: string[]): Promise<void> {
       let questionId: string | undefined;
       const answerTokens: string[] = [];
       for (let i = 4; i < args.length; i++) {
-        if (args[i].startsWith("--question-id=")) {
-          questionId = args[i].slice("--question-id=".length);
-        } else if (args[i].startsWith("--question=")) {
-          questionId = args[i].slice("--question=".length);
+        const arg = args[i];
+        if (!arg) continue;
+        if (arg.startsWith("--question-id=")) {
+          questionId = arg.slice("--question-id=".length);
+        } else if (arg.startsWith("--question=")) {
+          questionId = arg.slice("--question=".length);
         } else {
-          answerTokens.push(args[i]);
+          answerTokens.push(arg);
         }
       }
       const answer = answerTokens.join(" ");
       if (!subjectId || !requestId || !turnId || !answer) {
-        console.error("Usage: tomigarchy-companion answer <subjectId> <requestId> <turnId> <answer> [--question-id=<id>]");
+        console.error(
+          "Usage: tomigarchy-companion answer <subjectId> <requestId> <turnId> <answer> [--question-id=<id>]",
+        );
         process.exit(1);
       }
       try {
         const resp = await sendSocketCommand(paths.socketPath, {
-          command: "approve",
+          command: "answer",
           subjectId,
           requestId,
           turnId,
-          decision: "accept",
           answer,
           ...(questionId !== undefined ? { questionId } : {}),
           answers: questionId ? { [questionId]: answer } : { answer },
@@ -502,7 +547,11 @@ export async function runCli(args: string[]): Promise<void> {
           process.exit(1);
         }
       } else if (sub === "setup") {
-        const mode = args[2] === "chatgpt" ? "managed" : "existing";
+        const setupArg = (args[2] || "").toLowerCase();
+        const mode =
+          setupArg === "chatgpt" || setupArg === "managed" || setupArg === "--managed"
+            ? "managed"
+            : "existing";
         try {
           const resp = await sendSocketCommand(paths.socketPath, {
             command: "configureProvider",
@@ -562,9 +611,10 @@ Commands:
   start [--workspace=DIR] [--prompt=TEXT] Start a new managed Codex thread
   reply <subjectId> <message>             Send a prompt or steer to a managed thread
   approve <subjectId> <reqId> <turnId>    Submit an approval decision (accept|acceptForSession|decline|cancel)
+  answer <subjectId> <reqId> <turnId> <answer> [--question-id=ID] Answer a user question
   resume <subjectId> [message]            Resume an imported historical thread
   auth status                             Show Codex provider and authentication status
-  auth setup <cli|chatgpt>                Configure Codex auth mode (CLI login or ChatGPT sharing)
+  auth setup <cli|chatgpt|--managed|--existing> Configure Codex auth mode (CLI login or ChatGPT sharing)
   auth login                              Start ChatGPT OAuth sign-in flow
   auth logout                             Log out Codex provider instance
   snapshot                                Print the current public presentation snapshot

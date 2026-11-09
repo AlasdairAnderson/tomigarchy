@@ -32,6 +32,7 @@ Panel {
   property var snapshot: null
   property string companionState: "stale"
   property string companionSummary: "Offline · Stale"
+  property bool newThreadDrawerOpen: false
 
   // Avatar pack inventory
   property var availablePacks: []
@@ -288,7 +289,7 @@ Panel {
   }
 
   function configureProvider(setupMode) {
-    dispatchCli(["auth", "setup", setupMode === "managed" ? "--managed" : "--existing"])
+    dispatchCli(["auth", "setup", setupMode === "managed" ? "chatgpt" : "cli"])
   }
 
   function authLogin() {
@@ -666,17 +667,55 @@ Panel {
             spacing: Style.space(6)
             visible: root.snapshot && root.snapshot.engine && root.snapshot.engine.connected
 
-            Text {
-              text: "NEW MANAGED THREAD"
-              color: Commons.Color.muted
-              font.family: root.bar ? root.bar.fontFamily : Style.font.family
-              font.pixelSize: Style.font.caption
-              font.bold: true
+            Row {
+              width: parent.width
+              spacing: Style.space(8)
+
+              Text {
+                text: "NEW MANAGED THREAD"
+                color: Commons.Color.muted
+                font.family: root.bar ? root.bar.fontFamily : Style.font.family
+                font.pixelSize: Style.font.caption
+                font.bold: true
+                anchors.verticalCenter: parent.verticalCenter
+              }
+
+              Rectangle {
+                height: Style.space(20)
+                width: toggleDrawerText.implicitWidth + Style.space(12)
+                radius: Style.space(4)
+                color: root.newThreadDrawerOpen
+                  ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.2)
+                  : Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.08)
+                border.width: 1
+                border.color: root.newThreadDrawerOpen
+                  ? Commons.Color.accent
+                  : Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.15)
+                anchors.verticalCenter: parent.verticalCenter
+
+                Text {
+                  id: toggleDrawerText
+                  anchors.centerIn: parent
+                  text: root.newThreadDrawerOpen ? "Hide" : "+ New"
+                  color: root.newThreadDrawerOpen ? Commons.Color.accent : Commons.Color.foreground
+                  font.family: root.bar ? root.bar.fontFamily : Style.font.family
+                  font.pixelSize: Style.font.caption
+                  font.bold: true
+                }
+
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.newThreadDrawerOpen = !root.newThreadDrawerOpen
+                }
+              }
             }
 
             Rectangle {
+              id: newThreadDrawer
+              visible: root.newThreadDrawerOpen
               width: parent.width
-              implicitHeight: newThreadCol.implicitHeight + Style.space(16)
+              implicitHeight: visible ? (newThreadCol.implicitHeight + Style.space(16)) : 0
               radius: Style.space(6)
               color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.04)
               border.width: 1
@@ -760,6 +799,7 @@ Panel {
                         root.startThread(workspaceInput.text.trim(), promptInput.text.trim())
                         workspaceInput.text = ""
                         promptInput.text = ""
+                        root.newThreadDrawerOpen = false
                       }
                     }
                   }
@@ -788,6 +828,7 @@ Panel {
                         root.startThread(workspaceInput.text.trim(), promptInput.text.trim())
                         workspaceInput.text = ""
                         promptInput.text = ""
+                        root.newThreadDrawerOpen = false
                       }
                     }
                   }

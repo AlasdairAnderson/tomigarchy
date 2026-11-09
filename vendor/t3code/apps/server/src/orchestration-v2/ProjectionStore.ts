@@ -41,7 +41,6 @@ import type {
   OrchestrationV2ThreadShell,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
-  OrchestrationV2UserInputQuestion,
   GuestShareId,
   ProviderThreadId,
   ProviderTurnId,
@@ -1491,7 +1490,6 @@ function buildVisibleTurnItems(input: {
 
 function pendingRuntimeRequestSummary(
   request: OrchestrationV2ThreadProjection["runtimeRequests"][number] | null,
-  questions?: ReadonlyArray<OrchestrationV2UserInputQuestion>,
 ): OrchestrationV2PendingRuntimeRequestSummary | null {
   if (request === null) return null;
   return {
@@ -1499,7 +1497,6 @@ function pendingRuntimeRequestSummary(
     kind: request.kind,
     createdAt: request.createdAt,
     blocking: request.responseCapability.type !== "message",
-    ...(questions !== undefined && questions.length > 0 ? { questions: [...questions] } : {}),
   };
 }
 
@@ -1563,22 +1560,15 @@ export function threadShellFromProjection(
     runs.filter(isActivityRunForShell).toSorted((left, right) => right.ordinal - left.ordinal)[0] ??
     null;
   const liveRunIds = new Set(runs.filter(isActivityRunForShell).map((run) => run.id));
-  const pendingReq = projection.runtimeRequests
-    .filter((request) => request.status === "pending")
-    .toSorted(
-      (left, right) =>
-        Number(left.kind === "user_input") - Number(right.kind === "user_input") ||
-        DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
-    )[0] ?? null;
-
-  const userInputItem = pendingReq?.kind === "user_input"
-    ? projection.turnItems.findLast(
-        (item) => item.type === "user_input_request" && item.requestId === pendingReq.id,
-      )
-    : null;
-  const questions = userInputItem?.type === "user_input_request" ? userInputItem.questions : undefined;
-
-  let pendingRuntimeRequest = pendingRuntimeRequestSummary(pendingReq, questions);
+  let pendingRuntimeRequest = pendingRuntimeRequestSummary(
+    projection.runtimeRequests
+      .filter((request) => request.status === "pending")
+      .toSorted(
+        (left, right) =>
+          Number(left.kind === "user_input") - Number(right.kind === "user_input") ||
+          DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
+      )[0] ?? null,
+  );
 
   const userMessages = projection.messages
     .filter((message) => message.role === "user" && idleCompactionOf(message) === undefined)

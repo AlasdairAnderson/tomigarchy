@@ -179,6 +179,15 @@ export type SubjectCommand =
       readonly answers?: Readonly<Record<string, unknown>>;
     }
   | {
+      readonly type: "answer";
+      readonly subjectKey: SubjectKey;
+      readonly turnId: string;
+      readonly requestId: string;
+      readonly text: string;
+      readonly questionId?: string;
+      readonly answers?: Readonly<Record<string, unknown>>;
+    }
+  | {
       readonly type: "start";
       readonly environmentId?: string;
       readonly providerId: string;
@@ -226,6 +235,13 @@ export type CompanionCommandResult =
   | { readonly type: "focused"; readonly subjectId: string }
   | { readonly type: "prompted"; readonly subjectId: string }
   | { readonly type: "approved"; readonly subjectId: string; readonly requestId: string }
+  | {
+      readonly type: "answered";
+      readonly subjectId: string;
+      readonly requestId: string;
+      readonly turnId: string;
+      readonly answers: Readonly<Record<string, unknown>>;
+    }
   | { readonly type: "started"; readonly subjectKey: SubjectKey }
   | { readonly type: "resumed"; readonly subjectId: string }
   | { readonly type: "provider_configured"; readonly providerId: string; readonly setupMode: "existing" | "managed" }
@@ -283,6 +299,14 @@ export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandle
     readonly turnId: string;
     readonly requestId: string;
     readonly decision: ApprovalDecision;
+    readonly answers?: Readonly<Record<string, unknown>>;
+  }) => Promise<void>;
+  readonly answer?: (input: {
+    readonly subjectKey: SubjectKey;
+    readonly turnId: string;
+    readonly requestId: string;
+    readonly text: string;
+    readonly questionId?: string;
     readonly answers?: Readonly<Record<string, unknown>>;
   }) => Promise<void>;
   readonly start?: (input: {
