@@ -90,6 +90,10 @@ const fs = require('fs');
 const p = '$TEST_DIR/home/.local/state/tomigarchy/snapshot.json';
 const data = JSON.parse(fs.readFileSync(p, 'utf8'));
 data.generatedAt = new Date().toISOString();
+data.subjects[0].title = '<img src=\"https://example.invalid/tracker\">';
+data.subjects[0].workspaceLabel = data.subjects[0].title;
+data.subjects[0].coverage = 'observed';
+data.subjects[0].capabilities = ['focus'];
 fs.writeFileSync(p, JSON.stringify(data, null, 2));
 "
 
@@ -167,11 +171,44 @@ ShellRoot {
       harness.passed = false;
     }
 
-    console.log("Cycle 2: Destroying CompanionWidget...");
-    instance2.destroy();
-
-    console.log("COMPANION PLUGIN SMOKE PASS (REPEATABLE LOAD/UNLOAD VERIFIED)");
-    Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
+    // Build lazy tray content while keeping its window closed and focus untouched.
+    var markup = '<img src="https://example.invalid/tracker">';
+    instance2.snapshot = { engine: {}, subjects: [{
+      id: "external", title: markup, workspaceLabel: markup,
+      coverage: "observed", freshness: "current", execution: "running",
+      attention: [], capabilities: ["focus"]
+    }] };
+    var tray = null;
+    for (var i = 0; i < instance2.data.length; i++) {
+      if (typeof instance2.data[i].ensureContent === "function") {
+        tray = instance2.data[i];
+        tray.ensureContent();
+        break;
+      }
+    }
+    Qt.callLater(function() {
+      var matches = 0;
+      function inspect(item) {
+        if (item.text === markup) {
+          matches++;
+          if (item.textFormat !== Text.PlainText) harness.passed = false;
+        }
+        var children = item.children || [];
+        for (var j = 0; j < children.length; j++) inspect(children[j]);
+      }
+      if (tray && tray.loadedContent) inspect(tray.loadedContent);
+      else console.error("SMOKE FAIL: no loaded tray");
+      if (matches !== 2) {
+        console.error("SMOKE FAIL: expected two literal markup labels; found " + matches);
+        harness.passed = false;
+      }
+      if (instance2.activeFocus) harness.passed = false;
+      instance2.destroy();
+      if (harness.passed)
+        console.log("COMPANION PLUGIN SMOKE PASS (LOAD/UNLOAD AND LITERAL MARKUP VERIFIED)");
+      else console.error("COMPANION PLUGIN SMOKE FAIL");
+      Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
+    });
   }
 
   Timer {

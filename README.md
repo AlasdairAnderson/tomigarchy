@@ -10,7 +10,7 @@ See [ADR-0004](docs/adr/0004-headless-t3-engine-and-omarchy-companion.md).
 
 Requires Node >=24.10, pnpm >=12, Hyprland, Quickshell and the Omarchy shell.
 Codex must be installed for managed threads. The VCS Arch package installs a
-self-contained source runtime and production dependencies under `/usr/lib/tomigarchy`;
+self-contained source runtime and the complete locked workspace dependencies under `/usr/lib/tomigarchy`;
 no development checkout is needed after installation. T3's MIT notice is retained.
 
 ```bash
@@ -119,6 +119,7 @@ A disconnected managed engine retains stale state; restart the daemon to reconne
 ```bash
 pnpm run install:workspace
 pnpm run typecheck
+pnpm --dir vendor/t3code --filter @tomigarchy/companion run typecheck
 pnpm run test
 # Individual checks:
 pnpm run test:companion

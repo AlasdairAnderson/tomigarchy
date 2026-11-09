@@ -8,17 +8,35 @@ type RunCommand = (file: string, args: string[]) => Promise<string>;
 const runCommand: RunCommand = async (file, args) =>
   (await exec(file, args, { timeout: 3000, maxBuffer: 1024 * 1024 })).stdout;
 
+interface TerminalFocusTarget {
+  windowAddress: string;
+  tmuxPane?: string;
+}
+
+function parseFocusTarget(
+  windowAddress: unknown,
+  tmuxPane: unknown,
+): TerminalFocusTarget | undefined {
+  if (windowAddress === undefined) {
+    if (tmuxPane !== undefined) throw new Error("Window address required for tmux focus");
+    return undefined;
+  }
+  if (typeof windowAddress !== "string" || !/^0x[0-9a-f]{1,32}$/i.test(windowAddress)) {
+    throw new Error("Invalid terminal window address");
+  }
+  if (tmuxPane !== undefined && (typeof tmuxPane !== "string" || !/^%\d{1,10}$/.test(tmuxPane))) {
+    throw new Error("Invalid tmux pane");
+  }
+  return { windowAddress, ...(tmuxPane !== undefined ? { tmuxPane } : {}) };
+}
+
 /** Resolves a terminal target at click time; never accepts shell commands. */
 export async function focusTerminal(
-  target: { windowAddress: string; tmuxPane?: string },
+  target: TerminalFocusTarget,
   run: RunCommand = runCommand,
 ): Promise<void> {
-  if (
-    !/^0x[0-9a-f]+$/i.test(target.windowAddress) ||
-    (target.tmuxPane !== undefined && !/^%\d+$/.test(target.tmuxPane))
-  ) {
-    throw new Error("Invalid terminal focus target");
-  }
+  if (!parseFocusTarget(target.windowAddress, target.tmuxPane))
+    throw new Error("Terminal focus unavailable");
   const clients: unknown = JSON.parse(await run("hyprctl", ["clients", "-j"]));
   if (
     !Array.isArray(clients) ||
@@ -58,7 +76,7 @@ export function createTerminalObserver(
     {
       observation: SourceSubjectObservation;
       expiresAt: number;
-      target?: { windowAddress: string; tmuxPane?: string };
+      target?: TerminalFocusTarget;
     }
   >();
   const sourceId = "terminal-hooks";
@@ -134,22 +152,7 @@ export function createTerminalObserver(
           throw new Error("Invalid terminal display label");
         }
       }
-      let target: { windowAddress: string; tmuxPane?: string } | undefined;
-      if (input.windowAddress !== undefined) {
-        if (
-          typeof input.windowAddress !== "string" ||
-          !/^0x[0-9a-f]{1,32}$/i.test(input.windowAddress)
-        ) {
-          throw new Error("Invalid terminal window address");
-        }
-        target = { windowAddress: input.windowAddress };
-        if (input.tmuxPane !== undefined) {
-          if (typeof input.tmuxPane !== "string" || !/^%\d{1,10}$/.test(input.tmuxPane))
-            throw new Error("Invalid tmux pane");
-          target.tmuxPane = input.tmuxPane;
-        }
-      } else if (input.tmuxPane !== undefined)
-        throw new Error("Window address required for tmux focus");
+      const target = parseFocusTarget(input.windowAddress, input.tmuxPane);
       const observation: SourceSubjectObservation = {
         key: {
           environmentId,

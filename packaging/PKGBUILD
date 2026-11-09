@@ -21,7 +21,8 @@ pkgver() {
 
 prepare() {
   cd "$srcdir/tomigarchy"
-  pnpm --dir vendor/t3code install --prod --frozen-lockfile
+  # The unbundled upstream source imports some devDependency-declared packages.
+  pnpm --dir vendor/t3code install --frozen-lockfile
 }
 
 package() {
