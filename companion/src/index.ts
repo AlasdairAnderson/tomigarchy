@@ -6,6 +6,7 @@ export {
   mapThreadShellToObservation,
   resolveWorkspacePath,
   startCompanionRuntime,
+  validateWorkspaceDirectory,
   type CompanionRuntime,
   type ExternalLocalEngineConfig,
   type ManagedHeadlessEngineConfig,

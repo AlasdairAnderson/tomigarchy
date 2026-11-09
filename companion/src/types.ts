@@ -13,7 +13,14 @@ export type SubjectFreshness = "current" | "stale" | "unknown";
 export type SubjectExecution = "running" | "idle" | "unknown";
 export type TurnResult = "completed" | "failed" | "interrupted";
 export type AttentionKind = "approval" | "answer";
-export type SubjectCapability = "focus" | "acknowledge" | "prompt" | "approve" | "start" | "resume";
+export type SubjectCapability =
+  | "focus"
+  | "acknowledge"
+  | "prompt"
+  | "approve"
+  | "answer"
+  | "start"
+  | "resume";
 
 export interface AttentionChoice {
   readonly id: string;

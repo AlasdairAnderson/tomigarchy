@@ -10,6 +10,7 @@ import {
   formatSubjectKey,
   mapThreadShellToObservation,
   resolveWorkspacePath,
+  validateWorkspaceDirectory,
   T3_ENGINE_SOURCE_ID,
   type SourceSubjectObservation,
   type SubjectKey,
@@ -280,7 +281,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
           ],
         },
       ],
-      capabilities: ["prompt", "approve"],
+      capabilities: ["prompt", "approve", "answer"],
       title: "Codex Thread with Attention",
     };
 
@@ -586,7 +587,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     const companion = createCompanion();
     let handledInput: any = null;
     companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
-      approve: async (input) => {
+      answer: async (input) => {
         handledInput = input;
       },
     });
@@ -600,15 +601,15 @@ describe("Codex threads, steering, attention requests, and provider configuratio
 
     // Submitting with generic { answer: "5432" } maps to { target_port: "5432", ... }
     const result = await companion.dispatch({
-      type: "approve",
+      type: "answer",
       subjectKey: observation!.key,
       turnId: "run-turn-100",
       requestId: "req-ui-42",
-      decision: "accept",
+      text: "5432",
       answers: { answer: "5432" },
     });
 
-    expect(result.type).toBe("approved");
+    expect(result.type).toBe("answered");
     expect(handledInput).not.toBeNull();
     expect(handledInput.answers).toHaveProperty("target_port", "5432");
   });
@@ -989,7 +990,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
           prompt: "Confirm configuration?",
         },
       ],
-      capabilities: ["prompt", "approve"],
+      capabilities: ["prompt", "answer"],
       title: "Codex Thread with Settled Run",
     };
 
@@ -1014,5 +1015,161 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       requestId: "req-bound-turn",
       text: "yes",
     });
+  });
+
+  it("enforces capability gating on answer, rejecting when 'answer' capability is absent", async () => {
+    const companion = createCompanion();
+    const threadKey: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex:default",
+      nativeId: "thread-gate-answer",
+    };
+
+    companion.ingestSourceSnapshot({
+      sourceId: T3_ENGINE_SOURCE_ID,
+      epoch: 1,
+      sequence: 1,
+      subjects: [
+        {
+          key: threadKey,
+          coverage: "managed",
+          freshness: "current",
+          execution: "running",
+          currentTurnId: "turn-gate-1",
+          attention: [
+            {
+              id: "req-q-gate",
+              requestId: "req-q-gate",
+              kind: "answer",
+              turnId: "turn-gate-1",
+              live: true,
+              summary: "Prompt response",
+              operation: "user_input",
+            },
+          ],
+          capabilities: ["prompt"], // "answer" missing
+          title: "Gated Thread",
+        },
+      ],
+    });
+
+    await expect(
+      companion.dispatch({
+        type: "answer",
+        subjectKey: threadKey,
+        turnId: "turn-gate-1",
+        requestId: "req-q-gate",
+        text: "my-answer",
+      }),
+    ).rejects.toMatchObject({
+      code: "capability_unavailable",
+    });
+  });
+
+  it("strictly validates turn identity on answer, rejecting turnId mismatch or missing turnId", async () => {
+    const companion = createCompanion();
+    const threadKey: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex:default",
+      nativeId: "thread-turn-answer-test",
+    };
+
+    let answerCalled = false;
+    companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
+      answer: async () => {
+        answerCalled = true;
+      },
+    });
+
+    companion.ingestSourceSnapshot({
+      sourceId: T3_ENGINE_SOURCE_ID,
+      epoch: 1,
+      sequence: 1,
+      subjects: [
+        {
+          key: threadKey,
+          coverage: "managed",
+          freshness: "current",
+          execution: "running",
+          currentTurnId: "turn-live-answer",
+          attention: [
+            {
+              id: "req-answer-200",
+              requestId: "req-answer-200",
+              kind: "answer",
+              turnId: "turn-live-answer",
+              live: true,
+              summary: "Select branch",
+              operation: "user_input",
+            },
+          ],
+          capabilities: ["prompt", "answer"],
+          title: "Answer Turn Thread",
+        },
+      ],
+    });
+
+    // Mismatched turn ID rejected
+    await expect(
+      companion.dispatch({
+        type: "answer",
+        subjectKey: threadKey,
+        turnId: "turn-old-1",
+        requestId: "req-answer-200",
+        text: "main",
+      }),
+    ).rejects.toMatchObject({
+      code: "turn_mismatch",
+    });
+    expect(answerCalled).toBe(false);
+
+    // Empty turn ID rejected
+    await expect(
+      companion.dispatch({
+        type: "answer",
+        subjectKey: threadKey,
+        turnId: "",
+        requestId: "req-answer-200",
+        text: "main",
+      }),
+    ).rejects.toMatchObject({
+      code: "turn_mismatch",
+    });
+    expect(answerCalled).toBe(false);
+
+    // Matching turn ID succeeds
+    const ok = await companion.dispatch({
+      type: "answer",
+      subjectKey: threadKey,
+      turnId: "turn-live-answer",
+      requestId: "req-answer-200",
+      text: "main",
+    });
+    expect(ok.type).toBe("answered");
+    expect(answerCalled).toBe(true);
+  });
+
+  it("validates workspace directory existence and directory type via validateWorkspaceDirectory", async () => {
+    const tempDir = await makeTempDir("test-ws-valid-");
+    const testFile = NodePath.join(tempDir, "regular-file.txt");
+    await NodeFS.writeFile(testFile, "hello");
+
+    // Existing directory succeeds
+    const resolved = validateWorkspaceDirectory(tempDir);
+    expect(resolved).toBe(NodePath.resolve(tempDir));
+
+    // Non-existent path throws
+    expect(() => validateWorkspaceDirectory(NodePath.join(tempDir, "nonexistent"))).toThrow(
+      /Workspace directory does not exist/,
+    );
+
+    // Existing file (not directory) throws
+    expect(() => validateWorkspaceDirectory(testFile)).toThrow(
+      /Workspace path is not a directory/,
+    );
   });
 });
