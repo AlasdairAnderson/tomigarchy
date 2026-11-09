@@ -14,7 +14,12 @@ import {
   type SourceSubjectObservation,
   type SubjectKey,
 } from "../src/index.ts";
-import { parseApprovalDecision } from "../src/cli.ts";
+import {
+  isValidDirectory,
+  parseApprovalDecision,
+  parseSocketSubjectKey,
+  requireCliSubjectId,
+} from "../src/cli.ts";
 
 const tempDirs: string[] = [];
 
@@ -280,7 +285,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
           ],
         },
       ],
-      capabilities: ["prompt", "approve"],
+      capabilities: ["prompt", "approve", "answer"],
       title: "Codex Thread with Attention",
     };
 
@@ -586,7 +591,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     const companion = createCompanion();
     let handledInput: any = null;
     companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
-      approve: async (input) => {
+      answer: async (input) => {
         handledInput = input;
       },
     });
@@ -600,15 +605,14 @@ describe("Codex threads, steering, attention requests, and provider configuratio
 
     // Submitting with generic { answer: "5432" } maps to { target_port: "5432", ... }
     const result = await companion.dispatch({
-      type: "approve",
+      type: "answer",
       subjectKey: observation!.key,
       turnId: "run-turn-100",
       requestId: "req-ui-42",
-      decision: "accept",
       answers: { answer: "5432" },
     });
 
-    expect(result.type).toBe("approved");
+    expect(result.type).toBe("answered");
     expect(handledInput).not.toBeNull();
     expect(handledInput.answers).toHaveProperty("target_port", "5432");
   });
@@ -989,7 +993,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
           prompt: "Confirm configuration?",
         },
       ],
-      capabilities: ["prompt", "approve"],
+      capabilities: ["prompt", "approve", "answer"],
       title: "Codex Thread with Settled Run",
     };
 
@@ -1014,5 +1018,142 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       requestId: "req-bound-turn",
       text: "yes",
     });
+  });
+
+  it("enforces capability gating on answer, rejecting threads without answer capability", async () => {
+    const companion = createCompanion();
+    const threadKey: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex-main",
+      nativeId: "thread-no-answer-cap",
+    };
+
+    companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
+      answer: async () => {},
+    });
+
+    // Subject has live question but base capabilities omit "answer"
+    const observation: SourceSubjectObservation = {
+      key: threadKey,
+      coverage: "managed",
+      freshness: "current",
+      execution: "running",
+      currentTurnId: "turn-1",
+      attention: [
+        {
+          id: "req-q1",
+          requestId: "req-q1",
+          kind: "answer",
+          turnId: "turn-1",
+          live: true,
+          summary: "Question",
+        },
+      ],
+      capabilities: ["prompt", "approve"], // "answer" omitted
+      title: "Thread without answer capability",
+    };
+
+    companion.ingestSourceSnapshot({
+      sourceId: T3_ENGINE_SOURCE_ID,
+      epoch: 1,
+      sequence: 1,
+      subjects: [observation],
+    });
+
+    await expect(
+      companion.dispatch({
+        type: "answer",
+        subjectKey: threadKey,
+        turnId: "turn-1",
+        requestId: "req-q1",
+        text: "hello",
+      }),
+    ).rejects.toMatchObject({
+      code: "capability_unavailable",
+    });
+  });
+
+  it("strictly rejects approve and answer commands when turnId is missing on request or mismatched", async () => {
+    const companion = createCompanion();
+    const threadKey: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex-main",
+      nativeId: "thread-strict-turns",
+    };
+
+    companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
+      approve: async () => {},
+      answer: async () => {},
+    });
+
+    // Ingest observation where request has no bound turnId
+    const observation: SourceSubjectObservation = {
+      key: threadKey,
+      coverage: "managed",
+      freshness: "current",
+      execution: "running",
+      attention: [
+        {
+          id: "req-unbound",
+          requestId: "req-unbound",
+          kind: "answer",
+          live: true,
+          summary: "Unbound question",
+        },
+      ],
+      capabilities: ["prompt", "answer"],
+      title: "Thread with unbound attention request",
+    };
+
+    companion.ingestSourceSnapshot({
+      sourceId: T3_ENGINE_SOURCE_ID,
+      epoch: 1,
+      sequence: 1,
+      subjects: [observation],
+    });
+
+    // Dispatching answer against an unbound request must fail turn_mismatch
+    await expect(
+      companion.dispatch({
+        type: "answer",
+        subjectKey: threadKey,
+        turnId: "arbitrary-turn-id",
+        requestId: "req-unbound",
+        text: "hello",
+      }),
+    ).rejects.toMatchObject({
+      code: "turn_mismatch",
+    });
+  });
+
+  it("validates directory existence and type for workspace paths", async () => {
+    const testDir = await makeTempDir("ws-dir-test-");
+    const testFile = NodePath.join(testDir, "regular-file.txt");
+    await NodeFS.writeFile(testFile, "hello");
+
+    expect(isValidDirectory(testDir)).toBe(true);
+    expect(isValidDirectory(testFile)).toBe(false);
+    expect(isValidDirectory(NodePath.join(testDir, "nonexistent"))).toBe(false);
+  });
+
+  it("parses socket subject key and validates CLI subject ID helper", () => {
+    expect(parseSocketSubjectKey({})).toBeNull();
+    expect(parseSocketSubjectKey({ subjectId: "invalid" })).toBeNull();
+
+    const validId = "env-local:agent-thread:codex:codex-instance:thread-123";
+    const parsed = parseSocketSubjectKey({ subjectId: validId });
+    expect(parsed).toEqual({
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex-instance",
+      nativeId: "thread-123",
+    });
+
+    expect(requireCliSubjectId(validId, "Usage...")).toBe(validId);
   });
 });

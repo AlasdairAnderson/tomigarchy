@@ -232,22 +232,6 @@ Panel {
 
   function acknowledgeSubject(subjectId) {
     if (!subjectId) return
-
-    // Optimistically acknowledge in local memory for instant feedback
-    if (root.snapshot && root.snapshot.subjects) {
-      var list = root.snapshot.subjects
-      for (var i = 0; i < list.length; i++) {
-        if (list[i].id === subjectId) {
-          if (list[i].unreadOutcome) {
-            list[i].unreadOutcome.unread = false
-          }
-          break
-        }
-      }
-      root.companionState = Loader.resolveCompanionState(root.snapshot)
-      root.companionSummary = Loader.statusSummary(root.snapshot)
-    }
-
     dispatchCli(["acknowledge", subjectId])
   }
 
@@ -269,7 +253,10 @@ Panel {
   }
 
   function answerSubject(subjectId, requestId, turnId, answer, questionId) {
-    if (!subjectId || !requestId || !turnId || !answer) return
+    if (!subjectId || !requestId || !turnId || !answer) {
+      console.warn("[CompanionWidget] answerSubject missing required argument:", subjectId, requestId, turnId, answer)
+      return
+    }
     var args = ["answer", subjectId, requestId, turnId, answer]
     if (questionId) {
       args.push("--question-id=" + questionId)
@@ -696,7 +683,7 @@ Panel {
                 Text {
                   id: toggleDrawerText
                   anchors.centerIn: parent
-                  text: root.newThreadDrawerOpen ? "Hide" : "+ New"
+                  text: root.newThreadDrawerOpen ? "Hide" : "New Thread"
                   color: root.newThreadDrawerOpen ? Commons.Color.accent : Commons.Color.foreground
                   font.family: root.bar ? root.bar.fontFamily : Style.font.family
                   font.pixelSize: Style.font.caption
@@ -1179,7 +1166,7 @@ Panel {
                                     if (attnCard.modelData.kind === "answer") {
                                       root.answerSubject(
                                         subjectCard.modelData.id,
-                                        attnCard.modelData.id,
+                                        attnCard.modelData.requestId,
                                         attnCard.modelData.turnId || "",
                                         choiceBtn.modelData.id,
                                         attnCard.modelData.questionId || ""
@@ -1187,7 +1174,7 @@ Panel {
                                     } else {
                                       root.approveSubject(
                                         subjectCard.modelData.id,
-                                        attnCard.modelData.id,
+                                        attnCard.modelData.requestId,
                                         attnCard.modelData.turnId || "",
                                         choiceBtn.modelData.id
                                       )
@@ -1226,7 +1213,7 @@ Panel {
                                   if (text.trim() !== "") {
                                     root.answerSubject(
                                       subjectCard.modelData.id,
-                                      attnCard.modelData.id,
+                                      attnCard.modelData.requestId,
                                       attnCard.modelData.turnId || "",
                                       text.trim(),
                                       attnCard.modelData.questionId || ""
@@ -1261,7 +1248,7 @@ Panel {
                                   if (answerInput.text.trim() !== "") {
                                     root.answerSubject(
                                       subjectCard.modelData.id,
-                                      attnCard.modelData.id,
+                                      attnCard.modelData.requestId,
                                       attnCard.modelData.turnId || "",
                                       answerInput.text.trim(),
                                       attnCard.modelData.questionId || ""

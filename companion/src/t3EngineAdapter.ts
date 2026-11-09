@@ -322,8 +322,11 @@ export function mapThreadShellToObservation(input: {
   const capabilities: Array<Exclude<SubjectCapability, "acknowledge">> = [];
   if (coverage === "managed" && providerId === "codex") {
     capabilities.push("prompt");
-    if (attention.some((item) => item.live)) {
+    if (attention.some((item) => item.live && item.kind === "approval")) {
       capabilities.push("approve");
+    }
+    if (attention.some((item) => item.live && item.kind === "answer")) {
+      capabilities.push("answer");
     }
   } else if (coverage === "historical" && providerId === "codex") {
     capabilities.push("resume");
@@ -910,6 +913,21 @@ export async function startCompanionRuntime(
 
   const ensureProjectForCwd = async (cwd: string): Promise<ProjectId> => {
     const normalizedCwd = resolveWorkspacePath(cwd);
+    try {
+      const stat = await NodeFS.stat(normalizedCwd);
+      if (!stat.isDirectory()) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Workspace path "${normalizedCwd}" is not a directory.`,
+        );
+      }
+    } catch (err: any) {
+      if (err instanceof CompanionCommandError) throw err;
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Workspace directory does not exist: ${normalizedCwd}`,
+      );
+    }
     for (const existing of projectsById.values()) {
       if (NodePath.resolve(existing.workspaceRoot) === normalizedCwd) {
         return existing.id;
@@ -930,6 +948,49 @@ export async function startCompanionRuntime(
       }),
     );
     return projectId;
+  };
+
+  const validatePendingRequestPreconditions = (
+    input: { subjectKey: SubjectKey; requestId: string; turnId: string },
+    actionName: string,
+  ): OrchestrationV2ThreadShell => {
+    if (input.subjectKey.environmentId !== environmentId) {
+      throw new CompanionCommandError(
+        "identity_mismatch",
+        `Target environment ${input.subjectKey.environmentId} does not match connected engine ${environmentId}.`,
+      );
+    }
+    const thread = threadsById.get(input.subjectKey.nativeId);
+    if (!thread) {
+      throw new CompanionCommandError(
+        "subject_not_found",
+        `Thread ${input.subjectKey.nativeId} not found on connected engine.`,
+      );
+    }
+    if (thread.providerInstanceId !== input.subjectKey.providerInstanceId) {
+      throw new CompanionCommandError(
+        "identity_mismatch",
+        `Provider instance ${input.subjectKey.providerInstanceId} does not match thread instance ${thread.providerInstanceId}.`,
+      );
+    }
+    if (
+      !thread.pendingRuntimeRequest ||
+      thread.pendingRuntimeRequest.id !== input.requestId
+    ) {
+      throw new CompanionCommandError(
+        "expired_attention_handle",
+        `Attention request ${input.requestId} is no longer pending on thread ${input.subjectKey.nativeId}.`,
+      );
+    }
+    const boundTurnId =
+      (thread.pendingRuntimeRequest as any)?.turnId ?? thread.activeRunId ?? thread.latestRunId;
+    if (!boundTurnId || input.turnId !== boundTurnId) {
+      throw new CompanionCommandError(
+        "turn_mismatch",
+        `${actionName} turn mismatch: expected ${boundTurnId ?? "active turn"}, received ${input.turnId}.`,
+      );
+    }
+    return thread;
   };
 
   const unregisterHandlers = companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
@@ -1046,42 +1107,7 @@ export async function startCompanionRuntime(
     },
 
     approve: async (input) => {
-      if (input.subjectKey.environmentId !== environmentId) {
-        throw new CompanionCommandError(
-          "identity_mismatch",
-          `Target environment ${input.subjectKey.environmentId} does not match connected engine ${environmentId}.`,
-        );
-      }
-      const thread = threadsById.get(input.subjectKey.nativeId);
-      if (!thread) {
-        throw new CompanionCommandError(
-          "subject_not_found",
-          `Thread ${input.subjectKey.nativeId} not found on connected engine.`,
-        );
-      }
-      if (thread.providerInstanceId !== input.subjectKey.providerInstanceId) {
-        throw new CompanionCommandError(
-          "identity_mismatch",
-          `Provider instance ${input.subjectKey.providerInstanceId} does not match thread instance ${thread.providerInstanceId}.`,
-        );
-      }
-      if (
-        !thread.pendingRuntimeRequest ||
-        thread.pendingRuntimeRequest.id !== input.requestId
-      ) {
-        throw new CompanionCommandError(
-          "expired_attention_handle",
-          `Attention request ${input.requestId} is no longer pending on thread ${input.subjectKey.nativeId}.`,
-        );
-      }
-      const boundTurnId =
-        (thread.pendingRuntimeRequest as any)?.turnId ?? thread.activeRunId ?? thread.latestRunId;
-      if (!boundTurnId || input.turnId !== boundTurnId) {
-        throw new CompanionCommandError(
-          "turn_mismatch",
-          `Approval turn mismatch: expected ${boundTurnId ?? "active turn"}, received ${input.turnId}.`,
-        );
-      }
+      validatePendingRequestPreconditions(input, "Approval");
       try {
         await Effect.runPromise(
           rpcClient["orchestration.dispatchCommand"]({
@@ -1090,7 +1116,6 @@ export async function startCompanionRuntime(
             threadId: ThreadId.make(input.subjectKey.nativeId),
             requestId: RuntimeRequestId.make(input.requestId),
             decision: input.decision,
-            ...(input.answers !== undefined ? { answers: input.answers } : {}),
           }),
         );
       } catch (err: any) {
@@ -1102,42 +1127,7 @@ export async function startCompanionRuntime(
     },
 
     answer: async (input) => {
-      if (input.subjectKey.environmentId !== environmentId) {
-        throw new CompanionCommandError(
-          "identity_mismatch",
-          `Target environment ${input.subjectKey.environmentId} does not match connected engine ${environmentId}.`,
-        );
-      }
-      const thread = threadsById.get(input.subjectKey.nativeId);
-      if (!thread) {
-        throw new CompanionCommandError(
-          "subject_not_found",
-          `Thread ${input.subjectKey.nativeId} not found on connected engine.`,
-        );
-      }
-      if (thread.providerInstanceId !== input.subjectKey.providerInstanceId) {
-        throw new CompanionCommandError(
-          "identity_mismatch",
-          `Provider instance ${input.subjectKey.providerInstanceId} does not match thread instance ${thread.providerInstanceId}.`,
-        );
-      }
-      if (
-        !thread.pendingRuntimeRequest ||
-        thread.pendingRuntimeRequest.id !== input.requestId
-      ) {
-        throw new CompanionCommandError(
-          "expired_attention_handle",
-          `Attention request ${input.requestId} is no longer pending on thread ${input.subjectKey.nativeId}.`,
-        );
-      }
-      const boundTurnId =
-        (thread.pendingRuntimeRequest as any)?.turnId ?? thread.activeRunId ?? thread.latestRunId;
-      if (!boundTurnId || input.turnId !== boundTurnId) {
-        throw new CompanionCommandError(
-          "turn_mismatch",
-          `Answer turn mismatch: expected ${boundTurnId ?? "active turn"}, received ${input.turnId}.`,
-        );
-      }
+      validatePendingRequestPreconditions(input, "Answer");
       try {
         await Effect.runPromise(
           rpcClient["orchestration.dispatchCommand"]({

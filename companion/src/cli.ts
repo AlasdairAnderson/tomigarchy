@@ -90,6 +90,27 @@ export function parseSubjectIdToKey(subjectId: string): SubjectKey | undefined {
   };
 }
 
+export function isValidDirectory(path: string): boolean {
+  try {
+    return FS.statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+export function parseSocketSubjectKey(req: { [k: string]: unknown }): SubjectKey | null {
+  const subjectId = String(req.subjectId || "");
+  return parseSubjectIdToKey(subjectId) ?? null;
+}
+
+export function requireCliSubjectId(arg: string | undefined, usage: string): string {
+  if (!arg) {
+    console.error(usage);
+    process.exit(1);
+  }
+  return arg;
+}
+
 export async function sendSocketCommand(
   socketPath: string,
   payload: Record<string, unknown>,
@@ -172,8 +193,7 @@ export async function runDaemon(): Promise<void> {
       try {
         const req = JSON.parse(line) as { command: string; [k: string]: unknown };
         if (req.command === "acknowledge") {
-          const subjectId = String(req.subjectId || "");
-          const key = parseSubjectIdToKey(subjectId);
+          const key = parseSocketSubjectKey(req);
           if (!key) {
             socket.write(JSON.stringify({ ok: false, error: "invalid_subject_id" }) + "\n");
             return;
@@ -182,11 +202,11 @@ export async function runDaemon(): Promise<void> {
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "start") {
           const resolvedCwd = resolveWorkspacePath(String(req.cwd || process.cwd()));
-          if (!FS.existsSync(resolvedCwd)) {
+          if (!isValidDirectory(resolvedCwd)) {
             socket.write(
               JSON.stringify({
                 ok: false,
-                error: `Workspace directory does not exist: ${resolvedCwd}`,
+                error: `Workspace directory does not exist or is not a directory: ${resolvedCwd}`,
               }) + "\n",
             );
             return;
@@ -200,8 +220,7 @@ export async function runDaemon(): Promise<void> {
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "reply" || req.command === "prompt") {
-          const subjectId = String(req.subjectId || "");
-          const key = parseSubjectIdToKey(subjectId);
+          const key = parseSocketSubjectKey(req);
           if (!key) {
             socket.write(JSON.stringify({ ok: false, error: "invalid_subject_id" }) + "\n");
             return;
@@ -213,8 +232,7 @@ export async function runDaemon(): Promise<void> {
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "approve") {
-          const subjectId = String(req.subjectId || "");
-          const key = parseSubjectIdToKey(subjectId);
+          const key = parseSocketSubjectKey(req);
           if (!key) {
             socket.write(JSON.stringify({ ok: false, error: "invalid_subject_id" }) + "\n");
             return;
@@ -224,23 +242,16 @@ export async function runDaemon(): Promise<void> {
             socket.write(JSON.stringify({ ok: false, error: "invalid_decision" }) + "\n");
             return;
           }
-          let answers = req.answers as Record<string, unknown> | undefined;
-          if (!answers && req.answer !== undefined) {
-            const qId = req.questionId ? String(req.questionId) : undefined;
-            answers = qId ? { [qId]: String(req.answer) } : { answer: String(req.answer) };
-          }
           const result = await companion.dispatch({
             type: "approve",
             subjectKey: key,
             turnId: String(req.turnId || ""),
             requestId: String(req.requestId || ""),
             decision,
-            ...(answers !== undefined ? { answers } : {}),
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "answer") {
-          const subjectId = String(req.subjectId || "");
-          const key = parseSubjectIdToKey(subjectId);
+          const key = parseSocketSubjectKey(req);
           if (!key) {
             socket.write(JSON.stringify({ ok: false, error: "invalid_subject_id" }) + "\n");
             return;
@@ -262,8 +273,7 @@ export async function runDaemon(): Promise<void> {
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "resume") {
-          const subjectId = String(req.subjectId || "");
-          const key = parseSubjectIdToKey(subjectId);
+          const key = parseSocketSubjectKey(req);
           if (!key) {
             socket.write(JSON.stringify({ ok: false, error: "invalid_subject_id" }) + "\n");
             return;
@@ -362,11 +372,10 @@ export async function runCli(args: string[]): Promise<void> {
     }
 
     case "acknowledge": {
-      const subjectId = args[1];
-      if (!subjectId) {
-        console.error("Usage: tomigarchy-companion acknowledge <subjectId>");
-        process.exit(1);
-      }
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy-companion acknowledge <subjectId>",
+      );
       try {
         const resp = await sendSocketCommand(paths.socketPath, {
           command: "acknowledge",
@@ -400,8 +409,8 @@ export async function runCli(args: string[]): Promise<void> {
       }
 
       const resolvedWorkspace = resolveWorkspacePath(workspace);
-      if (!FS.existsSync(resolvedWorkspace)) {
-        console.error(`Workspace directory does not exist: ${resolvedWorkspace}`);
+      if (!isValidDirectory(resolvedWorkspace)) {
+        console.error(`Workspace directory does not exist or is not a directory: ${resolvedWorkspace}`);
         process.exit(1);
       }
 
@@ -422,9 +431,12 @@ export async function runCli(args: string[]): Promise<void> {
 
     case "reply":
     case "prompt": {
-      const subjectId = args[1];
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy-companion reply <subjectId> <message>",
+      );
       const message = args.slice(2).join(" ");
-      if (!subjectId || !message) {
+      if (!message) {
         console.error("Usage: tomigarchy-companion reply <subjectId> <message>");
         process.exit(1);
       }
@@ -443,11 +455,14 @@ export async function runCli(args: string[]): Promise<void> {
     }
 
     case "approve": {
-      const subjectId = args[1];
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy-companion approve <subjectId> <requestId> <turnId> [decision]",
+      );
       const requestId = args[2];
       const turnId = args[3];
       const decision = parseApprovalDecision(args[4]);
-      if (!subjectId || !requestId || !turnId) {
+      if (!requestId || !turnId) {
         console.error("Usage: tomigarchy-companion approve <subjectId> <requestId> <turnId> [decision]");
         process.exit(1);
       }
@@ -474,7 +489,10 @@ export async function runCli(args: string[]): Promise<void> {
     }
 
     case "answer": {
-      const subjectId = args[1];
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy-companion answer <subjectId> <requestId> <turnId> <answer> [--question-id=<id>]",
+      );
       const requestId = args[2];
       const turnId = args[3];
       let questionId: string | undefined;
@@ -491,7 +509,7 @@ export async function runCli(args: string[]): Promise<void> {
         }
       }
       const answer = answerTokens.join(" ");
-      if (!subjectId || !requestId || !turnId || !answer) {
+      if (!requestId || !turnId || !answer) {
         console.error(
           "Usage: tomigarchy-companion answer <subjectId> <requestId> <turnId> <answer> [--question-id=<id>]",
         );
@@ -516,12 +534,11 @@ export async function runCli(args: string[]): Promise<void> {
     }
 
     case "resume": {
-      const subjectId = args[1];
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy-companion resume <subjectId> [message]",
+      );
       const message = args.slice(2).join(" ") || undefined;
-      if (!subjectId) {
-        console.error("Usage: tomigarchy-companion resume <subjectId> [message]");
-        process.exit(1);
-      }
       try {
         const resp = await sendSocketCommand(paths.socketPath, {
           command: "resume",
