@@ -8,9 +8,9 @@ type RunCommand = (file: string, args: string[]) => Promise<string>;
 const runCommand: RunCommand = async (file, args) =>
   (await exec(file, args, { timeout: 3000, maxBuffer: 1024 * 1024 })).stdout;
 
-interface TerminalFocusTarget {
-  windowAddress: string;
-  tmuxPane?: string;
+export interface TerminalFocusTarget {
+  readonly windowAddress: string;
+  readonly tmuxPane?: string;
 }
 
 function parseFocusTarget(
@@ -27,7 +27,10 @@ function parseFocusTarget(
   if (tmuxPane !== undefined && (typeof tmuxPane !== "string" || !/^%\d{1,10}$/.test(tmuxPane))) {
     throw new Error("Invalid tmux pane");
   }
-  return { windowAddress, ...(tmuxPane !== undefined ? { tmuxPane } : {}) };
+  return {
+    windowAddress: windowAddress.toLowerCase(),
+    ...(tmuxPane !== undefined ? { tmuxPane } : {}),
+  };
 }
 
 /** Resolves a terminal target at click time; never accepts shell commands. */
@@ -35,8 +38,6 @@ export async function focusTerminal(
   target: TerminalFocusTarget,
   run: RunCommand = runCommand,
 ): Promise<void> {
-  if (!parseFocusTarget(target.windowAddress, target.tmuxPane))
-    throw new Error("Terminal focus unavailable");
   const clients: unknown = JSON.parse(await run("hyprctl", ["clients", "-j"]));
   if (
     !Array.isArray(clients) ||
@@ -168,7 +169,13 @@ export function createTerminalObserver(
           throw new Error("Invalid terminal display label");
         }
       }
-      const target = parseFocusTarget(input.windowAddress, input.tmuxPane);
+      const existing = sessions.get(sessionId);
+      if (existing && existing.observation.key.providerId !== providerId)
+        throw new Error("Session provider cannot change");
+      const target =
+        input.windowAddress !== undefined || input.tmuxPane !== undefined
+          ? parseFocusTarget(input.windowAddress, input.tmuxPane)
+          : existing?.target;
       const observation: SourceSubjectObservation = {
         key: {
           environmentId,
@@ -197,9 +204,6 @@ export function createTerminalObserver(
           : {}),
         observedAt: new Date(now()).toISOString(),
       };
-      const existing = sessions.get(sessionId);
-      if (existing && existing.observation.key.providerId !== providerId)
-        throw new Error("Session provider cannot change");
       sessions.set(sessionId, {
         observation,
         expiresAt: now() + leaseMs,

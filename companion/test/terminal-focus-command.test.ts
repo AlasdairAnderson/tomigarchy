@@ -224,3 +224,98 @@ it("focuses a plain terminal without invoking tmux", async () => {
     await f.close();
   }
 });
+
+it("normalizes uppercase hex window addresses to match canonical compositor read-back", async () => {
+  let focusedWindow = "";
+  const f = await fixture(async (file, args) => {
+    if (file === "hyprctl" && args[0] === "dispatch") focusedWindow = args[1]!;
+    // Hyprland returns canonical lowercase hex addresses
+    if (args[0] === "clients") return '[{"address":"0x55d90bc23f40"}]';
+    if (args[0] === "activewindow") return '{"address":"0x55d90bc23f40"}';
+    return "";
+  });
+  try {
+    // Terminal hook passes uppercase hex
+    await f.cli(
+      "observe",
+      JSON.stringify({
+        ...f.observation,
+        sessionId: "upper",
+        windowAddress: "0x55D90BC23F40",
+      }),
+    );
+    const subject = f.companion.getSnapshot().subjects.find((s) => s.key.nativeId === "upper")!;
+    expect(subject.capabilities).toEqual(["focus"]);
+    const result = await f.cli("focus", subject.id);
+    expect(result).toMatchObject({
+      exit: 0,
+      response: { ok: true, result: { type: "focused" } },
+    });
+    expect(focusedWindow).toBe('hl.dsp.focus({ window = "address:0x55d90bc23f40" })');
+  } finally {
+    await f.close();
+  }
+});
+
+it("retains previously registered focus target across subsequent observation updates", async () => {
+  let selectedPane = "";
+  const f = await fixture(async (file, args) => {
+    if (file === "tmux" && args[0] === "select-pane") selectedPane = args[2]!;
+    if (args[0] === "clients") return '[{"address":"0xabc"}]';
+    if (args[0] === "activewindow") return '{"address":"0xabc"}';
+    return "";
+  });
+  try {
+    // Initial observation with focus target
+    const subjectId = f.companion.getSnapshot().subjects[0]!.id;
+    expect(f.companion.getSnapshot().subjects[0]!.capabilities).toEqual(["focus"]);
+
+    // Subsequent status update omitting windowAddress and tmuxPane
+    const updateResult = await f.cli(
+      "observe",
+      JSON.stringify({
+        sessionId: "focus",
+        providerId: "codex",
+        execution: "idle",
+        attention: false,
+      }),
+    );
+    expect(updateResult.exit).toBe(0);
+
+    // Capability must be retained
+    const updatedSubject = f.companion.getSnapshot().subjects.find((s) => s.id === subjectId)!;
+    expect(updatedSubject.execution).toBe("idle");
+    expect(updatedSubject.capabilities).toEqual(["focus"]);
+
+    // Focus action must still succeed with the retained target
+    const focusResult = await f.cli("focus", subjectId);
+    expect(focusResult).toMatchObject({
+      exit: 0,
+      response: { ok: true, result: { type: "focused" } },
+    });
+    expect(selectedPane).toBe("%7");
+
+    // Explicit update: update focus target on existing session
+    const paneUpdateResult = await f.cli(
+      "observe",
+      JSON.stringify({
+        sessionId: "focus",
+        providerId: "codex",
+        execution: "running",
+        attention: false,
+        windowAddress: "0xabc",
+        tmuxPane: "%8",
+      }),
+    );
+    expect(paneUpdateResult.exit).toBe(0);
+    const updatedPaneFocus = await f.cli("focus", subjectId);
+    expect(updatedPaneFocus).toMatchObject({
+      exit: 0,
+      response: { ok: true, result: { type: "focused" } },
+    });
+    expect(selectedPane).toBe("%8");
+  } finally {
+    await f.close();
+  }
+});
+
