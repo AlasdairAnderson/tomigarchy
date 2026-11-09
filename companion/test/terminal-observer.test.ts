@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import * as Path from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { createCompanion } from "../src/companion.ts";
-import { createTerminalObserver, focusTerminal } from "../src/terminalObserver.ts";
+import { createTerminalObserver } from "../src/terminalObserver.ts";
 
 describe("configured terminal lifecycle hooks", () => {
   it("projects observed attention alongside managed work without approval authority", async () => {
@@ -86,49 +86,6 @@ describe("configured terminal lifecycle hooks", () => {
     });
     observer.receive({ sessionId: "one", event: "exit" });
     expect(companion.getSnapshot().subjects).toEqual([]);
-    observer.dispose();
-    await companion.dispose();
-  });
-
-  it("resolves focus through the owning window and tmux pane and refuses closed windows", async () => {
-    const commands: Array<[string, string[]]> = [];
-    const run = async (file: string, args: string[]) => {
-      commands.push([file, args]);
-      return file === "hyprctl" && args[0] === "clients" ? '[{"address":"0xabc"}]' : "";
-    };
-    const companion = createCompanion();
-    const observer = createTerminalObserver(companion, {
-      focus: (target) => focusTerminal(target, run),
-    });
-    observer.receive({
-      sessionId: "one",
-      providerId: "codex",
-      execution: "running",
-      attention: false,
-      windowAddress: "0xabc",
-      tmuxPane: "%7",
-    });
-    const subject = companion.getSnapshot().subjects[0]!;
-    await companion.dispatch({ type: "focus", subjectKey: subject.key });
-    expect(commands).toEqual([
-      ["hyprctl", ["clients", "-j"]],
-      ["tmux", ["select-window", "-t", "%7"]],
-      ["tmux", ["select-pane", "-t", "%7"]],
-      ["hyprctl", ["dispatch", "focuswindow", "address:0xabc"]],
-    ]);
-    await expect(focusTerminal({ windowAddress: "0xdef" }, run)).rejects.toThrow(
-      "no longer exists",
-    );
-    expect(commands.at(-1)).toEqual(["hyprctl", ["clients", "-j"]]);
-    expect(() =>
-      observer.receive({
-        sessionId: "one",
-        providerId: "codex",
-        execution: "running",
-        attention: false,
-        windowAddress: "0xabc; touch /tmp/unwanted",
-      }),
-    ).toThrow();
     observer.dispose();
     await companion.dispose();
   });

@@ -48,7 +48,23 @@ export async function focusTerminal(
     await run("tmux", ["select-window", "-t", target.tmuxPane]);
     await run("tmux", ["select-pane", "-t", target.tmuxPane]);
   }
-  await run("hyprctl", ["dispatch", "focuswindow", `address:${target.windowAddress}`]);
+  // Lua dispatcher syntax on the supported Omarchy desktop. The only
+  // interpolated value has passed the bounded hexadecimal validation above.
+  await run("hyprctl", [
+    "dispatch",
+    `hl.dsp.focus({ window = "address:${target.windowAddress}" })`,
+  ]);
+  // A dispatcher may accept a selector whose window vanished after preflight.
+  // Never turn that no-op (or a concurrent focus change) into a success claim.
+  const active: unknown = JSON.parse(await run("hyprctl", ["activewindow", "-j"]));
+  if (
+    !active ||
+    typeof active !== "object" ||
+    !("address" in active) ||
+    active.address !== target.windowAddress
+  ) {
+    throw new Error("Terminal window did not become active");
+  }
 }
 
 function identifier(value: unknown): string {
