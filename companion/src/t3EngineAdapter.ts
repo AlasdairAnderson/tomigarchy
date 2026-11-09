@@ -238,8 +238,16 @@ export function mapThreadShellToObservation(input: {
   const attention: AttentionRequest[] = [];
   if (thread.pendingRuntimeRequest !== null) {
     const isUserInput = thread.pendingRuntimeRequest.kind === "user_input";
-    const reqKind = isUserInput ? "answer" : "approval";
-    const boundTurnId =
+    const isApproval =
+      thread.pendingRuntimeRequest.kind === "permission" ||
+      thread.pendingRuntimeRequest.kind === "approval" ||
+      thread.pendingRuntimeRequest.kind === "command" ||
+      thread.pendingRuntimeRequest.kind === "file-change" ||
+      thread.pendingRuntimeRequest.kind === "file-read" ||
+      thread.pendingRuntimeRequest.kind === "mcp-elicitation";
+    const reqKind = isUserInput ? "answer" : isApproval ? "approval" : undefined;
+    if (reqKind !== undefined) {
+      const boundTurnId =
       (thread.pendingRuntimeRequest as any)?.turnId ??
       thread.activeRunId ??
       thread.latestRunId ??
@@ -298,6 +306,7 @@ export function mapThreadShellToObservation(input: {
       ...(questionId !== undefined ? { questionId } : {}),
       ...(questionHeader !== undefined ? { questionHeader } : {}),
     });
+    }
   }
 
   let turnOutcome: SourceSubjectObservation["turnOutcome"];
@@ -980,6 +989,19 @@ export async function startCompanionRuntime(
       throw new CompanionCommandError(
         "expired_attention_handle",
         `Attention request ${input.requestId} is no longer pending on thread ${input.subjectKey.nativeId}.`,
+      );
+    }
+    const isUserInput = thread.pendingRuntimeRequest.kind === "user_input";
+    if (actionName === "Approval" && isUserInput) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Attention request ${input.requestId} is a question awaiting answer, not an approval request.`,
+      );
+    }
+    if (actionName === "Answer" && !isUserInput) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Attention request ${input.requestId} is an approval request, not a question.`,
       );
     }
     const boundTurnId =

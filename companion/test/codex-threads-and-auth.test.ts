@@ -19,6 +19,7 @@ import {
   parseApprovalDecision,
   parseSocketSubjectKey,
   requireCliSubjectId,
+  resolveAndValidateWorkspaceDirectory,
 } from "../src/cli.ts";
 
 const tempDirs: string[] = [];
@@ -701,7 +702,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
           providerInstanceId: "codex:default",
           nativeId: "thread-fixture-1",
         },
-        title: "Recorded Codex Fixture Task",
+        title: "Recorded Codex Fixture Thread",
         workspaceLabel: "omarchy-companion",
         execution: "running" as const,
         currentTurnId: "turn-rec-1",
@@ -794,7 +795,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
           currentTurnId: "turn-rec-1",
           attention: [],
           capabilities: ["prompt"],
-          title: "Recorded Codex Fixture Task",
+          title: "Recorded Codex Fixture Thread",
           workspaceLabel: "omarchy-companion",
         },
       ],
@@ -826,7 +827,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
           currentTurnId: "turn-rec-1",
           attention: [fixtureAttentionEvent.request],
           capabilities: ["prompt", "approve"],
-          title: "Recorded Codex Fixture Task",
+          title: "Recorded Codex Fixture Thread",
           workspaceLabel: "omarchy-companion",
         },
       ],
@@ -900,7 +901,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     const threadShell: any = {
       id: "thread-proj-1",
       projectId: "proj-1",
-      title: "Task with question",
+      title: "Thread with question",
       providerInstanceId: "codex:default",
       status: "running",
       activeRunId: "run-10",
@@ -1138,6 +1139,14 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     expect(isValidDirectory(testDir)).toBe(true);
     expect(isValidDirectory(testFile)).toBe(false);
     expect(isValidDirectory(NodePath.join(testDir, "nonexistent"))).toBe(false);
+
+    const validCheck = resolveAndValidateWorkspaceDirectory(testDir);
+    expect(validCheck.ok).toBe(true);
+    if (validCheck.ok) {
+      expect(validCheck.path).toBe(NodePath.resolve(testDir));
+    }
+    const invalidCheck = resolveAndValidateWorkspaceDirectory(testFile);
+    expect(invalidCheck.ok).toBe(false);
   });
 
   it("parses socket subject key and validates CLI subject ID helper", () => {
@@ -1155,5 +1164,82 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     });
 
     expect(requireCliSubjectId(validId, "Usage...")).toBe(validId);
+  });
+
+  it("strictly enforces request kind gating between approve and answer", async () => {
+    const companion = createCompanion();
+    const threadKey: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex-main",
+      nativeId: "thread-kind-gating",
+    };
+
+    companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
+      approve: async () => {},
+      answer: async () => {},
+    });
+
+    // Ingest thread with both an approval request and a question request
+    const observation: SourceSubjectObservation = {
+      key: threadKey,
+      coverage: "managed",
+      freshness: "current",
+      execution: "running",
+      attention: [
+        {
+          id: "req-perm-1",
+          requestId: "req-perm-1",
+          kind: "approval",
+          turnId: "turn-kg-1",
+          live: true,
+          summary: "Permission request",
+        },
+        {
+          id: "req-input-1",
+          requestId: "req-input-1",
+          kind: "answer",
+          turnId: "turn-kg-1",
+          live: true,
+          summary: "Question request",
+        },
+      ],
+      capabilities: ["prompt", "approve", "answer"],
+      title: "Thread with mixed requests",
+    };
+
+    companion.ingestSourceSnapshot({
+      sourceId: T3_ENGINE_SOURCE_ID,
+      epoch: 1,
+      sequence: 1,
+      subjects: [observation],
+    });
+
+    // Dispatching approve against a question request must fail with capability_unavailable
+    await expect(
+      companion.dispatch({
+        type: "approve",
+        subjectKey: threadKey,
+        turnId: "turn-kg-1",
+        requestId: "req-input-1",
+        decision: "accept",
+      }),
+    ).rejects.toMatchObject({
+      code: "capability_unavailable",
+    });
+
+    // Dispatching answer against an approval request must fail with capability_unavailable
+    await expect(
+      companion.dispatch({
+        type: "answer",
+        subjectKey: threadKey,
+        turnId: "turn-kg-1",
+        requestId: "req-perm-1",
+        text: "hello",
+      }),
+    ).rejects.toMatchObject({
+      code: "capability_unavailable",
+    });
   });
 });

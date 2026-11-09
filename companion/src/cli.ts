@@ -98,6 +98,19 @@ export function isValidDirectory(path: string): boolean {
   }
 }
 
+export function resolveAndValidateWorkspaceDirectory(
+  workspacePath: string,
+): { ok: true; path: string } | { ok: false; error: string } {
+  const resolved = resolveWorkspacePath(workspacePath);
+  if (!isValidDirectory(resolved)) {
+    return {
+      ok: false,
+      error: `Workspace directory does not exist or is not a directory: ${resolved}`,
+    };
+  }
+  return { ok: true, path: resolved };
+}
+
 export function parseSocketSubjectKey(req: { [k: string]: unknown }): SubjectKey | null {
   const subjectId = String(req.subjectId || "");
   return parseSubjectIdToKey(subjectId) ?? null;
@@ -106,6 +119,10 @@ export function parseSocketSubjectKey(req: { [k: string]: unknown }): SubjectKey
 export function requireCliSubjectId(arg: string | undefined, usage: string): string {
   if (!arg) {
     console.error(usage);
+    process.exit(1);
+  }
+  if (!parseSubjectIdToKey(arg)) {
+    console.error(`Invalid subject ID format: "${arg}".\n${usage}`);
     process.exit(1);
   }
   return arg;
@@ -192,39 +209,37 @@ export async function runDaemon(): Promise<void> {
 
       try {
         const req = JSON.parse(line) as { command: string; [k: string]: unknown };
-        if (req.command === "acknowledge") {
+        const requireSocketSubject = (): SubjectKey | null => {
           const key = parseSocketSubjectKey(req);
           if (!key) {
             socket.write(JSON.stringify({ ok: false, error: "invalid_subject_id" }) + "\n");
-            return;
+            return null;
           }
+          return key;
+        };
+
+        if (req.command === "acknowledge") {
+          const key = requireSocketSubject();
+          if (!key) return;
           const result = await companion.dispatch({ type: "acknowledge", subjectKey: key });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "start") {
-          const resolvedCwd = resolveWorkspacePath(String(req.cwd || process.cwd()));
-          if (!isValidDirectory(resolvedCwd)) {
-            socket.write(
-              JSON.stringify({
-                ok: false,
-                error: `Workspace directory does not exist or is not a directory: ${resolvedCwd}`,
-              }) + "\n",
-            );
+          const dirCheck = resolveAndValidateWorkspaceDirectory(String(req.cwd || process.cwd()));
+          if (!dirCheck.ok) {
+            socket.write(JSON.stringify({ ok: false, error: dirCheck.error }) + "\n");
             return;
           }
           const result = await companion.dispatch({
             type: "start",
             providerId: "codex",
-            cwd: resolvedCwd,
+            cwd: dirCheck.path,
             prompt: String(req.prompt || ""),
             title: req.title ? String(req.title) : undefined,
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "reply" || req.command === "prompt") {
-          const key = parseSocketSubjectKey(req);
-          if (!key) {
-            socket.write(JSON.stringify({ ok: false, error: "invalid_subject_id" }) + "\n");
-            return;
-          }
+          const key = requireSocketSubject();
+          if (!key) return;
           const result = await companion.dispatch({
             type: "prompt",
             subjectKey: key,
@@ -232,11 +247,8 @@ export async function runDaemon(): Promise<void> {
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "approve") {
-          const key = parseSocketSubjectKey(req);
-          if (!key) {
-            socket.write(JSON.stringify({ ok: false, error: "invalid_subject_id" }) + "\n");
-            return;
-          }
+          const key = requireSocketSubject();
+          if (!key) return;
           const decision = parseApprovalDecision(req.decision);
           if (!decision) {
             socket.write(JSON.stringify({ ok: false, error: "invalid_decision" }) + "\n");
@@ -251,11 +263,8 @@ export async function runDaemon(): Promise<void> {
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "answer") {
-          const key = parseSocketSubjectKey(req);
-          if (!key) {
-            socket.write(JSON.stringify({ ok: false, error: "invalid_subject_id" }) + "\n");
-            return;
-          }
+          const key = requireSocketSubject();
+          if (!key) return;
           const text = String(req.answer ?? req.text ?? "");
           const questionId = req.questionId ? String(req.questionId) : undefined;
           let answers = req.answers as Record<string, unknown> | undefined;
@@ -273,11 +282,8 @@ export async function runDaemon(): Promise<void> {
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "resume") {
-          const key = parseSocketSubjectKey(req);
-          if (!key) {
-            socket.write(JSON.stringify({ ok: false, error: "invalid_subject_id" }) + "\n");
-            return;
-          }
+          const key = requireSocketSubject();
+          if (!key) return;
           const result = await companion.dispatch({
             type: "resume",
             subjectKey: key,
@@ -408,16 +414,16 @@ export async function runCli(args: string[]): Promise<void> {
         }
       }
 
-      const resolvedWorkspace = resolveWorkspacePath(workspace);
-      if (!isValidDirectory(resolvedWorkspace)) {
-        console.error(`Workspace directory does not exist or is not a directory: ${resolvedWorkspace}`);
+      const dirCheck = resolveAndValidateWorkspaceDirectory(workspace);
+      if (!dirCheck.ok) {
+        console.error(dirCheck.error);
         process.exit(1);
       }
 
       try {
         const resp = await sendSocketCommand(paths.socketPath, {
           command: "start",
-          cwd: resolvedWorkspace,
+          cwd: dirCheck.path,
           prompt,
           title,
         });
@@ -554,8 +560,8 @@ export async function runCli(args: string[]): Promise<void> {
     }
 
     case "auth": {
-      const sub = args[1] || "status";
-      if (sub === "status") {
+      const subcommand = args[1] || "status";
+      if (subcommand === "status") {
         try {
           const resp = await sendSocketCommand(paths.socketPath, { command: "status" });
           console.log(JSON.stringify(resp, null, 2));
@@ -563,7 +569,7 @@ export async function runCli(args: string[]): Promise<void> {
           console.error(`Error communicating with companion daemon: ${e.message}`);
           process.exit(1);
         }
-      } else if (sub === "setup") {
+      } else if (subcommand === "setup") {
         const setupArg = (args[2] || "").toLowerCase();
         const mode =
           setupArg === "chatgpt" || setupArg === "managed" || setupArg === "--managed"
@@ -579,7 +585,7 @@ export async function runCli(args: string[]): Promise<void> {
           console.error(`Error communicating with companion daemon: ${e.message}`);
           process.exit(1);
         }
-      } else if (sub === "login") {
+      } else if (subcommand === "login") {
         try {
           const resp = await sendSocketCommand(paths.socketPath, { command: "authStart" });
           console.log(JSON.stringify(resp, null, 2));
@@ -587,7 +593,7 @@ export async function runCli(args: string[]): Promise<void> {
           console.error(`Error communicating with companion daemon: ${e.message}`);
           process.exit(1);
         }
-      } else if (sub === "logout") {
+      } else if (subcommand === "logout") {
         try {
           const resp = await sendSocketCommand(paths.socketPath, { command: "authLogout" });
           console.log(JSON.stringify(resp, null, 2));

@@ -169,6 +169,34 @@ function reduceAggregateStatus(
   };
 }
 
+function findAndValidateAttentionRequest(
+  subject: WatchedSubject,
+  requestId: string,
+  turnId: string,
+  expectedKinds: ReadonlyArray<string>,
+): AttentionRequest {
+  const matchingRequest = subject.attention.find((req) => req.requestId === requestId);
+  if (!matchingRequest || !matchingRequest.live) {
+    throw new CompanionCommandError(
+      "expired_attention_handle",
+      `Attention request ${requestId} is no longer live.`,
+    );
+  }
+  if (!matchingRequest.turnId || matchingRequest.turnId !== turnId) {
+    throw new CompanionCommandError(
+      "turn_mismatch",
+      `Turn mismatch for request ${requestId}: expected ${matchingRequest.turnId ?? "<none>"}, received ${turnId}.`,
+    );
+  }
+  if (!expectedKinds.includes(matchingRequest.kind)) {
+    throw new CompanionCommandError(
+      "capability_unavailable",
+      `Attention request ${requestId} has kind '${matchingRequest.kind}', expected one of [${expectedKinds.join(", ")}].`,
+    );
+  }
+  return matchingRequest;
+}
+
 export function createCompanion(options: CompanionOptions = {}): Companion {
   const now = options.now ?? (() => new Date());
   const records = new Map<string, StoredSubjectRecord>();
@@ -407,6 +435,32 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       changed = true;
     }
     return changed;
+  };
+
+  const resolveAttentionRequest = (subjectId: string, requestId: string) => {
+    const latestRecord = records.get(subjectId);
+    if (latestRecord) {
+      const updatedAttention = latestRecord.subject.attention.map((req) =>
+        req.requestId === requestId ? { ...req, live: false } : req,
+      );
+      const updatedCapabilities = normalizeCapabilities(
+        latestRecord.subject.coverage,
+        latestRecord.subject.capabilities,
+        latestRecord.subject.unreadOutcome,
+        updatedAttention,
+        latestRecord.subject.freshness === "stale",
+        latestRecord.subject.coverage === "observed",
+      );
+      records.set(subjectId, {
+        ...latestRecord,
+        subject: {
+          ...latestRecord.subject,
+          attention: updatedAttention,
+          capabilities: updatedCapabilities,
+        },
+      });
+      publish();
+    }
   };
 
   if (options.stateFile && FS.existsSync(options.stateFile)) {
@@ -776,32 +830,6 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         return { type: "acknowledged", subjectId };
       }
 
-      const resolveAttentionRequest = (subjectId: string, requestId: string) => {
-        const latestRecord = records.get(subjectId);
-        if (latestRecord) {
-          const updatedAttention = latestRecord.subject.attention.map((req) =>
-            req.requestId === requestId ? { ...req, live: false } : req,
-          );
-          const updatedCapabilities = normalizeCapabilities(
-            latestRecord.subject.coverage,
-            latestRecord.subject.capabilities,
-            latestRecord.subject.unreadOutcome,
-            updatedAttention,
-            latestRecord.subject.freshness === "stale",
-            latestRecord.subject.coverage === "observed",
-          );
-          records.set(subjectId, {
-            ...latestRecord,
-            subject: {
-              ...latestRecord.subject,
-              attention: updatedAttention,
-              capabilities: updatedCapabilities,
-            },
-          });
-          publish();
-        }
-      };
-
       if (command.type === "approve") {
         if (subject.coverage === "observed") {
           throw new CompanionCommandError(
@@ -809,21 +837,12 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
             "Cannot approve requests on an externally observed subject without lifecycle ownership.",
           );
         }
-        const matchingRequest = subject.attention.find(
-          (req) => req.requestId === command.requestId,
+        findAndValidateAttentionRequest(
+          subject,
+          command.requestId,
+          command.turnId,
+          ["approval", "permission"],
         );
-        if (!matchingRequest || !matchingRequest.live) {
-          throw new CompanionCommandError(
-            "expired_attention_handle",
-            `Attention request ${command.requestId} is no longer live.`,
-          );
-        }
-        if (!matchingRequest.turnId || matchingRequest.turnId !== command.turnId) {
-          throw new CompanionCommandError(
-            "turn_mismatch",
-            `Approval turn mismatch: expected ${matchingRequest.turnId ?? "<none>"}, received ${command.turnId}.`,
-          );
-        }
         if (!subject.capabilities.includes("approve")) {
           throw new CompanionCommandError(
             "capability_unavailable",
@@ -854,25 +873,16 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
             "Cannot answer questions on an externally observed subject without lifecycle ownership.",
           );
         }
+        const matchingRequest = findAndValidateAttentionRequest(
+          subject,
+          command.requestId,
+          command.turnId,
+          ["answer", "user_input"],
+        );
         if (!subject.capabilities.includes("answer")) {
           throw new CompanionCommandError(
             "capability_unavailable",
             `Subject ${subjectId} does not support answering questions in its current state.`,
-          );
-        }
-        const matchingRequest = subject.attention.find(
-          (req) => req.requestId === command.requestId,
-        );
-        if (!matchingRequest || !matchingRequest.live) {
-          throw new CompanionCommandError(
-            "expired_attention_handle",
-            `Attention request ${command.requestId} is no longer live.`,
-          );
-        }
-        if (!matchingRequest.turnId || matchingRequest.turnId !== command.turnId) {
-          throw new CompanionCommandError(
-            "turn_mismatch",
-            `Answer turn mismatch: expected ${matchingRequest.turnId ?? "<none>"}, received ${command.turnId}.`,
           );
         }
         const handlers = handlersBySource.get(sourceId);
@@ -900,9 +910,6 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           !(matchingRequest.questionId in normalizedAnswers)
         ) {
           normalizedAnswers[matchingRequest.questionId] = normalizedAnswers.answer;
-        }
-        if (command.text && !(effectiveQuestionId in normalizedAnswers)) {
-          normalizedAnswers[effectiveQuestionId] = command.text;
         }
 
         await handlers.answer({
