@@ -48,7 +48,7 @@ import * as Stream from "effect/Stream";
 import { resolveServerConfig } from "../../vendor/t3code/apps/server/src/cli/config.ts";
 import * as ServerConfig from "../../vendor/t3code/apps/server/src/config.ts";
 import { runServer } from "../../vendor/t3code/apps/server/src/server.ts";
-import { createCompanion } from "./companion.ts";
+import { createCompanion, normalizeAnswerMap } from "./companion.ts";
 import { sanitizeDisplayLabel } from "./privacy.ts";
 import {
   type AttentionRequest,
@@ -192,6 +192,18 @@ function validatePendingRequestPreconditions(input: {
     throw new CompanionCommandError(
       "turn_mismatch",
       `${input.actionLabel} turn mismatch: expected ${boundTurnId ?? "active turn"}, received ${input.turnId || "<none>"}.`,
+    );
+  }
+  if (input.actionLabel === "Approval" && thread.pendingRuntimeRequest.kind === "user_input") {
+    throw new CompanionCommandError(
+      "capability_unavailable",
+      `Cannot send approval to user_input request ${input.requestId}.`,
+    );
+  }
+  if (input.actionLabel === "Answer" && thread.pendingRuntimeRequest.kind !== "user_input") {
+    throw new CompanionCommandError(
+      "capability_unavailable",
+      `Cannot send answer to ${thread.pendingRuntimeRequest.kind} request ${input.requestId}.`,
     );
   }
   return { thread, boundTurnId };
@@ -380,7 +392,7 @@ export function mapThreadShellToObservation(input: {
     }
   }
 
-  const capabilities: Array<Exclude<SubjectCapability, "acknowledge">> = ["focus"];
+  const capabilities: Array<Exclude<SubjectCapability, "acknowledge">> = [];
   if (coverage === "managed" && providerId === "codex") {
     capabilities.push("prompt");
     if (attention.some((item) => item.live && item.kind === "approval")) {
@@ -884,24 +896,28 @@ export async function startCompanionRuntime(
 
     adapterSequence += hasSequenceGap ? 2 : 1;
 
-    if (item.kind === "thread.removed") {
-      const existing = threadsById.get(item.threadId);
-      threadsById.delete(item.threadId);
-      const instanceId = existing?.providerInstanceId ?? "codex";
+    const dispatchSubjectRemove = (threadId: string, instanceId: string, sequence: number) => {
+      threadsById.delete(threadId);
       companion.ingestSourceEvent({
         sourceId: T3_ENGINE_SOURCE_ID,
         epoch,
         sequence: adapterSequence,
-        eventId: `engine-seq-${item.sequence}`,
+        eventId: `engine-seq-${sequence}`,
         kind: "subject.remove",
         subjectKey: {
           environmentId,
           kind: "agent-thread",
           providerId: inferProviderId(instanceId),
           providerInstanceId: instanceId,
-          nativeId: item.threadId,
+          nativeId: threadId,
         },
       });
+    };
+
+    if (item.kind === "thread.removed") {
+      const existing = threadsById.get(item.threadId);
+      const instanceId = existing?.providerInstanceId ?? "codex";
+      dispatchSubjectRemove(item.threadId, instanceId, item.sequence);
       return;
     }
 
@@ -912,22 +928,8 @@ export async function startCompanionRuntime(
         item.thread.archivedAt !== null
       ) {
         const existing = threadsById.get(item.thread.id);
-        threadsById.delete(item.thread.id);
         const instanceId = existing?.providerInstanceId ?? item.thread.providerInstanceId;
-        companion.ingestSourceEvent({
-          sourceId: T3_ENGINE_SOURCE_ID,
-          epoch,
-          sequence: adapterSequence,
-          eventId: `engine-seq-${item.sequence}`,
-          kind: "subject.remove",
-          subjectKey: {
-            environmentId,
-            kind: "agent-thread",
-            providerId: inferProviderId(instanceId),
-            providerInstanceId: instanceId,
-            nativeId: item.thread.id,
-          },
-        });
+        dispatchSubjectRemove(item.thread.id, instanceId, item.sequence);
         return;
       }
 
@@ -1161,9 +1163,7 @@ export async function startCompanionRuntime(
             threadId: ThreadId.make(input.subjectKey.nativeId),
             requestId: RuntimeRequestId.make(input.requestId),
             decision: "accept",
-            answers:
-              input.answers ??
-              (input.questionId ? { [input.questionId]: input.text } : { answer: input.text }),
+            answers: normalizeAnswerMap(input.text, input.questionId, input.answers),
           }),
         );
       } catch (err: any) {

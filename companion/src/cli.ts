@@ -5,7 +5,7 @@ import * as Path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { discoverAvatarPacks } from "./avatarPack.ts";
-import { createCompanion, formatSubjectKey } from "./companion.ts";
+import { createCompanion, formatSubjectKey, normalizeAnswerMap } from "./companion.ts";
 import {
   resolveWorkspacePath,
   startCompanionRuntime,
@@ -177,17 +177,18 @@ export function decodeAnswerRequest(req: Record<string, unknown>): {
   const subjectKey = parseSubjectKeyFromRequest(req);
   const text = String(req.answer ?? req.text ?? "");
   const questionId = req.questionId ? String(req.questionId) : undefined;
-  let answers = req.answers as Record<string, unknown> | undefined;
-  if (!answers && text) {
-    answers = questionId ? { [questionId]: text } : { answer: text };
-  }
+  const answers = normalizeAnswerMap(
+    text,
+    questionId,
+    req.answers as Record<string, unknown> | undefined,
+  );
   return {
     subjectKey,
     turnId: String(req.turnId || ""),
     requestId: String(req.requestId || ""),
     text,
     ...(questionId !== undefined ? { questionId } : {}),
-    ...(answers !== undefined ? { answers } : {}),
+    answers: answers as Record<string, unknown>,
   };
 }
 
@@ -554,7 +555,7 @@ export async function runCli(args: string[]): Promise<void> {
         turnId,
         answer,
         ...(questionId !== undefined ? { questionId } : {}),
-        answers: questionId ? { [questionId]: answer } : { answer },
+        answers: normalizeAnswerMap(answer, questionId),
       });
       break;
     }

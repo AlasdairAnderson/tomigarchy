@@ -316,6 +316,34 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     expect(approval.choices![0]!.id).toBe("accept");
     expect(approval.choices![1]!.id).toBe("decline");
 
+    // 0a. Reject approve command targeting live question request
+    await expect(
+      companion.dispatch({
+        type: "approve",
+        subjectKey: threadKey,
+        turnId: "turn-q",
+        requestId: "req-question-1",
+        decision: "accept",
+      }),
+    ).rejects.toMatchObject({
+      name: "CompanionCommandError",
+      code: "capability_unavailable",
+    });
+
+    // 0b. Reject answer command targeting live permission approval request
+    await expect(
+      companion.dispatch({
+        type: "answer",
+        subjectKey: threadKey,
+        turnId: "turn-p",
+        requestId: "req-perm-1",
+        text: "invalid answer",
+      }),
+    ).rejects.toMatchObject({
+      name: "CompanionCommandError",
+      code: "capability_unavailable",
+    });
+
     // 1. Submit answer for user-input question via dedicated answer command
     const answerResult = await companion.dispatch({
       type: "answer",
@@ -1180,11 +1208,11 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     );
   });
 
-  it("advertises 'focus' capability on managed thread observations per ADR-0001", async () => {
+  it("advertises capabilities strictly matching registered handlers and live attention requests", async () => {
     const threadShell: any = {
-      id: "thread-focus-test",
+      id: "thread-capabilities-test",
       projectId: "proj-1",
-      title: "Focus Test Thread",
+      title: "Capabilities Test Thread",
       providerInstanceId: "codex:default",
       modelSelection: { instanceId: "codex:default", model: "gpt-4o" },
       activeRunId: null,
@@ -1210,7 +1238,8 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     });
 
     expect(obs).not.toBeNull();
-    expect(obs!.capabilities).toContain("focus");
+    expect(obs!.capabilities).toContain("prompt");
+    expect(obs!.capabilities).not.toContain("focus");
   });
 
   it("decodes and validates daemon socket request payloads using centralized helpers", async () => {

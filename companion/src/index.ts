@@ -1,4 +1,4 @@
-export { createCompanion, formatSubjectKey } from "./companion.ts";
+export { createCompanion, formatSubjectKey, normalizeAnswerMap } from "./companion.ts";
 export { redactSecrets, sanitizeDisplayLabel, sanitizeEndpointUrl } from "./privacy.ts";
 export {
   T3_ENGINE_SOURCE_ID,

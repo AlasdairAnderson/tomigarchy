@@ -36,6 +36,21 @@ export function formatSubjectKey(key: SubjectKey): string {
   return parts.map((part) => encodeURIComponent(part)).join(":");
 }
 
+export function normalizeAnswerMap(
+  text: string,
+  questionId?: string,
+  answers?: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> {
+  if (answers && Object.keys(answers).length > 0) {
+    if (questionId && !(questionId in answers) && text) {
+      return { ...answers, [questionId]: text };
+    }
+    return answers;
+  }
+  const key = questionId || "answer";
+  return { [key]: text };
+}
+
 interface StoredSubjectRecord {
   sourceId: string;
   subject: WatchedSubject;
@@ -222,6 +237,13 @@ function validateAttentionPreconditions(
     throw new CompanionCommandError(
       "turn_mismatch",
       `${actionLabel} turn mismatch: expected ${matchingRequest.turnId ?? "<none>"}, received ${command.turnId || "<none>"}.`,
+    );
+  }
+  const expectedKind = requiredCapability === "approve" ? "approval" : "answer";
+  if (matchingRequest.kind !== expectedKind) {
+    throw new CompanionCommandError(
+      "capability_unavailable",
+      `${actionLabel} command cannot target attention request of kind '${matchingRequest.kind}'.`,
     );
   }
   if (!subject.capabilities.includes(requiredCapability)) {
@@ -888,14 +910,12 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         });
 
         const effectiveQuestionId =
-          command.questionId ?? matchingRequest.questionId ?? "answer";
-        const normalizedAnswers: Record<string, unknown> =
-          command.answers !== undefined
-            ? { ...command.answers }
-            : { [effectiveQuestionId]: command.text };
-        if (command.text && !(effectiveQuestionId in normalizedAnswers)) {
-          normalizedAnswers[effectiveQuestionId] = command.text;
-        }
+          command.questionId ?? matchingRequest.questionId;
+        const normalizedAnswers = normalizeAnswerMap(
+          command.text,
+          effectiveQuestionId,
+          command.answers,
+        );
 
         await handlers.answer({
           ...command,
