@@ -1,7 +1,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as FS from "node:fs";
 import * as NodeFS from "node:fs/promises";
-import * as NodeSyncFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
@@ -133,14 +133,44 @@ export function resolveWorkspacePath(
   return NodePath.resolve(expanded);
 }
 
+export const PERMISSION_REQUEST_KINDS: ReadonlySet<string> = new Set([
+  "permission",
+  "approval",
+  "command",
+  "file-change",
+  "file-read",
+  "mcp-elicitation",
+]);
+
+export function isValidDirectory(path: string): boolean {
+  try {
+    return FS.statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+export function resolveAndValidateWorkspaceDirectory(
+  workspacePath: string,
+): { ok: true; path: string } | { ok: false; error: string } {
+  const resolved = resolveWorkspacePath(workspacePath);
+  if (!isValidDirectory(resolved)) {
+    return {
+      ok: false,
+      error: `Workspace directory does not exist or is not a directory: ${resolved}`,
+    };
+  }
+  return { ok: true, path: resolved };
+}
+
 export function validateWorkspaceDirectory(
   inputPath: string,
   homeDir: string = NodeOS.homedir(),
 ): string {
   const resolved = resolveWorkspacePath(inputPath, homeDir);
-  let stat: NodeSyncFS.Stats;
+  let stat: FS.Stats;
   try {
-    stat = NodeSyncFS.statSync(resolved);
+    stat = FS.statSync(resolved);
   } catch {
     throw new Error(`Workspace directory does not exist: ${resolved}`);
   }
@@ -148,65 +178,6 @@ export function validateWorkspaceDirectory(
     throw new Error(`Workspace path is not a directory: ${resolved}`);
   }
   return resolved;
-}
-
-function validatePendingRequestPreconditions(input: {
-  readonly subjectKey: SubjectKey;
-  readonly turnId: string;
-  readonly requestId: string;
-  readonly environmentId: string;
-  readonly threadsById: ReadonlyMap<string, OrchestrationV2ThreadShell>;
-  readonly actionLabel: "Approval" | "Answer";
-}): { readonly thread: OrchestrationV2ThreadShell; readonly boundTurnId: string } {
-  if (input.subjectKey.environmentId !== input.environmentId) {
-    throw new CompanionCommandError(
-      "identity_mismatch",
-      `Target environment ${input.subjectKey.environmentId} does not match connected engine ${input.environmentId}.`,
-    );
-  }
-  const thread = input.threadsById.get(input.subjectKey.nativeId);
-  if (!thread) {
-    throw new CompanionCommandError(
-      "subject_not_found",
-      `Thread ${input.subjectKey.nativeId} not found on connected engine.`,
-    );
-  }
-  if (thread.providerInstanceId !== input.subjectKey.providerInstanceId) {
-    throw new CompanionCommandError(
-      "identity_mismatch",
-      `Provider instance ${input.subjectKey.providerInstanceId} does not match thread instance ${thread.providerInstanceId}.`,
-    );
-  }
-  if (
-    !thread.pendingRuntimeRequest ||
-    thread.pendingRuntimeRequest.id !== input.requestId
-  ) {
-    throw new CompanionCommandError(
-      "expired_attention_handle",
-      `Attention request ${input.requestId} is no longer pending on thread ${input.subjectKey.nativeId}.`,
-    );
-  }
-  const boundTurnId =
-    (thread.pendingRuntimeRequest as any)?.turnId ?? thread.activeRunId ?? thread.latestRunId;
-  if (!boundTurnId || !input.turnId || input.turnId !== boundTurnId) {
-    throw new CompanionCommandError(
-      "turn_mismatch",
-      `${input.actionLabel} turn mismatch: expected ${boundTurnId ?? "active turn"}, received ${input.turnId || "<none>"}.`,
-    );
-  }
-  if (input.actionLabel === "Approval" && thread.pendingRuntimeRequest.kind === "user_input") {
-    throw new CompanionCommandError(
-      "capability_unavailable",
-      `Cannot send approval to user_input request ${input.requestId}.`,
-    );
-  }
-  if (input.actionLabel === "Answer" && thread.pendingRuntimeRequest.kind !== "user_input") {
-    throw new CompanionCommandError(
-      "capability_unavailable",
-      `Cannot send answer to ${thread.pendingRuntimeRequest.kind} request ${input.requestId}.`,
-    );
-  }
-  return { thread, boundTurnId };
 }
 
 function spawnDetachedFallback(command: string, args: string[]): void {
@@ -221,7 +192,6 @@ function spawnDetachedFallback(command: string, args: string[]): void {
     /* ignore */
   }
 }
-
 export function launchDesktopBrowser(url: string): void {
   if (process.env.NODE_ENV === "test" || process.env.TOMIGARCHY_NO_BROWSER === "1") {
     return;
@@ -311,8 +281,10 @@ export function mapThreadShellToObservation(input: {
   const attention: AttentionRequest[] = [];
   if (thread.pendingRuntimeRequest !== null) {
     const isUserInput = thread.pendingRuntimeRequest.kind === "user_input";
-    const reqKind = isUserInput ? "answer" : "approval";
-    const boundTurnId =
+    const isApproval = PERMISSION_REQUEST_KINDS.has(thread.pendingRuntimeRequest.kind);
+    const reqKind = isUserInput ? "answer" : isApproval ? "approval" : undefined;
+    if (reqKind !== undefined) {
+      const boundTurnId =
       (thread.pendingRuntimeRequest as any)?.turnId ??
       thread.activeRunId ??
       thread.latestRunId ??
@@ -371,6 +343,7 @@ export function mapThreadShellToObservation(input: {
       ...(questionId !== undefined ? { questionId } : {}),
       ...(questionHeader !== undefined ? { questionHeader } : {}),
     });
+    }
   }
 
   let turnOutcome: SourceSubjectObservation["turnOutcome"];
@@ -975,15 +948,11 @@ export async function startCompanionRuntime(
   );
 
   const ensureProjectForCwd = async (cwd: string): Promise<ProjectId> => {
-    let normalizedCwd: string;
-    try {
-      normalizedCwd = validateWorkspaceDirectory(cwd);
-    } catch (err: any) {
-      throw new CompanionCommandError(
-        "capability_unavailable",
-        err?.message || `Invalid workspace directory: ${cwd}`,
-      );
+    const dirCheck = resolveAndValidateWorkspaceDirectory(cwd);
+    if (!dirCheck.ok) {
+      throw new CompanionCommandError("capability_unavailable", dirCheck.error);
     }
+    const normalizedCwd = dirCheck.path;
     for (const existing of projectsById.values()) {
       if (NodePath.resolve(existing.workspaceRoot) === normalizedCwd) {
         return existing.id;
@@ -1004,6 +973,66 @@ export async function startCompanionRuntime(
       }),
     );
     return projectId;
+  };
+
+  const validatePendingRequestPreconditions = (
+    input: { subjectKey: SubjectKey; requestId: string; turnId: string },
+    action: "approve" | "answer",
+  ): OrchestrationV2ThreadShell => {
+    if (input.subjectKey.environmentId !== environmentId) {
+      throw new CompanionCommandError(
+        "identity_mismatch",
+        `Target environment ${input.subjectKey.environmentId} does not match connected engine ${environmentId}.`,
+      );
+    }
+    const thread = threadsById.get(input.subjectKey.nativeId);
+    if (!thread) {
+      throw new CompanionCommandError(
+        "subject_not_found",
+        `Thread ${input.subjectKey.nativeId} not found on connected engine.`,
+      );
+    }
+    if (thread.providerInstanceId !== input.subjectKey.providerInstanceId) {
+      throw new CompanionCommandError(
+        "identity_mismatch",
+        `Provider instance ${input.subjectKey.providerInstanceId} does not match thread instance ${thread.providerInstanceId}.`,
+      );
+    }
+    if (
+      !thread.pendingRuntimeRequest ||
+      thread.pendingRuntimeRequest.id !== input.requestId
+    ) {
+      throw new CompanionCommandError(
+        "expired_attention_handle",
+        `Attention request ${input.requestId} is no longer pending on thread ${input.subjectKey.nativeId}.`,
+      );
+    }
+    const kind = thread.pendingRuntimeRequest.kind;
+    if (action === "approve") {
+      if (!PERMISSION_REQUEST_KINDS.has(kind)) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Attention request ${input.requestId} has kind '${kind}', expected a permission approval request.`,
+        );
+      }
+    } else if (action === "answer") {
+      if (kind !== "user_input") {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Attention request ${input.requestId} has kind '${kind}', expected a user_input question request.`,
+        );
+      }
+    }
+    const boundTurnId =
+      (thread.pendingRuntimeRequest as any)?.turnId ?? thread.activeRunId ?? thread.latestRunId;
+    if (!boundTurnId || input.turnId !== boundTurnId) {
+      const actionDisplay = action === "approve" ? "Approval" : "Answer";
+      throw new CompanionCommandError(
+        "turn_mismatch",
+        `${actionDisplay} turn mismatch: expected ${boundTurnId ?? "active turn"}, received ${input.turnId}.`,
+      );
+    }
+    return thread;
   };
 
   const unregisterHandlers = companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
@@ -1120,14 +1149,7 @@ export async function startCompanionRuntime(
     },
 
     approve: async (input) => {
-      validatePendingRequestPreconditions({
-        subjectKey: input.subjectKey,
-        turnId: input.turnId,
-        requestId: input.requestId,
-        environmentId,
-        threadsById,
-        actionLabel: "Approval",
-      });
+      validatePendingRequestPreconditions(input, "approve");
       try {
         await Effect.runPromise(
           rpcClient["orchestration.dispatchCommand"]({
@@ -1147,14 +1169,7 @@ export async function startCompanionRuntime(
     },
 
     answer: async (input) => {
-      validatePendingRequestPreconditions({
-        subjectKey: input.subjectKey,
-        turnId: input.turnId,
-        requestId: input.requestId,
-        environmentId,
-        threadsById,
-        actionLabel: "Answer",
-      });
+      validatePendingRequestPreconditions(input, "answer");
       try {
         await Effect.runPromise(
           rpcClient["orchestration.dispatchCommand"]({

@@ -10,6 +10,7 @@ import {
 } from "./privacy.ts";
 import {
   CompanionCommandError,
+  type AttentionKind,
   type AttentionRequest,
   type Companion,
   type CompanionAggregateStatus,
@@ -49,6 +50,21 @@ export function normalizeAnswerMap(
   }
   const key = questionId || "answer";
   return { [key]: text };
+}
+
+export function parseSubjectIdToKey(subjectId: string): SubjectKey | undefined {
+  const parts = subjectId.split(":").map((p) => decodeURIComponent(p));
+  if (parts.length !== 5) return undefined;
+  const [environmentId, kind, providerId, providerInstanceId, nativeId] = parts;
+  if (!environmentId || !kind || !providerId || !providerInstanceId || !nativeId) return undefined;
+  if (kind !== "agent-thread" && kind !== "application") return undefined;
+  return {
+    environmentId,
+    kind,
+    providerId,
+    providerInstanceId,
+    nativeId,
+  };
 }
 
 interface StoredSubjectRecord {
@@ -184,74 +200,29 @@ function reduceAggregateStatus(
   };
 }
 
-function clearAttentionRequestAndRecalculate(
-  records: Map<string, StoredSubjectRecord>,
-  subjectId: string,
-  requestId: string,
-  publish: () => void,
-): void {
-  const latestRecord = records.get(subjectId);
-  if (!latestRecord) return;
-  const updatedAttention = latestRecord.subject.attention.map((req) =>
-    req.requestId === requestId ? { ...req, live: false } : req,
-  );
-  const updatedCapabilities = normalizeCapabilities(
-    latestRecord.subject.coverage,
-    latestRecord.subject.capabilities,
-    latestRecord.subject.unreadOutcome,
-    updatedAttention,
-    latestRecord.subject.freshness === "stale",
-    latestRecord.subject.coverage === "observed",
-  );
-  records.set(subjectId, {
-    ...latestRecord,
-    subject: {
-      ...latestRecord.subject,
-      attention: updatedAttention,
-      capabilities: updatedCapabilities,
-    },
-  });
-  publish();
-}
-
-function validateAttentionPreconditions(
+function findAndValidateAttentionRequest(
   subject: WatchedSubject,
-  command: { requestId: string; turnId: string },
-  requiredCapability: "approve" | "answer",
-  actionLabel: string,
+  requestId: string,
+  turnId: string,
+  expectedKind: AttentionKind,
 ): AttentionRequest {
-  if (subject.coverage === "observed") {
-    throw new CompanionCommandError(
-      "ownership_rejected",
-      `Cannot ${actionLabel.toLowerCase()} on an externally observed subject without lifecycle ownership.`,
-    );
-  }
-  const matchingRequest = subject.attention.find((req) => req.requestId === command.requestId);
+  const matchingRequest = subject.attention.find((req) => req.requestId === requestId);
   if (!matchingRequest || !matchingRequest.live) {
     throw new CompanionCommandError(
       "expired_attention_handle",
-      `Attention request ${command.requestId} is no longer live.`,
+      `Attention request ${requestId} is no longer live.`,
     );
   }
-  if (!matchingRequest.turnId || !command.turnId || matchingRequest.turnId !== command.turnId) {
+  if (!matchingRequest.turnId || matchingRequest.turnId !== turnId) {
     throw new CompanionCommandError(
       "turn_mismatch",
-      `${actionLabel} turn mismatch: expected ${matchingRequest.turnId ?? "<none>"}, received ${command.turnId || "<none>"}.`,
+      `Turn mismatch for request ${requestId}: expected ${matchingRequest.turnId ?? "<none>"}, received ${turnId}.`,
     );
   }
-  const expectedKind = requiredCapability === "approve" ? "approval" : "answer";
   if (matchingRequest.kind !== expectedKind) {
     throw new CompanionCommandError(
       "capability_unavailable",
-      `${actionLabel} command cannot target attention request of kind '${matchingRequest.kind}'.`,
-    );
-  }
-  if (!subject.capabilities.includes(requiredCapability)) {
-    throw new CompanionCommandError(
-      "capability_unavailable",
-      requiredCapability === "approve"
-        ? "Subject cannot accept approval responses in its current state."
-        : "Subject cannot accept answers in its current state.",
+      `Attention request ${requestId} has kind '${matchingRequest.kind}', expected '${expectedKind}'.`,
     );
   }
   return matchingRequest;
@@ -497,6 +468,32 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     return changed;
   };
 
+  const resolveAttentionRequest = (subjectId: string, requestId: string) => {
+    const latestRecord = records.get(subjectId);
+    if (latestRecord) {
+      const updatedAttention = latestRecord.subject.attention.map((req) =>
+        req.requestId === requestId ? { ...req, live: false } : req,
+      );
+      const updatedCapabilities = normalizeCapabilities(
+        latestRecord.subject.coverage,
+        latestRecord.subject.capabilities,
+        latestRecord.subject.unreadOutcome,
+        updatedAttention,
+        latestRecord.subject.freshness === "stale",
+        latestRecord.subject.coverage === "observed",
+      );
+      records.set(subjectId, {
+        ...latestRecord,
+        subject: {
+          ...latestRecord.subject,
+          attention: updatedAttention,
+          capabilities: updatedCapabilities,
+        },
+      });
+      publish();
+    }
+  };
+
   if (options.stateFile && FS.existsSync(options.stateFile)) {
     try {
       const saved = JSON.parse(FS.readFileSync(options.stateFile, "utf8")) as {
@@ -719,44 +716,44 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     },
 
     async dispatch(command: CompanionCommand): Promise<CompanionCommandResult> {
-      if (command.type === "start") {
+      const requireEngineHandler = <K extends keyof SubjectSourceCommandHandlers>(
+        method: K,
+        disconnectedMessage: string,
+        unsupportedMessage: string,
+      ): NonNullable<SubjectSourceCommandHandlers[K]> => {
         if (!engineStatus.connected) {
-          throw new CompanionCommandError(
-            "engine_unavailable",
-            "Cannot start a managed thread while the engine is disconnected.",
-          );
+          throw new CompanionCommandError("engine_unavailable", disconnectedMessage);
         }
         const handlers = handlersBySource.get("t3-engine");
-        if (!handlers?.start) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "No connected engine handler supports starting threads.",
-          );
+        const handler = handlers?.[method];
+        if (!handler) {
+          throw new CompanionCommandError("capability_unavailable", unsupportedMessage);
         }
+        return handler as NonNullable<SubjectSourceCommandHandlers[K]>;
+      };
+
+      if (command.type === "start") {
+        const handler = requireEngineHandler(
+          "start",
+          "Cannot start a managed thread while the engine is disconnected.",
+          "No connected engine handler supports starting threads.",
+        );
         emitLog("info", "Starting managed thread", {
           providerId: command.providerId,
           cwd: command.cwd,
           prompt: command.prompt,
         });
-        const subjectKey = await handlers.start(command);
+        const subjectKey = await handler(command);
         return { type: "started", subjectKey };
       }
 
       if (command.type === "configureProvider") {
-        if (!engineStatus.connected) {
-          throw new CompanionCommandError(
-            "engine_unavailable",
-            "Cannot configure provider while the engine is disconnected.",
-          );
-        }
-        const handlers = handlersBySource.get("t3-engine");
-        if (!handlers?.configureProvider) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "No connected engine handler supports configuring providers.",
-          );
-        }
-        const result = await handlers.configureProvider(command);
+        const handler = requireEngineHandler(
+          "configureProvider",
+          "Cannot configure provider while the engine is disconnected.",
+          "No connected engine handler supports configuring providers.",
+        );
+        const result = await handler(command);
         return {
           type: "provider_configured",
           providerId: command.providerId,
@@ -765,20 +762,12 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       }
 
       if (command.type === "authStart") {
-        if (!engineStatus.connected) {
-          throw new CompanionCommandError(
-            "engine_unavailable",
-            "Cannot start authentication while the engine is disconnected.",
-          );
-        }
-        const handlers = handlersBySource.get("t3-engine");
-        if (!handlers?.authStart) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "No connected engine handler supports provider authentication.",
-          );
-        }
-        const result = await handlers.authStart(command);
+        const handler = requireEngineHandler(
+          "authStart",
+          "Cannot start authentication while the engine is disconnected.",
+          "No connected engine handler supports provider authentication.",
+        );
+        const result = await handler(command);
         return {
           type: "auth_started",
           providerId: command.providerId,
@@ -787,38 +776,22 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       }
 
       if (command.type === "authCancel") {
-        if (!engineStatus.connected) {
-          throw new CompanionCommandError(
-            "engine_unavailable",
-            "Cannot cancel authentication while the engine is disconnected.",
-          );
-        }
-        const handlers = handlersBySource.get("t3-engine");
-        if (!handlers?.authCancel) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "No connected engine handler supports cancelling provider authentication.",
-          );
-        }
-        await handlers.authCancel(command);
+        const handler = requireEngineHandler(
+          "authCancel",
+          "Cannot cancel authentication while the engine is disconnected.",
+          "No connected engine handler supports cancelling provider authentication.",
+        );
+        await handler(command);
         return { type: "auth_cancelled", providerId: command.providerId };
       }
 
       if (command.type === "authLogout") {
-        if (!engineStatus.connected) {
-          throw new CompanionCommandError(
-            "engine_unavailable",
-            "Cannot logout provider while the engine is disconnected.",
-          );
-        }
-        const handlers = handlersBySource.get("t3-engine");
-        if (!handlers?.authLogout) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "No connected engine handler supports provider logout.",
-          );
-        }
-        await handlers.authLogout(command);
+        const handler = requireEngineHandler(
+          "authLogout",
+          "Cannot logout provider while the engine is disconnected.",
+          "No connected engine handler supports provider logout.",
+        );
+        await handler(command);
         return { type: "auth_logged_out", providerId: command.providerId };
       }
 
@@ -865,7 +838,24 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       }
 
       if (command.type === "approve") {
-        validateAttentionPreconditions(subject, command, "approve", "Approval");
+        if (subject.coverage === "observed") {
+          throw new CompanionCommandError(
+            "ownership_rejected",
+            "Cannot approve requests on an externally observed subject without lifecycle ownership.",
+          );
+        }
+        findAndValidateAttentionRequest(
+          subject,
+          command.requestId,
+          command.turnId,
+          "approval",
+        );
+        if (!subject.capabilities.includes("approve")) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            "Subject cannot accept approval responses in its current state.",
+          );
+        }
         const handlers = handlersBySource.get(sourceId);
         if (!handlers?.approve) {
           throw new CompanionCommandError(
@@ -876,26 +866,33 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         emitLog("info", "Routing approval decision", {
           subjectId,
           requestId: command.requestId,
-          decision: command.decision,
-        });
-        await handlers.approve({
-          type: "approve",
-          subjectKey: command.subjectKey,
           turnId: command.turnId,
-          requestId: command.requestId,
           decision: command.decision,
         });
-        clearAttentionRequestAndRecalculate(records, subjectId, command.requestId, publish);
+        await handlers.approve(command);
+        resolveAttentionRequest(subjectId, command.requestId);
         return { type: "approved", subjectId, requestId: command.requestId };
       }
 
       if (command.type === "answer") {
-        const matchingRequest = validateAttentionPreconditions(
+        if (subject.coverage === "observed") {
+          throw new CompanionCommandError(
+            "ownership_rejected",
+            "Cannot answer questions on an externally observed subject without lifecycle ownership.",
+          );
+        }
+        const matchingRequest = findAndValidateAttentionRequest(
           subject,
-          command,
+          command.requestId,
+          command.turnId,
           "answer",
-          "Answer",
         );
+        if (!subject.capabilities.includes("answer")) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            `Subject ${subjectId} does not support answering questions in its current state.`,
+          );
+        }
         const handlers = handlersBySource.get(sourceId);
         if (!handlers?.answer) {
           throw new CompanionCommandError(
@@ -922,7 +919,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           answers: normalizedAnswers,
         });
 
-        clearAttentionRequestAndRecalculate(records, subjectId, command.requestId, publish);
+        resolveAttentionRequest(subjectId, command.requestId);
         return {
           type: "answered",
           subjectId,

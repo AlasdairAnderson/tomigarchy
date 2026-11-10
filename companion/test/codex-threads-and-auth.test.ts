@@ -21,7 +21,11 @@ import {
   decodePromptRequest,
   decodeResumeRequest,
   decodeStartRequest,
+  isValidDirectory,
   parseApprovalDecision,
+  parseSocketSubjectKey,
+  requireCliSubjectId,
+  resolveAndValidateWorkspaceDirectory,
 } from "../src/cli.ts";
 
 const tempDirs: string[] = [];
@@ -733,7 +737,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
           providerInstanceId: "codex:default",
           nativeId: "thread-fixture-1",
         },
-        title: "Recorded Codex Fixture Task",
+        title: "Recorded Codex Fixture Thread",
         workspaceLabel: "omarchy-companion",
         execution: "running" as const,
         currentTurnId: "turn-rec-1",
@@ -826,7 +830,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
           currentTurnId: "turn-rec-1",
           attention: [],
           capabilities: ["prompt"],
-          title: "Recorded Codex Fixture Task",
+          title: "Recorded Codex Fixture Thread",
           workspaceLabel: "omarchy-companion",
         },
       ],
@@ -858,7 +862,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
           currentTurnId: "turn-rec-1",
           attention: [fixtureAttentionEvent.request],
           capabilities: ["prompt", "approve"],
-          title: "Recorded Codex Fixture Task",
+          title: "Recorded Codex Fixture Thread",
           workspaceLabel: "omarchy-companion",
         },
       ],
@@ -932,7 +936,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     const threadShell: any = {
       id: "thread-proj-1",
       projectId: "proj-1",
-      title: "Task with question",
+      title: "Thread with question",
       providerInstanceId: "codex:default",
       status: "running",
       activeRunId: "run-10",
@@ -1052,51 +1056,55 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     });
   });
 
-  it("enforces capability gating on answer, rejecting when 'answer' capability is absent", async () => {
+  it("enforces capability gating on answer, rejecting threads without answer capability", async () => {
     const companion = createCompanion();
     const threadKey: SubjectKey = {
       environmentId: "env-local",
       kind: "agent-thread",
       providerId: "codex",
-      providerInstanceId: "codex:default",
-      nativeId: "thread-gate-answer",
+      providerInstanceId: "codex-main",
+      nativeId: "thread-no-answer-cap",
+    };
+
+    companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
+      answer: async () => {},
+    });
+
+    // Subject has live question but base capabilities omit "answer"
+    const observation: SourceSubjectObservation = {
+      key: threadKey,
+      coverage: "managed",
+      freshness: "current",
+      execution: "running",
+      currentTurnId: "turn-1",
+      attention: [
+        {
+          id: "req-q1",
+          requestId: "req-q1",
+          kind: "answer",
+          turnId: "turn-1",
+          live: true,
+          summary: "Question",
+        },
+      ],
+      capabilities: ["prompt", "approve"], // "answer" omitted
+      title: "Thread without answer capability",
     };
 
     companion.ingestSourceSnapshot({
       sourceId: T3_ENGINE_SOURCE_ID,
       epoch: 1,
       sequence: 1,
-      subjects: [
-        {
-          key: threadKey,
-          coverage: "managed",
-          freshness: "current",
-          execution: "running",
-          currentTurnId: "turn-gate-1",
-          attention: [
-            {
-              id: "req-q-gate",
-              requestId: "req-q-gate",
-              kind: "answer",
-              turnId: "turn-gate-1",
-              live: true,
-              summary: "Prompt response",
-              operation: "user_input",
-            },
-          ],
-          capabilities: ["prompt"], // "answer" missing
-          title: "Gated Thread",
-        },
-      ],
+      subjects: [observation],
     });
 
     await expect(
       companion.dispatch({
         type: "answer",
         subjectKey: threadKey,
-        turnId: "turn-gate-1",
-        requestId: "req-q-gate",
-        text: "my-answer",
+        turnId: "turn-1",
+        requestId: "req-q1",
+        text: "hello",
       }),
     ).rejects.toMatchObject({
       code: "capability_unavailable",
@@ -1188,6 +1196,61 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     expect(answerCalled).toBe(true);
   });
 
+  it("strictly rejects approve and answer commands when turnId is missing on request", async () => {
+    const companion = createCompanion();
+    const threadKey: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex-main",
+      nativeId: "thread-strict-turns",
+    };
+
+    companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
+      approve: async () => {},
+      answer: async () => {},
+    });
+
+    // Ingest observation where request has no bound turnId
+    const observation: SourceSubjectObservation = {
+      key: threadKey,
+      coverage: "managed",
+      freshness: "current",
+      execution: "running",
+      attention: [
+        {
+          id: "req-unbound",
+          requestId: "req-unbound",
+          kind: "answer",
+          live: true,
+          summary: "Unbound question",
+        },
+      ],
+      capabilities: ["prompt", "answer"],
+      title: "Thread with unbound attention request",
+    };
+
+    companion.ingestSourceSnapshot({
+      sourceId: T3_ENGINE_SOURCE_ID,
+      epoch: 1,
+      sequence: 1,
+      subjects: [observation],
+    });
+
+    // Dispatching answer against an unbound request must fail turn_mismatch
+    await expect(
+      companion.dispatch({
+        type: "answer",
+        subjectKey: threadKey,
+        turnId: "arbitrary-turn-id",
+        requestId: "req-unbound",
+        text: "hello",
+      }),
+    ).rejects.toMatchObject({
+      code: "turn_mismatch",
+    });
+  });
+
   it("validates workspace directory existence and directory type via validateWorkspaceDirectory", async () => {
     const tempDir = await makeTempDir("test-ws-valid-");
     const testFile = NodePath.join(tempDir, "regular-file.txt");
@@ -1206,6 +1269,118 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     expect(() => validateWorkspaceDirectory(testFile)).toThrow(
       /Workspace path is not a directory/,
     );
+  });
+
+  it("validates directory existence and type for workspace paths", async () => {
+    const testDir = await makeTempDir("ws-dir-test-");
+    const testFile = NodePath.join(testDir, "regular-file.txt");
+    await NodeFS.writeFile(testFile, "hello");
+
+    expect(isValidDirectory(testDir)).toBe(true);
+    expect(isValidDirectory(testFile)).toBe(false);
+    expect(isValidDirectory(NodePath.join(testDir, "nonexistent"))).toBe(false);
+
+    const validCheck = resolveAndValidateWorkspaceDirectory(testDir);
+    expect(validCheck.ok).toBe(true);
+    if (validCheck.ok) {
+      expect(validCheck.path).toBe(NodePath.resolve(testDir));
+    }
+    const invalidCheck = resolveAndValidateWorkspaceDirectory(testFile);
+    expect(invalidCheck.ok).toBe(false);
+  });
+
+  it("parses socket subject key and validates CLI subject ID helper", () => {
+    expect(parseSocketSubjectKey({})).toBeNull();
+    expect(parseSocketSubjectKey({ subjectId: "invalid" })).toBeNull();
+
+    const validId = "env-local:agent-thread:codex:codex-instance:thread-123";
+    const parsed = parseSocketSubjectKey({ subjectId: validId });
+    expect(parsed).toEqual({
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex-instance",
+      nativeId: "thread-123",
+    });
+
+    expect(requireCliSubjectId(validId, "Usage...")).toBe(validId);
+  });
+
+  it("strictly enforces request kind gating between approve and answer", async () => {
+    const companion = createCompanion();
+    const threadKey: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex-main",
+      nativeId: "thread-kind-gating",
+    };
+
+    companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
+      approve: async () => {},
+      answer: async () => {},
+    });
+
+    // Ingest thread with both an approval request and a question request
+    const observation: SourceSubjectObservation = {
+      key: threadKey,
+      coverage: "managed",
+      freshness: "current",
+      execution: "running",
+      attention: [
+        {
+          id: "req-perm-1",
+          requestId: "req-perm-1",
+          kind: "approval",
+          turnId: "turn-kg-1",
+          live: true,
+          summary: "Permission request",
+        },
+        {
+          id: "req-input-1",
+          requestId: "req-input-1",
+          kind: "answer",
+          turnId: "turn-kg-1",
+          live: true,
+          summary: "Question request",
+        },
+      ],
+      capabilities: ["prompt", "approve", "answer"],
+      title: "Thread with mixed requests",
+    };
+
+    companion.ingestSourceSnapshot({
+      sourceId: T3_ENGINE_SOURCE_ID,
+      epoch: 1,
+      sequence: 1,
+      subjects: [observation],
+    });
+
+    // Dispatching approve against a question request must fail with capability_unavailable
+    await expect(
+      companion.dispatch({
+        type: "approve",
+        subjectKey: threadKey,
+        turnId: "turn-kg-1",
+        requestId: "req-input-1",
+        decision: "accept",
+      }),
+    ).rejects.toMatchObject({
+      code: "capability_unavailable",
+    });
+
+    // Dispatching answer against an approval request must fail with capability_unavailable
+    await expect(
+      companion.dispatch({
+        type: "answer",
+        subjectKey: threadKey,
+        turnId: "turn-kg-1",
+        requestId: "req-perm-1",
+        text: "hello",
+      }),
+    ).rejects.toMatchObject({
+      code: "capability_unavailable",
+    });
   });
 
   it("advertises capabilities strictly matching registered handlers and live attention requests", async () => {

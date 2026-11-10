@@ -1,9 +1,12 @@
-export { createCompanion, formatSubjectKey, normalizeAnswerMap } from "./companion.ts";
+export { createCompanion, formatSubjectKey, normalizeAnswerMap, parseSubjectIdToKey } from "./companion.ts";
 export { redactSecrets, sanitizeDisplayLabel, sanitizeEndpointUrl } from "./privacy.ts";
 export {
+  PERMISSION_REQUEST_KINDS,
   T3_ENGINE_SOURCE_ID,
+  isValidDirectory,
   launchDesktopBrowser,
   mapThreadShellToObservation,
+  resolveAndValidateWorkspaceDirectory,
   resolveWorkspacePath,
   startCompanionRuntime,
   validateWorkspaceDirectory,

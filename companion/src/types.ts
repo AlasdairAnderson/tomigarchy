@@ -189,7 +189,7 @@ export type SubjectCommand =
       readonly subjectKey: SubjectKey;
       readonly turnId: string;
       readonly requestId: string;
-      readonly text: string;
+      readonly text?: string;
       readonly questionId?: string;
       readonly answers?: Readonly<Record<string, unknown>>;
     }
@@ -310,7 +310,7 @@ export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandle
     readonly subjectKey: SubjectKey;
     readonly turnId: string;
     readonly requestId: string;
-    readonly text: string;
+    readonly text?: string;
     readonly questionId?: string;
     readonly answers?: Readonly<Record<string, unknown>>;
   }) => Promise<void>;
