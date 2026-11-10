@@ -269,13 +269,7 @@ export function mapThreadShellToObservation(input: {
   const attention: AttentionRequest[] = [];
   if (thread.pendingRuntimeRequest !== null) {
     const isUserInput = thread.pendingRuntimeRequest.kind === "user_input";
-    const isApproval =
-      thread.pendingRuntimeRequest.kind === "permission" ||
-      thread.pendingRuntimeRequest.kind === "approval" ||
-      thread.pendingRuntimeRequest.kind === "command" ||
-      thread.pendingRuntimeRequest.kind === "file-change" ||
-      thread.pendingRuntimeRequest.kind === "file-read" ||
-      thread.pendingRuntimeRequest.kind === "mcp-elicitation";
+    const isApproval = PERMISSION_REQUEST_KINDS.has(thread.pendingRuntimeRequest.kind);
     const reqKind = isUserInput ? "answer" : isApproval ? "approval" : undefined;
     if (reqKind !== undefined) {
       const boundTurnId =

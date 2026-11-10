@@ -701,44 +701,44 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     },
 
     async dispatch(command: CompanionCommand): Promise<CompanionCommandResult> {
-      if (command.type === "start") {
+      const requireEngineHandler = <K extends keyof SubjectSourceCommandHandlers>(
+        method: K,
+        disconnectedMessage: string,
+        unsupportedMessage: string,
+      ): NonNullable<SubjectSourceCommandHandlers[K]> => {
         if (!engineStatus.connected) {
-          throw new CompanionCommandError(
-            "engine_unavailable",
-            "Cannot start a managed thread while the engine is disconnected.",
-          );
+          throw new CompanionCommandError("engine_unavailable", disconnectedMessage);
         }
         const handlers = handlersBySource.get("t3-engine");
-        if (!handlers?.start) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "No connected engine handler supports starting threads.",
-          );
+        const handler = handlers?.[method];
+        if (!handler) {
+          throw new CompanionCommandError("capability_unavailable", unsupportedMessage);
         }
+        return handler as NonNullable<SubjectSourceCommandHandlers[K]>;
+      };
+
+      if (command.type === "start") {
+        const handler = requireEngineHandler(
+          "start",
+          "Cannot start a managed thread while the engine is disconnected.",
+          "No connected engine handler supports starting threads.",
+        );
         emitLog("info", "Starting managed thread", {
           providerId: command.providerId,
           cwd: command.cwd,
           prompt: command.prompt,
         });
-        const subjectKey = await handlers.start(command);
+        const subjectKey = await handler(command);
         return { type: "started", subjectKey };
       }
 
       if (command.type === "configureProvider") {
-        if (!engineStatus.connected) {
-          throw new CompanionCommandError(
-            "engine_unavailable",
-            "Cannot configure provider while the engine is disconnected.",
-          );
-        }
-        const handlers = handlersBySource.get("t3-engine");
-        if (!handlers?.configureProvider) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "No connected engine handler supports configuring providers.",
-          );
-        }
-        const result = await handlers.configureProvider(command);
+        const handler = requireEngineHandler(
+          "configureProvider",
+          "Cannot configure provider while the engine is disconnected.",
+          "No connected engine handler supports configuring providers.",
+        );
+        const result = await handler(command);
         return {
           type: "provider_configured",
           providerId: command.providerId,
@@ -747,20 +747,12 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       }
 
       if (command.type === "authStart") {
-        if (!engineStatus.connected) {
-          throw new CompanionCommandError(
-            "engine_unavailable",
-            "Cannot start authentication while the engine is disconnected.",
-          );
-        }
-        const handlers = handlersBySource.get("t3-engine");
-        if (!handlers?.authStart) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "No connected engine handler supports provider authentication.",
-          );
-        }
-        const result = await handlers.authStart(command);
+        const handler = requireEngineHandler(
+          "authStart",
+          "Cannot start authentication while the engine is disconnected.",
+          "No connected engine handler supports provider authentication.",
+        );
+        const result = await handler(command);
         return {
           type: "auth_started",
           providerId: command.providerId,
@@ -769,38 +761,22 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       }
 
       if (command.type === "authCancel") {
-        if (!engineStatus.connected) {
-          throw new CompanionCommandError(
-            "engine_unavailable",
-            "Cannot cancel authentication while the engine is disconnected.",
-          );
-        }
-        const handlers = handlersBySource.get("t3-engine");
-        if (!handlers?.authCancel) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "No connected engine handler supports cancelling provider authentication.",
-          );
-        }
-        await handlers.authCancel(command);
+        const handler = requireEngineHandler(
+          "authCancel",
+          "Cannot cancel authentication while the engine is disconnected.",
+          "No connected engine handler supports cancelling provider authentication.",
+        );
+        await handler(command);
         return { type: "auth_cancelled", providerId: command.providerId };
       }
 
       if (command.type === "authLogout") {
-        if (!engineStatus.connected) {
-          throw new CompanionCommandError(
-            "engine_unavailable",
-            "Cannot logout provider while the engine is disconnected.",
-          );
-        }
-        const handlers = handlersBySource.get("t3-engine");
-        if (!handlers?.authLogout) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "No connected engine handler supports provider logout.",
-          );
-        }
-        await handlers.authLogout(command);
+        const handler = requireEngineHandler(
+          "authLogout",
+          "Cannot logout provider while the engine is disconnected.",
+          "No connected engine handler supports provider logout.",
+        );
+        await handler(command);
         return { type: "auth_logged_out", providerId: command.providerId };
       }
 
