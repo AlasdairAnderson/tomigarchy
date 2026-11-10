@@ -37,6 +37,21 @@ export function formatSubjectKey(key: SubjectKey): string {
   return parts.map((part) => encodeURIComponent(part)).join(":");
 }
 
+export function normalizeAnswerMap(
+  text: string,
+  questionId?: string,
+  answers?: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> {
+  if (answers && Object.keys(answers).length > 0) {
+    if (questionId && !(questionId in answers) && text) {
+      return { ...answers, [questionId]: text };
+    }
+    return answers;
+  }
+  const key = questionId || "answer";
+  return { [key]: text };
+}
+
 export function parseSubjectIdToKey(subjectId: string): SubjectKey | undefined {
   const parts = subjectId.split(":").map((p) => decodeURIComponent(p));
   if (parts.length !== 5) return undefined;
@@ -356,7 +371,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     }
 
     const sanitizedAttention: ReadonlyArray<AttentionRequest> = obs.attention.map((item) => {
-      const requestId = item.requestId ?? item.id ?? "req-unknown";
+      const requestId = item.requestId || item.id || "req-unknown";
       const summary = sanitizeOptionalLabel(item.summary);
       const operation = sanitizeOptionalLabel(item.operation);
       const resource = sanitizeOptionalLabel(item.resource);
@@ -851,6 +866,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         emitLog("info", "Routing approval decision", {
           subjectId,
           requestId: command.requestId,
+          turnId: command.turnId,
           decision: command.decision,
         });
         await handlers.approve(command);
@@ -891,18 +907,12 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         });
 
         const effectiveQuestionId =
-          command.questionId ?? matchingRequest.questionId ?? "answer";
-        const normalizedAnswers: Record<string, unknown> =
-          command.answers !== undefined
-            ? { ...command.answers }
-            : { [effectiveQuestionId]: command.text };
-        if (
-          matchingRequest.questionId &&
-          "answer" in normalizedAnswers &&
-          !(matchingRequest.questionId in normalizedAnswers)
-        ) {
-          normalizedAnswers[matchingRequest.questionId] = normalizedAnswers.answer;
-        }
+          command.questionId ?? matchingRequest.questionId;
+        const normalizedAnswers = normalizeAnswerMap(
+          command.text,
+          effectiveQuestionId,
+          command.answers,
+        );
 
         await handlers.answer({
           ...command,

@@ -10,11 +10,17 @@ import {
   formatSubjectKey,
   mapThreadShellToObservation,
   resolveWorkspacePath,
+  validateWorkspaceDirectory,
   T3_ENGINE_SOURCE_ID,
   type SourceSubjectObservation,
   type SubjectKey,
 } from "../src/index.ts";
 import {
+  decodeAnswerRequest,
+  decodeApproveRequest,
+  decodePromptRequest,
+  decodeResumeRequest,
+  decodeStartRequest,
   isValidDirectory,
   parseApprovalDecision,
   parseSocketSubjectKey,
@@ -314,6 +320,34 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     expect(approval.choices![0]!.id).toBe("accept");
     expect(approval.choices![1]!.id).toBe("decline");
 
+    // 0a. Reject approve command targeting live question request
+    await expect(
+      companion.dispatch({
+        type: "approve",
+        subjectKey: threadKey,
+        turnId: "turn-q",
+        requestId: "req-question-1",
+        decision: "accept",
+      }),
+    ).rejects.toMatchObject({
+      name: "CompanionCommandError",
+      code: "capability_unavailable",
+    });
+
+    // 0b. Reject answer command targeting live permission approval request
+    await expect(
+      companion.dispatch({
+        type: "answer",
+        subjectKey: threadKey,
+        turnId: "turn-p",
+        requestId: "req-perm-1",
+        text: "invalid answer",
+      }),
+    ).rejects.toMatchObject({
+      name: "CompanionCommandError",
+      code: "capability_unavailable",
+    });
+
     // 1. Submit answer for user-input question via dedicated answer command
     const answerResult = await companion.dispatch({
       type: "answer",
@@ -610,6 +644,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       subjectKey: observation!.key,
       turnId: "run-turn-100",
       requestId: "req-ui-42",
+      text: "5432",
       answers: { answer: "5432" },
     });
 
@@ -994,7 +1029,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
           prompt: "Confirm configuration?",
         },
       ],
-      capabilities: ["prompt", "approve", "answer"],
+      capabilities: ["prompt", "answer"],
       title: "Codex Thread with Settled Run",
     };
 
@@ -1076,7 +1111,92 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     });
   });
 
-  it("strictly rejects approve and answer commands when turnId is missing on request or mismatched", async () => {
+  it("strictly validates turn identity on answer, rejecting turnId mismatch or missing turnId", async () => {
+    const companion = createCompanion();
+    const threadKey: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex:default",
+      nativeId: "thread-turn-answer-test",
+    };
+
+    let answerCalled = false;
+    companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
+      answer: async () => {
+        answerCalled = true;
+      },
+    });
+
+    companion.ingestSourceSnapshot({
+      sourceId: T3_ENGINE_SOURCE_ID,
+      epoch: 1,
+      sequence: 1,
+      subjects: [
+        {
+          key: threadKey,
+          coverage: "managed",
+          freshness: "current",
+          execution: "running",
+          currentTurnId: "turn-live-answer",
+          attention: [
+            {
+              id: "req-answer-200",
+              requestId: "req-answer-200",
+              kind: "answer",
+              turnId: "turn-live-answer",
+              live: true,
+              summary: "Select branch",
+              operation: "user_input",
+            },
+          ],
+          capabilities: ["prompt", "answer"],
+          title: "Answer Turn Thread",
+        },
+      ],
+    });
+
+    // Mismatched turn ID rejected
+    await expect(
+      companion.dispatch({
+        type: "answer",
+        subjectKey: threadKey,
+        turnId: "turn-old-1",
+        requestId: "req-answer-200",
+        text: "main",
+      }),
+    ).rejects.toMatchObject({
+      code: "turn_mismatch",
+    });
+    expect(answerCalled).toBe(false);
+
+    // Empty turn ID rejected
+    await expect(
+      companion.dispatch({
+        type: "answer",
+        subjectKey: threadKey,
+        turnId: "",
+        requestId: "req-answer-200",
+        text: "main",
+      }),
+    ).rejects.toMatchObject({
+      code: "turn_mismatch",
+    });
+    expect(answerCalled).toBe(false);
+
+    // Matching turn ID succeeds
+    const ok = await companion.dispatch({
+      type: "answer",
+      subjectKey: threadKey,
+      turnId: "turn-live-answer",
+      requestId: "req-answer-200",
+      text: "main",
+    });
+    expect(ok.type).toBe("answered");
+    expect(answerCalled).toBe(true);
+  });
+
+  it("strictly rejects approve and answer commands when turnId is missing on request", async () => {
     const companion = createCompanion();
     const threadKey: SubjectKey = {
       environmentId: "env-local",
@@ -1129,6 +1249,26 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     ).rejects.toMatchObject({
       code: "turn_mismatch",
     });
+  });
+
+  it("validates workspace directory existence and directory type via validateWorkspaceDirectory", async () => {
+    const tempDir = await makeTempDir("test-ws-valid-");
+    const testFile = NodePath.join(tempDir, "regular-file.txt");
+    await NodeFS.writeFile(testFile, "hello");
+
+    // Existing directory succeeds
+    const resolved = validateWorkspaceDirectory(tempDir);
+    expect(resolved).toBe(NodePath.resolve(tempDir));
+
+    // Non-existent path throws
+    expect(() => validateWorkspaceDirectory(NodePath.join(tempDir, "nonexistent"))).toThrow(
+      /Workspace directory does not exist/,
+    );
+
+    // Existing file (not directory) throws
+    expect(() => validateWorkspaceDirectory(testFile)).toThrow(
+      /Workspace path is not a directory/,
+    );
   });
 
   it("validates directory existence and type for workspace paths", async () => {
@@ -1241,5 +1381,88 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     ).rejects.toMatchObject({
       code: "capability_unavailable",
     });
+  });
+
+  it("advertises capabilities strictly matching registered handlers and live attention requests", async () => {
+    const threadShell: any = {
+      id: "thread-capabilities-test",
+      projectId: "proj-1",
+      title: "Capabilities Test Thread",
+      providerInstanceId: "codex:default",
+      modelSelection: { instanceId: "codex:default", model: "gpt-4o" },
+      activeRunId: null,
+      activityRunStatus: "idle",
+      status: "idle",
+      hasActionableProposedPlan: false,
+      itemCount: 1,
+      visibleItemCount: 1,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      archivedAt: null,
+      deletedAt: null,
+      lastVisitedAt: null,
+      latestRunCompletedAt: null,
+      pendingRuntimeRequest: null,
+      lineage: { sideChat: false, parentThreadId: null, branchPointTurnId: null } as any,
+    };
+
+    const obs = mapThreadShellToObservation({
+      environmentId: "env-test",
+      thread: threadShell,
+      projectsById: new Map([["proj-1", { id: "proj-1", title: "Project", workspaceRoot: "/workspace" } as any]]),
+    });
+
+    expect(obs).not.toBeNull();
+    expect(obs!.capabilities).toContain("prompt");
+    expect(obs!.capabilities).not.toContain("focus");
+  });
+
+  it("decodes and validates daemon socket request payloads using centralized helpers", async () => {
+    const validSubjectId = "env-local:agent-thread:codex:codex%3Adefault:thread-10";
+
+    // 1. decodeApproveRequest enforces valid decision
+    const approveReq = decodeApproveRequest({
+      subjectId: validSubjectId,
+      turnId: "turn-1",
+      requestId: "req-1",
+      decision: "accept",
+    });
+    expect(approveReq.decision).toBe("accept");
+    expect(approveReq.turnId).toBe("turn-1");
+    expect(approveReq.requestId).toBe("req-1");
+
+    expect(() =>
+      decodeApproveRequest({
+        subjectId: validSubjectId,
+        turnId: "turn-1",
+        requestId: "req-1",
+        decision: "invalid_choice",
+      }),
+    ).toThrow("invalid_decision");
+
+    // 2. decodeAnswerRequest normalizes answers map
+    const answerReq = decodeAnswerRequest({
+      subjectId: validSubjectId,
+      turnId: "turn-1",
+      requestId: "req-2",
+      answer: "my-response",
+      questionId: "q-db",
+    });
+    expect(answerReq.text).toBe("my-response");
+    expect(answerReq.questionId).toBe("q-db");
+    expect(answerReq.answers).toEqual({ "q-db": "my-response" });
+
+    // 3. decodePromptRequest and decodeResumeRequest
+    const promptReq = decodePromptRequest({
+      subjectId: validSubjectId,
+      text: "hello world",
+    });
+    expect(promptReq.text).toBe("hello world");
+
+    const resumeReq = decodeResumeRequest({
+      subjectId: validSubjectId,
+      prompt: "continue task",
+    });
+    expect(resumeReq.prompt).toBe("continue task");
   });
 });

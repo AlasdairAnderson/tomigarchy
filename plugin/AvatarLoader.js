@@ -116,6 +116,12 @@ function resolveAnimation(manifest, requestedState) {
   return DEFAULT_ANIMATION;
 }
 
+function isSnapshotExpired(snapshot, ttlMs) {
+  if (!snapshot || !snapshot.generatedAt) return false;
+  var generatedMs = Date.parse(snapshot.generatedAt);
+  return !isNaN(generatedMs) && (Date.now() - generatedMs) > (ttlMs || 30000);
+}
+
 function resolveCompanionState(snapshot) {
   if (!snapshot || typeof snapshot !== "object") {
     return "stale";
@@ -132,11 +138,8 @@ function resolveCompanionState(snapshot) {
   }
 
   // TTL freshness check: if snapshot has not been updated within 30s, treat as stale
-  if (snapshot.generatedAt) {
-    var generatedMs = Date.parse(snapshot.generatedAt);
-    if (!isNaN(generatedMs) && (Date.now() - generatedMs) > 30000) {
-      return "stale";
-    }
+  if (isSnapshotExpired(snapshot, 30000)) {
+    return "stale";
   }
 
   var pri = agg.priority;
@@ -153,11 +156,8 @@ function statusSummary(snapshot) {
   if (!snapshot || !snapshot.engine || snapshot.engine.connected === false) {
     return "Offline · Stale";
   }
-  if (snapshot.generatedAt) {
-    var generatedMs = Date.parse(snapshot.generatedAt);
-    if (!isNaN(generatedMs) && (Date.now() - generatedMs) > 30000) {
-      return "Offline · Stale (Snapshot Expired)";
-    }
+  if (isSnapshotExpired(snapshot, 30000)) {
+    return "Offline · Stale (Snapshot Expired)";
   }
   var agg = snapshot.aggregate || {};
   var counts = agg.counts || {};

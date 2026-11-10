@@ -48,7 +48,7 @@ import * as Stream from "effect/Stream";
 import { resolveServerConfig } from "../../vendor/t3code/apps/server/src/cli/config.ts";
 import * as ServerConfig from "../../vendor/t3code/apps/server/src/config.ts";
 import { runServer } from "../../vendor/t3code/apps/server/src/server.ts";
-import { createCompanion } from "./companion.ts";
+import { createCompanion, normalizeAnswerMap } from "./companion.ts";
 import { sanitizeDisplayLabel } from "./privacy.ts";
 import {
   type AttentionRequest,
@@ -163,6 +163,35 @@ export function resolveAndValidateWorkspaceDirectory(
   return { ok: true, path: resolved };
 }
 
+export function validateWorkspaceDirectory(
+  inputPath: string,
+  homeDir: string = NodeOS.homedir(),
+): string {
+  const resolved = resolveWorkspacePath(inputPath, homeDir);
+  let stat: FS.Stats;
+  try {
+    stat = FS.statSync(resolved);
+  } catch {
+    throw new Error(`Workspace directory does not exist: ${resolved}`);
+  }
+  if (!stat.isDirectory()) {
+    throw new Error(`Workspace path is not a directory: ${resolved}`);
+  }
+  return resolved;
+}
+
+function spawnDetachedFallback(command: string, args: string[]): void {
+  try {
+    const child = NodeChildProcess.spawn(command, args, {
+      detached: true,
+      stdio: "ignore",
+    });
+    child.on("error", () => {});
+    child.unref();
+  } catch {
+    /* ignore */
+  }
+}
 export function launchDesktopBrowser(url: string): void {
   if (process.env.NODE_ENV === "test" || process.env.TOMIGARCHY_NO_BROWSER === "1") {
     return;
@@ -173,33 +202,16 @@ export function launchDesktopBrowser(url: string): void {
       stdio: "ignore",
     });
     child.on("error", () => {
-      try {
-        const fallback = NodeChildProcess.spawn("xdg-open", [url], {
-          detached: true,
-          stdio: "ignore",
-        });
-        fallback.on("error", () => {});
-        fallback.unref();
-      } catch {
-        /* ignore */
-      }
+      spawnDetachedFallback("xdg-open", [url]);
     });
     child.unref();
   } catch {
-    try {
-      const fallback = NodeChildProcess.spawn("xdg-open", [url], {
-        detached: true,
-        stdio: "ignore",
-      });
-      fallback.on("error", () => {});
-      fallback.unref();
-    } catch {
-      /* ignore */
-    }
+    spawnDetachedFallback("xdg-open", [url]);
   }
 }
 
-function inferProviderId(providerInstanceId: string): string {
+function inferProviderId(providerInstanceId?: string): string {
+  if (!providerInstanceId) return "codex";
   const separatorIdx = providerInstanceId.indexOf(":");
   const base = separatorIdx >= 0 ? providerInstanceId.slice(0, separatorIdx) : providerInstanceId;
   return base.trim() || "codex";
@@ -216,7 +228,7 @@ export function mapThreadShellToObservation(input: {
   if (thread.deletedAt !== null || thread.archivedAt !== null) {
     return null;
   }
-  if (thread.lineage.sideChat === true) {
+  if (thread.lineage?.sideChat === true) {
     return null;
   }
 
@@ -230,7 +242,7 @@ export function mapThreadShellToObservation(input: {
   };
 
   let parent: SubjectKey | undefined;
-  if (thread.lineage.parentThreadId !== null) {
+  if (thread.lineage?.parentThreadId != null) {
     const parentThread = threadsById?.get(thread.lineage.parentThreadId);
     const parentInstanceId = parentThread?.providerInstanceId ?? thread.providerInstanceId;
     parent = {
@@ -857,24 +869,28 @@ export async function startCompanionRuntime(
 
     adapterSequence += hasSequenceGap ? 2 : 1;
 
-    if (item.kind === "thread.removed") {
-      const existing = threadsById.get(item.threadId);
-      threadsById.delete(item.threadId);
-      const instanceId = existing?.providerInstanceId ?? "codex";
+    const dispatchSubjectRemove = (threadId: string, instanceId: string, sequence: number) => {
+      threadsById.delete(threadId);
       companion.ingestSourceEvent({
         sourceId: T3_ENGINE_SOURCE_ID,
         epoch,
         sequence: adapterSequence,
-        eventId: `engine-seq-${item.sequence}`,
+        eventId: `engine-seq-${sequence}`,
         kind: "subject.remove",
         subjectKey: {
           environmentId,
           kind: "agent-thread",
           providerId: inferProviderId(instanceId),
           providerInstanceId: instanceId,
-          nativeId: item.threadId,
+          nativeId: threadId,
         },
       });
+    };
+
+    if (item.kind === "thread.removed") {
+      const existing = threadsById.get(item.threadId);
+      const instanceId = existing?.providerInstanceId ?? "codex";
+      dispatchSubjectRemove(item.threadId, instanceId, item.sequence);
       return;
     }
 
@@ -885,22 +901,8 @@ export async function startCompanionRuntime(
         item.thread.archivedAt !== null
       ) {
         const existing = threadsById.get(item.thread.id);
-        threadsById.delete(item.thread.id);
         const instanceId = existing?.providerInstanceId ?? item.thread.providerInstanceId;
-        companion.ingestSourceEvent({
-          sourceId: T3_ENGINE_SOURCE_ID,
-          epoch,
-          sequence: adapterSequence,
-          eventId: `engine-seq-${item.sequence}`,
-          kind: "subject.remove",
-          subjectKey: {
-            environmentId,
-            kind: "agent-thread",
-            providerId: inferProviderId(instanceId),
-            providerInstanceId: instanceId,
-            nativeId: item.thread.id,
-          },
-        });
+        dispatchSubjectRemove(item.thread.id, instanceId, item.sequence);
         return;
       }
 
@@ -1176,9 +1178,7 @@ export async function startCompanionRuntime(
             threadId: ThreadId.make(input.subjectKey.nativeId),
             requestId: RuntimeRequestId.make(input.requestId),
             decision: "accept",
-            answers:
-              input.answers ??
-              (input.questionId ? { [input.questionId]: input.text } : { answer: input.text }),
+            answers: normalizeAnswerMap(input.text, input.questionId, input.answers),
           }),
         );
       } catch (err: any) {
@@ -1201,6 +1201,22 @@ export async function startCompanionRuntime(
         throw new CompanionCommandError(
           "subject_not_found",
           `Thread ${input.subjectKey.nativeId} not found on connected engine.`,
+        );
+      }
+      if (
+        input.subjectKey.providerInstanceId &&
+        thread.modelSelection?.instanceId &&
+        String(thread.modelSelection.instanceId) !== input.subjectKey.providerInstanceId
+      ) {
+        throw new CompanionCommandError(
+          "identity_mismatch",
+          `Thread ${input.subjectKey.nativeId} instance ${thread.modelSelection.instanceId} does not match target instance ${input.subjectKey.providerInstanceId}.`,
+        );
+      }
+      if (thread.archivedAt !== null || thread.deletedAt !== null) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Thread ${input.subjectKey.nativeId} is archived or deleted.`,
         );
       }
       try {

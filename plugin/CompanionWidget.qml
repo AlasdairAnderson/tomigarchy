@@ -248,7 +248,10 @@ Panel {
   }
 
   function approveSubject(subjectId, requestId, turnId, decision) {
-    if (!subjectId || !requestId) return
+    if (!subjectId || !requestId) {
+      console.warn("[CompanionWidget] approveSubject missing required argument:", subjectId, requestId)
+      return
+    }
     dispatchCli(["approve", subjectId, requestId, turnId || "", decision || "accept"])
   }
 

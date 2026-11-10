@@ -5,12 +5,13 @@ import * as Path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { discoverAvatarPacks } from "./avatarPack.ts";
-import { createCompanion, formatSubjectKey, parseSubjectIdToKey } from "./companion.ts";
+import { createCompanion, formatSubjectKey, normalizeAnswerMap, parseSubjectIdToKey } from "./companion.ts";
 import {
   isValidDirectory,
   resolveAndValidateWorkspaceDirectory,
   resolveWorkspacePath,
   startCompanionRuntime,
+  validateWorkspaceDirectory,
 } from "./t3EngineAdapter.ts";
 import type {
   ApprovalDecision,
@@ -100,6 +101,128 @@ export function requireCliSubjectId(arg: string | undefined, usage: string): str
 }
 
 async function executeCliSocketCommand(
+  socketPath: string,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  try {
+    const resp = await sendSocketCommand(socketPath, payload);
+    console.log(JSON.stringify(resp, null, 2));
+  } catch (e: any) {
+    console.error(`Error communicating with companion daemon: ${e.message}`);
+    process.exit(1);
+  }
+}
+
+export function parseSubjectKeyFromRequest(req: { subjectId?: unknown }): SubjectKey {
+  const subjectId = typeof req.subjectId === "string" ? req.subjectId.trim() : "";
+  if (!subjectId) {
+    throw new Error("missing_subject_id");
+  }
+  const key = parseSubjectIdToKey(subjectId);
+  if (!key) {
+    throw new Error("invalid_subject_id");
+  }
+  return key;
+}
+
+export function parseSubjectCommandTarget(
+  args: string[],
+  usage: string,
+): { subjectId: string; subjectKey: SubjectKey } {
+  const subjectId = args[1]?.trim();
+  if (!subjectId) {
+    console.error(`Usage: ${usage}`);
+    process.exit(1);
+  }
+  const subjectKey = parseSubjectIdToKey(subjectId);
+  if (!subjectKey) {
+    console.error(`Invalid subject ID: ${subjectId}`);
+    process.exit(1);
+  }
+  return { subjectId, subjectKey };
+}
+
+export function decodeStartRequest(req: Record<string, unknown>): {
+  cwd: string;
+  prompt: string;
+  title?: string;
+} {
+  const resolvedCwd = validateWorkspaceDirectory(String(req.cwd || process.cwd()));
+  return {
+    cwd: resolvedCwd,
+    prompt: String(req.prompt || ""),
+    title: req.title ? String(req.title) : undefined,
+  };
+}
+
+export function decodePromptRequest(req: Record<string, unknown>): {
+  subjectKey: SubjectKey;
+  text: string;
+} {
+  const subjectKey = parseSubjectKeyFromRequest(req);
+  return {
+    subjectKey,
+    text: String(req.text || req.message || ""),
+  };
+}
+
+export function decodeApproveRequest(req: Record<string, unknown>): {
+  subjectKey: SubjectKey;
+  turnId: string;
+  requestId: string;
+  decision: ApprovalDecision;
+} {
+  const subjectKey = parseSubjectKeyFromRequest(req);
+  const decision = parseApprovalDecision(req.decision);
+  if (!decision) {
+    throw new Error("invalid_decision");
+  }
+  return {
+    subjectKey,
+    turnId: String(req.turnId || ""),
+    requestId: String(req.requestId || ""),
+    decision,
+  };
+}
+
+export function decodeAnswerRequest(req: Record<string, unknown>): {
+  subjectKey: SubjectKey;
+  turnId: string;
+  requestId: string;
+  text: string;
+  questionId?: string;
+  answers?: Record<string, unknown>;
+} {
+  const subjectKey = parseSubjectKeyFromRequest(req);
+  const text = String(req.answer ?? req.text ?? "");
+  const questionId = req.questionId ? String(req.questionId) : undefined;
+  const answers = normalizeAnswerMap(
+    text,
+    questionId,
+    req.answers as Record<string, unknown> | undefined,
+  );
+  return {
+    subjectKey,
+    turnId: String(req.turnId || ""),
+    requestId: String(req.requestId || ""),
+    text,
+    ...(questionId !== undefined ? { questionId } : {}),
+    answers: answers as Record<string, unknown>,
+  };
+}
+
+export function decodeResumeRequest(req: Record<string, unknown>): {
+  subjectKey: SubjectKey;
+  prompt?: string;
+} {
+  const subjectKey = parseSubjectKeyFromRequest(req);
+  return {
+    subjectKey,
+    prompt: req.prompt ? String(req.prompt) : undefined,
+  };
+}
+
+export async function executeSocketCommand(
   socketPath: string,
   payload: Record<string, unknown>,
 ): Promise<void> {
@@ -262,7 +385,7 @@ export async function runDaemon(): Promise<void> {
             requestId: String(req.requestId || ""),
             text,
             ...(questionId !== undefined ? { questionId } : {}),
-            ...(answers !== undefined ? { answers } : {}),
+            answers: answers ?? (questionId ? { [questionId]: text } : { answer: text }),
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "resume") {
@@ -486,7 +609,7 @@ export async function runCli(args: string[]): Promise<void> {
         turnId,
         answer,
         ...(questionId !== undefined ? { questionId } : {}),
-        answers: questionId ? { [questionId]: answer } : { answer },
+        answers: normalizeAnswerMap(answer, questionId),
       });
       break;
     }
