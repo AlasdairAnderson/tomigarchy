@@ -10,6 +10,7 @@ import {
 } from "./privacy.ts";
 import {
   CompanionCommandError,
+  type AttentionKind,
   type AttentionRequest,
   type Companion,
   type CompanionAggregateStatus,
@@ -34,6 +35,21 @@ import {
 export function formatSubjectKey(key: SubjectKey): string {
   const parts = [key.environmentId, key.kind, key.providerId, key.providerInstanceId, key.nativeId];
   return parts.map((part) => encodeURIComponent(part)).join(":");
+}
+
+export function parseSubjectIdToKey(subjectId: string): SubjectKey | undefined {
+  const parts = subjectId.split(":").map((p) => decodeURIComponent(p));
+  if (parts.length !== 5) return undefined;
+  const [environmentId, kind, providerId, providerInstanceId, nativeId] = parts;
+  if (!environmentId || !kind || !providerId || !providerInstanceId || !nativeId) return undefined;
+  if (kind !== "agent-thread" && kind !== "application") return undefined;
+  return {
+    environmentId,
+    kind,
+    providerId,
+    providerInstanceId,
+    nativeId,
+  };
 }
 
 interface StoredSubjectRecord {
@@ -173,7 +189,7 @@ function findAndValidateAttentionRequest(
   subject: WatchedSubject,
   requestId: string,
   turnId: string,
-  expectedKinds: ReadonlyArray<string>,
+  expectedKind: AttentionKind,
 ): AttentionRequest {
   const matchingRequest = subject.attention.find((req) => req.requestId === requestId);
   if (!matchingRequest || !matchingRequest.live) {
@@ -188,10 +204,10 @@ function findAndValidateAttentionRequest(
       `Turn mismatch for request ${requestId}: expected ${matchingRequest.turnId ?? "<none>"}, received ${turnId}.`,
     );
   }
-  if (!expectedKinds.includes(matchingRequest.kind)) {
+  if (matchingRequest.kind !== expectedKind) {
     throw new CompanionCommandError(
       "capability_unavailable",
-      `Attention request ${requestId} has kind '${matchingRequest.kind}', expected one of [${expectedKinds.join(", ")}].`,
+      `Attention request ${requestId} has kind '${matchingRequest.kind}', expected '${expectedKind}'.`,
     );
   }
   return matchingRequest;
@@ -841,7 +857,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           subject,
           command.requestId,
           command.turnId,
-          ["approval", "permission"],
+          "approval",
         );
         if (!subject.capabilities.includes("approve")) {
           throw new CompanionCommandError(
@@ -877,7 +893,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           subject,
           command.requestId,
           command.turnId,
-          ["answer", "user_input"],
+          "answer",
         );
         if (!subject.capabilities.includes("answer")) {
           throw new CompanionCommandError(

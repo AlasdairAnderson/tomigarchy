@@ -1,5 +1,6 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as FS from "node:fs";
 import * as NodeFS from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -130,6 +131,36 @@ export function resolveWorkspacePath(
     expanded = NodePath.join(homeDir, trimmed.slice(2));
   }
   return NodePath.resolve(expanded);
+}
+
+export const PERMISSION_REQUEST_KINDS: ReadonlySet<string> = new Set([
+  "permission",
+  "approval",
+  "command",
+  "file-change",
+  "file-read",
+  "mcp-elicitation",
+]);
+
+export function isValidDirectory(path: string): boolean {
+  try {
+    return FS.statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+export function resolveAndValidateWorkspaceDirectory(
+  workspacePath: string,
+): { ok: true; path: string } | { ok: false; error: string } {
+  const resolved = resolveWorkspacePath(workspacePath);
+  if (!isValidDirectory(resolved)) {
+    return {
+      ok: false,
+      error: `Workspace directory does not exist or is not a directory: ${resolved}`,
+    };
+  }
+  return { ok: true, path: resolved };
 }
 
 export function launchDesktopBrowser(url: string): void {
@@ -921,22 +952,11 @@ export async function startCompanionRuntime(
   );
 
   const ensureProjectForCwd = async (cwd: string): Promise<ProjectId> => {
-    const normalizedCwd = resolveWorkspacePath(cwd);
-    try {
-      const stat = await NodeFS.stat(normalizedCwd);
-      if (!stat.isDirectory()) {
-        throw new CompanionCommandError(
-          "capability_unavailable",
-          `Workspace path "${normalizedCwd}" is not a directory.`,
-        );
-      }
-    } catch (err: any) {
-      if (err instanceof CompanionCommandError) throw err;
-      throw new CompanionCommandError(
-        "capability_unavailable",
-        `Workspace directory does not exist: ${normalizedCwd}`,
-      );
+    const dirCheck = resolveAndValidateWorkspaceDirectory(cwd);
+    if (!dirCheck.ok) {
+      throw new CompanionCommandError("capability_unavailable", dirCheck.error);
     }
+    const normalizedCwd = dirCheck.path;
     for (const existing of projectsById.values()) {
       if (NodePath.resolve(existing.workspaceRoot) === normalizedCwd) {
         return existing.id;
@@ -961,7 +981,7 @@ export async function startCompanionRuntime(
 
   const validatePendingRequestPreconditions = (
     input: { subjectKey: SubjectKey; requestId: string; turnId: string },
-    actionName: string,
+    action: "approve" | "answer",
   ): OrchestrationV2ThreadShell => {
     if (input.subjectKey.environmentId !== environmentId) {
       throw new CompanionCommandError(
@@ -991,25 +1011,29 @@ export async function startCompanionRuntime(
         `Attention request ${input.requestId} is no longer pending on thread ${input.subjectKey.nativeId}.`,
       );
     }
-    const isUserInput = thread.pendingRuntimeRequest.kind === "user_input";
-    if (actionName === "Approval" && isUserInput) {
-      throw new CompanionCommandError(
-        "capability_unavailable",
-        `Attention request ${input.requestId} is a question awaiting answer, not an approval request.`,
-      );
-    }
-    if (actionName === "Answer" && !isUserInput) {
-      throw new CompanionCommandError(
-        "capability_unavailable",
-        `Attention request ${input.requestId} is an approval request, not a question.`,
-      );
+    const kind = thread.pendingRuntimeRequest.kind;
+    if (action === "approve") {
+      if (!PERMISSION_REQUEST_KINDS.has(kind)) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Attention request ${input.requestId} has kind '${kind}', expected a permission approval request.`,
+        );
+      }
+    } else if (action === "answer") {
+      if (kind !== "user_input") {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Attention request ${input.requestId} has kind '${kind}', expected a user_input question request.`,
+        );
+      }
     }
     const boundTurnId =
       (thread.pendingRuntimeRequest as any)?.turnId ?? thread.activeRunId ?? thread.latestRunId;
     if (!boundTurnId || input.turnId !== boundTurnId) {
+      const actionDisplay = action === "approve" ? "Approval" : "Answer";
       throw new CompanionCommandError(
         "turn_mismatch",
-        `${actionName} turn mismatch: expected ${boundTurnId ?? "active turn"}, received ${input.turnId}.`,
+        `${actionDisplay} turn mismatch: expected ${boundTurnId ?? "active turn"}, received ${input.turnId}.`,
       );
     }
     return thread;
@@ -1129,7 +1153,7 @@ export async function startCompanionRuntime(
     },
 
     approve: async (input) => {
-      validatePendingRequestPreconditions(input, "Approval");
+      validatePendingRequestPreconditions(input, "approve");
       try {
         await Effect.runPromise(
           rpcClient["orchestration.dispatchCommand"]({
@@ -1149,7 +1173,7 @@ export async function startCompanionRuntime(
     },
 
     answer: async (input) => {
-      validatePendingRequestPreconditions(input, "Answer");
+      validatePendingRequestPreconditions(input, "answer");
       try {
         await Effect.runPromise(
           rpcClient["orchestration.dispatchCommand"]({

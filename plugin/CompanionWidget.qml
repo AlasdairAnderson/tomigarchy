@@ -248,16 +248,16 @@ Panel {
   }
 
   function approveSubject(subjectId, requestId, turnId, decision) {
-    if (!subjectId || !requestId || !turnId) return
-    dispatchCli(["approve", subjectId, requestId, turnId, decision || "accept"])
+    if (!subjectId || !requestId) return
+    dispatchCli(["approve", subjectId, requestId, turnId || "", decision || "accept"])
   }
 
   function answerSubject(subjectId, requestId, turnId, answer, questionId) {
-    if (!subjectId || !requestId || !turnId || !answer) {
-      console.warn("[CompanionWidget] answerSubject missing required argument:", subjectId, requestId, turnId, answer)
+    if (!subjectId || !requestId || !answer) {
+      console.warn("[CompanionWidget] answerSubject missing required argument:", subjectId, requestId, answer)
       return
     }
-    var args = ["answer", subjectId, requestId, turnId, answer]
+    var args = ["answer", subjectId, requestId, turnId || "", answer]
     if (questionId) {
       args.push("--question-id=" + questionId)
     }
