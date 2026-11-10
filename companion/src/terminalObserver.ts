@@ -8,9 +8,12 @@ type RunCommand = (file: string, args: string[]) => Promise<string>;
 const runCommand: RunCommand = async (file, args) =>
   (await exec(file, args, { timeout: 3000, maxBuffer: 1024 * 1024 })).stdout;
 
+export type WindowAddress = string & { readonly __brand: "WindowAddress" };
+export type TmuxPane = string & { readonly __brand: "TmuxPane" };
+
 export interface TerminalFocusTarget {
-  readonly windowAddress: string;
-  readonly tmuxPane?: string;
+  readonly windowAddress: WindowAddress;
+  readonly tmuxPane?: TmuxPane;
 }
 
 function parseFocusTarget(
@@ -28,8 +31,8 @@ function parseFocusTarget(
     throw new Error("Invalid tmux pane");
   }
   return {
-    windowAddress: windowAddress.toLowerCase(),
-    ...(tmuxPane !== undefined ? { tmuxPane } : {}),
+    windowAddress: windowAddress.toLowerCase() as WindowAddress,
+    ...(tmuxPane !== undefined ? { tmuxPane: tmuxPane as TmuxPane } : {}),
   };
 }
 
