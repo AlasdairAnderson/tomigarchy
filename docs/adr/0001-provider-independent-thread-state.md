@@ -1,5 +1,7 @@
 # Provider-independent thread state with Codex and Claude Code first
 
+> **Status: Superseded by [ADR-0005](0005-t3code-engine-orchestration-and-omarchy-companion.md)** (previously refined by [ADR-0004](0004-headless-t3-engine-and-omarchy-companion.md)).
+
 Initial provider scope is narrowed to Codex first, and refined by [ADR-0004](0004-headless-t3-engine-and-omarchy-companion.md): an upstream-tracked headless T3 engine owns managed agent threads while Tomigarchy's companion seam wraps thread state in a `WatchedSubject` envelope (`agent-thread` now, `application` monitors later) for the Omarchy avatar and panel.
 
 Initial provider scope is **Codex using ChatGPT authentication and Claude Code**. The companion owns a provider-independent thread model; adapters translate native observations into it. This lets the desktop remain consistent as providers are added without making the first provider's protocol the permanent model. Ordinary ChatGPT web/app conversation discovery is outside this initial integration pending a verified supported interface. Evidence and authentication constraints are recorded in [the research report](../research/agent-companion.md).

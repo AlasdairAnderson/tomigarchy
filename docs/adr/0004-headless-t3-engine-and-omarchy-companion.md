@@ -1,5 +1,7 @@
 # Upstream-tracked headless T3 engine with a native Omarchy avatar companion
 
+> **Status: Refined and operationalized by [ADR-0005](0005-t3code-engine-orchestration-and-omarchy-companion.md)**. Supersedes [ADR-0003](0003-shared-codex-owner-with-omarchy-panel.md).
+
 Use an upstream-tracked headless `t3code` server/provider engine (MIT) to own **managed threads**—starting with Codex via both existing CLI authentication and OpenAI's local open-source ChatGPT plan-sharing sign-in—and pair it with a separate Tomigarchy companion aggregator, swappable custom **avatar** packs, and a native Omarchy Quickshell plugin. Treat independently started terminal sessions and future local applications as **observed** watched subjects (`status`, `attention`, and `focus`) or imported **historical threads**, rather than requiring shared-daemon warm attachment. This supersedes [ADR-0003](0003-shared-codex-owner-with-omarchy-panel.md) and refines [ADR-0001](0001-provider-independent-thread-state.md).
 
 ## Why
