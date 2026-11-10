@@ -182,6 +182,12 @@ export async function runDaemon(): Promise<void> {
   process.on("SIGTERM", cleanup);
 }
 
+function extractSubjectKey(subjectId: unknown): SubjectKey {
+  const key = parseSubjectIdToKey(String(subjectId || ""));
+  if (!key) throw new Error("invalid_subject_id");
+  return key;
+}
+
 export function createCommandServer(
   companion: Companion,
   observer: ReturnType<typeof createTerminalObserver>,
@@ -205,18 +211,16 @@ export function createCommandServer(
           observer.receive(req.observation);
           socket.write(JSON.stringify({ ok: true }) + "\n");
         } else if (req.command === "focus") {
-          const key = parseSubjectIdToKey(String(req.subjectId || ""));
-          if (!key) throw new Error("invalid_subject_id");
-          const result = await companion.dispatch({ type: "focus", subjectKey: key });
+          const result = await companion.dispatch({
+            type: "focus",
+            subjectKey: extractSubjectKey(req.subjectId),
+          });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "acknowledge") {
-          const subjectId = String(req.subjectId || "");
-          const key = parseSubjectIdToKey(subjectId);
-          if (!key) {
-            socket.write(JSON.stringify({ ok: false, error: "invalid_subject_id" }) + "\n");
-            return;
-          }
-          const result = await companion.dispatch({ type: "acknowledge", subjectKey: key });
+          const result = await companion.dispatch({
+            type: "acknowledge",
+            subjectKey: extractSubjectKey(req.subjectId),
+          });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "start") {
           const result = await companion.dispatch({
@@ -228,30 +232,16 @@ export function createCommandServer(
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "reply" || req.command === "prompt") {
-          const subjectId = String(req.subjectId || "");
-          const key = parseSubjectIdToKey(subjectId);
-          if (!key) {
-            socket.write(JSON.stringify({ ok: false, error: "invalid_subject_id" }) + "\n");
-            return;
-          }
           const result = await companion.dispatch({
             type: "prompt",
-            subjectKey: key,
+            subjectKey: extractSubjectKey(req.subjectId),
             text: String(req.text || req.message || ""),
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "approve") {
-          const subjectId = String(req.subjectId || "");
-          const key = parseSubjectIdToKey(subjectId);
-          if (!key) {
-            socket.write(JSON.stringify({ ok: false, error: "invalid_subject_id" }) + "\n");
-            return;
-          }
+          const key = extractSubjectKey(req.subjectId);
           const decision = parseApprovalDecision(req.decision);
-          if (!decision) {
-            socket.write(JSON.stringify({ ok: false, error: "invalid_decision" }) + "\n");
-            return;
-          }
+          if (!decision) throw new Error("invalid_decision");
           let answers = req.answers as Record<string, unknown> | undefined;
           if (!answers && req.answer !== undefined) {
             const qId = req.questionId ? String(req.questionId) : undefined;
@@ -267,15 +257,9 @@ export function createCommandServer(
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");
         } else if (req.command === "resume") {
-          const subjectId = String(req.subjectId || "");
-          const key = parseSubjectIdToKey(subjectId);
-          if (!key) {
-            socket.write(JSON.stringify({ ok: false, error: "invalid_subject_id" }) + "\n");
-            return;
-          }
           const result = await companion.dispatch({
             type: "resume",
-            subjectKey: key,
+            subjectKey: extractSubjectKey(req.subjectId),
             ...(req.prompt ? { prompt: String(req.prompt) } : {}),
           });
           socket.write(JSON.stringify({ ok: true, result }) + "\n");

@@ -41,7 +41,11 @@ export async function focusTerminal(
   const clients: unknown = JSON.parse(await run("hyprctl", ["clients", "-j"]));
   if (
     !Array.isArray(clients) ||
-    !clients.some((client) => client.address === target.windowAddress)
+    !clients.some(
+      (client) =>
+        typeof client.address === "string" &&
+        client.address.toLowerCase() === target.windowAddress,
+    )
   ) {
     throw new Error("Terminal window no longer exists");
   }
@@ -62,13 +66,14 @@ export async function focusTerminal(
     !active ||
     typeof active !== "object" ||
     !("address" in active) ||
-    active.address !== target.windowAddress
+    typeof active.address !== "string" ||
+    active.address.toLowerCase() !== target.windowAddress
   ) {
     throw new Error("Terminal window did not become active");
   }
 }
 
-function identifier(value: unknown): string {
+function validateIdentifier(value: unknown): string {
   if (typeof value !== "string" || !/^[a-zA-Z0-9_.-]{1,128}$/.test(value)) {
     throw new Error("Invalid terminal session identifier");
   }
@@ -142,7 +147,7 @@ export function createTerminalObserver(
     receive(payload: unknown) {
       if (!payload || typeof payload !== "object") throw new Error("Invalid terminal observation");
       const input = payload as Record<string, unknown>;
-      const sessionId = identifier(input.sessionId);
+      const sessionId = validateIdentifier(input.sessionId);
       if (input.event === "exit") {
         sessions.delete(sessionId);
         publish();
@@ -152,7 +157,7 @@ export function createTerminalObserver(
         throw new Error("Invalid terminal event");
       if (!sessions.has(sessionId) && sessions.size >= 1024)
         throw new Error("Too many terminal sessions");
-      const providerId = identifier(input.providerId);
+      const providerId = validateIdentifier(input.providerId);
       if (
         input.execution !== "running" &&
         input.execution !== "idle" &&
