@@ -1,4 +1,6 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as FS from "node:fs";
 import * as NodeFS from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -117,6 +119,86 @@ function toWsOrigin(httpOrigin: string): string {
   return parsed.toString().replace(/\/$/u, "");
 }
 
+export function resolveWorkspacePath(
+  inputPath: string,
+  homeDir: string = NodeOS.homedir(),
+): string {
+  const trimmed = inputPath.trim();
+  let expanded = trimmed;
+  if (trimmed === "~") {
+    expanded = homeDir;
+  } else if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+    expanded = NodePath.join(homeDir, trimmed.slice(2));
+  }
+  return NodePath.resolve(expanded);
+}
+
+export const PERMISSION_REQUEST_KINDS: ReadonlySet<string> = new Set([
+  "permission",
+  "approval",
+  "command",
+  "file-change",
+  "file-read",
+  "mcp-elicitation",
+]);
+
+export function isValidDirectory(path: string): boolean {
+  try {
+    return FS.statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+export function resolveAndValidateWorkspaceDirectory(
+  workspacePath: string,
+): { ok: true; path: string } | { ok: false; error: string } {
+  const resolved = resolveWorkspacePath(workspacePath);
+  if (!isValidDirectory(resolved)) {
+    return {
+      ok: false,
+      error: `Workspace directory does not exist or is not a directory: ${resolved}`,
+    };
+  }
+  return { ok: true, path: resolved };
+}
+
+export function launchDesktopBrowser(url: string): void {
+  if (process.env.NODE_ENV === "test" || process.env.TOMIGARCHY_NO_BROWSER === "1") {
+    return;
+  }
+  try {
+    const child = NodeChildProcess.spawn("omarchy", ["launch", "browser", url], {
+      detached: true,
+      stdio: "ignore",
+    });
+    child.on("error", () => {
+      try {
+        const fallback = NodeChildProcess.spawn("xdg-open", [url], {
+          detached: true,
+          stdio: "ignore",
+        });
+        fallback.on("error", () => {});
+        fallback.unref();
+      } catch {
+        /* ignore */
+      }
+    });
+    child.unref();
+  } catch {
+    try {
+      const fallback = NodeChildProcess.spawn("xdg-open", [url], {
+        detached: true,
+        stdio: "ignore",
+      });
+      fallback.on("error", () => {});
+      fallback.unref();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 function inferProviderId(providerInstanceId: string): string {
   const separatorIdx = providerInstanceId.indexOf(":");
   const base = separatorIdx >= 0 ? providerInstanceId.slice(0, separatorIdx) : providerInstanceId;
@@ -187,8 +269,14 @@ export function mapThreadShellToObservation(input: {
   const attention: AttentionRequest[] = [];
   if (thread.pendingRuntimeRequest !== null) {
     const isUserInput = thread.pendingRuntimeRequest.kind === "user_input";
-    const reqKind = isUserInput ? "answer" : "approval";
-    const boundTurnId = thread.activeRunId ?? thread.latestRunId ?? undefined;
+    const isApproval = PERMISSION_REQUEST_KINDS.has(thread.pendingRuntimeRequest.kind);
+    const reqKind = isUserInput ? "answer" : isApproval ? "approval" : undefined;
+    if (reqKind !== undefined) {
+      const boundTurnId =
+      (thread.pendingRuntimeRequest as any)?.turnId ??
+      thread.activeRunId ??
+      thread.latestRunId ??
+      undefined;
 
     const pendingSummary = thread.pendingRuntimeRequest as any;
     const questionsList =
@@ -243,6 +331,7 @@ export function mapThreadShellToObservation(input: {
       ...(questionId !== undefined ? { questionId } : {}),
       ...(questionHeader !== undefined ? { questionHeader } : {}),
     });
+    }
   }
 
   let turnOutcome: SourceSubjectObservation["turnOutcome"];
@@ -267,8 +356,11 @@ export function mapThreadShellToObservation(input: {
   const capabilities: Array<Exclude<SubjectCapability, "acknowledge">> = [];
   if (coverage === "managed" && providerId === "codex") {
     capabilities.push("prompt");
-    if (attention.some((item) => item.live)) {
+    if (attention.some((item) => item.live && item.kind === "approval")) {
       capabilities.push("approve");
+    }
+    if (attention.some((item) => item.live && item.kind === "answer")) {
+      capabilities.push("answer");
     }
   } else if (coverage === "historical" && providerId === "codex") {
     capabilities.push("resume");
@@ -569,9 +661,49 @@ export async function startCompanionRuntime(
 
   const projectsById = new Map<string, OrchestrationProjectShell>();
   const threadsById = new Map<string, OrchestrationV2ThreadShell>();
+  const questionsByRequestId = new Map<string, ReadonlyArray<any>>();
+  let currentAuthFlowId: string | undefined;
   let epoch = Date.now();
   let lastEngineSequence = 0;
   let adapterSequence = 0;
+
+  const resolveQuestionsForThread = async (threadId: string, requestId: string) => {
+    try {
+      const projection: any = await Effect.runPromise(
+        rpcClient["orchestration.getThreadProjection"]({ threadId: ThreadId.make(threadId) }),
+      );
+      const items: any[] = projection?.turnItems ?? [];
+      const userInputItem =
+        items.findLast?.((ti: any) => ti.type === "user_input_request" && ti.requestId === requestId) ??
+        items.filter((ti: any) => ti.type === "user_input_request" && ti.requestId === requestId).pop();
+      if (userInputItem?.questions && userInputItem.questions.length > 0) {
+        questionsByRequestId.set(requestId, userInputItem.questions);
+        const thread = threadsById.get(threadId);
+        if (thread && thread.pendingRuntimeRequest?.id === requestId) {
+          adapterSequence += 1;
+          const mapped = mapThreadShellToObservation({
+            environmentId,
+            thread,
+            projectsById,
+            threadsById,
+            questionsByRequestId,
+          });
+          if (mapped) {
+            companion.ingestSourceEvent({
+              sourceId: T3_ENGINE_SOURCE_ID,
+              epoch,
+              sequence: adapterSequence,
+              eventId: `questions-${requestId}-${Date.now()}`,
+              kind: "subject.upsert",
+              subject: mapped,
+            });
+          }
+        }
+      }
+    } catch {
+      /* non-fatal fallback */
+    }
+  };
 
   const fetchProviderStatus = async (): Promise<ReadonlyArray<CompanionProviderStatus>> => {
     try {
@@ -656,11 +788,15 @@ export async function startCompanionRuntime(
         ) {
           continue;
         }
+        if (thread.pendingRuntimeRequest?.kind === "user_input") {
+          resolveQuestionsForThread(thread.id, thread.pendingRuntimeRequest.id);
+        }
         const mapped = mapThreadShellToObservation({
           environmentId,
           thread,
           projectsById,
           threadsById,
+          questionsByRequestId,
         });
         if (mapped) {
           observations.push(mapped);
@@ -769,11 +905,15 @@ export async function startCompanionRuntime(
       }
 
       threadsById.set(item.thread.id, item.thread);
+      if (item.thread.pendingRuntimeRequest?.kind === "user_input") {
+        resolveQuestionsForThread(item.thread.id, item.thread.pendingRuntimeRequest.id);
+      }
       const mapped = mapThreadShellToObservation({
         environmentId,
         thread: item.thread,
         projectsById,
         threadsById,
+        questionsByRequestId,
       });
       if (!mapped) return;
 
@@ -806,7 +946,11 @@ export async function startCompanionRuntime(
   );
 
   const ensureProjectForCwd = async (cwd: string): Promise<ProjectId> => {
-    const normalizedCwd = NodePath.resolve(cwd);
+    const dirCheck = resolveAndValidateWorkspaceDirectory(cwd);
+    if (!dirCheck.ok) {
+      throw new CompanionCommandError("capability_unavailable", dirCheck.error);
+    }
+    const normalizedCwd = dirCheck.path;
     for (const existing of projectsById.values()) {
       if (NodePath.resolve(existing.workspaceRoot) === normalizedCwd) {
         return existing.id;
@@ -827,6 +971,66 @@ export async function startCompanionRuntime(
       }),
     );
     return projectId;
+  };
+
+  const validatePendingRequestPreconditions = (
+    input: { subjectKey: SubjectKey; requestId: string; turnId: string },
+    action: "approve" | "answer",
+  ): OrchestrationV2ThreadShell => {
+    if (input.subjectKey.environmentId !== environmentId) {
+      throw new CompanionCommandError(
+        "identity_mismatch",
+        `Target environment ${input.subjectKey.environmentId} does not match connected engine ${environmentId}.`,
+      );
+    }
+    const thread = threadsById.get(input.subjectKey.nativeId);
+    if (!thread) {
+      throw new CompanionCommandError(
+        "subject_not_found",
+        `Thread ${input.subjectKey.nativeId} not found on connected engine.`,
+      );
+    }
+    if (thread.providerInstanceId !== input.subjectKey.providerInstanceId) {
+      throw new CompanionCommandError(
+        "identity_mismatch",
+        `Provider instance ${input.subjectKey.providerInstanceId} does not match thread instance ${thread.providerInstanceId}.`,
+      );
+    }
+    if (
+      !thread.pendingRuntimeRequest ||
+      thread.pendingRuntimeRequest.id !== input.requestId
+    ) {
+      throw new CompanionCommandError(
+        "expired_attention_handle",
+        `Attention request ${input.requestId} is no longer pending on thread ${input.subjectKey.nativeId}.`,
+      );
+    }
+    const kind = thread.pendingRuntimeRequest.kind;
+    if (action === "approve") {
+      if (!PERMISSION_REQUEST_KINDS.has(kind)) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Attention request ${input.requestId} has kind '${kind}', expected a permission approval request.`,
+        );
+      }
+    } else if (action === "answer") {
+      if (kind !== "user_input") {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Attention request ${input.requestId} has kind '${kind}', expected a user_input question request.`,
+        );
+      }
+    }
+    const boundTurnId =
+      (thread.pendingRuntimeRequest as any)?.turnId ?? thread.activeRunId ?? thread.latestRunId;
+    if (!boundTurnId || input.turnId !== boundTurnId) {
+      const actionDisplay = action === "approve" ? "Approval" : "Answer";
+      throw new CompanionCommandError(
+        "turn_mismatch",
+        `${actionDisplay} turn mismatch: expected ${boundTurnId ?? "active turn"}, received ${input.turnId}.`,
+      );
+    }
+    return thread;
   };
 
   const unregisterHandlers = companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
@@ -909,7 +1113,7 @@ export async function startCompanionRuntime(
           `Thread ${subjectKey.nativeId} not found on connected engine.`,
         );
       }
-      if (thread.status === "archived" || thread.deletedAt !== null) {
+      if (thread.archivedAt !== null || thread.deletedAt !== null) {
         throw new CompanionCommandError(
           "capability_unavailable",
           `Thread ${subjectKey.nativeId} is archived or deleted.`,
@@ -943,41 +1147,7 @@ export async function startCompanionRuntime(
     },
 
     approve: async (input) => {
-      if (input.subjectKey.environmentId !== environmentId) {
-        throw new CompanionCommandError(
-          "identity_mismatch",
-          `Target environment ${input.subjectKey.environmentId} does not match connected engine ${environmentId}.`,
-        );
-      }
-      const thread = threadsById.get(input.subjectKey.nativeId);
-      if (!thread) {
-        throw new CompanionCommandError(
-          "subject_not_found",
-          `Thread ${input.subjectKey.nativeId} not found on connected engine.`,
-        );
-      }
-      if (thread.providerInstanceId !== input.subjectKey.providerInstanceId) {
-        throw new CompanionCommandError(
-          "identity_mismatch",
-          `Provider instance ${input.subjectKey.providerInstanceId} does not match thread instance ${thread.providerInstanceId}.`,
-        );
-      }
-      if (
-        !thread.pendingRuntimeRequest ||
-        thread.pendingRuntimeRequest.id !== input.requestId
-      ) {
-        throw new CompanionCommandError(
-          "expired_attention_handle",
-          `Attention request ${input.requestId} is no longer pending on thread ${input.subjectKey.nativeId}.`,
-        );
-      }
-      const boundTurnId = thread.activeRunId ?? thread.latestRunId;
-      if (!boundTurnId || input.turnId !== boundTurnId) {
-        throw new CompanionCommandError(
-          "turn_mismatch",
-          `Approval turn mismatch: expected ${boundTurnId ?? "active turn"}, received ${input.turnId}.`,
-        );
-      }
+      validatePendingRequestPreconditions(input, "approve");
       try {
         await Effect.runPromise(
           rpcClient["orchestration.dispatchCommand"]({
@@ -986,7 +1156,29 @@ export async function startCompanionRuntime(
             threadId: ThreadId.make(input.subjectKey.nativeId),
             requestId: RuntimeRequestId.make(input.requestId),
             decision: input.decision,
-            ...(input.answers !== undefined ? { answers: input.answers } : {}),
+          }),
+        );
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "expired_attention_handle",
+          `Runtime request failed to resolve: ${err?.message || String(err)}`,
+        );
+      }
+    },
+
+    answer: async (input) => {
+      validatePendingRequestPreconditions(input, "answer");
+      try {
+        await Effect.runPromise(
+          rpcClient["orchestration.dispatchCommand"]({
+            type: "runtime-request.respond",
+            commandId: CommandId.make(NodeCrypto.randomUUID()),
+            threadId: ThreadId.make(input.subjectKey.nativeId),
+            requestId: RuntimeRequestId.make(input.requestId),
+            decision: "accept",
+            answers:
+              input.answers ??
+              (input.questionId ? { [input.questionId]: input.text } : { answer: input.text }),
           }),
         );
       } catch (err: any) {
@@ -1038,9 +1230,12 @@ export async function startCompanionRuntime(
       try {
         await Effect.runPromise(
           rpcClient["server.updateSettings"]({
-            providerInstances: {
-              [instanceId]: {
-                driver: "codex",
+            patch: {},
+            providerInstanceMutation: {
+              operation: "upsert",
+              instanceId: ProviderInstanceId.make(instanceId),
+              instance: {
+                driver: "codex" as any,
                 enabled: true,
                 config: {
                   setupMode: input.setupMode,
@@ -1081,12 +1276,21 @@ export async function startCompanionRuntime(
           rpcClient["provider.auth.start"]({ instanceId }),
         );
         let authUrl: string | undefined;
-        if (authState && typeof authState === "object" && typeof authState.url === "string") {
-          authUrl = authState.url;
+        if (authState && typeof authState === "object") {
+          if (typeof authState.flowId === "string") {
+            currentAuthFlowId = authState.flowId;
+          } else if (typeof authState.operationId === "string") {
+            currentAuthFlowId = authState.operationId;
+          }
+          if (typeof authState.url === "string") {
+            const resolvedUrl = authState.url;
+            authUrl = resolvedUrl;
+            launchDesktopBrowser(resolvedUrl);
+          }
         }
         const providers = await fetchProviderStatus();
         companion.setEngineStatus({ providers });
-        return { authUrl };
+        return authUrl !== undefined ? { authUrl } : {};
       } catch (err: any) {
         throw new CompanionCommandError(
           "capability_unavailable",
@@ -1098,9 +1302,15 @@ export async function startCompanionRuntime(
     authCancel: async (input) => {
       const instanceId = ProviderInstanceId.make(input.instanceId ?? "codex");
       try {
-        await Effect.runPromise(
-          rpcClient["provider.auth.cancel"]({ instanceId }),
-        );
+        if (currentAuthFlowId) {
+          await Effect.runPromise(
+            rpcClient["provider.auth.cancel"]({
+              instanceId,
+              flowId: currentAuthFlowId as any,
+            }),
+          );
+          currentAuthFlowId = undefined;
+        }
         const providers = await fetchProviderStatus();
         companion.setEngineStatus({ providers });
       } catch (err: any) {

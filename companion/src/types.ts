@@ -13,7 +13,14 @@ export type SubjectFreshness = "current" | "stale" | "unknown";
 export type SubjectExecution = "running" | "idle" | "unknown";
 export type TurnResult = "completed" | "failed" | "interrupted";
 export type AttentionKind = "approval" | "answer";
-export type SubjectCapability = "focus" | "acknowledge" | "prompt" | "approve" | "start" | "resume";
+export type SubjectCapability =
+  | "focus"
+  | "acknowledge"
+  | "prompt"
+  | "approve"
+  | "answer"
+  | "start"
+  | "resume";
 
 export interface AttentionChoice {
   readonly id: string;
@@ -176,6 +183,14 @@ export type SubjectCommand =
       readonly turnId: string;
       readonly requestId: string;
       readonly decision: ApprovalDecision;
+    }
+  | {
+      readonly type: "answer";
+      readonly subjectKey: SubjectKey;
+      readonly turnId: string;
+      readonly requestId: string;
+      readonly text?: string;
+      readonly questionId?: string;
       readonly answers?: Readonly<Record<string, unknown>>;
     }
   | {
@@ -226,6 +241,13 @@ export type CompanionCommandResult =
   | { readonly type: "focused"; readonly subjectId: string }
   | { readonly type: "prompted"; readonly subjectId: string }
   | { readonly type: "approved"; readonly subjectId: string; readonly requestId: string }
+  | {
+      readonly type: "answered";
+      readonly subjectId: string;
+      readonly requestId: string;
+      readonly turnId: string;
+      readonly answers: Readonly<Record<string, unknown>>;
+    }
   | { readonly type: "started"; readonly subjectKey: SubjectKey }
   | { readonly type: "resumed"; readonly subjectId: string }
   | { readonly type: "provider_configured"; readonly providerId: string; readonly setupMode: "existing" | "managed" }
@@ -283,6 +305,13 @@ export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandle
     readonly turnId: string;
     readonly requestId: string;
     readonly decision: ApprovalDecision;
+  }) => Promise<void>;
+  readonly answer?: (input: {
+    readonly subjectKey: SubjectKey;
+    readonly turnId: string;
+    readonly requestId: string;
+    readonly text?: string;
+    readonly questionId?: string;
     readonly answers?: Readonly<Record<string, unknown>>;
   }) => Promise<void>;
   readonly start?: (input: {

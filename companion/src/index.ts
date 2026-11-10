@@ -1,8 +1,10 @@
-export { createCompanion, formatSubjectKey } from "./companion.ts";
+export { createCompanion, formatSubjectKey, parseSubjectIdToKey } from "./companion.ts";
 export { redactSecrets, sanitizeDisplayLabel, sanitizeEndpointUrl } from "./privacy.ts";
 export {
   T3_ENGINE_SOURCE_ID,
+  launchDesktopBrowser,
   mapThreadShellToObservation,
+  resolveWorkspacePath,
   startCompanionRuntime,
   type CompanionRuntime,
   type ExternalLocalEngineConfig,

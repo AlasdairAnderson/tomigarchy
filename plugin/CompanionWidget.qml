@@ -32,6 +32,7 @@ Panel {
   property var snapshot: null
   property string companionState: "stale"
   property string companionSummary: "Offline · Stale"
+  property bool newThreadDrawerOpen: false
 
   // Avatar pack inventory
   property var availablePacks: []
@@ -231,22 +232,6 @@ Panel {
 
   function acknowledgeSubject(subjectId) {
     if (!subjectId) return
-
-    // Optimistically acknowledge in local memory for instant feedback
-    if (root.snapshot && root.snapshot.subjects) {
-      var list = root.snapshot.subjects
-      for (var i = 0; i < list.length; i++) {
-        if (list[i].id === subjectId) {
-          if (list[i].unreadOutcome) {
-            list[i].unreadOutcome.unread = false
-          }
-          break
-        }
-      }
-      root.companionState = Loader.resolveCompanionState(root.snapshot)
-      root.companionSummary = Loader.statusSummary(root.snapshot)
-    }
-
     dispatchCli(["acknowledge", subjectId])
   }
 
@@ -263,13 +248,16 @@ Panel {
   }
 
   function approveSubject(subjectId, requestId, turnId, decision) {
-    if (!subjectId || !requestId || !turnId) return
-    dispatchCli(["approve", subjectId, requestId, turnId, decision || "accept"])
+    if (!subjectId || !requestId) return
+    dispatchCli(["approve", subjectId, requestId, turnId || "", decision || "accept"])
   }
 
   function answerSubject(subjectId, requestId, turnId, answer, questionId) {
-    if (!subjectId || !requestId || !turnId || !answer) return
-    var args = ["answer", subjectId, requestId, turnId, answer]
+    if (!subjectId || !requestId || !answer) {
+      console.warn("[CompanionWidget] answerSubject missing required argument:", subjectId, requestId, answer)
+      return
+    }
+    var args = ["answer", subjectId, requestId, turnId || "", answer]
     if (questionId) {
       args.push("--question-id=" + questionId)
     }
@@ -288,7 +276,7 @@ Panel {
   }
 
   function configureProvider(setupMode) {
-    dispatchCli(["auth", "setup", setupMode === "managed" ? "--managed" : "--existing"])
+    dispatchCli(["auth", "setup", setupMode === "managed" ? "chatgpt" : "cli"])
   }
 
   function authLogin() {
@@ -666,17 +654,55 @@ Panel {
             spacing: Style.space(6)
             visible: root.snapshot && root.snapshot.engine && root.snapshot.engine.connected
 
-            Text {
-              text: "NEW MANAGED THREAD"
-              color: Commons.Color.muted
-              font.family: root.bar ? root.bar.fontFamily : Style.font.family
-              font.pixelSize: Style.font.caption
-              font.bold: true
+            Row {
+              width: parent.width
+              spacing: Style.space(8)
+
+              Text {
+                text: "NEW MANAGED THREAD"
+                color: Commons.Color.muted
+                font.family: root.bar ? root.bar.fontFamily : Style.font.family
+                font.pixelSize: Style.font.caption
+                font.bold: true
+                anchors.verticalCenter: parent.verticalCenter
+              }
+
+              Rectangle {
+                height: Style.space(20)
+                width: toggleDrawerText.implicitWidth + Style.space(12)
+                radius: Style.space(4)
+                color: root.newThreadDrawerOpen
+                  ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.2)
+                  : Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.08)
+                border.width: 1
+                border.color: root.newThreadDrawerOpen
+                  ? Commons.Color.accent
+                  : Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.15)
+                anchors.verticalCenter: parent.verticalCenter
+
+                Text {
+                  id: toggleDrawerText
+                  anchors.centerIn: parent
+                  text: root.newThreadDrawerOpen ? "Hide" : "New Thread"
+                  color: root.newThreadDrawerOpen ? Commons.Color.accent : Commons.Color.foreground
+                  font.family: root.bar ? root.bar.fontFamily : Style.font.family
+                  font.pixelSize: Style.font.caption
+                  font.bold: true
+                }
+
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.newThreadDrawerOpen = !root.newThreadDrawerOpen
+                }
+              }
             }
 
             Rectangle {
+              id: newThreadDrawer
+              visible: root.newThreadDrawerOpen
               width: parent.width
-              implicitHeight: newThreadCol.implicitHeight + Style.space(16)
+              implicitHeight: visible ? (newThreadCol.implicitHeight + Style.space(16)) : 0
               radius: Style.space(6)
               color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.04)
               border.width: 1
@@ -760,6 +786,7 @@ Panel {
                         root.startThread(workspaceInput.text.trim(), promptInput.text.trim())
                         workspaceInput.text = ""
                         promptInput.text = ""
+                        root.newThreadDrawerOpen = false
                       }
                     }
                   }
@@ -788,6 +815,7 @@ Panel {
                         root.startThread(workspaceInput.text.trim(), promptInput.text.trim())
                         workspaceInput.text = ""
                         promptInput.text = ""
+                        root.newThreadDrawerOpen = false
                       }
                     }
                   }
@@ -1138,7 +1166,7 @@ Panel {
                                     if (attnCard.modelData.kind === "answer") {
                                       root.answerSubject(
                                         subjectCard.modelData.id,
-                                        attnCard.modelData.id,
+                                        attnCard.modelData.requestId,
                                         attnCard.modelData.turnId || "",
                                         choiceBtn.modelData.id,
                                         attnCard.modelData.questionId || ""
@@ -1146,7 +1174,7 @@ Panel {
                                     } else {
                                       root.approveSubject(
                                         subjectCard.modelData.id,
-                                        attnCard.modelData.id,
+                                        attnCard.modelData.requestId,
                                         attnCard.modelData.turnId || "",
                                         choiceBtn.modelData.id
                                       )
@@ -1185,7 +1213,7 @@ Panel {
                                   if (text.trim() !== "") {
                                     root.answerSubject(
                                       subjectCard.modelData.id,
-                                      attnCard.modelData.id,
+                                      attnCard.modelData.requestId,
                                       attnCard.modelData.turnId || "",
                                       text.trim(),
                                       attnCard.modelData.questionId || ""
@@ -1220,7 +1248,7 @@ Panel {
                                   if (answerInput.text.trim() !== "") {
                                     root.answerSubject(
                                       subjectCard.modelData.id,
-                                      attnCard.modelData.id,
+                                      attnCard.modelData.requestId,
                                       attnCard.modelData.turnId || "",
                                       answerInput.text.trim(),
                                       attnCard.modelData.questionId || ""

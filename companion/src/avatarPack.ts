@@ -183,7 +183,7 @@ export function validateAvatarManifest(
   return {
     valid: true,
     manifest,
-    absoluteSpriteSheetPath,
+    ...(absoluteSpriteSheetPath !== undefined ? { absoluteSpriteSheetPath } : {}),
     errors: [],
   };
 }
@@ -262,7 +262,9 @@ export function discoverAvatarPacks(
             packs.push({
               manifest: result.manifest,
               manifestPath: manifestFile,
-              absoluteSpriteSheetPath: result.absoluteSpriteSheetPath,
+              ...(result.absoluteSpriteSheetPath !== undefined
+                ? { absoluteSpriteSheetPath: result.absoluteSpriteSheetPath }
+                : {}),
               isBundled,
             });
           }

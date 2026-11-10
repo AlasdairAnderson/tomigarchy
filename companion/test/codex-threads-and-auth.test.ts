@@ -9,11 +9,18 @@ import {
   CompanionCommandError,
   formatSubjectKey,
   mapThreadShellToObservation,
+  resolveWorkspacePath,
   T3_ENGINE_SOURCE_ID,
   type SourceSubjectObservation,
   type SubjectKey,
 } from "../src/index.ts";
-import { parseApprovalDecision } from "../src/cli.ts";
+import {
+  isValidDirectory,
+  parseApprovalDecision,
+  parseSocketSubjectKey,
+  requireCliSubjectId,
+  resolveAndValidateWorkspaceDirectory,
+} from "../src/cli.ts";
 
 const tempDirs: string[] = [];
 
@@ -53,9 +60,9 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     let snapshot = companion.getSnapshot();
     expect(snapshot.engine.providers).toBeDefined();
     expect(snapshot.engine.providers).toHaveLength(1);
-    expect(snapshot.engine.providers![0].setupMode).toBe("existing");
-    expect(snapshot.engine.providers![0].status).toBe("ready");
-    expect(snapshot.engine.providers![0].accountLabel).toBe("CLI Login");
+    expect(snapshot.engine.providers![0]!.setupMode).toBe("existing");
+    expect(snapshot.engine.providers![0]!.status).toBe("ready");
+    expect(snapshot.engine.providers![0]!.accountLabel).toBe("CLI Login");
 
     // Reconfigure to managed ChatGPT
     companion.setEngineStatus({
@@ -73,7 +80,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     });
 
     snapshot = companion.getSnapshot();
-    const codex = snapshot.engine.providers![0];
+    const codex = snapshot.engine.providers![0]!;
     expect(codex.setupMode).toBe("managed");
     expect(codex.authMethod).toBe("chatgpt");
     expect(codex.accountLabel).toBe("chatgpt-user@example.com");
@@ -233,9 +240,13 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     };
 
     let approvedWith: any = null;
+    let answeredWith: any = null;
     companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
       approve: async (input) => {
         approvedWith = input;
+      },
+      answer: async (input) => {
+        answeredWith = input;
       },
     });
 
@@ -275,7 +286,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
           ],
         },
       ],
-      capabilities: ["prompt", "approve"],
+      capabilities: ["prompt", "approve", "answer"],
       title: "Codex Thread with Attention",
     };
 
@@ -287,7 +298,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     });
 
     const snapshot = companion.getSnapshot();
-    const subject = snapshot.subjects[0];
+    const subject = snapshot.subjects[0]!;
     expect(subject.attention).toHaveLength(2);
 
     const question = subject.attention.find((a) => a.id === "req-question-1")!;
@@ -300,29 +311,30 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     expect(approval.operation).toBe("shell_exec");
     expect(approval.resource).toBe("rm -rf /tmp/cache");
     expect(approval.choices).toHaveLength(2);
-    expect(approval.choices![0].id).toBe("accept");
-    expect(approval.choices![1].id).toBe("decline");
+    expect(approval.choices![0]!.id).toBe("accept");
+    expect(approval.choices![1]!.id).toBe("decline");
 
-    // 1. Submit answer for user-input question
+    // 1. Submit answer for user-input question via dedicated answer command
     const answerResult = await companion.dispatch({
-      type: "approve",
+      type: "answer",
       subjectKey: threadKey,
       turnId: "turn-q",
       requestId: "req-question-1",
-      decision: "accept",
+      text: "5432",
+    });
+    expect(answerResult.type).toBe("answered");
+    expect(answerResult).toMatchObject({
+      type: "answered",
+      requestId: "req-question-1",
+      turnId: "turn-q",
       answers: { answer: "5432" },
     });
-    expect(answerResult.type).toBe("approved");
-    expect(answerResult).toMatchObject({
-      type: "approved",
-      requestId: "req-question-1",
-    });
-    expect(approvedWith).toEqual({
-      type: "approve",
+    expect(answeredWith).toEqual({
+      type: "answer",
       subjectKey: threadKey,
       turnId: "turn-q",
       requestId: "req-question-1",
-      decision: "accept",
+      text: "5432",
       answers: { answer: "5432" },
     });
 
@@ -486,9 +498,9 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     });
 
     let snap = companion.getSnapshot();
-    expect(snap.subjects[0].unreadOutcome?.unread).toBe(true);
-    expect(snap.subjects[0].attention).toHaveLength(1);
-    expect(snap.subjects[0].attention[0].live).toBe(true);
+    expect(snap.subjects[0]!.unreadOutcome?.unread).toBe(true);
+    expect(snap.subjects[0]!.attention).toHaveLength(1);
+    expect(snap.subjects[0]!.attention[0]!.live).toBe(true);
 
     // Acknowledge unread outcome
     const ackResult = await companion.dispatch({
@@ -499,11 +511,11 @@ describe("Codex threads, steering, attention requests, and provider configuratio
 
     snap = companion.getSnapshot();
     // Unread outcome must be cleared
-    expect(snap.subjects[0].unreadOutcome?.unread).toBe(false);
+    expect(snap.subjects[0]!.unreadOutcome?.unread).toBe(false);
     // Active attention request MUST remain completely intact and live!
-    expect(snap.subjects[0].attention).toHaveLength(1);
-    expect(snap.subjects[0].attention[0].id).toBe("active-attention-req");
-    expect(snap.subjects[0].attention[0].live).toBe(true);
+    expect(snap.subjects[0]!.attention).toHaveLength(1);
+    expect(snap.subjects[0]!.attention[0]!.id).toBe("active-attention-req");
+    expect(snap.subjects[0]!.attention[0]!.live).toBe(true);
   });
 
   it("unpacks rich user-input schemas, question headers, and choices into AttentionRequest, binding responses to question schema", async () => {
@@ -564,7 +576,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
 
     expect(observation).not.toBeNull();
     expect(observation!.attention).toHaveLength(1);
-    const attention = observation!.attention[0];
+    const attention = observation!.attention[0]!;
     expect(attention.kind).toBe("answer");
     expect(attention.operation).toBe("user_input");
     expect(attention.summary).toBe("Database Port Configuration");
@@ -580,7 +592,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     const companion = createCompanion();
     let handledInput: any = null;
     companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
-      approve: async (input) => {
+      answer: async (input) => {
         handledInput = input;
       },
     });
@@ -594,15 +606,14 @@ describe("Codex threads, steering, attention requests, and provider configuratio
 
     // Submitting with generic { answer: "5432" } maps to { target_port: "5432", ... }
     const result = await companion.dispatch({
-      type: "approve",
+      type: "answer",
       subjectKey: observation!.key,
       turnId: "run-turn-100",
       requestId: "req-ui-42",
-      decision: "accept",
       answers: { answer: "5432" },
     });
 
-    expect(result.type).toBe("approved");
+    expect(result.type).toBe("answered");
     expect(handledInput).not.toBeNull();
     expect(handledInput.answers).toHaveProperty("target_port", "5432");
   });
@@ -681,43 +692,41 @@ describe("Codex threads, steering, attention requests, and provider configuratio
 
   it("replays deterministic recorded Codex protocol lifecycle fixture: launch, active steering, turn-bound approval, and rejection without network", async () => {
     // Deterministic recording fixture containing protocol frames
-    const recordedFixtureEvents = [
-      {
-        kind: "thread.started",
-        thread: {
-          key: {
-            environmentId: "env-isolated",
-            kind: "agent-thread" as const,
-            providerId: "codex",
-            providerInstanceId: "codex:default",
-            nativeId: "thread-fixture-1",
-          },
-          title: "Recorded Codex Fixture Task",
-          workspaceLabel: "omarchy-companion",
-          execution: "running" as const,
-          currentTurnId: "turn-rec-1",
+    const fixtureStartEvent = {
+      kind: "thread.started" as const,
+      thread: {
+        key: {
+          environmentId: "env-isolated",
+          kind: "agent-thread" as const,
+          providerId: "codex",
+          providerInstanceId: "codex:default",
+          nativeId: "thread-fixture-1",
         },
+        title: "Recorded Codex Fixture Thread",
+        workspaceLabel: "omarchy-companion",
+        execution: "running" as const,
+        currentTurnId: "turn-rec-1",
       },
-      {
-        kind: "attention.requested",
+    };
+    const fixtureAttentionEvent = {
+      kind: "attention.requested" as const,
+      turnId: "turn-rec-1",
+      request: {
+        id: "req-fixture-perm",
+        requestId: "req-fixture-perm",
+        kind: "approval" as const,
         turnId: "turn-rec-1",
-        request: {
-          id: "req-fixture-perm",
-          requestId: "req-fixture-perm",
-          kind: "approval" as const,
-          turnId: "turn-rec-1",
-          live: true,
-          summary: "Write config file",
-          operation: "file_write",
-          resource: "/etc/omarchy.conf",
-          scope: "permission",
-          choices: [
-            { id: "accept", label: "Approve" },
-            { id: "decline", label: "Deny" },
-          ],
-        },
+        live: true,
+        summary: "Write config file",
+        operation: "file_write",
+        resource: "/etc/omarchy.conf",
+        scope: "permission",
+        choices: [
+          { id: "accept", label: "Approve" },
+          { id: "decline", label: "Deny" },
+        ],
       },
-    ];
+    };
 
     const companion = createCompanion();
     const calls: any[] = [];
@@ -779,14 +788,14 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       sequence: 1,
       subjects: [
         {
-          key: recordedFixtureEvents[0].thread.key,
+          key: fixtureStartEvent.thread.key,
           coverage: "managed",
           freshness: "current",
           execution: "running",
           currentTurnId: "turn-rec-1",
           attention: [],
           capabilities: ["prompt"],
-          title: "Recorded Codex Fixture Task",
+          title: "Recorded Codex Fixture Thread",
           workspaceLabel: "omarchy-companion",
         },
       ],
@@ -795,7 +804,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     // Step 2: Steer active thread with prompt
     const promptResult = await companion.dispatch({
       type: "prompt",
-      subjectKey: recordedFixtureEvents[0].thread.key,
+      subjectKey: fixtureStartEvent.thread.key,
       text: "Please generate configuration",
     });
     expect(promptResult.type).toBe("prompted");
@@ -811,14 +820,14 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       sequence: 2,
       subjects: [
         {
-          key: recordedFixtureEvents[0].thread.key,
+          key: fixtureStartEvent.thread.key,
           coverage: "managed",
           freshness: "current",
           execution: "running",
           currentTurnId: "turn-rec-1",
-          attention: [recordedFixtureEvents[1].request],
+          attention: [fixtureAttentionEvent.request],
           capabilities: ["prompt", "approve"],
-          title: "Recorded Codex Fixture Task",
+          title: "Recorded Codex Fixture Thread",
           workspaceLabel: "omarchy-companion",
         },
       ],
@@ -828,7 +837,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     await expect(
       companion.dispatch({
         type: "approve",
-        subjectKey: recordedFixtureEvents[0].thread.key,
+        subjectKey: fixtureStartEvent.thread.key,
         turnId: "turn-expired-old",
         requestId: "req-fixture-perm",
         decision: "accept",
@@ -840,7 +849,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     // Step 4: Approve with bound turn ID
     const approveResult = await companion.dispatch({
       type: "approve",
-      subjectKey: recordedFixtureEvents[0].thread.key,
+      subjectKey: fixtureStartEvent.thread.key,
       turnId: "turn-rec-1",
       requestId: "req-fixture-perm",
       decision: "accept",
@@ -857,11 +866,11 @@ describe("Codex threads, steering, attention requests, and provider configuratio
 
     // Step 5: Verify engine provider admin actions remain isolated from WatchedSubject records
     const snapshot = companion.getSnapshot();
-    expect(snapshot.engine.providers?.[0].status).toBe("ready");
-    expect(snapshot.engine.providers?.[0].setupMode).toBe("managed");
+    expect(snapshot.engine.providers?.[0]?.status).toBe("ready");
+    expect(snapshot.engine.providers?.[0]?.setupMode).toBe("managed");
     // Watched subjects contain only subject domain models
     expect(snapshot.subjects).toHaveLength(1);
-    expect(snapshot.subjects[0].id).toBe(formatSubjectKey(recordedFixtureEvents[0].thread.key));
+    expect(snapshot.subjects[0]!.id).toBe(formatSubjectKey(fixtureStartEvent.thread.key));
   });
 
   it("accepts only domain ApprovalDecision values at the CLI boundary", () => {
@@ -874,5 +883,363 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     expect(parseApprovalDecision("approved")).toBeUndefined();
     expect(parseApprovalDecision("denied")).toBeUndefined();
     expect(parseApprovalDecision("reject")).toBeUndefined();
+  });
+
+  it("resolves tilde-prefixed and relative workspace paths safely", () => {
+    const mockHome = "/home/testuser";
+    expect(resolveWorkspacePath("~", mockHome)).toBe(mockHome);
+    expect(resolveWorkspacePath("~/projects/repo", mockHome)).toBe(
+      NodePath.resolve("/home/testuser/projects/repo"),
+    );
+    expect(resolveWorkspacePath("/var/log", mockHome)).toBe(NodePath.resolve("/var/log"));
+    expect(resolveWorkspacePath("relative/path", mockHome)).toBe(
+      NodePath.resolve(process.cwd(), "relative/path"),
+    );
+  });
+
+  it("maps thread user_input requests from turnItems projection fallback without modifying vendor contracts", () => {
+    const threadShell: any = {
+      id: "thread-proj-1",
+      projectId: "proj-1",
+      title: "Thread with question",
+      providerInstanceId: "codex:default",
+      status: "running",
+      activeRunId: "run-10",
+      latestRunId: "run-10",
+      activityRunStatus: "waiting",
+      deletedAt: null,
+      archivedAt: null,
+      updatedAt: new Date(),
+      historyOrigin: "created",
+      lineage: { sideChat: false, parentThreadId: null },
+      pendingRuntimeRequest: {
+        id: "req-q-42",
+        kind: "user_input",
+        createdAt: new Date(),
+        blocking: true,
+      },
+    };
+
+    const questionsByRequestId = new Map<string, ReadonlyArray<any>>([
+      [
+        "req-q-42",
+        [
+          {
+            id: "question-db-engine",
+            header: "Database Selection",
+            question: "Which database would you prefer to use?",
+            options: [
+              { label: "PostgreSQL", value: "postgres" },
+              { label: "SQLite", value: "sqlite" },
+            ],
+          },
+        ],
+      ],
+    ]);
+
+    const obs = mapThreadShellToObservation({
+      environmentId: "env-test",
+      thread: threadShell,
+      projectsById: new Map([["proj-1", { id: "proj-1", title: "my-project", workspaceRoot: "/workspace" } as any]]),
+      questionsByRequestId,
+    });
+
+    expect(obs).not.toBeNull();
+    expect(obs!.attention).toHaveLength(1);
+    const attn = obs!.attention[0]!;
+    expect(attn.kind).toBe("answer");
+    expect(attn.questionId).toBe("question-db-engine");
+    expect(attn.questionHeader).toBe("Database Selection");
+    expect(attn.prompt).toBe("Which database would you prefer to use?");
+    expect(attn.choices).toEqual([
+      { id: "postgres", label: "PostgreSQL" },
+      { id: "sqlite", label: "SQLite" },
+    ]);
+  });
+
+  it("supports turnId fallback from pendingRuntimeRequest when activeRunId has transitioned", async () => {
+    const companion = createCompanion();
+    const threadKey: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex-main",
+      nativeId: "thread-turn-fallback",
+    };
+
+    let answeredWith: any = null;
+    companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
+      answer: async (input) => {
+        answeredWith = input;
+      },
+    });
+
+    // Ingest observation where current turn has settled/transitioned, but attention retains the bound turnId
+    const observation: SourceSubjectObservation = {
+      key: threadKey,
+      coverage: "managed",
+      freshness: "current",
+      execution: "idle",
+      attention: [
+        {
+          id: "req-bound-turn",
+          requestId: "req-bound-turn",
+          kind: "answer",
+          turnId: "turn-initiator-run",
+          live: true,
+          summary: "Question awaiting response",
+          operation: "user_input",
+          resource: "thread-turn-fallback",
+          scope: "turn",
+          prompt: "Confirm configuration?",
+        },
+      ],
+      capabilities: ["prompt", "approve", "answer"],
+      title: "Codex Thread with Settled Run",
+    };
+
+    companion.ingestSourceSnapshot({
+      sourceId: T3_ENGINE_SOURCE_ID,
+      epoch: 1,
+      sequence: 1,
+      subjects: [observation],
+    });
+
+    // Answering with the request's bound turnId succeeds even though execution is idle
+    const answerResult = await companion.dispatch({
+      type: "answer",
+      subjectKey: threadKey,
+      turnId: "turn-initiator-run",
+      requestId: "req-bound-turn",
+      text: "yes",
+    });
+    expect(answerResult.type).toBe("answered");
+    expect(answeredWith).toMatchObject({
+      turnId: "turn-initiator-run",
+      requestId: "req-bound-turn",
+      text: "yes",
+    });
+  });
+
+  it("enforces capability gating on answer, rejecting threads without answer capability", async () => {
+    const companion = createCompanion();
+    const threadKey: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex-main",
+      nativeId: "thread-no-answer-cap",
+    };
+
+    companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
+      answer: async () => {},
+    });
+
+    // Subject has live question but base capabilities omit "answer"
+    const observation: SourceSubjectObservation = {
+      key: threadKey,
+      coverage: "managed",
+      freshness: "current",
+      execution: "running",
+      currentTurnId: "turn-1",
+      attention: [
+        {
+          id: "req-q1",
+          requestId: "req-q1",
+          kind: "answer",
+          turnId: "turn-1",
+          live: true,
+          summary: "Question",
+        },
+      ],
+      capabilities: ["prompt", "approve"], // "answer" omitted
+      title: "Thread without answer capability",
+    };
+
+    companion.ingestSourceSnapshot({
+      sourceId: T3_ENGINE_SOURCE_ID,
+      epoch: 1,
+      sequence: 1,
+      subjects: [observation],
+    });
+
+    await expect(
+      companion.dispatch({
+        type: "answer",
+        subjectKey: threadKey,
+        turnId: "turn-1",
+        requestId: "req-q1",
+        text: "hello",
+      }),
+    ).rejects.toMatchObject({
+      code: "capability_unavailable",
+    });
+  });
+
+  it("strictly rejects approve and answer commands when turnId is missing on request or mismatched", async () => {
+    const companion = createCompanion();
+    const threadKey: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex-main",
+      nativeId: "thread-strict-turns",
+    };
+
+    companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
+      approve: async () => {},
+      answer: async () => {},
+    });
+
+    // Ingest observation where request has no bound turnId
+    const observation: SourceSubjectObservation = {
+      key: threadKey,
+      coverage: "managed",
+      freshness: "current",
+      execution: "running",
+      attention: [
+        {
+          id: "req-unbound",
+          requestId: "req-unbound",
+          kind: "answer",
+          live: true,
+          summary: "Unbound question",
+        },
+      ],
+      capabilities: ["prompt", "answer"],
+      title: "Thread with unbound attention request",
+    };
+
+    companion.ingestSourceSnapshot({
+      sourceId: T3_ENGINE_SOURCE_ID,
+      epoch: 1,
+      sequence: 1,
+      subjects: [observation],
+    });
+
+    // Dispatching answer against an unbound request must fail turn_mismatch
+    await expect(
+      companion.dispatch({
+        type: "answer",
+        subjectKey: threadKey,
+        turnId: "arbitrary-turn-id",
+        requestId: "req-unbound",
+        text: "hello",
+      }),
+    ).rejects.toMatchObject({
+      code: "turn_mismatch",
+    });
+  });
+
+  it("validates directory existence and type for workspace paths", async () => {
+    const testDir = await makeTempDir("ws-dir-test-");
+    const testFile = NodePath.join(testDir, "regular-file.txt");
+    await NodeFS.writeFile(testFile, "hello");
+
+    expect(isValidDirectory(testDir)).toBe(true);
+    expect(isValidDirectory(testFile)).toBe(false);
+    expect(isValidDirectory(NodePath.join(testDir, "nonexistent"))).toBe(false);
+
+    const validCheck = resolveAndValidateWorkspaceDirectory(testDir);
+    expect(validCheck.ok).toBe(true);
+    if (validCheck.ok) {
+      expect(validCheck.path).toBe(NodePath.resolve(testDir));
+    }
+    const invalidCheck = resolveAndValidateWorkspaceDirectory(testFile);
+    expect(invalidCheck.ok).toBe(false);
+  });
+
+  it("parses socket subject key and validates CLI subject ID helper", () => {
+    expect(parseSocketSubjectKey({})).toBeNull();
+    expect(parseSocketSubjectKey({ subjectId: "invalid" })).toBeNull();
+
+    const validId = "env-local:agent-thread:codex:codex-instance:thread-123";
+    const parsed = parseSocketSubjectKey({ subjectId: validId });
+    expect(parsed).toEqual({
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex-instance",
+      nativeId: "thread-123",
+    });
+
+    expect(requireCliSubjectId(validId, "Usage...")).toBe(validId);
+  });
+
+  it("strictly enforces request kind gating between approve and answer", async () => {
+    const companion = createCompanion();
+    const threadKey: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex-main",
+      nativeId: "thread-kind-gating",
+    };
+
+    companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
+      approve: async () => {},
+      answer: async () => {},
+    });
+
+    // Ingest thread with both an approval request and a question request
+    const observation: SourceSubjectObservation = {
+      key: threadKey,
+      coverage: "managed",
+      freshness: "current",
+      execution: "running",
+      attention: [
+        {
+          id: "req-perm-1",
+          requestId: "req-perm-1",
+          kind: "approval",
+          turnId: "turn-kg-1",
+          live: true,
+          summary: "Permission request",
+        },
+        {
+          id: "req-input-1",
+          requestId: "req-input-1",
+          kind: "answer",
+          turnId: "turn-kg-1",
+          live: true,
+          summary: "Question request",
+        },
+      ],
+      capabilities: ["prompt", "approve", "answer"],
+      title: "Thread with mixed requests",
+    };
+
+    companion.ingestSourceSnapshot({
+      sourceId: T3_ENGINE_SOURCE_ID,
+      epoch: 1,
+      sequence: 1,
+      subjects: [observation],
+    });
+
+    // Dispatching approve against a question request must fail with capability_unavailable
+    await expect(
+      companion.dispatch({
+        type: "approve",
+        subjectKey: threadKey,
+        turnId: "turn-kg-1",
+        requestId: "req-input-1",
+        decision: "accept",
+      }),
+    ).rejects.toMatchObject({
+      code: "capability_unavailable",
+    });
+
+    // Dispatching answer against an approval request must fail with capability_unavailable
+    await expect(
+      companion.dispatch({
+        type: "answer",
+        subjectKey: threadKey,
+        turnId: "turn-kg-1",
+        requestId: "req-perm-1",
+        text: "hello",
+      }),
+    ).rejects.toMatchObject({
+      code: "capability_unavailable",
+    });
   });
 });

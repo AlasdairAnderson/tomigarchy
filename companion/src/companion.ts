@@ -10,6 +10,7 @@ import {
 } from "./privacy.ts";
 import {
   CompanionCommandError,
+  type AttentionKind,
   type AttentionRequest,
   type Companion,
   type CompanionAggregateStatus,
@@ -36,6 +37,21 @@ export function formatSubjectKey(key: SubjectKey): string {
   return parts.map((part) => encodeURIComponent(part)).join(":");
 }
 
+export function parseSubjectIdToKey(subjectId: string): SubjectKey | undefined {
+  const parts = subjectId.split(":").map((p) => decodeURIComponent(p));
+  if (parts.length !== 5) return undefined;
+  const [environmentId, kind, providerId, providerInstanceId, nativeId] = parts;
+  if (!environmentId || !kind || !providerId || !providerInstanceId || !nativeId) return undefined;
+  if (kind !== "agent-thread" && kind !== "application") return undefined;
+  return {
+    environmentId,
+    kind,
+    providerId,
+    providerInstanceId,
+    nativeId,
+  };
+}
+
 interface StoredSubjectRecord {
   sourceId: string;
   subject: WatchedSubject;
@@ -52,6 +68,7 @@ interface SourceTrackingState {
 const ENGINE_LIVE_CAPABILITIES: ReadonlySet<SubjectCapability> = new Set([
   "prompt",
   "approve",
+  "answer",
   "start",
   "resume",
 ]);
@@ -69,7 +86,10 @@ function normalizeCapabilities(
     if (coverage === "observed" && cap !== "focus") {
       continue;
     }
-    if (coverage === "historical" && (cap === "prompt" || cap === "approve" || cap === "start")) {
+    if (
+      coverage === "historical" &&
+      (cap === "prompt" || cap === "approve" || cap === "answer" || cap === "start")
+    ) {
       continue;
     }
     if (disconnected && ENGINE_LIVE_CAPABILITIES.has(cap)) {
@@ -80,8 +100,11 @@ function normalizeCapabilities(
     }
     set.add(cap);
   }
-  if (set.has("approve") && !attention.some((item) => item.live)) {
+  if (set.has("approve") && !attention.some((item) => item.live && item.kind === "approval")) {
     set.delete("approve");
+  }
+  if (set.has("answer") && !attention.some((item) => item.live && item.kind === "answer")) {
+    set.delete("answer");
   }
   if (unreadOutcome?.unread === true) {
     set.add("acknowledge");
@@ -160,6 +183,34 @@ function reduceAggregateStatus(
       unknown,
     },
   };
+}
+
+function findAndValidateAttentionRequest(
+  subject: WatchedSubject,
+  requestId: string,
+  turnId: string,
+  expectedKind: AttentionKind,
+): AttentionRequest {
+  const matchingRequest = subject.attention.find((req) => req.requestId === requestId);
+  if (!matchingRequest || !matchingRequest.live) {
+    throw new CompanionCommandError(
+      "expired_attention_handle",
+      `Attention request ${requestId} is no longer live.`,
+    );
+  }
+  if (!matchingRequest.turnId || matchingRequest.turnId !== turnId) {
+    throw new CompanionCommandError(
+      "turn_mismatch",
+      `Turn mismatch for request ${requestId}: expected ${matchingRequest.turnId ?? "<none>"}, received ${turnId}.`,
+    );
+  }
+  if (matchingRequest.kind !== expectedKind) {
+    throw new CompanionCommandError(
+      "capability_unavailable",
+      `Attention request ${requestId} has kind '${matchingRequest.kind}', expected '${expectedKind}'.`,
+    );
+  }
+  return matchingRequest;
 }
 
 export function createCompanion(options: CompanionOptions = {}): Companion {
@@ -402,6 +453,32 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     return changed;
   };
 
+  const resolveAttentionRequest = (subjectId: string, requestId: string) => {
+    const latestRecord = records.get(subjectId);
+    if (latestRecord) {
+      const updatedAttention = latestRecord.subject.attention.map((req) =>
+        req.requestId === requestId ? { ...req, live: false } : req,
+      );
+      const updatedCapabilities = normalizeCapabilities(
+        latestRecord.subject.coverage,
+        latestRecord.subject.capabilities,
+        latestRecord.subject.unreadOutcome,
+        updatedAttention,
+        latestRecord.subject.freshness === "stale",
+        latestRecord.subject.coverage === "observed",
+      );
+      records.set(subjectId, {
+        ...latestRecord,
+        subject: {
+          ...latestRecord.subject,
+          attention: updatedAttention,
+          capabilities: updatedCapabilities,
+        },
+      });
+      publish();
+    }
+  };
+
   if (options.stateFile && FS.existsSync(options.stateFile)) {
     try {
       const saved = JSON.parse(FS.readFileSync(options.stateFile, "utf8")) as {
@@ -624,44 +701,44 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     },
 
     async dispatch(command: CompanionCommand): Promise<CompanionCommandResult> {
-      if (command.type === "start") {
+      const requireEngineHandler = <K extends keyof SubjectSourceCommandHandlers>(
+        method: K,
+        disconnectedMessage: string,
+        unsupportedMessage: string,
+      ): NonNullable<SubjectSourceCommandHandlers[K]> => {
         if (!engineStatus.connected) {
-          throw new CompanionCommandError(
-            "engine_unavailable",
-            "Cannot start a managed thread while the engine is disconnected.",
-          );
+          throw new CompanionCommandError("engine_unavailable", disconnectedMessage);
         }
         const handlers = handlersBySource.get("t3-engine");
-        if (!handlers?.start) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "No connected engine handler supports starting threads.",
-          );
+        const handler = handlers?.[method];
+        if (!handler) {
+          throw new CompanionCommandError("capability_unavailable", unsupportedMessage);
         }
+        return handler as NonNullable<SubjectSourceCommandHandlers[K]>;
+      };
+
+      if (command.type === "start") {
+        const handler = requireEngineHandler(
+          "start",
+          "Cannot start a managed thread while the engine is disconnected.",
+          "No connected engine handler supports starting threads.",
+        );
         emitLog("info", "Starting managed thread", {
           providerId: command.providerId,
           cwd: command.cwd,
           prompt: command.prompt,
         });
-        const subjectKey = await handlers.start(command);
+        const subjectKey = await handler(command);
         return { type: "started", subjectKey };
       }
 
       if (command.type === "configureProvider") {
-        if (!engineStatus.connected) {
-          throw new CompanionCommandError(
-            "engine_unavailable",
-            "Cannot configure provider while the engine is disconnected.",
-          );
-        }
-        const handlers = handlersBySource.get("t3-engine");
-        if (!handlers?.configureProvider) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "No connected engine handler supports configuring providers.",
-          );
-        }
-        const result = await handlers.configureProvider(command);
+        const handler = requireEngineHandler(
+          "configureProvider",
+          "Cannot configure provider while the engine is disconnected.",
+          "No connected engine handler supports configuring providers.",
+        );
+        const result = await handler(command);
         return {
           type: "provider_configured",
           providerId: command.providerId,
@@ -670,20 +747,12 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       }
 
       if (command.type === "authStart") {
-        if (!engineStatus.connected) {
-          throw new CompanionCommandError(
-            "engine_unavailable",
-            "Cannot start authentication while the engine is disconnected.",
-          );
-        }
-        const handlers = handlersBySource.get("t3-engine");
-        if (!handlers?.authStart) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "No connected engine handler supports provider authentication.",
-          );
-        }
-        const result = await handlers.authStart(command);
+        const handler = requireEngineHandler(
+          "authStart",
+          "Cannot start authentication while the engine is disconnected.",
+          "No connected engine handler supports provider authentication.",
+        );
+        const result = await handler(command);
         return {
           type: "auth_started",
           providerId: command.providerId,
@@ -692,38 +761,22 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       }
 
       if (command.type === "authCancel") {
-        if (!engineStatus.connected) {
-          throw new CompanionCommandError(
-            "engine_unavailable",
-            "Cannot cancel authentication while the engine is disconnected.",
-          );
-        }
-        const handlers = handlersBySource.get("t3-engine");
-        if (!handlers?.authCancel) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "No connected engine handler supports cancelling provider authentication.",
-          );
-        }
-        await handlers.authCancel(command);
+        const handler = requireEngineHandler(
+          "authCancel",
+          "Cannot cancel authentication while the engine is disconnected.",
+          "No connected engine handler supports cancelling provider authentication.",
+        );
+        await handler(command);
         return { type: "auth_cancelled", providerId: command.providerId };
       }
 
       if (command.type === "authLogout") {
-        if (!engineStatus.connected) {
-          throw new CompanionCommandError(
-            "engine_unavailable",
-            "Cannot logout provider while the engine is disconnected.",
-          );
-        }
-        const handlers = handlersBySource.get("t3-engine");
-        if (!handlers?.authLogout) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "No connected engine handler supports provider logout.",
-          );
-        }
-        await handlers.authLogout(command);
+        const handler = requireEngineHandler(
+          "authLogout",
+          "Cannot logout provider while the engine is disconnected.",
+          "No connected engine handler supports provider logout.",
+        );
+        await handler(command);
         return { type: "auth_logged_out", providerId: command.providerId };
       }
 
@@ -776,21 +829,12 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
             "Cannot approve requests on an externally observed subject without lifecycle ownership.",
           );
         }
-        const matchingRequest = subject.attention.find(
-          (req) => req.requestId === command.requestId,
+        findAndValidateAttentionRequest(
+          subject,
+          command.requestId,
+          command.turnId,
+          "approval",
         );
-        if (!matchingRequest || !matchingRequest.live) {
-          throw new CompanionCommandError(
-            "expired_attention_handle",
-            `Attention request ${command.requestId} is no longer live.`,
-          );
-        }
-        if (matchingRequest.turnId !== undefined && matchingRequest.turnId !== command.turnId) {
-          throw new CompanionCommandError(
-            "turn_mismatch",
-            `Approval turn mismatch: expected ${matchingRequest.turnId}, received ${command.turnId}.`,
-          );
-        }
         if (!subject.capabilities.includes("approve")) {
           throw new CompanionCommandError(
             "capability_unavailable",
@@ -809,45 +853,70 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           requestId: command.requestId,
           decision: command.decision,
         });
-        const normalizedAnswers: Record<string, unknown> | undefined =
-          command.answers !== undefined
-            ? matchingRequest.questionId &&
-              "answer" in command.answers &&
-              !(matchingRequest.questionId in command.answers)
-              ? {
-                  ...command.answers,
-                  [matchingRequest.questionId]: command.answers.answer,
-                }
-              : command.answers
-            : undefined;
-        await handlers.approve({
-          ...command,
-          ...(normalizedAnswers !== undefined ? { answers: normalizedAnswers } : {}),
-        });
-        const latestRecord = records.get(subjectId);
-        if (latestRecord) {
-          const updatedAttention = latestRecord.subject.attention.map((req) =>
-            req.requestId === command.requestId ? { ...req, live: false } : req,
-          );
-          const updatedCapabilities = normalizeCapabilities(
-            latestRecord.subject.coverage,
-            latestRecord.subject.capabilities,
-            latestRecord.subject.unreadOutcome,
-            updatedAttention,
-            latestRecord.subject.freshness === "stale",
-            latestRecord.subject.coverage === "observed",
-          );
-          records.set(subjectId, {
-            ...latestRecord,
-            subject: {
-              ...latestRecord.subject,
-              attention: updatedAttention,
-              capabilities: updatedCapabilities,
-            },
-          });
-          publish();
-        }
+        await handlers.approve(command);
+        resolveAttentionRequest(subjectId, command.requestId);
         return { type: "approved", subjectId, requestId: command.requestId };
+      }
+
+      if (command.type === "answer") {
+        if (subject.coverage === "observed") {
+          throw new CompanionCommandError(
+            "ownership_rejected",
+            "Cannot answer questions on an externally observed subject without lifecycle ownership.",
+          );
+        }
+        const matchingRequest = findAndValidateAttentionRequest(
+          subject,
+          command.requestId,
+          command.turnId,
+          "answer",
+        );
+        if (!subject.capabilities.includes("answer")) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            `Subject ${subjectId} does not support answering questions in its current state.`,
+          );
+        }
+        const handlers = handlersBySource.get(sourceId);
+        if (!handlers?.answer) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            "Source adapter does not support answering questions.",
+          );
+        }
+        emitLog("info", "Routing question answer", {
+          subjectId,
+          requestId: command.requestId,
+          turnId: command.turnId,
+        });
+
+        const effectiveQuestionId =
+          command.questionId ?? matchingRequest.questionId ?? "answer";
+        const normalizedAnswers: Record<string, unknown> =
+          command.answers !== undefined
+            ? { ...command.answers }
+            : { [effectiveQuestionId]: command.text };
+        if (
+          matchingRequest.questionId &&
+          "answer" in normalizedAnswers &&
+          !(matchingRequest.questionId in normalizedAnswers)
+        ) {
+          normalizedAnswers[matchingRequest.questionId] = normalizedAnswers.answer;
+        }
+
+        await handlers.answer({
+          ...command,
+          answers: normalizedAnswers,
+        });
+
+        resolveAttentionRequest(subjectId, command.requestId);
+        return {
+          type: "answered",
+          subjectId,
+          requestId: command.requestId,
+          turnId: command.turnId,
+          answers: normalizedAnswers,
+        };
       }
 
       if (command.type === "prompt") {
