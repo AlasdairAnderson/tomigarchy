@@ -109,8 +109,62 @@ false and all state stale for that connection until restart. Snapshot publicatio
 failure emits a fixed stderr diagnostic and leaves protocol forwarding running;
 prior leases expire. Codex's own stderr is inherited unchanged.
 
-This increment has no pet artwork, QML plugin or global installation. It supplies
-the harness integration/data feed those can consume.
+This increment supplies the full dual-surface desktop companion (bar widget + detachable floating pet),
+packaged with a systemd user service and Omarchy plugin registration script.
+
+## Desktop Companion Packaging & Installation
+
+### 1. Install & Register Plugin
+
+Register the Quickshell plugin into Omarchy and install the background systemd user service:
+
+```bash
+# Register plugin, install starter avatar pack, link user binaries, and install user service
+./install-omarchy-plugin.sh
+
+# Or install and immediately enable in Omarchy bar and start background service
+./install-omarchy-plugin.sh --enable
+```
+
+To inspect installation status:
+
+```bash
+./install-omarchy-plugin.sh --status
+# Or via CLI
+tomigarchy plugin status
+```
+
+To clean up / uninstall:
+
+```bash
+./install-omarchy-plugin.sh --uninstall
+```
+
+### 2. Systemd User Service & Background Daemon
+
+The companion runs as a systemd user service (`packaging/systemd/user/tomigarchy-companion.service`), binding to `$XDG_RUNTIME_DIR/tomigarchy/companion.sock` and writing `$XDG_STATE_HOME/tomigarchy/snapshot.json`:
+
+```bash
+# Start / stop / restart / check status via CLI
+tomigarchy service start
+tomigarchy service status
+tomigarchy service restart
+tomigarchy service stop
+
+# Or standard systemctl commands
+systemctl --user status tomigarchy-companion.service
+systemctl --user restart tomigarchy-companion.service
+```
+
+### 3. Foreground / Manual Companion Execution
+
+```bash
+# Run daemon in the foreground
+tomigarchy companion serve
+
+# Query live snapshot
+tomigarchy snapshot
+```
 
 ## Verify
 
