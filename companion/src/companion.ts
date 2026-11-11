@@ -96,11 +96,11 @@ function normalizeCapabilities(
   attention: ReadonlyArray<AttentionRequest>,
   disconnected: boolean,
 ): ReadonlyArray<SubjectCapability> {
+  if (coverage === "observed") {
+    return unreadOutcome?.unread === true ? ["acknowledge"] : [];
+  }
   const set = new Set<SubjectCapability>();
   for (const cap of baseCapabilities) {
-    if (coverage === "observed") {
-      continue;
-    }
     if (
       coverage === "historical" &&
       (cap === "prompt" || cap === "approve" || cap === "answer" || cap === "start")
