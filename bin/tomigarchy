@@ -1,7 +1,119 @@
 #!/usr/bin/env node
+import * as ChildProcess from "node:child_process";
+import * as Path from "node:path";
+import { fileURLToPath } from "node:url";
 import { runCli } from "../companion/src/cli.ts";
 
-runCli(process.argv.slice(2)).catch((err) => {
+const currentDir = Path.dirname(fileURLToPath(import.meta.url));
+const repoDir = Path.resolve(currentDir, "..");
+const installerScript = Path.join(repoDir, "install-omarchy-plugin.sh");
+const serviceName = "tomigarchy-companion.service";
+
+async function main() {
+  const args = process.argv.slice(2);
+  const command = args[0] || "help";
+
+  if (command === "companion") {
+    await runCli(args.slice(1));
+    return;
+  }
+
+  if (command === "service") {
+    const action = args[1] || "status";
+    switch (action) {
+      case "start":
+      case "stop":
+      case "restart":
+      case "status": {
+        const res = ChildProcess.spawnSync("systemctl", ["--user", action, serviceName], {
+          stdio: "inherit",
+        });
+        process.exit(res.status ?? 0);
+        break;
+      }
+      case "enable": {
+        const res = ChildProcess.spawnSync("systemctl", ["--user", "enable", "--now", serviceName], {
+          stdio: "inherit",
+        });
+        process.exit(res.status ?? 0);
+        break;
+      }
+      case "disable": {
+        const res = ChildProcess.spawnSync("systemctl", ["--user", "disable", "--now", serviceName], {
+          stdio: "inherit",
+        });
+        process.exit(res.status ?? 0);
+        break;
+      }
+      default: {
+        console.error("Usage: tomigarchy service <start|stop|restart|status|enable|disable>");
+        process.exit(1);
+      }
+    }
+    return;
+  }
+
+  if (command === "plugin") {
+    const action = args[1] || "status";
+    let installerFlag = "--status";
+    switch (action) {
+      case "install":
+      case "setup":
+        installerFlag = "--install";
+        break;
+      case "uninstall":
+      case "remove":
+        installerFlag = "--uninstall";
+        break;
+      case "enable":
+        installerFlag = "--enable";
+        break;
+      case "disable":
+        installerFlag = "--disable";
+        break;
+      case "status":
+        installerFlag = "--status";
+        break;
+      case "validate":
+        installerFlag = "--validate";
+        break;
+      default:
+        console.error("Usage: tomigarchy plugin <install|uninstall|enable|disable|status|validate>");
+        process.exit(1);
+    }
+    const res = ChildProcess.spawnSync("bash", [installerScript, installerFlag, ...args.slice(2)], {
+      stdio: "inherit",
+    });
+    process.exit(res.status ?? 0);
+    return;
+  }
+
+  if (command === "help" || command === "--help" || command === "-h") {
+    console.log(`Tomigarchy Unified CLI
+
+Commands:
+  companion <command>                     Manage and interact with the companion projection daemon
+    companion serve                       Run the companion daemon in the foreground
+    companion snapshot                    Print the current presentation snapshot
+    companion start [--workspace=DIR]     Start a new managed Codex thread
+    companion reply <subjectId> <msg>     Send prompt to managed thread
+    companion approve <subjectId> ...     Approve an attention request
+    companion answer <subjectId> ...      Answer a user question
+    companion resume <subjectId>          Resume an imported historical thread
+    companion auth <status|setup|login>   Manage provider authentication
+  service <start|stop|restart|status|enable|disable>
+                                          Manage background systemd user service
+  plugin <install|uninstall|enable|disable|status|validate>
+                                          Manage Omarchy Quickshell companion plugin registration
+`);
+    return;
+  }
+
+  // Fallback: forward directly to companion CLI
+  await runCli(args);
+}
+
+main().catch((err) => {
   console.error(err);
   process.exit(1);
 });

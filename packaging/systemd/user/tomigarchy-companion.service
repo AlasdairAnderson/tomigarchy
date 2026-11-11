@@ -1,8 +1,7 @@
 [Unit]
 Description=Tomigarchy Companion Daemon
 Documentation=https://github.com/AlasdairAnderson/tomigarchy
-PartOf=graphical-session.target
-After=graphical-session.target
+After=default.target
 
 [Service]
 Type=simple

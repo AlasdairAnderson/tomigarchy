@@ -1,4 +1,3 @@
-import * as ChildProcess from "node:child_process";
 import * as FS from "node:fs";
 import * as Net from "node:net";
 import * as OS from "node:os";
@@ -490,99 +489,6 @@ export async function runCli(args: string[]): Promise<void> {
       break;
     }
 
-    case "service": {
-      const action = args[1] || "status";
-      const serviceName = "tomigarchy-companion.service";
-      switch (action) {
-        case "start":
-        case "stop":
-        case "restart":
-        case "status": {
-          const res = ChildProcess.spawnSync("systemctl", ["--user", action, serviceName], {
-            stdio: "inherit",
-          });
-          if (res.status !== 0 && res.status !== null) {
-            process.exit(res.status);
-          }
-          break;
-        }
-        case "enable": {
-          const res = ChildProcess.spawnSync("systemctl", ["--user", "enable", "--now", serviceName], {
-            stdio: "inherit",
-          });
-          if (res.status !== 0 && res.status !== null) {
-            process.exit(res.status);
-          }
-          break;
-        }
-        case "disable": {
-          const res = ChildProcess.spawnSync("systemctl", ["--user", "disable", "--now", serviceName], {
-            stdio: "inherit",
-          });
-          if (res.status !== 0 && res.status !== null) {
-            process.exit(res.status);
-          }
-          break;
-        }
-        case "logs": {
-          const res = ChildProcess.spawnSync(
-            "journalctl",
-            ["--user", "-u", serviceName, "-n", "50", "--no-pager"],
-            { stdio: "inherit" },
-          );
-          if (res.status !== 0 && res.status !== null) {
-            process.exit(res.status);
-          }
-          break;
-        }
-        default: {
-          console.error("Usage: tomigarchy service <start|stop|restart|status|enable|disable|logs>");
-          process.exit(1);
-        }
-      }
-      break;
-    }
-
-    case "plugin": {
-      const currentDir = Path.dirname(fileURLToPath(import.meta.url));
-      const repoDir = Path.resolve(currentDir, "../..");
-      const installerScript = Path.join(repoDir, "install-omarchy-plugin.sh");
-      const action = args[1] || "status";
-      let installerArgs: string[] = [];
-      switch (action) {
-        case "install":
-        case "setup":
-          installerArgs = ["--install", ...args.slice(2)];
-          break;
-        case "uninstall":
-        case "remove":
-          installerArgs = ["--uninstall"];
-          break;
-        case "enable":
-          installerArgs = ["--enable"];
-          break;
-        case "disable":
-          installerArgs = ["--disable"];
-          break;
-        case "status":
-          installerArgs = ["--status"];
-          break;
-        case "validate":
-          installerArgs = ["--validate"];
-          break;
-        default:
-          console.error("Usage: tomigarchy plugin <install|uninstall|enable|disable|status|validate>");
-          process.exit(1);
-      }
-      const res = ChildProcess.spawnSync("bash", [installerScript, ...installerArgs], {
-        stdio: "inherit",
-      });
-      if (res.status !== 0 && res.status !== null) {
-        process.exit(res.status);
-      }
-      break;
-    }
-
     case "acknowledge": {
       const subjectId = requireCliSubjectId(
         args[1],
@@ -773,9 +679,7 @@ export async function runCli(args: string[]): Promise<void> {
       console.log(`Tomigarchy Companion CLI
 
 Commands:
-  companion serve                         Run the companion daemon in the foreground
-  service <start|stop|restart|status|enable|disable|logs>  Manage background systemd user service
-  plugin <install|uninstall|enable|disable|status|validate> Manage Omarchy plugin registration
+  serve, daemon                           Run the companion daemon in the foreground
   acknowledge <subjectId>                 Acknowledge an unread outcome for a watched subject
   start [--workspace=DIR] [--prompt=TEXT] Start a new managed Codex thread
   reply <subjectId> <message>             Send a prompt or steer to a managed thread
