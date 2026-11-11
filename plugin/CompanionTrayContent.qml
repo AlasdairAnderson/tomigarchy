@@ -18,6 +18,21 @@ Item {
   readonly property var availablePacks: controller ? controller.availablePacks : []
   readonly property string selectedAvatarId: controller ? controller.selectedAvatarId : ""
   readonly property bool detached: controller ? controller.detached : false
+  readonly property string uiFont: controller && controller.bar ? controller.bar.fontFamily : Style.font.family
+
+  function submitThread(workspace, prompt) {
+    if (controller && typeof controller.startThread === "function") {
+      controller.startThread(workspace, prompt)
+    }
+  }
+
+  function submitPrompt(subjectId, text) {
+    if (controller && typeof controller.promptSubject === "function") {
+      controller.promptSubject(subjectId, text)
+    } else if (controller && typeof controller.replySubject === "function") {
+      controller.replySubject(subjectId, text)
+    }
+  }
 
   property bool newThreadDrawerOpen: false
 
@@ -249,9 +264,9 @@ Item {
                 spacing: Style.space(8)
 
                 Text {
-                  text: (modelData.providerId || "codex").toUpperCase() + " (" + (modelData.setupMode === "managed" ? "Managed ChatGPT" : "Existing CLI") + ")"
+                  text: (modelData.providerId || "codex").toUpperCase() + " (" + (modelData.setupMode === "managed" ? "Managed Auth" : "Existing CLI") + ")"
                   color: Commons.Color.foreground
-                  font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                  font.family: root.uiFont
                   font.pixelSize: Style.font.body
                   font.bold: true
                 }
@@ -319,9 +334,9 @@ Item {
                   Text {
                     id: signInText
                     anchors.centerIn: parent
-                    text: "Sign In (ChatGPT)"
+                    text: "Sign In"
                     color: Commons.Color.background
-                    font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                    font.family: root.uiFont
                     font.pixelSize: Style.font.caption
                     font.bold: true
                   }
@@ -349,9 +364,9 @@ Item {
                   Text {
                     id: switchModeText
                     anchors.centerIn: parent
-                    text: modelData.setupMode === "managed" ? "Use Codex CLI" : "Use ChatGPT (Managed)"
+                    text: modelData.setupMode === "managed" ? "Use Codex CLI" : "Use Managed Auth"
                     color: Commons.Color.foreground
-                    font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                    font.family: root.uiFont
                     font.pixelSize: Style.font.caption
                   }
 
@@ -537,9 +552,7 @@ Item {
                   }
 
                   onAccepted: {
-                    if (root.controller && typeof root.controller.startThread === "function") {
-                      root.controller.startThread(workspaceInput.text.trim(), promptInput.text.trim())
-                    }
+                    root.submitThread(workspaceInput.text.trim(), promptInput.text.trim())
                     workspaceInput.text = ""
                     promptInput.text = ""
                     root.newThreadDrawerOpen = false
@@ -559,7 +572,7 @@ Item {
                   anchors.centerIn: parent
                   text: "Launch"
                   color: Commons.Color.background
-                  font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                  font.family: root.uiFont
                   font.pixelSize: Style.font.caption
                   font.bold: true
                 }
@@ -568,9 +581,7 @@ Item {
                   anchors.fill: parent
                   cursorShape: Qt.PointingHandCursor
                   onClicked: {
-                    if (root.controller && typeof root.controller.startThread === "function") {
-                      root.controller.startThread(workspaceInput.text.trim(), promptInput.text.trim())
-                    }
+                    root.submitThread(workspaceInput.text.trim(), promptInput.text.trim())
                     workspaceInput.text = ""
                     promptInput.text = ""
                     root.newThreadDrawerOpen = false
@@ -1058,14 +1069,12 @@ Item {
                     anchors.margins: Style.space(4)
                     verticalAlignment: TextInput.AlignVCenter
                     color: Commons.Color.foreground
-                    font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                    font.family: root.uiFont
                     font.pixelSize: Style.font.caption
                     clip: true
                     onAccepted: {
                       if (text.trim() !== "") {
-                        if (root.controller && typeof root.controller.replySubject === "function") {
-                          root.controller.replySubject(subjectCard.modelData.id, text.trim())
-                        }
+                        root.submitPrompt(subjectCard.modelData.id, text.trim())
                         text = ""
                       }
                     }
@@ -1086,7 +1095,7 @@ Item {
                     anchors.centerIn: parent
                     text: subjectCard.modelData.execution === "running" ? "Steer" : "Reply"
                     color: Commons.Color.accent
-                    font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                    font.family: root.uiFont
                     font.pixelSize: Style.font.caption
                     font.bold: true
                   }
@@ -1096,9 +1105,7 @@ Item {
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
                       if (replyInput.text.trim() !== "") {
-                        if (root.controller && typeof root.controller.replySubject === "function") {
-                          root.controller.replySubject(subjectCard.modelData.id, replyInput.text.trim())
-                        }
+                        root.submitPrompt(subjectCard.modelData.id, replyInput.text.trim())
                         replyInput.text = ""
                       }
                     }

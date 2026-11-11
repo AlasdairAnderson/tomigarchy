@@ -91,6 +91,13 @@ function resolveAnimation(manifest, requestedState) {
   var packFps = manifest.fps || 8;
   var target = manifest.animations[requestedState];
 
+  // If requestedState is unread_outcome but manifest defines unread, or vice versa, fallback smoothly
+  if (!target && requestedState === "unread_outcome" && manifest.animations.unread) {
+    target = manifest.animations.unread;
+  } else if (!target && requestedState === "unread" && manifest.animations.unread_outcome) {
+    target = manifest.animations.unread_outcome;
+  }
+
   if (isValidAnimationDef(target)) {
     return {
       row: target.row,

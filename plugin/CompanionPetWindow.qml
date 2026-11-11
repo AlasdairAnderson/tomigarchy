@@ -121,6 +121,15 @@ PanelWindow {
       property real startY: 0
       property bool wasDragged: false
 
+      Timer {
+        id: clickDebounceTimer
+        interval: 220
+        repeat: false
+        onTriggered: {
+          petWindow.overlayOpen = !petWindow.overlayOpen
+        }
+      }
+
       onPressed: function(mouse) {
         startX = petItem.x
         startY = petItem.y
@@ -130,6 +139,7 @@ PanelWindow {
       onPositionChanged: function(mouse) {
         if (Math.abs(petItem.x - startX) > 4 || Math.abs(petItem.y - startY) > 4) {
           wasDragged = true
+          clickDebounceTimer.stop()
         }
       }
 
@@ -141,11 +151,13 @@ PanelWindow {
 
       onClicked: function(mouse) {
         if (!wasDragged) {
-          petWindow.overlayOpen = !petWindow.overlayOpen
+          clickDebounceTimer.restart()
         }
       }
 
       onDoubleClicked: function(mouse) {
+        clickDebounceTimer.stop()
+        petWindow.overlayOpen = false
         if (petWindow.controller && typeof petWindow.controller.dock === "function") {
           petWindow.controller.dock()
         }

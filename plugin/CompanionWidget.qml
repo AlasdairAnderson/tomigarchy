@@ -65,7 +65,8 @@ Panel {
     function toggleDetached(): void { root.toggleDetached() }
     function selectAvatar(id: string): void { root.selectAvatarPack(id) }
     function acknowledge(subjectId: string): void { root.acknowledgeSubject(subjectId) }
-    function reply(subjectId: string, message: string): void { root.replySubject(subjectId, message) }
+    function prompt(subjectId: string, text: string): void { root.promptSubject(subjectId, text) }
+    function reply(subjectId: string, message: string): void { root.promptSubject(subjectId, message) }
     function resume(subjectId: string, prompt: string): void { root.resumeSubject(subjectId, prompt) }
     function approve(subjectId: string, requestId: string, turnId: string, decision: string): void { root.approveSubject(subjectId, requestId, turnId, decision) }
     function answer(subjectId: string, requestId: string, turnId: string, text: string): void { root.answerSubject(subjectId, requestId, turnId, text) }
@@ -290,9 +291,13 @@ Panel {
     dispatchCli(["acknowledge", subjectId])
   }
 
+  function promptSubject(subjectId, text) {
+    if (!subjectId || !text) return
+    dispatchCli(["prompt", subjectId, text])
+  }
+
   function replySubject(subjectId, message) {
-    if (!subjectId || !message) return
-    dispatchCli(["reply", subjectId, message])
+    promptSubject(subjectId, message)
   }
 
   function resumeSubject(subjectId, prompt) {
