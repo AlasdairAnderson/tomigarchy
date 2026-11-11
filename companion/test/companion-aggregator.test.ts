@@ -81,7 +81,7 @@ describe("Companion WatchedSubject normalization and priority reduction", () => 
           freshness: "current",
           execution: "idle",
           attention: [],
-          capabilities: ["focus"],
+          capabilities: [],
           title: "build-watcher.service",
         },
       ],

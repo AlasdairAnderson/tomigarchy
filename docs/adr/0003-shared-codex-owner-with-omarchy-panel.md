@@ -1,5 +1,7 @@
 # Shared Codex owner with a minimal Omarchy panel first
 
+> **Status: Superseded by [ADR-0005](0005-t3code-engine-orchestration-and-omarchy-companion.md)** (previously by [ADR-0004](0004-headless-t3-engine-and-omarchy-companion.md)).
+
 Superseded by [ADR-0004](0004-headless-t3-engine-and-omarchy-companion.md), which selects an upstream-tracked headless T3 engine for managed threads alongside observed external sessions and a native Omarchy avatar companion.
 
 Use a direct client of the same local shared Codex daemon/app-server as native Codex CLI, with a separate broker module and a minimal functional Omarchy panel as the first validation. The user requires companion-started and independently started threads, replies and approvals, accepts shared-daemon setup and exclusion of embedded/no-daemon sessions, and chose a panel immediately over a terminal-only proof. T3 Code is a source/design reference, not a runtime dependency.

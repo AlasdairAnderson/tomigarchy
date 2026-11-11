@@ -637,7 +637,6 @@ export async function startCompanionRuntime(
       if (!disposed) {
         companion.markSourceDisconnected(T3_ENGINE_SOURCE_ID, {
           diagnostic: "Engine WebSocket connection closed",
-          retainLocalFocus: true,
         });
       }
     }),
@@ -850,7 +849,6 @@ export async function startCompanionRuntime(
       if (hasSequenceGap) {
         companion.markSourceDisconnected(T3_ENGINE_SOURCE_ID, {
           diagnostic: "Detected sequence gap on engine project stream",
-          retainLocalFocus: true,
         });
       }
       return;
@@ -861,7 +859,6 @@ export async function startCompanionRuntime(
       if (hasSequenceGap) {
         companion.markSourceDisconnected(T3_ENGINE_SOURCE_ID, {
           diagnostic: "Detected sequence gap on engine project stream",
-          retainLocalFocus: true,
         });
       }
       return;
@@ -939,7 +936,6 @@ export async function startCompanionRuntime(
           if (!disposed) {
             companion.markSourceDisconnected(T3_ENGINE_SOURCE_ID, {
               diagnostic: "Engine shell subscription ended",
-              retainLocalFocus: true,
             });
           }
         }),

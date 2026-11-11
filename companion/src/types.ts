@@ -14,7 +14,6 @@ export type SubjectExecution = "running" | "idle" | "unknown";
 export type TurnResult = "completed" | "failed" | "interrupted";
 export type AttentionKind = "approval" | "answer";
 export type SubjectCapability =
-  | "focus"
   | "acknowledge"
   | "prompt"
   | "approve"
@@ -64,7 +63,6 @@ export interface WatchedSubject {
   readonly capabilities: ReadonlyArray<SubjectCapability>;
   readonly title: string;
   readonly workspaceLabel?: string;
-  readonly focusTargetId?: string;
   readonly observedAt?: string;
 }
 
@@ -132,7 +130,6 @@ export interface SourceSubjectObservation {
   readonly capabilities: ReadonlyArray<Exclude<SubjectCapability, "acknowledge">>;
   readonly title: string;
   readonly workspaceLabel?: string;
-  readonly focusTargetId?: string;
   readonly observedAt?: string;
 }
 
@@ -166,10 +163,6 @@ export type ApprovalDecision = "accept" | "acceptForSession" | "decline" | "canc
 export type SubjectCommand =
   | {
       readonly type: "acknowledge";
-      readonly subjectKey: SubjectKey;
-    }
-  | {
-      readonly type: "focus";
       readonly subjectKey: SubjectKey;
     }
   | {
@@ -238,7 +231,6 @@ export type CompanionCommand = SubjectCommand | ProviderAdminCommand;
 
 export type CompanionCommandResult =
   | { readonly type: "acknowledged"; readonly subjectId: string }
-  | { readonly type: "focused"; readonly subjectId: string }
   | { readonly type: "prompted"; readonly subjectId: string }
   | { readonly type: "approved"; readonly subjectId: string; readonly requestId: string }
   | {
@@ -298,7 +290,6 @@ export interface ProviderAdminCommandHandlers {
 }
 
 export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandlers {
-  readonly focus?: (subjectKey: SubjectKey, focusTargetId: string | undefined) => Promise<void>;
   readonly prompt?: (subjectKey: SubjectKey, text: string) => Promise<void>;
   readonly approve?: (input: {
     readonly subjectKey: SubjectKey;
@@ -353,7 +344,7 @@ export interface Companion {
   ingestSourceEvent(input: SourceEventInput): void;
   markSourceDisconnected(
     sourceId: string,
-    options?: { readonly diagnostic?: string; readonly retainLocalFocus?: boolean },
+    options?: { readonly diagnostic?: string },
   ): void;
   dispatch(command: CompanionCommand): Promise<CompanionCommandResult>;
   dispose(): Promise<void>;

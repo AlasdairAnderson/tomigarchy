@@ -146,7 +146,6 @@ describe("Companion resilience, command safety, ordering guards, and privacy", (
       prompt: async () => {},
     });
     companion.registerSourceHandlers("desktop-observer", {
-      focus: async () => {},
       prompt: async () => {},
     });
 
@@ -188,9 +187,8 @@ describe("Companion resilience, command safety, ordering guards, and privacy", (
           execution: "running",
           attention: [],
           // Even if an observer mistakenly reports prompt/approve, observed coverage cannot take over control
-          capabilities: ["focus", "prompt", "approve"],
+          capabilities: ["prompt", "approve"],
           title: "External terminal",
-          focusTargetId: "0xabc123",
         },
       ],
     });
@@ -198,7 +196,7 @@ describe("Companion resilience, command safety, ordering guards, and privacy", (
     const observed = companion
       .getSnapshot()
       .subjects.find((s) => s.id === formatSubjectKey(observedAppKey))!;
-    expect(observed.capabilities).toEqual(["focus"]);
+    expect(observed.capabilities).toEqual([]);
 
     await expect(
       companion.dispatch({
@@ -272,14 +270,10 @@ describe("Companion resilience, command safety, ordering guards, and privacy", (
 
   it("marks retained subjects stale on engine disconnect, invalidates live handles, and recovers cleanly on new epoch snapshot", async () => {
     const companion = createCompanion({ engineMode: "managed-headless" });
-    let focusedTarget: string | undefined;
 
     companion.registerSourceHandlers("t3-engine", {
       approve: async () => {},
       prompt: async () => {},
-      focus: async (_key, targetId) => {
-        focusedTarget = targetId;
-      },
     });
 
     const localObservedThread: SubjectKey = {
@@ -314,9 +308,8 @@ describe("Companion resilience, command safety, ordering guards, and privacy", (
             turnId: "turn-8",
             result: "completed",
           },
-          capabilities: ["prompt", "approve", "focus"],
+          capabilities: ["prompt", "approve"],
           title: "Managed worker",
-          focusTargetId: "win-managed",
         },
         {
           key: localObservedThread,
@@ -324,16 +317,14 @@ describe("Companion resilience, command safety, ordering guards, and privacy", (
           freshness: "current",
           execution: "running",
           attention: [],
-          capabilities: ["focus"],
+          capabilities: [],
           title: "Observed terminal session",
-          focusTargetId: "win-local-pty",
         },
       ],
     });
 
     companion.markSourceDisconnected("t3-engine", {
       diagnostic: "WebSocket closed unexpectedly",
-      retainLocalFocus: true,
     });
 
     const staleSnap = companion.getSnapshot();
@@ -369,13 +360,6 @@ describe("Companion resilience, command safety, ordering guards, and privacy", (
       companion.getSnapshot().subjects.find((s) => s.id === formatSubjectKey(managedKey))!
         .unreadOutcome?.unread,
     ).toBe(false);
-
-    // Local observed focus still works when retainLocalFocus is true
-    await companion.dispatch({
-      type: "focus",
-      subjectKey: localObservedThread,
-    });
-    expect(focusedTarget).toBe("win-local-pty");
 
     // Engine reconnects with epoch 2 snapshot -> subjects recover to current, without re-triggering already-acknowledged turn-8
     companion.setEngineStatus({ connected: true, diagnostic: "Reconnected" });

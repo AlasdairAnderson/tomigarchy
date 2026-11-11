@@ -151,7 +151,7 @@ export function decodeStartRequest(req: Record<string, unknown>): {
   return {
     cwd: resolvedCwd,
     prompt: String(req.prompt || ""),
-    title: req.title ? String(req.title) : undefined,
+    ...(req.title ? { title: String(req.title) } : {}),
   };
 }
 
@@ -218,7 +218,7 @@ export function decodeResumeRequest(req: Record<string, unknown>): {
   const subjectKey = parseSubjectKeyFromRequest(req);
   return {
     subjectKey,
-    prompt: req.prompt ? String(req.prompt) : undefined,
+    ...(req.prompt ? { prompt: String(req.prompt) } : {}),
   };
 }
 
