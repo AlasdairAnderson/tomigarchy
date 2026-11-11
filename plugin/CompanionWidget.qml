@@ -381,7 +381,7 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     tooltipText: root.detached
-      ? "Tomigarchy Companion (Detached on desktop) · Click to dock back to bar"
+      ? ("Tomigarchy Companion (Detached) · " + root.companionSummary)
       : ("Tomigarchy Companion · " + root.companionSummary)
     hasVisualContent: true
 
