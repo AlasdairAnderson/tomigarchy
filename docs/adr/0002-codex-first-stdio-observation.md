@@ -1,5 +1,7 @@
 # Codex first through a transparent harness connection
 
+> **Status: Superseded by [ADR-0005](0005-t3code-engine-orchestration-and-omarchy-companion.md)** (previously by [ADR-0003](0003-shared-codex-owner-with-omarchy-panel.md)).
+
 Superseded as the expanded companion's integration direction by [ADR-0003](0003-shared-codex-owner-with-omarchy-panel.md). The read-only bridge remains an existing experiment; it does not implement the newly required shared-owner control path.
 
 The initial implementation supports Codex with the owning harness's authentication only; Claude is deferred. This narrows the initial provider scope in ADR-0001 while preserving its provider-independent thread state. ChatGPT web/app conversations are excluded by product scope, rather than an integration discovery goal.

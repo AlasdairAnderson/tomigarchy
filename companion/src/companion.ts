@@ -38,18 +38,19 @@ export function formatSubjectKey(key: SubjectKey): string {
 }
 
 export function normalizeAnswerMap(
-  text: string,
+  text?: string,
   questionId?: string,
   answers?: Readonly<Record<string, unknown>>,
 ): Readonly<Record<string, unknown>> {
+  const safeText = text ?? "";
   if (answers && Object.keys(answers).length > 0) {
-    if (questionId && !(questionId in answers) && text) {
-      return { ...answers, [questionId]: text };
+    if (questionId && !(questionId in answers) && safeText) {
+      return { ...answers, [questionId]: safeText };
     }
     return answers;
   }
   const key = questionId || "answer";
-  return { [key]: text };
+  return { [key]: safeText };
 }
 
 export function parseSubjectIdToKey(subjectId: string): SubjectKey | undefined {
@@ -94,13 +95,12 @@ function normalizeCapabilities(
   unreadOutcome: UnreadOutcome | undefined,
   attention: ReadonlyArray<AttentionRequest>,
   disconnected: boolean,
-  retainLocalFocus: boolean,
 ): ReadonlyArray<SubjectCapability> {
+  if (coverage === "observed") {
+    return unreadOutcome?.unread === true ? ["acknowledge"] : [];
+  }
   const set = new Set<SubjectCapability>();
   for (const cap of baseCapabilities) {
-    if (coverage === "observed" && cap !== "focus") {
-      continue;
-    }
     if (
       coverage === "historical" &&
       (cap === "prompt" || cap === "approve" || cap === "answer" || cap === "start")
@@ -108,9 +108,6 @@ function normalizeCapabilities(
       continue;
     }
     if (disconnected && ENGINE_LIVE_CAPABILITIES.has(cap)) {
-      continue;
-    }
-    if (disconnected && cap === "focus" && !retainLocalFocus) {
       continue;
     }
     set.add(cap);
@@ -406,7 +403,6 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       unreadOutcome,
       sanitizedAttention,
       freshness === "stale",
-      obs.coverage === "observed",
     );
 
     const workspaceLabel = sanitizeOptionalLabel(obs.workspaceLabel);
@@ -426,7 +422,6 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       capabilities,
       title: sanitizeDisplayLabel(obs.title, "Untitled"),
       ...(workspaceLabel !== undefined ? { workspaceLabel } : {}),
-      ...(obs.focusTargetId !== undefined ? { focusTargetId: obs.focusTargetId } : {}),
       ...(obs.observedAt !== undefined ? { observedAt: obs.observedAt } : {}),
     };
 
@@ -437,7 +432,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     };
   };
 
-  const markSourceSubjectsStale = (sourceId: string, retainLocalFocus: boolean) => {
+  const markSourceSubjectsStale = (sourceId: string) => {
     let changed = false;
     for (const [id, record] of records.entries()) {
       if (record.sourceId !== sourceId) continue;
@@ -452,7 +447,6 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         prev.unreadOutcome,
         nextAttention,
         true,
-        retainLocalFocus && prev.coverage === "observed",
       );
       records.set(id, {
         ...record,
@@ -480,7 +474,6 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         latestRecord.subject.unreadOutcome,
         updatedAttention,
         latestRecord.subject.freshness === "stale",
-        latestRecord.subject.coverage === "observed",
       );
       records.set(subjectId, {
         ...latestRecord,
@@ -520,7 +513,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           disconnected: true,
           seenEventIds: new Set(),
         });
-        markSourceSubjectsStale(source.sourceId, false);
+        markSourceSubjectsStale(source.sourceId);
       }
       revision = saved.revision;
       engineStatus = { ...engineStatus, connected: false };
@@ -647,7 +640,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         activeSource.epoch = input.epoch;
         activeSource.lastSequence = input.sequence;
         activeSource.seenEventIds.clear();
-        markSourceSubjectsStale(input.sourceId, false);
+        markSourceSubjectsStale(input.sourceId);
         publish();
         return;
       }
@@ -664,7 +657,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         activeSource.disconnected = true;
         activeSource.lastSequence = input.sequence;
         activeSource.seenEventIds.add(input.eventId);
-        markSourceSubjectsStale(input.sourceId, false);
+        markSourceSubjectsStale(input.sourceId);
         publish();
         return;
       }
@@ -696,10 +689,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       if (sourceState) {
         sourceState.disconnected = true;
       }
-      const changed = markSourceSubjectsStale(
-        sourceId,
-        disconnectOptions?.retainLocalFocus === true,
-      );
+      const changed = markSourceSubjectsStale(sourceId);
       if (sourceId === "t3-engine") {
         const diagnostic = sanitizeOptionalLabel(disconnectOptions?.diagnostic);
         engineStatus = {
@@ -823,7 +813,6 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           nextUnreadOutcome,
           subject.attention,
           subject.freshness === "stale",
-          subject.coverage === "observed",
         );
         records.set(subjectId, {
           ...record,
@@ -982,24 +971,6 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         });
         await handlers.resume(command);
         return { type: "resumed", subjectId };
-      }
-
-      if (command.type === "focus") {
-        if (!subject.capabilities.includes("focus")) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "Subject does not advertise a focus capability.",
-          );
-        }
-        const handlers = handlersBySource.get(sourceId);
-        if (!handlers?.focus) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "Source adapter does not support focus.",
-          );
-        }
-        await handlers.focus(command.subjectKey, subject.focusTargetId);
-        return { type: "focused", subjectId };
       }
 
       const exhaustive: never = command;

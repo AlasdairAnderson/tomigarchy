@@ -1414,7 +1414,6 @@ describe("Codex threads, steering, attention requests, and provider configuratio
 
     expect(obs).not.toBeNull();
     expect(obs!.capabilities).toContain("prompt");
-    expect(obs!.capabilities).not.toContain("focus");
   });
 
   it("decodes and validates daemon socket request payloads using centralized helpers", async () => {
