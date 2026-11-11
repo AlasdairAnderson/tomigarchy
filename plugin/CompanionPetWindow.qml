@@ -12,6 +12,7 @@ PanelWindow {
   property var controller: null
   property bool overlayOpen: false
   readonly property int petSize: 56
+  readonly property string uiFont: controller && controller.bar ? controller.bar.fontFamily : Style.font.family
 
   visible: controller ? controller.detached : false
   screen: controller && controller.petScreen ? controller.petScreen : (Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
@@ -96,7 +97,7 @@ PanelWindow {
         anchors.centerIn: parent
         text: petWindow.controller && petWindow.controller.unreadCount > 9 ? "9+" : String(petWindow.controller ? petWindow.controller.unreadCount : 0)
         color: Commons.Color.background
-        font.family: petWindow.controller && petWindow.controller.bar ? petWindow.controller.bar.fontFamily : Style.font.family
+        font.family: petWindow.uiFont
         font.pixelSize: Style.font.caption
         font.bold: true
       }
@@ -144,8 +145,19 @@ PanelWindow {
       }
 
       onReleased: function(mouse) {
-        if (wasDragged && petWindow.controller && typeof petWindow.controller.updatePetPosition === "function") {
-          petWindow.controller.updatePetPosition(petItem.x, petItem.y)
+        if (wasDragged) {
+          if (Quickshell.screens && Quickshell.screens.length > 1 && petWindow.controller && typeof petWindow.controller.cyclePetScreen === "function") {
+            if (petItem.x >= petWindow.width - petItem.width - 12) {
+              petWindow.controller.cyclePetScreen()
+              petItem.x = 20
+            } else if (petItem.x <= 12) {
+              petWindow.controller.cyclePetScreen()
+              petItem.x = Math.max(20, petWindow.width - petItem.width - 24)
+            }
+          }
+          if (petWindow.controller && typeof petWindow.controller.updatePetPosition === "function") {
+            petWindow.controller.updatePetPosition(petItem.x, petItem.y)
+          }
         }
       }
 
@@ -203,20 +215,50 @@ PanelWindow {
         Text {
           text: "Tomigarchy Desktop Companion"
           color: Commons.Color.muted
-          font.family: petWindow.controller && petWindow.controller.bar ? petWindow.controller.bar.fontFamily : Style.font.family
+          font.family: petWindow.uiFont
           font.pixelSize: Style.font.caption
           font.bold: true
           anchors.verticalCenter: parent.verticalCenter
         }
 
         Item {
-          width: Math.max(0, parent.width - Style.space(260))
+          width: Math.max(0, parent.width - Style.space(320))
           height: 1
         }
 
         Row {
           spacing: Style.space(6)
           anchors.verticalCenter: parent.verticalCenter
+
+          // Cycle Screen button (if multi-monitor)
+          Rectangle {
+            visible: Quickshell.screens && Quickshell.screens.length > 1
+            height: Style.space(20)
+            width: screenText.implicitWidth + Style.space(12)
+            radius: Style.space(4)
+            color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.08)
+            border.width: 1
+            border.color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.2)
+
+            Text {
+              id: screenText
+              anchors.centerIn: parent
+              text: "Screen: " + (petWindow.screen && petWindow.screen.name ? petWindow.screen.name : "Display")
+              color: Commons.Color.foreground
+              font.family: petWindow.uiFont
+              font.pixelSize: Style.font.caption
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: {
+                if (petWindow.controller && typeof petWindow.controller.cyclePetScreen === "function") {
+                  petWindow.controller.cyclePetScreen()
+                }
+              }
+            }
+          }
 
           // Dock to Bar quick button
           Rectangle {
@@ -232,7 +274,7 @@ PanelWindow {
               anchors.centerIn: parent
               text: "Dock to Bar"
               color: Commons.Color.accent
-              font.family: petWindow.controller && petWindow.controller.bar ? petWindow.controller.bar.fontFamily : Style.font.family
+              font.family: petWindow.uiFont
               font.pixelSize: Style.font.caption
               font.bold: true
             }

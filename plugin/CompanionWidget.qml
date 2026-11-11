@@ -43,7 +43,7 @@ Panel {
   property bool detached: false
   property int petX: -1
   property int petY: -1
-  property var petScreen: null
+  property var petScreen: root.screen || (root.bar ? root.bar.screen : null) || (Quickshell.screens && Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
 
   readonly property int unreadCount: {
     if (!root.snapshot || !root.snapshot.aggregate || !root.snapshot.aggregate.counts) return 0
@@ -146,6 +146,14 @@ Panel {
       if (conf && typeof conf.petY === "number") {
         root.petY = conf.petY
       }
+      if (conf && conf.petScreenName && Quickshell.screens) {
+        for (var s = 0; s < Quickshell.screens.length; s++) {
+          if (Quickshell.screens[s].name === conf.petScreenName) {
+            root.petScreen = Quickshell.screens[s]
+            break
+          }
+        }
+      }
     }
   }
 
@@ -238,7 +246,8 @@ Panel {
       avatarPack: root.selectedAvatarId,
       detached: root.detached,
       petX: root.petX,
-      petY: root.petY
+      petY: root.petY,
+      petScreenName: root.petScreen && root.petScreen.name ? root.petScreen.name : ""
     })
     var script = "mkdir -m 700 -p \"$(dirname \"$0\")\" 2>/dev/null && (umask 077 && printf '%s\\n' \"$1\" > \"$0\")"
     settingsSaver.command = ["bash", "-c", script, root.settingsPath, payload]
@@ -248,6 +257,20 @@ Panel {
   function updatePetPosition(x, y) {
     root.petX = Math.round(x)
     root.petY = Math.round(y)
+    saveSettings()
+  }
+
+  function cyclePetScreen() {
+    if (!Quickshell.screens || Quickshell.screens.length <= 1) return
+    var curIdx = 0
+    for (var i = 0; i < Quickshell.screens.length; i++) {
+      if (root.petScreen && root.petScreen.name === Quickshell.screens[i].name) {
+        curIdx = i
+        break
+      }
+    }
+    var nextIdx = (curIdx + 1) % Quickshell.screens.length
+    root.petScreen = Quickshell.screens[nextIdx]
     saveSettings()
   }
 
@@ -360,11 +383,17 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    tooltipText: "Tomigarchy Companion · " + (root.detached ? "Detached on desktop · " + root.companionSummary : root.companionSummary)
+    tooltipText: root.detached
+      ? "Tomigarchy Companion (Detached on desktop) · Click to dock back to bar"
+      : ("Tomigarchy Companion · " + root.companionSummary)
     hasVisualContent: true
 
     onPressed: function(b) {
-      root.toggle()
+      if (root.detached) {
+        root.dock()
+      } else {
+        root.toggle()
+      }
     }
 
     CompanionAvatar {

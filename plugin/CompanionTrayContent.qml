@@ -78,7 +78,7 @@ Item {
             Text {
               text: root.activeAvatarManifest ? root.activeAvatarManifest.name : "Tomigarchy Sentinel"
               color: Commons.Color.foreground
-              font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+              font.family: root.uiFont
               font.pixelSize: Style.font.heading
               font.bold: true
               elide: Text.ElideRight
@@ -103,7 +103,7 @@ Item {
                 id: connText
                 anchors.centerIn: parent
                 text: root.snapshot && root.snapshot.engine && root.snapshot.engine.connected ? "Connected" : "Offline"
-                font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                font.family: root.uiFont
                 font.pixelSize: Style.font.caption
                 color: root.snapshot && root.snapshot.engine && root.snapshot.engine.connected
                   ? Commons.Color.accent
@@ -136,7 +136,7 @@ Item {
                 id: detachBtnText
                 anchors.centerIn: parent
                 text: root.detached ? "Dock to Bar" : "Detach to Desktop"
-                font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                font.family: root.uiFont
                 font.pixelSize: Style.font.caption
                 font.bold: true
                 color: root.detached ? Commons.Color.accent : Commons.Color.foreground
@@ -163,7 +163,7 @@ Item {
                 : (root.companionState === "unread"
                   ? Commons.Color.accent
                   : Commons.Color.muted))
-            font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+            font.family: root.uiFont
             font.pixelSize: Style.font.body
           }
         }
@@ -177,7 +177,7 @@ Item {
         Text {
           text: "AVATAR PACKS"
           color: Commons.Color.muted
-          font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+          font.family: root.uiFont
           font.pixelSize: Style.font.caption
           font.bold: true
         }
@@ -207,7 +207,7 @@ Item {
                 color: root.selectedAvatarId === modelData.manifest.id
                   ? Commons.Color.accent
                   : Commons.Color.foreground
-                font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                font.family: root.uiFont
                 font.pixelSize: Style.font.caption
               }
 
@@ -234,7 +234,7 @@ Item {
         Text {
           text: "CODEX PROVIDER"
           color: Commons.Color.muted
-          font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+          font.family: root.uiFont
           font.pixelSize: Style.font.caption
           font.bold: true
         }
@@ -293,7 +293,7 @@ Item {
                     color: modelData.status === "ready"
                       ? Commons.Color.accent
                       : (modelData.status === "error" || modelData.status === "unauthenticated" ? Commons.Color.urgent : Commons.Color.muted)
-                    font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                    font.family: root.uiFont
                     font.pixelSize: Style.font.caption
                     font.bold: true
                   }
@@ -304,7 +304,7 @@ Item {
                 visible: modelData.accountLabel !== undefined && modelData.accountLabel !== ""
                 text: "Account: " + (modelData.accountLabel || "")
                 color: Commons.Color.foreground
-                font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                font.family: root.uiFont
                 font.pixelSize: Style.font.caption
               }
 
@@ -312,7 +312,7 @@ Item {
                 visible: modelData.message !== undefined && modelData.message !== ""
                 text: modelData.message || ""
                 color: Commons.Color.muted
-                font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                font.family: root.uiFont
                 font.pixelSize: Style.font.caption
                 wrapMode: Text.Wrap
                 width: parent.width
@@ -396,7 +396,7 @@ Item {
                     anchors.centerIn: parent
                     text: "Sign Out"
                     color: Commons.Color.urgent
-                    font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                    font.family: root.uiFont
                     font.pixelSize: Style.font.caption
                     font.bold: true
                   }
@@ -430,7 +430,7 @@ Item {
           Text {
             text: "NEW MANAGED THREAD"
             color: Commons.Color.muted
-            font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+            font.family: root.uiFont
             font.pixelSize: Style.font.caption
             font.bold: true
             anchors.verticalCenter: parent.verticalCenter
@@ -454,7 +454,7 @@ Item {
               anchors.centerIn: parent
               text: root.newThreadDrawerOpen ? "Hide" : "New Thread"
               color: root.newThreadDrawerOpen ? Commons.Color.accent : Commons.Color.foreground
-              font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+              font.family: root.uiFont
               font.pixelSize: Style.font.caption
               font.bold: true
             }
@@ -500,7 +500,7 @@ Item {
                 anchors.margins: Style.space(4)
                 verticalAlignment: TextInput.AlignVCenter
                 color: Commons.Color.foreground
-                font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                font.family: root.uiFont
                 font.pixelSize: Style.font.caption
                 clip: true
                 focus: false
@@ -510,7 +510,7 @@ Item {
                   text: "Workspace directory (e.g. ~/projects/my-app)"
                   color: Commons.Color.muted
                   visible: !workspaceInput.text && !workspaceInput.activeFocus
-                  font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                  font.family: root.uiFont
                   font.pixelSize: Style.font.caption
                   anchors.verticalCenter: parent.verticalCenter
                 }
@@ -536,7 +536,7 @@ Item {
                   anchors.margins: Style.space(4)
                   verticalAlignment: TextInput.AlignVCenter
                   color: Commons.Color.foreground
-                  font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                  font.family: root.uiFont
                   font.pixelSize: Style.font.caption
                   clip: true
                   focus: false
@@ -546,7 +546,7 @@ Item {
                     text: "Prompt (optional)"
                     color: Commons.Color.muted
                     visible: !promptInput.text && !promptInput.activeFocus
-                    font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                    font.family: root.uiFont
                     font.pixelSize: Style.font.caption
                     anchors.verticalCenter: parent.verticalCenter
                   }
@@ -607,7 +607,7 @@ Item {
         Text {
           text: "WATCHED SUBJECTS"
           color: Commons.Color.muted
-          font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+          font.family: root.uiFont
           font.pixelSize: Style.font.caption
           font.bold: true
         }
@@ -617,7 +617,7 @@ Item {
           visible: !root.snapshot || !root.snapshot.subjects || root.snapshot.subjects.length === 0
           text: "No active or watched subjects in companion snapshot."
           color: Commons.Color.muted
-          font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+          font.family: root.uiFont
           font.pixelSize: Style.font.body
         }
 
@@ -653,7 +653,7 @@ Item {
                   Text {
                     text: subjectCard.modelData.title || subjectCard.modelData.id
                     color: Commons.Color.foreground
-                    font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                    font.family: root.uiFont
                     font.pixelSize: Style.font.body
                     font.bold: true
                     elide: Text.ElideRight
@@ -664,7 +664,7 @@ Item {
                     visible: subjectCard.modelData.workspaceLabel !== undefined && subjectCard.modelData.workspaceLabel !== ""
                     text: subjectCard.modelData.workspaceLabel || ""
                     color: Commons.Color.muted
-                    font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                    font.family: root.uiFont
                     font.pixelSize: Style.font.caption
                     elide: Text.ElideRight
                     width: parent.width
@@ -691,7 +691,7 @@ Item {
                       anchors.centerIn: parent
                       text: "Resume"
                       color: Commons.Color.accent
-                      font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                      font.family: root.uiFont
                       font.pixelSize: Style.font.caption
                       font.bold: true
                     }
@@ -721,7 +721,7 @@ Item {
                       anchors.centerIn: parent
                       text: "Acknowledge"
                       color: Commons.Color.background
-                      font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                      font.family: root.uiFont
                       font.pixelSize: Style.font.caption
                       font.bold: true
                     }
@@ -757,7 +757,7 @@ Item {
                     anchors.centerIn: parent
                     text: "Exec: " + subjectCard.modelData.execution
                     color: subjectCard.modelData.execution === "running" ? Commons.Color.accent : Commons.Color.foreground
-                    font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                    font.family: root.uiFont
                     font.pixelSize: Style.font.caption
                   }
                 }
@@ -775,7 +775,7 @@ Item {
                     anchors.centerIn: parent
                     text: "Attention: " + (parent.liveAttn.length > 0 ? parent.liveAttn[0].kind : "")
                     color: Commons.Color.urgent
-                    font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                    font.family: root.uiFont
                     font.pixelSize: Style.font.caption
                     font.bold: true
                   }
@@ -797,7 +797,7 @@ Item {
                     color: subjectCard.modelData.unreadOutcome && subjectCard.modelData.unreadOutcome.result === "failed"
                       ? Commons.Color.urgent
                       : Commons.Color.accent
-                    font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                    font.family: root.uiFont
                     font.pixelSize: Style.font.caption
                   }
                 }
@@ -813,7 +813,7 @@ Item {
                     anchors.centerIn: parent
                     text: "Coverage: " + subjectCard.modelData.coverage
                     color: Commons.Color.muted
-                    font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                    font.family: root.uiFont
                     font.pixelSize: Style.font.caption
                   }
                 }
@@ -831,7 +831,7 @@ Item {
                     anchors.centerIn: parent
                     text: "Freshness: " + subjectCard.modelData.freshness
                     color: subjectCard.modelData.freshness === "stale" ? Commons.Color.urgent : Commons.Color.muted
-                    font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                    font.family: root.uiFont
                     font.pixelSize: Style.font.caption
                   }
                 }
@@ -873,7 +873,7 @@ Item {
                         Text {
                           text: attnCard.modelData.kind === "answer" ? "QUESTION" : "APPROVAL REQUIRED"
                           color: Commons.Color.urgent
-                          font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                          font.family: root.uiFont
                           font.pixelSize: Style.font.caption
                           font.bold: true
                         }
@@ -882,7 +882,7 @@ Item {
                           visible: attnCard.modelData.operation !== undefined && attnCard.modelData.operation !== ""
                           text: "• " + (attnCard.modelData.operation || "") + (attnCard.modelData.resource ? (" on " + attnCard.modelData.resource) : "")
                           color: Commons.Color.foreground
-                          font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                          font.family: root.uiFont
                           font.pixelSize: Style.font.caption
                           elide: Text.ElideRight
                           width: parent.width - Style.space(140)
@@ -893,7 +893,7 @@ Item {
                         visible: attnCard.modelData.prompt !== undefined && attnCard.modelData.prompt !== ""
                         text: attnCard.modelData.prompt || ""
                         color: Commons.Color.foreground
-                        font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                        font.family: root.uiFont
                         font.pixelSize: Style.font.body
                         wrapMode: Text.Wrap
                         width: parent.width
@@ -931,7 +931,7 @@ Item {
                               color: choiceBtn.modelData && choiceBtn.modelData.style === "accent"
                                 ? Commons.Color.background
                                 : (choiceBtn.modelData && choiceBtn.modelData.style === "urgent" ? Commons.Color.urgent : Commons.Color.foreground)
-                              font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                              font.family: root.uiFont
                               font.pixelSize: Style.font.caption
                               font.bold: true
                             }
@@ -986,7 +986,7 @@ Item {
                             anchors.margins: Style.space(4)
                             verticalAlignment: TextInput.AlignVCenter
                             color: Commons.Color.foreground
-                            font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                            font.family: root.uiFont
                             font.pixelSize: Style.font.caption
                             clip: true
                             focus: false
@@ -1019,7 +1019,7 @@ Item {
                             anchors.centerIn: parent
                             text: "Submit"
                             color: Commons.Color.background
-                            font.family: root.controller && root.controller.bar ? root.controller.bar.fontFamily : Style.font.family
+                            font.family: root.uiFont
                             font.pixelSize: Style.font.caption
                             font.bold: true
                           }

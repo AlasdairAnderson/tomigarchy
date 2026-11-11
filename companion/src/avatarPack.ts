@@ -8,7 +8,14 @@ export interface AvatarAnimationDef {
   readonly loop?: boolean;
 }
 
-export type AvatarState = "idle" | "running" | "attention" | "unread" | "failed" | "stale";
+export type AvatarState =
+  | "idle"
+  | "running"
+  | "attention"
+  | "unread_outcome"
+  | "unread"
+  | "failed"
+  | "stale";
 
 export interface AvatarManifest {
   readonly schemaVersion: 1;
@@ -201,7 +208,13 @@ export function resolveAvatarAnimation(
   }
 
   const packFps = manifest.fps ?? 8;
-  const targetDef = manifest.animations[requestedState];
+  let targetDef = manifest.animations[requestedState];
+
+  if (!targetDef && requestedState === "unread_outcome" && manifest.animations.unread) {
+    targetDef = manifest.animations.unread;
+  } else if (!targetDef && requestedState === "unread" && manifest.animations.unread_outcome) {
+    targetDef = manifest.animations.unread_outcome;
+  }
 
   if (targetDef && isValidAnimationDef(targetDef)) {
     return {

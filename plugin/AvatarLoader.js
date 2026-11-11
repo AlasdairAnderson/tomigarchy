@@ -152,7 +152,7 @@ function resolveCompanionState(snapshot) {
   var pri = agg.priority;
   if (pri === "attention") return "attention";
   if (pri === "failed") return "failed";
-  if (pri === "unread_outcome") return "unread";
+  if (pri === "unread_outcome" || pri === "unread") return "unread_outcome";
   if (pri === "running") return "running";
   if (pri === "idle") return "idle";
 

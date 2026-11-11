@@ -366,7 +366,7 @@ export function mapThreadShellToObservation(input: {
   }
 
   const capabilities: Array<Exclude<SubjectCapability, "acknowledge">> = [];
-  if (coverage === "managed" && providerId === "codex") {
+  if (coverage === "managed") {
     capabilities.push("prompt");
     if (attention.some((item) => item.live && item.kind === "approval")) {
       capabilities.push("approve");
@@ -374,7 +374,7 @@ export function mapThreadShellToObservation(input: {
     if (attention.some((item) => item.live && item.kind === "answer")) {
       capabilities.push("answer");
     }
-  } else if (coverage === "historical" && providerId === "codex") {
+  } else if (coverage === "historical") {
     capabilities.push("resume");
   }
 
