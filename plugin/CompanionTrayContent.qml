@@ -29,8 +29,6 @@ Item {
   function submitPrompt(subjectId, text) {
     if (controller && typeof controller.promptSubject === "function") {
       controller.promptSubject(subjectId, text)
-    } else if (controller && typeof controller.replySubject === "function") {
-      controller.replySubject(subjectId, text)
     }
   }
 

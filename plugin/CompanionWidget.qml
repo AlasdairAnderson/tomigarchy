@@ -45,6 +45,8 @@ Panel {
   property int petY: -1
   property var petScreen: root.screen || (root.bar ? root.bar.screen : null) || (Quickshell.screens && Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
 
+  readonly property string uiFont: bar ? bar.fontFamily : Style.font.family
+
   readonly property int unreadCount: {
     if (!root.snapshot || !root.snapshot.aggregate || !root.snapshot.aggregate.counts) return 0
     var c = root.snapshot.aggregate.counts
@@ -66,7 +68,6 @@ Panel {
     function selectAvatar(id: string): void { root.selectAvatarPack(id) }
     function acknowledge(subjectId: string): void { root.acknowledgeSubject(subjectId) }
     function prompt(subjectId: string, text: string): void { root.promptSubject(subjectId, text) }
-    function reply(subjectId: string, message: string): void { root.promptSubject(subjectId, message) }
     function resume(subjectId: string, prompt: string): void { root.resumeSubject(subjectId, prompt) }
     function approve(subjectId: string, requestId: string, turnId: string, decision: string): void { root.approveSubject(subjectId, requestId, turnId, decision) }
     function answer(subjectId: string, requestId: string, turnId: string, text: string): void { root.answerSubject(subjectId, requestId, turnId, text) }
@@ -319,10 +320,6 @@ Panel {
     dispatchCli(["prompt", subjectId, text])
   }
 
-  function replySubject(subjectId, message) {
-    promptSubject(subjectId, message)
-  }
-
   function resumeSubject(subjectId, prompt) {
     if (!subjectId) return
     var args = ["resume", subjectId]
@@ -362,7 +359,7 @@ Panel {
   }
 
   function configureProvider(setupMode) {
-    dispatchCli(["auth", "setup", setupMode === "managed" ? "chatgpt" : "cli"])
+    dispatchCli(["auth", "setup", setupMode === "managed" ? "managed" : "existing"])
   }
 
   function authLogin() {
@@ -389,11 +386,7 @@ Panel {
     hasVisualContent: true
 
     onPressed: function(b) {
-      if (root.detached) {
-        root.dock()
-      } else {
-        root.toggle()
-      }
+      root.toggle()
     }
 
     CompanionAvatar {
@@ -405,29 +398,15 @@ Panel {
     }
 
     // Badge showing unread count or detached status
-    Rectangle {
-      id: barBadge
-      visible: root.unreadCount > 0 || root.detached
+    CompanionBadge {
       anchors.top: parent.top
       anchors.right: parent.right
       anchors.topMargin: 2
       anchors.rightMargin: 2
-      height: 14
-      width: root.unreadCount > 0 ? Math.max(14, barBadgeText.implicitWidth + 6) : 6
-      radius: root.unreadCount > 0 ? 7 : 3
-      color: root.unreadCount > 0
-        ? (root.companionState === "attention" || root.companionState === "failed" ? Commons.Color.urgent : Commons.Color.accent)
-        : Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.4)
-
-      Text {
-        id: barBadgeText
-        visible: root.unreadCount > 0
-        anchors.centerIn: parent
-        text: root.unreadCount > 9 ? "9+" : String(root.unreadCount)
-        color: Commons.Color.background
-        font.pixelSize: 8
-        font.bold: true
-      }
+      count: root.unreadCount
+      stateName: root.companionState
+      fontFamily: root.uiFont
+      dotOnly: root.unreadCount === 0 && root.detached
     }
   }
 

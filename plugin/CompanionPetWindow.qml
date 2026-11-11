@@ -12,7 +12,7 @@ PanelWindow {
   property var controller: null
   property bool overlayOpen: false
   readonly property int petSize: 56
-  readonly property string uiFont: controller && controller.bar ? controller.bar.fontFamily : Style.font.family
+  readonly property string uiFont: controller ? controller.uiFont : Style.font.family
 
   visible: controller ? controller.detached : false
   screen: controller && controller.petScreen ? controller.petScreen : (Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
@@ -76,31 +76,14 @@ PanelWindow {
     }
 
     // Unread counter badge
-    Rectangle {
-      id: petBadge
-      visible: petWindow.controller && petWindow.controller.unreadCount > 0
+    CompanionBadge {
       anchors.top: parent.top
       anchors.right: parent.right
       anchors.topMargin: -2
       anchors.rightMargin: -2
-      height: Style.space(16)
-      width: Math.max(Style.space(16), petBadgeText.implicitWidth + Style.space(8))
-      radius: height / 2
-      color: petWindow.controller && (petWindow.controller.companionState === "attention" || petWindow.controller.companionState === "failed")
-        ? Commons.Color.urgent
-        : Commons.Color.accent
-      border.width: 1
-      border.color: Commons.Color.background
-
-      Text {
-        id: petBadgeText
-        anchors.centerIn: parent
-        text: petWindow.controller && petWindow.controller.unreadCount > 9 ? "9+" : String(petWindow.controller ? petWindow.controller.unreadCount : 0)
-        color: Commons.Color.background
-        font.family: petWindow.uiFont
-        font.pixelSize: Style.font.caption
-        font.bold: true
-      }
+      count: petWindow.controller ? petWindow.controller.unreadCount : 0
+      stateName: petWindow.controller ? petWindow.controller.companionState : "idle"
+      fontFamily: petWindow.uiFont
     }
 
     // Drag and Click Controller
