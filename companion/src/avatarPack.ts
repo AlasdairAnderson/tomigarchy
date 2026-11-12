@@ -13,7 +13,6 @@ export type AvatarState =
   | "running"
   | "attention"
   | "unread_outcome"
-  | "unread"
   | "failed"
   | "stale";
 

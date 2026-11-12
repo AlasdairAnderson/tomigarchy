@@ -25,11 +25,18 @@ Item {
   property int currentFrame: 0
 
   onStateNameChanged: {
-    currentFrame = 0
+    stateTransitionAnim.restart()
   }
 
   onCurrentAnimationChanged: {
-    currentFrame = 0
+    stateTransitionAnim.restart()
+  }
+
+  SequentialAnimation {
+    id: stateTransitionAnim
+    NumberAnimation { target: viewport; property: "opacity"; to: 0.3; duration: 60; easing.type: Easing.InQuad }
+    ScriptAction { script: root.currentFrame = 0 }
+    NumberAnimation { target: viewport; property: "opacity"; to: 1.0; duration: 120; easing.type: Easing.OutQuad }
   }
 
   Timer {
@@ -55,6 +62,7 @@ Item {
     height: root.targetSize
     clip: true
     visible: spriteImage.status === Image.Ready
+    opacity: 1.0
 
     readonly property real scaleRatio: Math.min(
       root.targetSize / root.frameWidth,
@@ -84,9 +92,9 @@ Item {
     width: root.targetSize
     height: root.targetSize
     radius: Math.round(root.targetSize * 0.28)
-    color: root.stateName === "failed"
+    color: (root.stateName === "failed" || root.stateName === "attention")
       ? Commons.Color.urgent
-      : (root.stateName === "attention"
+      : (root.stateName === "unread_outcome" || root.stateName === "unread"
         ? Commons.Color.accent
         : (root.stateName === "stale"
           ? Commons.Color.muted

@@ -45,6 +45,8 @@ Panel {
   property int petY: -1
   property var petScreen: root.screen || (root.bar ? root.bar.screen : null) || (Quickshell.screens && Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
 
+  readonly property string uiFont: bar ? bar.fontFamily : Style.font.family
+
   readonly property int unreadCount: {
     if (!root.snapshot || !root.snapshot.aggregate || !root.snapshot.aggregate.counts) return 0
     var c = root.snapshot.aggregate.counts
@@ -55,18 +57,34 @@ Panel {
   ShellIpc {
     target: "tomigarchy.companion"
 
-    function open(): void { root.open() }
-    function close(): void { root.close() }
-    function show(): void { root.open() }
-    function hide(): void { root.close() }
-    function toggle(): void { root.toggle() }
+    function open(): void {
+      if (root.detached && petLoader.item) {
+        petLoader.item.overlayOpen = true
+      } else {
+        root.open()
+      }
+    }
+    function close(): void {
+      if (root.detached && petLoader.item) {
+        petLoader.item.overlayOpen = false
+      }
+      root.close()
+    }
+    function show(): void { open() }
+    function hide(): void { close() }
+    function toggle(): void {
+      if (root.detached && petLoader.item) {
+        petLoader.item.overlayOpen = !petLoader.item.overlayOpen
+      } else {
+        root.toggle()
+      }
+    }
     function detach(): void { root.detach() }
     function dock(): void { root.dock() }
     function toggleDetached(): void { root.toggleDetached() }
     function selectAvatar(id: string): void { root.selectAvatarPack(id) }
     function acknowledge(subjectId: string): void { root.acknowledgeSubject(subjectId) }
     function prompt(subjectId: string, text: string): void { root.promptSubject(subjectId, text) }
-    function reply(subjectId: string, message: string): void { root.promptSubject(subjectId, message) }
     function resume(subjectId: string, prompt: string): void { root.resumeSubject(subjectId, prompt) }
     function approve(subjectId: string, requestId: string, turnId: string, decision: string): void { root.approveSubject(subjectId, requestId, turnId, decision) }
     function answer(subjectId: string, requestId: string, turnId: string, text: string): void { root.answerSubject(subjectId, requestId, turnId, text) }
@@ -236,11 +254,18 @@ Panel {
     userPackScanner.running = true
   }
 
-  Process {
-    id: settingsSaver
+  Timer {
+    id: settingsSaveDebounceTimer
+    interval: 80
+    repeat: false
+    onTriggered: root.performSaveSettings()
   }
 
   function saveSettings() {
+    settingsSaveDebounceTimer.restart()
+  }
+
+  function performSaveSettings() {
     // Enforce 0700 dir and 0600 file permissions matching ADR-0004
     var payload = JSON.stringify({
       avatarPack: root.selectedAvatarId,
@@ -249,9 +274,13 @@ Panel {
       petY: root.petY,
       petScreenName: root.petScreen && root.petScreen.name ? root.petScreen.name : ""
     })
+    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
     var script = "mkdir -m 700 -p \"$(dirname \"$0\")\" 2>/dev/null && (umask 077 && printf '%s\\n' \"$1\" > \"$0\")"
-    settingsSaver.command = ["bash", "-c", script, root.settingsPath, payload]
-    settingsSaver.running = true
+    proc.command = ["bash", "-c", script, root.settingsPath, payload]
+    proc.onExited.connect(function(code) {
+      proc.destroy()
+    })
+    proc.running = true
   }
 
   function updatePetPosition(x, y) {
@@ -282,6 +311,7 @@ Panel {
 
   function dock() {
     root.detached = false
+    if (petLoader.item) petLoader.item.overlayOpen = false
     saveSettings()
   }
 
@@ -297,7 +327,11 @@ Panel {
   function dispatchCli(actionArgs) {
     var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
     var script = 'PLUGIN_DIR="$1"; shift; ' +
-      'if command -v tomigarchy-companion >/dev/null 2>&1; then tomigarchy-companion "$@"; ' +
+      'if command -v tomigarchy >/dev/null 2>&1; then tomigarchy companion "$@"; ' +
+      'elif [[ -x "$HOME/.local/bin/tomigarchy" ]]; then "$HOME/.local/bin/tomigarchy" companion "$@"; ' +
+      'elif [[ -x "$PLUGIN_DIR/../bin/tomigarchy" ]]; then "$PLUGIN_DIR/../bin/tomigarchy" companion "$@"; ' +
+      'elif [[ -x "$PLUGIN_DIR/bin/tomigarchy" ]]; then "$PLUGIN_DIR/bin/tomigarchy" companion "$@"; ' +
+      'elif command -v tomigarchy-companion >/dev/null 2>&1; then tomigarchy-companion "$@"; ' +
       'elif [[ -x "$HOME/.local/bin/tomigarchy-companion" ]]; then "$HOME/.local/bin/tomigarchy-companion" "$@"; ' +
       'elif [[ -x "$PLUGIN_DIR/../bin/tomigarchy-companion" ]]; then "$PLUGIN_DIR/../bin/tomigarchy-companion" "$@"; ' +
       'elif [[ -x "$PLUGIN_DIR/bin/tomigarchy-companion" ]]; then "$PLUGIN_DIR/bin/tomigarchy-companion" "$@"; fi'
@@ -317,10 +351,6 @@ Panel {
   function promptSubject(subjectId, text) {
     if (!subjectId || !text) return
     dispatchCli(["prompt", subjectId, text])
-  }
-
-  function replySubject(subjectId, message) {
-    promptSubject(subjectId, message)
   }
 
   function resumeSubject(subjectId, prompt) {
@@ -362,7 +392,7 @@ Panel {
   }
 
   function configureProvider(setupMode) {
-    dispatchCli(["auth", "setup", setupMode === "managed" ? "chatgpt" : "cli"])
+    dispatchCli(["auth", "setup", setupMode === "managed" ? "managed" : "existing"])
   }
 
   function authLogin() {
@@ -384,7 +414,7 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     tooltipText: root.detached
-      ? "Tomigarchy Companion (Detached on desktop) · Click to dock back to bar"
+      ? ("Tomigarchy Companion (Detached) · Click to dock to bar")
       : ("Tomigarchy Companion · " + root.companionSummary)
     hasVisualContent: true
 
@@ -405,29 +435,15 @@ Panel {
     }
 
     // Badge showing unread count or detached status
-    Rectangle {
-      id: barBadge
-      visible: root.unreadCount > 0 || root.detached
+    CompanionBadge {
       anchors.top: parent.top
       anchors.right: parent.right
       anchors.topMargin: 2
       anchors.rightMargin: 2
-      height: 14
-      width: root.unreadCount > 0 ? Math.max(14, barBadgeText.implicitWidth + 6) : 6
-      radius: root.unreadCount > 0 ? 7 : 3
-      color: root.unreadCount > 0
-        ? (root.companionState === "attention" || root.companionState === "failed" ? Commons.Color.urgent : Commons.Color.accent)
-        : Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.4)
-
-      Text {
-        id: barBadgeText
-        visible: root.unreadCount > 0
-        anchors.centerIn: parent
-        text: root.unreadCount > 9 ? "9+" : String(root.unreadCount)
-        color: Commons.Color.background
-        font.pixelSize: 8
-        font.bold: true
-      }
+      count: root.unreadCount
+      stateName: root.companionState
+      fontFamily: root.uiFont
+      dotOnly: root.unreadCount === 0 && root.detached
     }
   }
 
@@ -437,7 +453,7 @@ Panel {
     anchorItem: button
     owner: root
     bar: root.bar
-    open: root.opened
+    open: root.opened && !root.detached
     contentWidth: panel.fittedContentWidth(Style.space(440))
     contentHeight: panel.fittedContentHeight(Math.min(Style.space(560), panel.loadedContentHeight > 0 ? panel.loadedContentHeight : Style.space(320)))
 
