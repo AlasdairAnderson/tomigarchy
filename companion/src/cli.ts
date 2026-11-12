@@ -475,11 +475,16 @@ export async function runDaemon(): Promise<void> {
 }
 
 export async function runCli(args: string[]): Promise<void> {
+  if (args[0] === "companion") {
+    return runCli(args.slice(1));
+  }
+
   const command = args[0] || "help";
   const paths = resolveXdgPaths();
 
   switch (command) {
-    case "daemon": {
+    case "daemon":
+    case "serve": {
       await runDaemon();
       break;
     }
@@ -674,7 +679,7 @@ export async function runCli(args: string[]): Promise<void> {
       console.log(`Tomigarchy Companion CLI
 
 Commands:
-  daemon                                  Run the companion daemon and publish snapshot
+  serve, daemon                           Run the companion daemon in the foreground
   acknowledge <subjectId>                 Acknowledge an unread outcome for a watched subject
   start [--workspace=DIR] [--prompt=TEXT] Start a new managed Codex thread
   reply <subjectId> <message>             Send a prompt or steer to a managed thread

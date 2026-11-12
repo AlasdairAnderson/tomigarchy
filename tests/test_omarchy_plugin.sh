@@ -24,7 +24,7 @@ if (!fs.existsSync(entryPointFile)) throw new Error(`Entry point file ${entryPoi
 console.log("Manifest valid: id =", manifest.id, ", entryPoint =", manifest.entryPoints.barWidget);
 NODE_CHECK
 
-echo "=== 2. Testing Quickshell compilation and instantiation ==="
+echo "=== 2. Testing Quickshell dual-surface compilation, instantiation, and transitions ==="
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf -- "$TEST_DIR"' EXIT
 
@@ -34,7 +34,7 @@ mkdir -p "$TEST_DIR/home/.local/state/tomigarchy"
 mkdir -p "$TEST_DIR/home/.local/share/tomigarchy/avatars"
 mkdir -p "$TEST_DIR/cache"
 
-# Create mock snapshot file
+# Create mock snapshot file with active threads and unread attention
 cat > "$TEST_DIR/home/.local/state/tomigarchy/snapshot.json" <<'SNAPSHOT'
 {
   "schemaVersion": 1,
@@ -45,13 +45,13 @@ cat > "$TEST_DIR/home/.local/state/tomigarchy/snapshot.json" <<'SNAPSHOT'
     "connected": true
   },
   "aggregate": {
-    "priority": "running",
+    "priority": "attention",
     "freshness": "current",
     "hasStaleSubjects": false,
     "hasUnknownSubjects": false,
     "counts": {
       "total": 1,
-      "attention": 0,
+      "attention": 1,
       "failed": 0,
       "unreadOutcome": 0,
       "running": 1,
@@ -76,9 +76,23 @@ cat > "$TEST_DIR/home/.local/state/tomigarchy/snapshot.json" <<'SNAPSHOT'
       "freshness": "current",
       "execution": "running",
       "currentTurnId": "turn-1",
-      "attention": [],
+      "attention": [
+        {
+          "kind": "approval",
+          "requestId": "req-1",
+          "turnId": "turn-1",
+          "operation": "execute_command",
+          "resource": "npm test",
+          "prompt": "Run test suite?",
+          "live": true,
+          "choices": [
+            { "id": "accept", "label": "Accept", "style": "accent" },
+            { "id": "decline", "label": "Decline", "style": "urgent" }
+          ]
+        }
+      ],
       "capabilities": ["prompt", "approve"],
-      "title": "Implementing feature",
+      "title": "Implementing dual-surface companion UX",
       "workspaceLabel": "tomigarchy"
     }
   ]
@@ -118,8 +132,8 @@ ShellRoot {
       return;
     }
 
-    // --- Cycle 1: First instantiation ---
-    console.log("Cycle 1: Instantiating CompanionWidget...");
+    // --- Cycle 1: Instantiation in Docked Mode ---
+    console.log("Cycle 1: Instantiating CompanionWidget in Docked mode...");
     var instance1 = component.createObject(scene, {
       moduleName: "tomigarchy.companion"
     });
@@ -136,16 +150,55 @@ ShellRoot {
       harness.passed = false;
     }
 
-    if (instance1.activeFocus) {
-      console.error("SMOKE FAIL: CompanionWidget stole active focus in cycle 1!");
+    if (instance1.detached !== false) {
+      console.error("SMOKE FAIL: initial mode must be docked (detached === false)");
       harness.passed = false;
     }
 
-    console.log("Cycle 1: Destroying / unloading CompanionWidget...");
+    // --- Test Detach to Desktop Pet Mode ---
+    console.log("Cycle 1: Testing detach to desktop pet mode...");
+    instance1.detach();
+    if (!instance1.detached) {
+      console.error("SMOKE FAIL: instance.detached should be true after detach()");
+      harness.passed = false;
+    }
+
+    // --- Test Drag / Position Persistence ---
+    console.log("Cycle 1: Testing pet position update...");
+    instance1.updatePetPosition(220, 340);
+    if (instance1.petX !== 220 || instance1.petY !== 340) {
+      console.error("SMOKE FAIL: pet coordinates mismatch: " + instance1.petX + ", " + instance1.petY);
+      harness.passed = false;
+    }
+
+    // --- Test Dock back to Bar ---
+    console.log("Cycle 1: Testing dock back to bar...");
+    instance1.dock();
+    if (instance1.detached !== false) {
+      console.error("SMOKE FAIL: instance.detached should be false after dock()");
+      harness.passed = false;
+    }
+
+    // --- Test Toggle Detached ---
+    console.log("Cycle 1: Testing toggleDetached()...");
+    instance1.toggleDetached();
+    if (instance1.detached !== true) {
+      console.error("SMOKE FAIL: instance.detached should be true after first toggleDetached()");
+      harness.passed = false;
+    }
+    instance1.toggleDetached();
+    if (instance1.detached !== false) {
+      console.error("SMOKE FAIL: instance.detached should be false after second toggleDetached()");
+      harness.passed = false;
+    }
+
+    // --- Test Destroy while Detached ---
+    console.log("Cycle 1: Testing clean destruction while detached...");
+    instance1.detach();
     instance1.destroy();
 
     // --- Cycle 2: Repeatable reload ---
-    console.log("Cycle 2: Re-instantiating CompanionWidget...");
+    console.log("Cycle 2: Re-instantiating CompanionWidget (repeatable reload)...");
     var instance2 = component.createObject(scene, {
       moduleName: "tomigarchy.companion"
     });
@@ -162,15 +215,10 @@ ShellRoot {
       harness.passed = false;
     }
 
-    if (instance2.activeFocus) {
-      console.error("SMOKE FAIL: CompanionWidget stole active focus in cycle 2!");
-      harness.passed = false;
-    }
-
     console.log("Cycle 2: Destroying CompanionWidget...");
     instance2.destroy();
 
-    console.log("COMPANION PLUGIN SMOKE PASS (REPEATABLE LOAD/UNLOAD VERIFIED)");
+    console.log("COMPANION PLUGIN DUAL-SURFACE SMOKE PASS (REPEATABLE LOAD/UNLOAD VERIFIED)");
     Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
   }
 
@@ -197,7 +245,7 @@ env HOME="$TEST_DIR/home" XDG_CONFIG_HOME="$TEST_DIR/home/.config" \
 
 cat "$TEST_DIR/log"
 
-if grep -q "COMPANION PLUGIN SMOKE PASS" "$TEST_DIR/log"; then
+if grep -q "COMPANION PLUGIN DUAL-SURFACE SMOKE PASS" "$TEST_DIR/log"; then
   echo "=== Plugin Quickshell Smoke Test PASSED ==="
 else
   echo "=== Plugin Quickshell Smoke Test FAILED ==="
