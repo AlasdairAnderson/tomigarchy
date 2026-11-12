@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "tomigarchy.companion",
+  "name": "Tomigarchy Companion",
+  "version": "0.1.0",
+  "author": "AlasdairAnderson",
+  "license": "MIT",
+  "description": "Native desktop & bar companion character and activity tray for AI coding agents and watched applications.",
+  "kinds": ["bar-widget"],
+  "activation": "on-demand",
+  "entryPoints": {
+    "barWidget": "CompanionWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Tomigarchy Companion",
+    "description": "Animated companion character expressing live agent priority and status with a summoned activity tray.",
+    "category": "AI",
+    "aliases": ["companion", "tomigarchy"],
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "avatarPack": "starter-sentinel",
+      "scale": 1.0
+    }
+  }
+}

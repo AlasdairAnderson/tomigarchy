@@ -1,12 +1,11 @@
 [Unit]
 Description=Tomigarchy Companion Daemon
 Documentation=https://github.com/AlasdairAnderson/tomigarchy
-After=default.target
 
 [Service]
 Type=simple
 Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
-ExecStart=%h/.local/bin/tomigarchy companion serve
+ExecStart=/bin/sh -c 'exec "$$(command -v tomigarchy 2>/dev/null || echo %h/.local/bin/tomigarchy)" companion serve'
 Restart=on-failure
 RestartSec=2s
 KillSignal=SIGTERM

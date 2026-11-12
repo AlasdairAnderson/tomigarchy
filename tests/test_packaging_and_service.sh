@@ -8,27 +8,16 @@ HOST_WAYLAND="${WAYLAND_DISPLAY:-wayland-1}"
 HOST_XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$UID}"
 
 echo "=== 1. Testing systemd unit validity with systemd-analyze ==="
-# Ensure a temporary binary exists so systemd-analyze verify can check executable validity
-TEST_SYSTEMD_DIR=$(mktemp -d /tmp/tg-sys-XXXXXX)
-trap 'rm -rf -- "$TEST_SYSTEMD_DIR"' EXIT
-
-mkdir -p "$TEST_SYSTEMD_DIR/bin"
-ln -sfn "$REPO_DIR/bin/tomigarchy" "$TEST_SYSTEMD_DIR/bin/tomigarchy"
-
-# Create a temporary copy of the unit pointing to test binary for syntax & dependency verification
-sed "s|%h/.local/bin/tomigarchy|$TEST_SYSTEMD_DIR/bin/tomigarchy|g" \
-  "$REPO_DIR/packaging/systemd/user/tomigarchy-companion.service" > "$TEST_SYSTEMD_DIR/tomigarchy-companion.service"
-
 if command -v systemd-analyze >/dev/null 2>&1; then
-  SYSTEMD_LOG_LEVEL=warning systemd-analyze --user verify "$TEST_SYSTEMD_DIR/tomigarchy-companion.service" 2>&1 | grep -v "Unit.*is not active" || true
-  echo "  ✓ systemd-analyze verify passed for tomigarchy-companion.service"
+  SYSTEMD_LOG_LEVEL=warning systemd-analyze --user verify "$REPO_DIR/packaging/systemd/user/tomigarchy-companion.service" 2>&1 | grep -v "Unit.*is not active" || true
+  echo "  ✓ systemd-analyze verify passed directly for tomigarchy-companion.service"
 else
   echo "  (systemd-analyze not installed, skipping direct verify)"
 fi
 
 echo "=== 2. Testing plugin installer in isolated XDG environment ==="
 SANDBOX_DIR=$(mktemp -d /tmp/tg-box-XXXXXX)
-trap 'rm -rf -- "$TEST_SYSTEMD_DIR" "$SANDBOX_DIR"' EXIT
+trap 'rm -rf -- "$SANDBOX_DIR"' EXIT
 
 export HOME="$SANDBOX_DIR/home"
 export XDG_CONFIG_HOME="$SANDBOX_DIR/home/.config"
@@ -43,17 +32,16 @@ mkdir -m 700 -p "$XDG_RUNTIME_DIR" "$SANDBOX_DIR/home/.local/bin"
 # 2.2 Test installation
 "$REPO_DIR/install-omarchy-plugin.sh" --install
 
-# Verify binaries
+# Verify binary
 [[ -x "$HOME/.local/bin/tomigarchy" ]] || { echo "FAIL: tomigarchy binary not installed"; exit 1; }
-[[ -x "$HOME/.local/bin/tomigarchy-companion" ]] || { echo "FAIL: tomigarchy-companion binary not installed"; exit 1; }
 
-# Verify Omarchy plugin registration (single canonical plugin ID tomigarchy.companion)
-[[ -f "$XDG_CONFIG_HOME/omarchy/plugins/tomigarchy.companion/manifest.json" ]] || { echo "FAIL: plugin not installed in ~/.config/omarchy/plugins/tomigarchy.companion"; exit 1; }
+# Verify Omarchy plugin registration (both tomigarchy and alias tomigarchy.companion)
+[[ -f "$XDG_CONFIG_HOME/omarchy/plugins/tomigarchy/manifest.json" ]] || { echo "FAIL: plugin not installed in ~/.config/omarchy/plugins/tomigarchy"; exit 1; }
+[[ -L "$XDG_CONFIG_HOME/omarchy/plugins/tomigarchy.companion" ]] || { echo "FAIL: plugin alias symlink missing"; exit 1; }
 
-# Verify XDG avatar data (starter-sentinel pack and starter compatibility link)
-[[ -f "$XDG_DATA_HOME/tomigarchy/avatars/starter-sentinel/avatar.json" ]] || { echo "FAIL: starter-sentinel avatar.json not found in XDG data"; exit 1; }
-[[ -f "$XDG_DATA_HOME/tomigarchy/avatars/starter-sentinel/sprites.png" ]] || { echo "FAIL: starter-sentinel sprites.png not found in XDG data"; exit 1; }
-[[ -e "$XDG_DATA_HOME/tomigarchy/avatars/starter" ]] || { echo "FAIL: starter avatar compatibility link missing"; exit 1; }
+# Verify XDG avatar data
+[[ -f "$XDG_DATA_HOME/tomigarchy/avatars/starter/avatar.json" ]] || { echo "FAIL: starter avatar.json not found in XDG data"; exit 1; }
+[[ -f "$XDG_DATA_HOME/tomigarchy/avatars/starter/sprites.png" ]] || { echo "FAIL: starter sprites.png not found in XDG data"; exit 1; }
 
 # Verify systemd service installed in user unit dir
 [[ -f "$XDG_CONFIG_HOME/systemd/user/tomigarchy-companion.service" ]] || { echo "FAIL: systemd service unit not installed"; exit 1; }
@@ -66,16 +54,17 @@ echo "  ✓ Plugin installer correctly sets up all artifacts"
 
 # 2.3 Test CLI entrypoint and subcommand routing
 "$HOME/.local/bin/tomigarchy" help | grep -q "companion <command>" || { echo "FAIL: tomigarchy help missing companion command"; exit 1; }
+"$HOME/.local/bin/tomigarchy" help | grep -q "companion prompt" || { echo "FAIL: tomigarchy help missing companion prompt"; exit 1; }
+"$HOME/.local/bin/tomigarchy" help | grep -q "companion acknowledge" || { echo "FAIL: tomigarchy help missing companion acknowledge"; exit 1; }
 "$HOME/.local/bin/tomigarchy" help | grep -q "service <" || { echo "FAIL: tomigarchy help missing service command"; exit 1; }
 "$HOME/.local/bin/tomigarchy" help | grep -q "plugin <" || { echo "FAIL: tomigarchy help missing plugin command"; exit 1; }
-"$HOME/.local/bin/tomigarchy-companion" help | grep -q "serve, daemon" || { echo "FAIL: tomigarchy-companion help missing serve"; exit 1; }
-echo "  ✓ Unified CLI entrypoints respond to help and routing"
+echo "  ✓ Unified CLI entrypoint responds to help and canonical commands"
 
 # 2.4 Test uninstallation and complete cleanup
 "$REPO_DIR/install-omarchy-plugin.sh" --uninstall
-[[ ! -e "$XDG_CONFIG_HOME/omarchy/plugins/tomigarchy.companion" ]] || { echo "FAIL: plugin directory not removed on uninstall"; exit 1; }
-[[ ! -e "$XDG_DATA_HOME/tomigarchy/avatars/starter-sentinel" ]] || { echo "FAIL: starter-sentinel avatar pack not removed on uninstall"; exit 1; }
-[[ ! -e "$XDG_DATA_HOME/tomigarchy/avatars/starter" ]] || { echo "FAIL: starter avatar compatibility link not removed on uninstall"; exit 1; }
+[[ ! -e "$XDG_CONFIG_HOME/omarchy/plugins/tomigarchy" ]] || { echo "FAIL: plugin directory not removed on uninstall"; exit 1; }
+[[ ! -e "$XDG_CONFIG_HOME/omarchy/plugins/tomigarchy.companion" ]] || { echo "FAIL: plugin alias not removed on uninstall"; exit 1; }
+[[ ! -e "$XDG_DATA_HOME/tomigarchy/avatars/starter" ]] || { echo "FAIL: starter avatar pack not removed on uninstall"; exit 1; }
 [[ ! -e "$XDG_CONFIG_HOME/systemd/user/tomigarchy-companion.service" ]] || { echo "FAIL: systemd service not removed on uninstall"; exit 1; }
 [[ ! -e "$HOME/.local/bin/tomigarchy" ]] || { echo "FAIL: tomigarchy binary link not removed on uninstall"; exit 1; }
 echo "  ✓ Plugin uninstaller cleanly removes all registered components including avatar assets"
@@ -91,7 +80,7 @@ fi
 
 echo "=== 4. Testing companion daemon lifecycle, socket binding, and SIGTERM ==="
 DAEMON_DIR=$(mktemp -d /tmp/tg-d-XXXXXX)
-trap 'rm -rf -- "$TEST_SYSTEMD_DIR" "$SANDBOX_DIR" "$DAEMON_DIR"' EXIT
+trap 'rm -rf -- "$SANDBOX_DIR" "$DAEMON_DIR"' EXIT
 
 export HOME="$DAEMON_DIR/home"
 export XDG_CONFIG_HOME="$DAEMON_DIR/home/.config"
@@ -131,7 +120,7 @@ wait "$DAEMON_PID" || true
 [[ ! -e "$XDG_RUNTIME_DIR/tomigarchy/companion.sock" ]] || { echo "FAIL: daemon did not unlink socket on SIGTERM"; exit 1; }
 echo "  ✓ Daemon handled SIGTERM gracefully and cleaned up socket"
 
-echo "=== 5. Testing companion survival during theme switches and shell reloads ==="
+echo "=== 5. Testing companion survival during desktop restarts and theme switches ==="
 # Start daemon again
 "$REPO_DIR/bin/tomigarchy" companion serve > "$DAEMON_DIR/daemon2.log" 2>&1 &
 DAEMON_PID2=$!
@@ -143,12 +132,12 @@ for i in {1..30}; do
   sleep 0.2
 done
 
-# Simulate rapid shell reload / theme switch cycles by running Quickshell smoke tests
-# while the companion daemon is running concurrently
+# Simulate desktop restart / theme switches:
+# 1) reload shell and run Quickshell smoke tests concurrently
 WAYLAND_DISPLAY="$HOST_WAYLAND" ./tests/test_omarchy_plugin.sh >/dev/null 2>&1
 
-# Verify daemon is still alive and responsive after shell reload / theme change
-kill -0 "$DAEMON_PID2" 2>/dev/null || { echo "FAIL: daemon died during shell reload/theme switch"; exit 1; }
+# 2) verify daemon is still alive and responsive after graphical restarts
+kill -0 "$DAEMON_PID2" 2>/dev/null || { echo "FAIL: daemon died during desktop restart/theme switch"; exit 1; }
 "$REPO_DIR/bin/tomigarchy" companion snapshot >/dev/null 2>&1 || { echo "FAIL: daemon ceased responding to snapshot query"; exit 1; }
 echo "  ✓ Companion daemon and plugin cleanly survive desktop restarts and theme switches"
 

@@ -55,33 +55,7 @@ async function main() {
 
   if (command === "plugin") {
     const action = args[1] || "status";
-    let installerFlag = "--status";
-    switch (action) {
-      case "install":
-      case "setup":
-        installerFlag = "--install";
-        break;
-      case "uninstall":
-      case "remove":
-        installerFlag = "--uninstall";
-        break;
-      case "enable":
-        installerFlag = "--enable";
-        break;
-      case "disable":
-        installerFlag = "--disable";
-        break;
-      case "status":
-        installerFlag = "--status";
-        break;
-      case "validate":
-        installerFlag = "--validate";
-        break;
-      default:
-        console.error("Usage: tomigarchy plugin <install|uninstall|enable|disable|status|validate>");
-        process.exit(1);
-    }
-    const res = ChildProcess.spawnSync("bash", [installerScript, installerFlag, ...args.slice(2)], {
+    const res = ChildProcess.spawnSync("bash", [installerScript, `--${action}`, ...args.slice(2)], {
       stdio: "inherit",
     });
     process.exit(res.status ?? 0);
@@ -95,12 +69,14 @@ Commands:
   companion <command>                     Manage and interact with the companion projection daemon
     companion serve                       Run the companion daemon in the foreground
     companion snapshot                    Print the current presentation snapshot
+    companion acknowledge <subjectId>     Acknowledge an unread outcome for a watched subject
     companion start [--workspace=DIR]     Start a new managed Codex thread
-    companion reply <subjectId> <msg>     Send prompt to managed thread
+    companion prompt <subjectId> <msg>    Send prompt or steering to managed thread
     companion approve <subjectId> ...     Approve an attention request
     companion answer <subjectId> ...      Answer a user question
     companion resume <subjectId>          Resume an imported historical thread
     companion auth <status|setup|login>   Manage provider authentication
+    companion avatars                     List available bundled and user avatar packs
   service <start|stop|restart|status|enable|disable>
                                           Manage background systemd user service
   plugin <install|uninstall|enable|disable|status|validate>
