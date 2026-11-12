@@ -78,6 +78,7 @@
         "idle": { "$ref": "#/$defs/animationDef" },
         "running": { "$ref": "#/$defs/animationDef" },
         "attention": { "$ref": "#/$defs/animationDef" },
+        "unread_outcome": { "$ref": "#/$defs/animationDef" },
         "unread": { "$ref": "#/$defs/animationDef" },
         "failed": { "$ref": "#/$defs/animationDef" },
         "stale": { "$ref": "#/$defs/animationDef" }

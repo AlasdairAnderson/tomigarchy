@@ -254,11 +254,18 @@ Panel {
     userPackScanner.running = true
   }
 
-  Process {
-    id: settingsSaver
+  Timer {
+    id: settingsSaveDebounceTimer
+    interval: 80
+    repeat: false
+    onTriggered: root.performSaveSettings()
   }
 
   function saveSettings() {
+    settingsSaveDebounceTimer.restart()
+  }
+
+  function performSaveSettings() {
     // Enforce 0700 dir and 0600 file permissions matching ADR-0004
     var payload = JSON.stringify({
       avatarPack: root.selectedAvatarId,
@@ -267,9 +274,13 @@ Panel {
       petY: root.petY,
       petScreenName: root.petScreen && root.petScreen.name ? root.petScreen.name : ""
     })
+    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
     var script = "mkdir -m 700 -p \"$(dirname \"$0\")\" 2>/dev/null && (umask 077 && printf '%s\\n' \"$1\" > \"$0\")"
-    settingsSaver.command = ["bash", "-c", script, root.settingsPath, payload]
-    settingsSaver.running = true
+    proc.command = ["bash", "-c", script, root.settingsPath, payload]
+    proc.onExited.connect(function(code) {
+      proc.destroy()
+    })
+    proc.running = true
   }
 
   function updatePetPosition(x, y) {
@@ -316,7 +327,11 @@ Panel {
   function dispatchCli(actionArgs) {
     var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
     var script = 'PLUGIN_DIR="$1"; shift; ' +
-      'if command -v tomigarchy-companion >/dev/null 2>&1; then tomigarchy-companion "$@"; ' +
+      'if command -v tomigarchy >/dev/null 2>&1; then tomigarchy companion "$@"; ' +
+      'elif [[ -x "$HOME/.local/bin/tomigarchy" ]]; then "$HOME/.local/bin/tomigarchy" companion "$@"; ' +
+      'elif [[ -x "$PLUGIN_DIR/../bin/tomigarchy" ]]; then "$PLUGIN_DIR/../bin/tomigarchy" companion "$@"; ' +
+      'elif [[ -x "$PLUGIN_DIR/bin/tomigarchy" ]]; then "$PLUGIN_DIR/bin/tomigarchy" companion "$@"; ' +
+      'elif command -v tomigarchy-companion >/dev/null 2>&1; then tomigarchy-companion "$@"; ' +
       'elif [[ -x "$HOME/.local/bin/tomigarchy-companion" ]]; then "$HOME/.local/bin/tomigarchy-companion" "$@"; ' +
       'elif [[ -x "$PLUGIN_DIR/../bin/tomigarchy-companion" ]]; then "$PLUGIN_DIR/../bin/tomigarchy-companion" "$@"; ' +
       'elif [[ -x "$PLUGIN_DIR/bin/tomigarchy-companion" ]]; then "$PLUGIN_DIR/bin/tomigarchy-companion" "$@"; fi'

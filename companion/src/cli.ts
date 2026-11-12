@@ -452,7 +452,7 @@ export async function runCli(args: string[]): Promise<void> {
     case "acknowledge": {
       const subjectId = requireCliSubjectId(
         args[1],
-        "Usage: tomigarchy-companion acknowledge <subjectId>",
+        "Usage: tomigarchy [companion] acknowledge <subjectId>",
       );
       await executeSocketCommand(paths.socketPath, {
         command: "acknowledge",
@@ -498,11 +498,11 @@ export async function runCli(args: string[]): Promise<void> {
     case "prompt": {
       const subjectId = requireCliSubjectId(
         args[1],
-        "Usage: tomigarchy-companion prompt <subjectId> <message>",
+        "Usage: tomigarchy [companion] prompt <subjectId> <message>",
       );
       const message = args.slice(2).join(" ");
       if (!message) {
-        console.error("Usage: tomigarchy-companion prompt <subjectId> <message>");
+        console.error("Usage: tomigarchy [companion] prompt <subjectId> <message>");
         process.exit(1);
       }
       await executeSocketCommand(paths.socketPath, {
@@ -516,13 +516,13 @@ export async function runCli(args: string[]): Promise<void> {
     case "approve": {
       const subjectId = requireCliSubjectId(
         args[1],
-        "Usage: tomigarchy-companion approve <subjectId> <requestId> <turnId> [decision]",
+        "Usage: tomigarchy [companion] approve <subjectId> <requestId> <turnId> [decision]",
       );
       const requestId = args[2];
       const turnId = args[3];
       const decision = parseApprovalDecision(args[4]);
       if (!requestId || !turnId) {
-        console.error("Usage: tomigarchy-companion approve <subjectId> <requestId> <turnId> [decision]");
+        console.error("Usage: tomigarchy [companion] approve <subjectId> <requestId> <turnId> [decision]");
         process.exit(1);
       }
       if (!decision) {
@@ -544,7 +544,7 @@ export async function runCli(args: string[]): Promise<void> {
     case "answer": {
       const subjectId = requireCliSubjectId(
         args[1],
-        "Usage: tomigarchy-companion answer <subjectId> <requestId> <turnId> <answer> [--question-id=<id>]",
+        "Usage: tomigarchy [companion] answer <subjectId> <requestId> <turnId> <answer> [--question-id=<id>]",
       );
       const requestId = args[2];
       const turnId = args[3];
@@ -562,7 +562,7 @@ export async function runCli(args: string[]): Promise<void> {
       const answer = answerTokens.join(" ");
       if (!requestId || !turnId || !answer) {
         console.error(
-          "Usage: tomigarchy-companion answer <subjectId> <requestId> <turnId> <answer> [--question-id=<id>]",
+          "Usage: tomigarchy [companion] answer <subjectId> <requestId> <turnId> <answer> [--question-id=<id>]",
         );
         process.exit(1);
       }
@@ -581,7 +581,7 @@ export async function runCli(args: string[]): Promise<void> {
     case "resume": {
       const subjectId = requireCliSubjectId(
         args[1],
-        "Usage: tomigarchy-companion resume <subjectId> [message]",
+        "Usage: tomigarchy [companion] resume <subjectId> [message]",
       );
       const message = args.slice(2).join(" ") || undefined;
       await executeSocketCommand(paths.socketPath, {
@@ -611,7 +611,7 @@ export async function runCli(args: string[]): Promise<void> {
       } else if (subcommand === "logout") {
         await executeSocketCommand(paths.socketPath, { command: "authLogout" });
       } else {
-        console.error("Usage: tomigarchy-companion auth <status|setup|login|logout>");
+        console.error("Usage: tomigarchy [companion] auth <status|setup|login|logout>");
         process.exit(1);
       }
       break;

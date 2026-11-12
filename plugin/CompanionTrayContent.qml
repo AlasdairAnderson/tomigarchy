@@ -549,12 +549,14 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                   }
 
-                  onAccepted: {
+                  function triggerLaunch() {
                     root.submitThread(workspaceInput.text.trim(), promptInput.text.trim())
                     workspaceInput.text = ""
                     promptInput.text = ""
                     root.newThreadDrawerOpen = false
                   }
+
+                  onAccepted: triggerLaunch()
                 }
               }
 
@@ -578,12 +580,7 @@ Item {
                 MouseArea {
                   anchors.fill: parent
                   cursorShape: Qt.PointingHandCursor
-                  onClicked: {
-                    root.submitThread(workspaceInput.text.trim(), promptInput.text.trim())
-                    workspaceInput.text = ""
-                    promptInput.text = ""
-                    root.newThreadDrawerOpen = false
-                  }
+                  onClicked: promptInput.triggerLaunch()
                 }
               }
             }
@@ -988,20 +985,23 @@ Item {
                             font.pixelSize: Style.font.caption
                             clip: true
                             focus: false
-                            onAccepted: {
-                              if (text.trim() !== "") {
+
+                            function triggerAnswer() {
+                              if (answerInput.text.trim() !== "") {
                                 if (root.controller && typeof root.controller.answerSubject === "function") {
                                   root.controller.answerSubject(
                                     subjectCard.modelData.id,
                                     attnCard.modelData.requestId,
                                     attnCard.modelData.turnId || "",
-                                    text.trim(),
+                                    answerInput.text.trim(),
                                     attnCard.modelData.questionId || ""
                                   )
                                 }
-                                text = ""
+                                answerInput.text = ""
                               }
                             }
+
+                            onAccepted: triggerAnswer()
                           }
                         }
 
@@ -1025,20 +1025,7 @@ Item {
                           MouseArea {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                              if (answerInput.text.trim() !== "") {
-                                if (root.controller && typeof root.controller.answerSubject === "function") {
-                                  root.controller.answerSubject(
-                                    subjectCard.modelData.id,
-                                    attnCard.modelData.requestId,
-                                    attnCard.modelData.turnId || "",
-                                    answerInput.text.trim(),
-                                    attnCard.modelData.questionId || ""
-                                  )
-                                }
-                                answerInput.text = ""
-                              }
-                            }
+                            onClicked: answerInput.triggerAnswer()
                           }
                         }
                       }
@@ -1070,12 +1057,15 @@ Item {
                     font.family: root.uiFont
                     font.pixelSize: Style.font.caption
                     clip: true
-                    onAccepted: {
-                      if (text.trim() !== "") {
-                        root.submitPrompt(subjectCard.modelData.id, text.trim())
-                        text = ""
+
+                    function triggerPrompt() {
+                      if (promptInput.text.trim() !== "") {
+                        root.submitPrompt(subjectCard.modelData.id, promptInput.text.trim())
+                        promptInput.text = ""
                       }
                     }
+
+                    onAccepted: triggerPrompt()
                   }
                 }
 
@@ -1101,12 +1091,7 @@ Item {
                   MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                      if (promptInput.text.trim() !== "") {
-                        root.submitPrompt(subjectCard.modelData.id, promptInput.text.trim())
-                        promptInput.text = ""
-                      }
-                    }
+                    onClicked: promptInput.triggerPrompt()
                   }
                 }
               }

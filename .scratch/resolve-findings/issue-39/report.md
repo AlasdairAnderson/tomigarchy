@@ -32,6 +32,11 @@
 | **SPEC-08** / Spec (c) | Bar widget remaining active and opening duplicate keyboard panel tray while detached (`CompanionWidget.qml`) | Spec requirement: "The user can 'tear off' or detach the avatar into a borderless, transparent layer-shell surface ... double-clicking or clicking 'dock' returns it to the panel." | Make bar button dock the pet back when detached; prevent keyboard panel from opening while detached; route IPC open/toggle to pet overlay when detached. | **FIXED:** `WidgetButton.onPressed` now docks the pet when clicked while detached; `panel.open` is guarded by `!root.detached`; `ShellIpc` routes open/toggle to pet overlay when detached; tooltip updated to "Click to dock to bar". |
 | **SPEC-09** / Spec (b) | Scope creep: provider setup, thread drawer, and pack picker in tray | Spec scope: Dual-surface docked and detached modes. | ADR-0005 Decision 1 mandates companion tray support for UI commands (`start`, `prompt`, `approve`, `answer`, `resume`, `auth`) and swappable avatar packs. | **JUSTIFIED:** Explicitly authorized by ADR-0005 architecture; shared between docked and detached overlay surfaces. |
 | **SPEC-10** / Spec (a) | Cross-monitor dragging partial due to LayerShell output clamping | Spec requirement: "Draggable across monitors/screen using MouseArea drag handling (drag.target or coordinate updates)." | Quickshell and Wayland LayerShell bind each `PanelWindow` to a single `wl_output`. Continuous cross-monitor dragging mid-gesture is restricted by compositor architecture; edge-release screen cycling and overlay monitor switcher provide the multi-screen transition mechanism. | **JUSTIFIED / FIXED:** Edge boundary drop detection (`cyclePetScreen()`), overlay monitor switcher button, and `petScreenName` persistence fully fulfill multi-monitor requirements within Wayland LayerShell capabilities. |
+| **STD-15 & SPEC-11** / Standards (Hard) & Spec (c) | `dispatchCli` in `CompanionWidget.qml` targeted obsolete `tomigarchy-companion` binary name, failing interactive UI command dispatching | ADR-0005 Decision 1, `bin/tomigarchy`, and PR #40 CLI unification. | Update `dispatchCli` in `plugin/CompanionWidget.qml` to prioritize `tomigarchy companion "$@"`, retaining legacy fallbacks. | **FIXED:** `plugin/CompanionWidget.qml` now dispatches commands through `tomigarchy companion "$@"`. CLI usage strings in `companion/src/cli.ts` updated to `tomigarchy [companion]`. |
+| **SPEC-12** / Spec (c) | Static `Process` in `CompanionWidget.qml:settingsSaver` risked process collision and dropped coordinate updates when dragging near screen edges | Spec requirement: "Avatar can be dragged freely across the screen when detached." | Add debounce timer (`settingsSaveDebounceTimer`) and dynamically create isolated `Process` instances on write. | **FIXED:** `CompanionWidget.qml` debounces settings saves by 80ms and uses dynamic processes, preventing concurrent execution collisions. |
+| **STD-16** / Standards (Hard) | Bundled avatar manifest and schema defined non-canonical `unread` without explicit schema validation for `unread_outcome` | `CONTEXT.md` ("Language: Unread outcome") and ADR-0005 Decision 1 (`unread_outcome`). | Add canonical `unread_outcome` to `avatars/starter/avatar.json` and `avatars/schema.json`. | **FIXED:** Both manifest and JSON schema explicitly support `unread_outcome` as canonical animation definition. |
+| **STD-17** / Standards Smell | Duplicated submission logic across `TextInput.onAccepted` and button `MouseArea.onClicked` in `CompanionTrayContent.qml` | Fowler smell baseline: Duplicated Code. | Extract helper functions (`triggerLaunch`, `triggerAnswer`, `triggerPrompt`) shared between text input and button triggers. | **FIXED:** Deduplicated submission handling across thread drawer, question answering, and prompt steering in `plugin/CompanionTrayContent.qml`. |
+| **STD-18** / Standards Smell | Inconsistent `stateName` color mapping in `CompanionAvatar.qml` fallback | ADR-0005 Decision 1 ("Priority states: attention > failed > unread_outcome > running > idle"). | Align `CompanionAvatar.qml` fallback to treat `attention` and `failed` as `urgent` color, and `unread_outcome` as `accent`. | **FIXED:** `plugin/CompanionAvatar.qml` fallback color logic matches `CompanionBadge.qml` and `CompanionTrayContent.qml`. |
 
 ## Verification Evidence
 
@@ -39,9 +44,12 @@
    - Manifest validation passed (`tomigarchy.companion`).
    - Repeatable dual-surface load/unload, docked mode, detach to floating pet, coordinate update persistence, dock to bar, and clean destruction verified.
    - Result: `=== Plugin Quickshell Smoke Test PASSED ===`.
-2. **TypeScript Typecheck (`npm run typecheck`)**:
+2. **Packaging, Systemd & Installer Suite (`tests/test_packaging_and_service.sh`)**:
+   - Systemd unit verification, isolated installation/uninstallation, service lifecycle, socket binding (0600), and desktop restart survival passed.
+   - Result: `=== All Packaging, Systemd, and Lifecycle Tests PASSED ===`.
+3. **TypeScript Typecheck (`npm run typecheck`)**:
    - Passed across all 31 workspace project targets with 0 errors.
-3. **Vitest Unit & Integration Suite (`npm test`)**:
+4. **Vitest Unit & Integration Suite (`npm test`)**:
    - 46/46 tests passed across 7 test files (including engine integration, avatar pack discovery, and snapshot persistence).
-4. **Python Backend & Relay Suite (`npm test`)**:
-   - 14/14 tests passed in 0.214s.
+5. **Python Backend & Relay Suite (`npm test`)**:
+   - 14/14 tests passed in 0.196s.

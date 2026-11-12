@@ -92,9 +92,9 @@ Item {
     width: root.targetSize
     height: root.targetSize
     radius: Math.round(root.targetSize * 0.28)
-    color: root.stateName === "failed"
+    color: (root.stateName === "failed" || root.stateName === "attention")
       ? Commons.Color.urgent
-      : (root.stateName === "attention"
+      : (root.stateName === "unread_outcome" || root.stateName === "unread"
         ? Commons.Color.accent
         : (root.stateName === "stale"
           ? Commons.Color.muted
