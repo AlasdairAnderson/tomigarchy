@@ -158,7 +158,7 @@ Item {
               ? Commons.Color.urgent
               : (root.companionState === "failed"
                 ? Commons.Color.urgent
-                : (root.companionState === "unread"
+                : (root.companionState === "unread_outcome" || root.companionState === "unread"
                   ? Commons.Color.accent
                   : Commons.Color.muted))
             font.family: root.uiFont
@@ -230,7 +230,7 @@ Item {
         visible: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers && root.snapshot.engine.providers.length > 0
 
         Text {
-          text: "CODEX PROVIDER"
+          text: "PROVIDERS"
           color: Commons.Color.muted
           font.family: root.uiFont
           font.pixelSize: Style.font.caption
@@ -1047,7 +1047,7 @@ Item {
                 }
               }
 
-              // Quick Reply / Active Turn Steering
+              // Prompt / Active Turn Steering
               Row {
                 visible: subjectCard.modelData.capabilities !== undefined && subjectCard.modelData.capabilities.indexOf("prompt") !== -1
                 width: parent.width
@@ -1062,7 +1062,7 @@ Item {
                   border.color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.15)
 
                   TextInput {
-                    id: replyInput
+                    id: promptInput
                     anchors.fill: parent
                     anchors.margins: Style.space(4)
                     verticalAlignment: TextInput.AlignVCenter
@@ -1091,7 +1091,7 @@ Item {
                   Text {
                     id: sendText
                     anchors.centerIn: parent
-                    text: subjectCard.modelData.execution === "running" ? "Steer" : "Reply"
+                    text: subjectCard.modelData.execution === "running" ? "Steer" : "Send"
                     color: Commons.Color.accent
                     font.family: root.uiFont
                     font.pixelSize: Style.font.caption
@@ -1102,9 +1102,9 @@ Item {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                      if (replyInput.text.trim() !== "") {
-                        root.submitPrompt(subjectCard.modelData.id, replyInput.text.trim())
-                        replyInput.text = ""
+                      if (promptInput.text.trim() !== "") {
+                        root.submitPrompt(subjectCard.modelData.id, promptInput.text.trim())
+                        promptInput.text = ""
                       }
                     }
                   }

@@ -57,11 +57,28 @@ Panel {
   ShellIpc {
     target: "tomigarchy.companion"
 
-    function open(): void { root.open() }
-    function close(): void { root.close() }
-    function show(): void { root.open() }
-    function hide(): void { root.close() }
-    function toggle(): void { root.toggle() }
+    function open(): void {
+      if (root.detached && petLoader.item) {
+        petLoader.item.overlayOpen = true
+      } else {
+        root.open()
+      }
+    }
+    function close(): void {
+      if (root.detached && petLoader.item) {
+        petLoader.item.overlayOpen = false
+      }
+      root.close()
+    }
+    function show(): void { open() }
+    function hide(): void { close() }
+    function toggle(): void {
+      if (root.detached && petLoader.item) {
+        petLoader.item.overlayOpen = !petLoader.item.overlayOpen
+      } else {
+        root.toggle()
+      }
+    }
     function detach(): void { root.detach() }
     function dock(): void { root.dock() }
     function toggleDetached(): void { root.toggleDetached() }
@@ -283,6 +300,7 @@ Panel {
 
   function dock() {
     root.detached = false
+    if (petLoader.item) petLoader.item.overlayOpen = false
     saveSettings()
   }
 
@@ -381,12 +399,16 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     tooltipText: root.detached
-      ? ("Tomigarchy Companion (Detached) · " + root.companionSummary)
+      ? ("Tomigarchy Companion (Detached) · Click to dock to bar")
       : ("Tomigarchy Companion · " + root.companionSummary)
     hasVisualContent: true
 
     onPressed: function(b) {
-      root.toggle()
+      if (root.detached) {
+        root.dock()
+      } else {
+        root.toggle()
+      }
     }
 
     CompanionAvatar {
@@ -416,7 +438,7 @@ Panel {
     anchorItem: button
     owner: root
     bar: root.bar
-    open: root.opened
+    open: root.opened && !root.detached
     contentWidth: panel.fittedContentWidth(Style.space(440))
     contentHeight: panel.fittedContentHeight(Math.min(Style.space(560), panel.loadedContentHeight > 0 ? panel.loadedContentHeight : Style.space(320)))
 

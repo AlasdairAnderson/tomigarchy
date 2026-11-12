@@ -112,23 +112,6 @@ export function parseSubjectKeyFromRequest(req: { subjectId?: unknown }): Subjec
   return key;
 }
 
-export function parseSubjectCommandTarget(
-  args: string[],
-  usage: string,
-): { subjectId: string; subjectKey: SubjectKey } {
-  const subjectId = args[1]?.trim();
-  if (!subjectId) {
-    console.error(`Usage: ${usage}`);
-    process.exit(1);
-  }
-  const subjectKey = parseSubjectIdToKey(subjectId);
-  if (!subjectKey) {
-    console.error(`Invalid subject ID: ${subjectId}`);
-    process.exit(1);
-  }
-  return { subjectId, subjectKey };
-}
-
 export function decodeStartRequest(req: Record<string, unknown>): {
   cwd: string;
   prompt: string;
@@ -312,55 +295,54 @@ export async function runDaemon(): Promise<void> {
           return key;
         };
 
+        const handleDispatch = async (action: () => Promise<unknown> | unknown) => {
+          try {
+            const result = await action();
+            socket.write(JSON.stringify({ ok: true, result }) + "\n");
+          } catch (e: any) {
+            socket.write(JSON.stringify({ ok: false, error: e?.message ?? String(e) }) + "\n");
+          }
+        };
+
         if (req.command === "acknowledge") {
           const key = requireSocketSubject();
           if (!key) return;
-          const result = await companion.dispatch({ type: "acknowledge", subjectKey: key });
-          socket.write(JSON.stringify({ ok: true, result }) + "\n");
+          await handleDispatch(() => companion.dispatch({ type: "acknowledge", subjectKey: key }));
         } else if (req.command === "start") {
-          try {
+          await handleDispatch(() => {
             const decoded = decodeStartRequest(req);
-            const result = await companion.dispatch({
+            return companion.dispatch({
               type: "start",
               providerId: "codex",
               cwd: decoded.cwd,
               prompt: decoded.prompt,
               title: decoded.title,
             });
-            socket.write(JSON.stringify({ ok: true, result }) + "\n");
-          } catch (e: any) {
-            socket.write(JSON.stringify({ ok: false, error: e.message }) + "\n");
-          }
-        } else if (req.command === "reply" || req.command === "prompt") {
-          try {
+          });
+        } else if (req.command === "prompt") {
+          await handleDispatch(() => {
             const decoded = decodePromptRequest(req);
-            const result = await companion.dispatch({
+            return companion.dispatch({
               type: "prompt",
               subjectKey: decoded.subjectKey,
               text: decoded.text,
             });
-            socket.write(JSON.stringify({ ok: true, result }) + "\n");
-          } catch (e: any) {
-            socket.write(JSON.stringify({ ok: false, error: e.message }) + "\n");
-          }
+          });
         } else if (req.command === "approve") {
-          try {
+          await handleDispatch(() => {
             const decoded = decodeApproveRequest(req);
-            const result = await companion.dispatch({
+            return companion.dispatch({
               type: "approve",
               subjectKey: decoded.subjectKey,
               turnId: decoded.turnId,
               requestId: decoded.requestId,
               decision: decoded.decision,
             });
-            socket.write(JSON.stringify({ ok: true, result }) + "\n");
-          } catch (e: any) {
-            socket.write(JSON.stringify({ ok: false, error: e.message }) + "\n");
-          }
+          });
         } else if (req.command === "answer") {
-          try {
+          await handleDispatch(() => {
             const decoded = decodeAnswerRequest(req);
-            const result = await companion.dispatch({
+            return companion.dispatch({
               type: "answer",
               subjectKey: decoded.subjectKey,
               turnId: decoded.turnId,
@@ -369,24 +351,18 @@ export async function runDaemon(): Promise<void> {
               ...(decoded.questionId !== undefined ? { questionId: decoded.questionId } : {}),
               answers: decoded.answers,
             });
-            socket.write(JSON.stringify({ ok: true, result }) + "\n");
-          } catch (e: any) {
-            socket.write(JSON.stringify({ ok: false, error: e.message }) + "\n");
-          }
+          });
         } else if (req.command === "resume") {
-          try {
+          await handleDispatch(() => {
             const decoded = decodeResumeRequest(req);
-            const result = await companion.dispatch({
+            return companion.dispatch({
               type: "resume",
               subjectKey: decoded.subjectKey,
               prompt: decoded.prompt,
             });
-            socket.write(JSON.stringify({ ok: true, result }) + "\n");
-          } catch (e: any) {
-            socket.write(JSON.stringify({ ok: false, error: e.message }) + "\n");
-          }
+          });
         } else if (req.command === "configureProvider") {
-          const result = await companion.dispatch({
+          await handleDispatch(() => companion.dispatch({
             type: "configureProvider",
             providerId: "codex",
             setupMode: req.setupMode === "managed" ? "managed" : "existing",
@@ -394,29 +370,25 @@ export async function runDaemon(): Promise<void> {
             homePath: req.homePath ? String(req.homePath) : undefined,
             shadowHomePath: req.shadowHomePath ? String(req.shadowHomePath) : undefined,
             launchArgs: req.launchArgs ? String(req.launchArgs) : undefined,
-          });
-          socket.write(JSON.stringify({ ok: true, result }) + "\n");
+          }));
         } else if (req.command === "authStart") {
-          const result = await companion.dispatch({
+          await handleDispatch(() => companion.dispatch({
             type: "authStart",
             providerId: "codex",
             instanceId: req.instanceId ? String(req.instanceId) : undefined,
-          });
-          socket.write(JSON.stringify({ ok: true, result }) + "\n");
+          }));
         } else if (req.command === "authCancel") {
-          const result = await companion.dispatch({
+          await handleDispatch(() => companion.dispatch({
             type: "authCancel",
             providerId: "codex",
             instanceId: req.instanceId ? String(req.instanceId) : undefined,
-          });
-          socket.write(JSON.stringify({ ok: true, result }) + "\n");
+          }));
         } else if (req.command === "authLogout") {
-          const result = await companion.dispatch({
+          await handleDispatch(() => companion.dispatch({
             type: "authLogout",
             providerId: "codex",
             instanceId: req.instanceId ? String(req.instanceId) : undefined,
-          });
-          socket.write(JSON.stringify({ ok: true, result }) + "\n");
+          }));
         } else if (req.command === "getSnapshot") {
           socket.write(JSON.stringify({ ok: true, snapshot: companion.getSnapshot() }) + "\n");
         } else if (req.command === "status") {
@@ -518,8 +490,7 @@ export async function runCli(args: string[]): Promise<void> {
       break;
     }
 
-    case "prompt":
-    case "reply": {
+    case "prompt": {
       const subjectId = requireCliSubjectId(
         args[1],
         "Usage: tomigarchy-companion prompt <subjectId> <message>",
