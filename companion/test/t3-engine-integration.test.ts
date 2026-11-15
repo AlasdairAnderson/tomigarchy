@@ -177,6 +177,17 @@ describe("Live headless T3 engine and external-local companion integration", () 
         decision: "accept",
       }),
     ).rejects.toMatchObject({ code: "expired_attention_handle" });
+
+    // Answering a request the engine never issued is rejected cleanly, not forwarded
+    await expect(
+      runtime.companion.dispatch({
+        type: "answer",
+        subjectKey: projected.key,
+        turnId: "turn-never-issued",
+        requestId: "req-never-issued",
+        text: "5432",
+      }),
+    ).rejects.toMatchObject({ code: "expired_attention_handle" });
   }, 25_000);
 
   it("connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect", async () => {
