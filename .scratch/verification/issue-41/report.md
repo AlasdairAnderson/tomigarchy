@@ -47,7 +47,7 @@ This verification report covers all acceptance criteria of Issue #41 and validat
 | AC-6 | Live Smoke: Headless Engine Startup & Snapshot | Start daemon in isolated XDG environment, query snapshot | `test_live_smoke.sh` section 1 | Socket 0600 bound, `snapshot.json` schemaVersion 1 published | **PASS** |
 | AC-7 | Live Smoke: Question Answering & Normalization | Send answer via socket & decode questionId key map | `test_live_smoke.sh` section 2 | Unissued questions rejected, answers mapped to schema key | **PASS** |
 | AC-8 | Live Smoke: Quickshell Dual-Surface Rendering | Instantiate bar widget, detach to pet, drag coordinates, dock back | `test_live_smoke.sh` section 3 | Quickshell Wayland execution logged `LIVE DUAL-SURFACE QUICKSHELL SMOKE PASS` | **PASS** |
-| AC-9 | Parent #37 Criteria Alignment | ADR-0005, retired focus, dual-surface UX, green test suite | Parent #37 checklist | All parent criteria satisfied across #38, #39, #40, #41 | **PASS** |
+| AC-9 | Parent #37 Criteria Alignment | ADR-0005, retired focus, dual-surface UX, green test suite | Parent #37 checklist & [`docs/verification/issue-37-parent-verification.md`](../../docs/verification/issue-37-parent-verification.md) | All parent criteria satisfied across #38, #39, #40, #41 | **PASS** |
 
 ---
 

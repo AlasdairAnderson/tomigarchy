@@ -263,3 +263,5 @@ git status vendor/t3code
 ```
 
 All commands must exit 0 with clean diagnostics and an untouched vendor seam.
+
+See the comprehensive [Parent Issue #37 Verification Report](docs/verification/issue-37-parent-verification.md) for full acceptance evidence across all sub-tickets.

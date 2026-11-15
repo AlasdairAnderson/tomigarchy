@@ -27,8 +27,9 @@ export XDG_DATA_HOME="$SANDBOX_DIR/home/.local/share"
 export XDG_STATE_HOME="$SANDBOX_DIR/home/.local/state"
 export XDG_RUNTIME_DIR="$SANDBOX_DIR/runtime"
 export XDG_CACHE_HOME="$SANDBOX_DIR/cache"
+export SANDBOX_WORKSPACE="$SANDBOX_DIR/home/workspace"
 
-mkdir -m 700 -p "$XDG_RUNTIME_DIR" "$SANDBOX_DIR/home/.local/bin" "$SANDBOX_DIR/workspace" "$XDG_CACHE_HOME"
+mkdir -m 700 -p "$XDG_RUNTIME_DIR" "$SANDBOX_DIR/home/.local/bin" "$SANDBOX_WORKSPACE" "$XDG_CACHE_HOME"
 
 echo "--- 1. Testing headless engine startup and companion daemon snapshot generation ---"
 # Start companion daemon in background
@@ -89,73 +90,7 @@ ln -s "$OMARCHY_PATH/shell/Commons" "$PLUGIN_TEST_DIR/Commons" 2>/dev/null || tr
 ln -s "$OMARCHY_PATH/shell/Ui" "$PLUGIN_TEST_DIR/Ui" 2>/dev/null || true
 cp -r "$REPO_DIR/plugin"/* "$PLUGIN_TEST_DIR/"
 
-cat > "$PLUGIN_TEST_DIR/shell.qml" <<'QML'
-import Quickshell
-import QtQuick
-import qs.Commons as Commons
-import qs.Ui
-
-ShellRoot {
-  id: harness
-  Item { id: scene; visible: false }
-
-  Component.onCompleted: {
-    console.log("Loading CompanionWidget component for dual-surface live smoke...");
-    var component = Qt.createComponent(Qt.resolvedUrl("CompanionWidget.qml"));
-    if (component.status !== Component.Ready) {
-      console.error("SMOKE FAIL: CompanionWidget: " + component.errorString());
-      Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
-      return;
-    }
-
-    // 1. Docked Bar Widget Mode
-    var widget = component.createObject(scene, {
-      moduleName: "tomigarchy.companion"
-    });
-    if (!widget) {
-      console.error("SMOKE FAIL: could not create CompanionWidget");
-      Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
-      return;
-    }
-    if (widget.detached !== false) {
-      console.error("SMOKE FAIL: widget not initially docked");
-    }
-
-    // 2. Detach to floating layer-shell desktop pet
-    widget.detach();
-    if (!widget.detached) {
-      console.error("SMOKE FAIL: widget not detached after detach()");
-    }
-
-    // 3. Update desktop pet floating coordinates
-    widget.updatePetPosition(180, 260);
-    if (widget.petX !== 180 || widget.petY !== 260) {
-      console.error("SMOKE FAIL: pet coordinates update failed");
-    }
-
-    // 4. Dock back to bar
-    widget.dock();
-    if (widget.detached !== false) {
-      console.error("SMOKE FAIL: widget not docked after dock()");
-    }
-
-    // 5. Clean destruction
-    widget.destroy();
-
-    console.log("LIVE DUAL-SURFACE QUICKSHELL SMOKE PASS");
-    Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
-  }
-
-  Timer {
-    interval: 8000
-    running: true
-    onTriggered: {
-      console.log("QUICKSHELL TIMEOUT SHUTDOWN");
-      Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
-    }
-  }
-}
-QML
+cp "$REPO_DIR/tests/fixtures/dual_surface_smoke.qml" "$PLUGIN_TEST_DIR/shell.qml"
 
 qs_status=0
 env HOME="$SANDBOX_DIR/home" XDG_CONFIG_HOME="$SANDBOX_DIR/home/.config" \
@@ -166,7 +101,7 @@ env HOME="$SANDBOX_DIR/home" XDG_CONFIG_HOME="$SANDBOX_DIR/home/.config" \
 
 cat "$SANDBOX_DIR/quickshell.log"
 
-if grep -q "LIVE DUAL-SURFACE QUICKSHELL SMOKE PASS" "$SANDBOX_DIR/quickshell.log"; then
+if grep -q "COMPANION PLUGIN DUAL-SURFACE SMOKE PASS" "$SANDBOX_DIR/quickshell.log"; then
   echo "  ✓ Quickshell dual-surface rendering verified (docked bar widget & floating desktop pet)"
 else
   echo "FAIL: Quickshell dual-surface live smoke test failed"
