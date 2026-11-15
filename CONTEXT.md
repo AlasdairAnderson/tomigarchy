@@ -1,22 +1,39 @@
-# Agent companion
+# Agent Companion (ADR-0005)
 
-A desktop companion that helps a user follow and act on work across their coding agents and watched local applications.
+A native Linux / Omarchy desktop companion that provides persistent awareness and interactive steering across agent threads running on an upstream-tracked headless T3 Code engine (`vendor/t3code`).
 
-## Language
+## Architectural Authority
+
+Follows [ADR-0005](docs/adr/0005-t3code-engine-orchestration-and-omarchy-companion.md), superseding ADR-0001, ADR-0002, and ADR-0003, and deepening ADR-0004:
+- **T3 Code Engine (`vendor/t3code/`)**: The authoritative headless orchestrator. Owns thread creation, model execution loops, turn settlement, workspace directory normalization, and runtime request resolution. The vendor seam remains 100% untouched and unpatched.
+- **Companion Aggregator (`companion/`)**: A reactive headless daemon (`@tomigarchy/companion`). Connects to the T3 engine via Effect RPC / Unix socket, projects live thread states into a unified presentation `snapshot.json`, and routes UI commands (`start`, `prompt`, `approve`, `answer`, `resume`, `auth`) back to the engine.
+- **Omarchy Presentation Plugin (`plugin/`)**: Native Quickshell plugin. Renders swappable avatar animations based on aggregate priority (`attention` > `failed` > `unread_outcome` > `running` > `idle`) across dual desktop surfaces (docked bar widget and detachable floating desktop pet).
+
+## Retired Seams
+
+- **Retire Window Focus Jumping**: Window-address tracking, foreign CLI hook multiplexing, and window-focus jumping across Hyprland are retired from the core companion model.
+- **Strict Capability Set**: Capabilities are strictly `acknowledge`, `prompt`, `approve`, `answer`, `start`, and `resume`.
+- **Decoupled Request Contracts**: Permission approvals (`approve`) and user-input questions (`answer`) are cleanly decoupled, turn-bound, and schema-key mapped.
+
+## Language & Domain Concepts
 
 **Companion**:
-The user's desktop character and attention surface across watched work.
+The user's desktop character and attention surface across watched agent threads.
 _Avoid_: ChatGPT clone
 
 **Avatar**:
 A replaceable character pack whose animations express the companion's highest-priority state.
 _Avoid_: Theme, skin
 
-**Watched subject**:
-An agent thread or local application whose activity, outcomes, and attention requests the companion tracks.
+**Dual-Surface Companion UX**:
+- **Docked Surface**: Companion avatar and activity indicators embedded cleanly in the Omarchy panel.
+- **Detached Surface (Desktop Pet)**: Transparent, borderless layer-shell window displaying the animated avatar freely positioned and draggable on the desktop. Clicking opens the companion card overlay; double-clicking or docking returns it to the panel.
 
-**Agent provider**:
-The agent product carrying out work, initially Codex, with additional providers following behind the same harness seam. A model name or subscription plan is not an agent provider.
+**Watched Subject**:
+An agent thread whose activity, outcomes, and attention requests the companion tracks.
+
+**Agent Provider**:
+The agent product carrying out work, initially Codex (supporting both existing CLI login and managed ChatGPT subscription modes), with additional providers following behind the engine seam. A model name or subscription plan is not an agent provider.
 
 **Thread**:
 A continuing conversation with one agent provider, containing successive turns and any explicitly linked child threads.
@@ -25,26 +42,17 @@ _Avoid_: Task (when referring to the conversation)
 **Turn**:
 One attempt by an agent to respond or carry out work within a thread. A finished turn does not establish that the user's whole task is complete.
 
-**Attention request**:
-An unresolved request for user input, permission, or intervention associated with a watched subject. It can coexist with ongoing work.
+**Attention Request**:
+An unresolved request for user input (`answer`), permission (`approve`), or intervention associated with a watched subject. It can coexist with ongoing work.
 
-**Managed thread**:
-A thread whose execution is owned by the companion's agent engine.
+**Managed Thread**:
+A thread whose execution and runtime lifecycle are owned by the companion's authoritative T3 Code engine.
 
-**Observed thread**:
-A thread owned elsewhere whose activity is reported to the companion without taking over execution.
-
-**Historical thread**:
-A known conversation for which no current execution observation has been established.
-
-**Companion-started thread**:
-A thread initiated through the companion. Where a thread was started does not by itself determine which tools can subsequently observe or control it.
-
-**Independently started thread**:
-A thread initiated outside the companion, such as in another agent interface. Discovery of its history alone does not establish live observation or control.
+**Historical Thread**:
+A known conversation for which no current execution observation has been established. Can be resumed via `resume`.
 
 **Freshness**:
-The confidence that the last observation still describes current activity: current, stale, or unknown.
+The confidence that the last observation still describes current activity: `current`, `stale`, or `unknown`.
 
-**Unread outcome**:
+**Unread Outcome**:
 A reported turn or subject result the user has not yet acknowledged in the companion. Acknowledging it does not resolve an attention request.

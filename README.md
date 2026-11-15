@@ -1,132 +1,92 @@
 # Tomigarchy
 
-An Omarchy agent companion in development. The first implemented increment is a
-**read-only Codex app-server bridge**, supplying thread state for a future desktop
-companion. It integrates with the agent/harness, not ChatGPT web conversations.
-Claude and other providers are deferred; the shared state module is provider-independent.
+A native Linux / Omarchy desktop companion for coding agents, featuring a dual-surface Quickshell UI (docked Omarchy bar widget and detachable transparent desktop pet) running above an **upstream-tracked headless T3 Code engine** (`vendor/t3code`).
 
-The expanded companion now runs above an **upstream-tracked headless T3 engine**
-(`vendor/t3code`, MIT-licensed from `pingdotgg/t3code` without Electron/React/mobile/marketing
-apps) paired with the `@tomigarchy/companion` `WatchedSubject` aggregator (`companion/`),
-recorded in [ADR-0004](docs/adr/0004-headless-t3-engine-and-omarchy-companion.md)
-(superseding [ADR-0003](docs/adr/0003-shared-codex-owner-with-omarchy-panel.md)).
-The headless engine and companion use Tomigarchy's own identity (`tomigarchy` / `Tomigarchy`,
-`tomigarchy://pair`, and private `0700`/`0600` XDG paths under `tomigarchy/`), never reading
-`~/.t3` directly unless explicitly pointed at a running local server endpoint.
+Architectural authority is established by [ADR-0005](docs/adr/0005-t3code-engine-orchestration-and-omarchy-companion.md), superseding ADR-0001, ADR-0002, and ADR-0003, and operationalizing ADR-0004.
 
-```bash
-pnpm run install:workspace
-pnpm run typecheck
-pnpm run test
-pnpm run build:engine
+---
+
+## Architecture Overview (ADR-0005)
+
+Tomigarchy divides responsibilities cleanly across three layers:
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                 Omarchy Presentation Plugin                 │
+│              (Native Quickshell Bar & Desktop Pet)          │
+└──────────────────────────────┬──────────────────────────────┘
+                               │ Reads snapshot.json
+                               │ Sends socket commands
+┌──────────────────────────────▼──────────────────────────────┐
+│                    Tomigarchy Companion                     │
+│                  (@tomigarchy/companion)                    │
+│   • Presentation Aggregator    • Priority State Machine     │
+│   • Strict Turn & Action Gate  • Avatar Pack Resolver       │
+└──────────────────────────────┬──────────────────────────────┘
+                               │ Effect RPC / Unix Socket
+                               │ (Zero Transcripts/Secrets)
+┌──────────────────────────────▼──────────────────────────────┐
+│                  Headless T3 Code Engine                    │
+│                     (vendor/t3code)                         │
+│   • Authoritative Orchestrator • Agent Threads & Turns      │
+│   • Provider Integrations      • Runtime Requests           │
+└─────────────────────────────────────────────────────────────┘
 ```
 
-The companion package exports `createCompanion()` for deterministic state aggregation
-and `startCompanionRuntime()` for the default headless engine. Pass an engine configuration
-with `mode: "external-local"`, `endpoint`, and an explicit `bearerToken` or `bootstrapToken`
-to connect to an existing local server. Only Codex execution is enabled in this increment.
-The runtime writes a private atomic companion checkpoint under Tomigarchy's XDG state
-folder, preserving acknowledgements and restoring retained subjects as stale until a
-fresh engine snapshot arrives. Standalone `createCompanion()` is in memory unless given
-`stateFile`. A disconnected runtime retains stale subjects; recreate the runtime to reconnect.
+1. **Headless T3 Code Engine (`vendor/t3code/`)**:
+   - The authoritative orchestration engine (MIT-licensed from `pingdotgg/t3code`, trimmed of Electron/React/mobile apps).
+   - Manages threads, workspaces, turns, provider instances (Codex, etc.), and runtime requests (`user_input` questions and permission approvals).
+   - Upstream vendor seam remains **100% clean and unpatched**.
+2. **Companion Aggregator (`companion/`)**:
+   - Headless background daemon (`@tomigarchy/companion`).
+   - Connects to the T3 engine via Effect RPC / WebSocket, projects live thread states into an atomic presentation `snapshot.json`, and routes UI commands (`start`, `prompt`, `approve`, `answer`, `resume`, `auth`) back to the engine.
+   - Enforces strict capability gating and turn binding. Decouples permission approvals (`approve`) and user-input questions (`answer`), binding responses to question schema keys.
+   - Uses Tomigarchy's private XDG paths (`~/.config/tomigarchy/`, `~/.local/state/tomigarchy/`, `~/.local/share/tomigarchy/`, `$XDG_RUNTIME_DIR/tomigarchy/`) with `0700` directory and `0600` socket permissions.
+3. **Omarchy Presentation Plugin (`plugin/`)**:
+   - Native Quickshell plugin for Omarchy.
+   - Dual-surface experience:
+     - **Docked Bar Mode**: Avatar and state badge embedded in the Omarchy top panel.
+     - **Detachable Desktop Pet**: Transparent, borderless layer-shell window displaying the animated avatar freely positioned and draggable on the desktop. Clicking opens the companion card overlay; double-clicking or clicking "dock" returns it to the panel.
+   - Priority state animations: `attention` > `failed` > `unread_outcome` > `running` > `idle` (or `stale`).
 
-The Python stdio bridge below remains an earlier read-only experiment.
+### Retired Legacy Seams
+Foreign terminal window-focus jumping (`focus` capability), window-address tracking, and external CLI hook tracking from earlier explorations are completely retired. Thread capabilities are strictly: `acknowledge`, `prompt`, `approve`, `answer`, `start`, and `resume`. (The earlier Python stdio bridge remains solely as an archival reference).
 
-## Use with a harness
+---
 
-Requires Linux, Python 3.11+ and an installed Codex CLI. No Python dependencies.
-The first integration was checked with `codex-cli 0.165.0`.
+## Quickstart under Omarchy
 
-Configure your harness's app-server executable/arguments to run this command
-from this checkout, instead of its usual `codex app-server`:
+### 1. Build & Test
 
-```bash
-python -m tomigarchy bridge -- codex app-server --stdio
-```
-
-For a harness running elsewhere, use an absolute Python executable and set
-`PYTHONPATH` to this checkout. The harness must support configuring its app-server
-command; this repo does not automatically reconfigure T3 Code, the Codex TUI,
-or the desktop app. No desktop settings have been changed.
-
-The bridge passes input/output bytes through unchanged. The harness remains
-responsible for initialization, model requests, sign-in, permissions, and sandbox
-configuration. Sign into Codex normally using its supported ChatGPT sign-in;
-the bridge does not access credential files or introduce a separate inference API.
-It does not itself log in, start turns, resume history or answer approvals.
-An existing API-key configuration also remains unchanged; the bridge cannot
-turn API billing into subscription billing.
-
-Inspect status from another terminal:
+Prerequisites: Linux (Omarchy / Arch Linux), Node.js v22+, pnpm.
 
 ```bash
-python -m tomigarchy status
+# Install dependencies across the workspace
+npm run install:workspace
+
+# Compile TypeScript companion & check type soundness
+npm run typecheck
+
+# Build headless T3 engine
+npm run build:engine
+
+# Run the complete test suite (Vitest, Python, Quickshell harness, packaging, smoke)
+npm test
 ```
 
-Snapshots live in `${XDG_STATE_HOME:-~/.local/state}/tomigarchy/observations/`.
-Use `--state-dir /absolute/private/path` before `bridge` or `status` to override.
-New snapshot directories are mode 0700 and files are mode 0600. When choosing an
-existing directory, keep its ownership and permissions private.
+### 2. Install & Register Omarchy Plugin
 
-Each bridge process publishes one atomic, versioned JSON file with an epoch,
-sequence, revision, connection health, expiry and thread observations. Multiple
-connections have separate files: consumers must not pick an arbitrary connection's
-view as authoritative for the same thread. `--environment` identifies the machine;
-`--instance` identifies the account/configuration scope and defaults to a hash of
-the resolved `CODEX_HOME` path. Use separate Codex configuration directories or
-explicit instance IDs for separate accounts; account switching within a running
-bridge is not supported.
-
-Consumers must honor `expiresAt` on every read, including when the file stops
-changing. The `status` command applies expiry. A new bridge uses a new epoch;
-old records stay stale until removed by the user. Shutdown marks observations
-stale, and leases expire after ten seconds if the process is killed abruptly.
-Unchanged quiet turns stay running while their connection is healthy.
-When the harness closes stdin, the bridge allows up to five seconds for app-server
-to drain before terminating the child process group; signals are also handled.
-
-## Observation contract
-
-The bridge observes only messages delivered on **its own app-server connection**.
-It does not scan transcripts, attach to unrelated sessions, call private ChatGPT
-endpoints or discover web chats. Configure the owning harness to use the bridge
-before expecting live status. Suppressed notifications reduce coverage: the
-harness must allow thread status/lifecycle, turn lifecycle and request-resolution
-notifications for accurate observations.
-
-The adapter retains thread/turn IDs, execution, latest outcome, pending request
-identities and waiting flags. An attention request can coexist with running work;
-completion does not clear a question without a resolution event. Status flags can
-indicate waiting even when the underlying request ID is unavailable. A failed
-turn differs from an integration error. `notLoaded` or lost connectivity means
-stale, never successful completion. The latest result is retained across a new
-turn; this first increment has no acknowledgement/control interface.
-
-No titles, workspace paths, prompts, command bodies, tool output or tokens are
-written to snapshots. Raw JSONL frames are observed only in memory with a 2 MiB
-limit. Oversized/invalid frames still pass through, but make observation health
-false and all state stale for that connection until restart. Snapshot publication
-failure emits a fixed stderr diagnostic and leaves protocol forwarding running;
-prior leases expire. Codex's own stderr is inherited unchanged.
-
-This increment supplies the full dual-surface desktop companion (bar widget + detachable floating pet),
-packaged with a systemd user service and Omarchy plugin registration script.
-
-## Desktop Companion Packaging & Installation
-
-### 1. Install & Register Plugin
-
-Register the Quickshell plugin into Omarchy and install the background systemd user service:
+Run the automated installer script:
 
 ```bash
 # Register plugin, install starter avatar pack, link user binaries, and install user service
-./install-omarchy-plugin.sh
+./install-omarchy-plugin.sh --install
 
 # Or install and immediately enable in Omarchy bar and start background service
 ./install-omarchy-plugin.sh --enable
 ```
 
-To inspect installation status:
+Check installation status:
 
 ```bash
 ./install-omarchy-plugin.sh --status
@@ -134,13 +94,13 @@ To inspect installation status:
 tomigarchy plugin status
 ```
 
-To clean up / uninstall:
+To uninstall and cleanly remove all components:
 
 ```bash
 ./install-omarchy-plugin.sh --uninstall
 ```
 
-### 2. Systemd User Service & Background Daemon
+### 3. Systemd Background Service
 
 The companion runs as a systemd user service (`packaging/systemd/user/tomigarchy-companion.service`), binding to `$XDG_RUNTIME_DIR/tomigarchy/companion.sock` and writing `$XDG_STATE_HOME/tomigarchy/snapshot.json`:
 
@@ -153,33 +113,155 @@ tomigarchy service stop
 
 # Or standard systemctl commands
 systemctl --user status tomigarchy-companion.service
-systemctl --user restart tomigarchy-companion.service
 ```
 
-### 3. Foreground / Manual Companion Execution
+### 4. Dual-Surface Companion Usage
+
+- **Bar Widget**: The companion lives in the Omarchy bar. The avatar animates based on active thread priority, and the badge indicates unread turns or pending requests. Clicking opens the tray drawer for thread creation, prompt dispatch, approvals, and question answering.
+- **Detach to Desktop Pet**: Click "Detach" in the drawer header. The avatar tears off into a transparent, borderless layer-shell pet on your desktop. Drag it anywhere.
+- **Interact with Pet**:
+  - **Single Click**: Opens the attention and thread card overlay at the pet's position.
+  - **Double Click** or **Click "Dock"**: Re-docks the avatar back to the Omarchy panel.
+
+### 5. CLI Commands
+
+The unified `tomigarchy` CLI provides complete control from any terminal:
 
 ```bash
-# Run daemon in the foreground
-tomigarchy companion serve
+# Inspect current presentation snapshot
+tomigarchy companion snapshot
 
-# Query live snapshot
-tomigarchy snapshot
+# Start a managed agent thread in a workspace
+tomigarchy companion start --workspace=/path/to/project --prompt="Refactor login flow"
+
+# Send prompt or steering to a running thread
+tomigarchy companion prompt <subjectId> "Please run tests before committing"
+
+# Answer an interactive user question (e.g. choice or freeform answer)
+tomigarchy companion answer <subjectId> <requestId> <turnId> "5432" --question-id=port
+
+# Approve a pending permission request (e.g. command execution or file edit)
+tomigarchy companion approve <subjectId> <requestId> <turnId> accept
+
+# Acknowledge an unread outcome
+tomigarchy companion acknowledge <subjectId>
+
+# Resume a historical thread
+tomigarchy companion resume <subjectId> "Continue where we left off"
+
+# Check or configure agent provider authentication
+tomigarchy companion auth status
+tomigarchy companion auth setup chatgpt
+tomigarchy companion auth login
 ```
 
-## Verify
+---
+
+## Avatar Pack Format
+
+Custom avatar packs allow swapping the visual character and animation styling.
+
+### Directory Structure
+
+Avatar packs are discovered in user and bundled directories:
+- **User Packs**: `$XDG_DATA_HOME/tomigarchy/avatars/<pack-id>/` (default: `~/.local/share/tomigarchy/avatars/<pack-id>/`)
+- **Bundled Packs**: `plugin/avatars/<pack-id>/`
+
+Each avatar pack directory contains:
+```
+~/.local/share/tomigarchy/avatars/my-avatar/
+├── avatar.json      # Manifest defining sprite grid, dimensions, and animations
+└── sprites.png      # Combined sprite sheet image
+```
+
+### `avatar.json` Manifest Specification
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "starter",
+  "name": "Tomigarchy Starter",
+  "version": "1.0.0",
+  "author": "Tomigarchy Team",
+  "license": "MIT",
+  "description": "Default pixel companion for Omarchy",
+  "spriteSheet": "sprites.png",
+  "frameWidth": 32,
+  "frameHeight": 32,
+  "fps": 6,
+  "animations": {
+    "idle": {
+      "row": 0,
+      "frameCount": 4,
+      "fps": 3,
+      "loop": true
+    },
+    "running": {
+      "row": 1,
+      "frameCount": 4,
+      "fps": 6,
+      "loop": true
+    },
+    "attention": {
+      "row": 2,
+      "frameCount": 4,
+      "fps": 5,
+      "loop": true
+    },
+    "unread_outcome": {
+      "row": 3,
+      "frameCount": 4,
+      "fps": 4,
+      "loop": true
+    },
+    "failed": {
+      "row": 4,
+      "frameCount": 2,
+      "fps": 2,
+      "loop": true
+    },
+    "stale": {
+      "row": 0,
+      "frameCount": 1,
+      "fps": 1,
+      "loop": true
+    }
+  }
+}
+```
+
+### Animation States & Priority Hierarchy
+
+The companion evaluates all watched threads and animates the highest priority state:
+1. **`attention`**: A thread has a pending permission approval or question waiting for user interaction.
+2. **`failed`**: A thread encountered a fatal execution or tool failure.
+3. **`unread_outcome`**: A thread completed work that has not yet been acknowledged by the user.
+4. **`running`**: An agent thread is actively executing a turn or tool call.
+5. **`idle`**: All active threads are quiet or waiting for new prompts.
+6. **`stale`**: Engine connection lost or subjects expired without live status.
+
+If an optional animation state is omitted from the pack, the renderer gracefully falls back to `idle`.
+
+---
+
+## Verification & Test Suite
+
+Run the full verification suite across all layers:
 
 ```bash
-python -m unittest discover -s tests -v
-python scripts/smoke_codex.py
+# 1. Full companion and repository test suite
+npm test
+
+# 2. Strict companion TypeScript typecheck
+npm run typecheck
+
+# 3. Live end-to-end smoke test (Engine, Daemon, Question Answering & Quickshell Dual-Surface)
+npm run test:smoke
+
+# 4. Verify unpatched vendor seam integrity
+git status vendor/t3code
 ```
 
-The smoke check initializes the real installed app-server and creates an ephemeral
-thread without starting a model turn. It verifies protocol compatibility and the
-status feed, not inference entitlement or a paid subscription. Tests exercise
-turns, approvals, disconnects, framing, privacy and subprocess forwarding without
-network inference.
+All commands must exit 0 with clean diagnostics and an untouched vendor seam.
 
-See [issue #1](https://github.com/AlasdairAnderson/tomigarchy/issues/1),
-[the state architecture](docs/adr/0001-provider-independent-thread-state.md), and
-[the bridge decision](docs/adr/0002-codex-first-stdio-observation.md).
-Protocol source: [official Codex app-server documentation](https://learn.chatgpt.com/docs/app-server).
+See the comprehensive [Parent Issue #37 Verification Report](docs/verification/issue-37-parent-verification.md) for full acceptance evidence across all sub-tickets.

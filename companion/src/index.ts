@@ -58,3 +58,18 @@ export {
   type ValidatedAvatarPack,
   type ValidationResult,
 } from "./avatarPack.ts";
+export {
+  decodeAnswerRequest,
+  decodeApproveRequest,
+  decodePromptRequest,
+  decodeResumeRequest,
+  decodeStartRequest,
+  executeSocketCommand,
+  parseApprovalDecision,
+  parseSocketSubjectKey,
+  requireCliSubjectId,
+  resolveXdgPaths,
+  runCli,
+  runDaemon,
+  sendSocketCommand,
+} from "./cli.ts";

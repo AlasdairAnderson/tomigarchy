@@ -6,12 +6,13 @@
   "type": "module",
   "scripts": {
     "install:workspace": "pnpm --dir vendor/t3code install",
-    "typecheck": "pnpm --dir vendor/t3code run typecheck",
+    "typecheck": "pnpm --dir vendor/t3code --filter @tomigarchy/companion run typecheck && pnpm --dir vendor/t3code run typecheck",
     "build:engine": "pnpm --dir vendor/t3code run build",
-    "test": "pnpm --dir vendor/t3code --filter @tomigarchy/companion run test && python3 -m unittest discover -s tests -v && ./tests/test_omarchy_plugin.sh && ./tests/test_packaging_and_service.sh",
+    "test": "pnpm --dir vendor/t3code --filter @tomigarchy/companion run test && python3 -m unittest discover -s tests -v && ./tests/test_omarchy_plugin.sh && ./tests/test_packaging_and_service.sh && ./tests/test_live_smoke.sh",
     "test:companion": "pnpm --dir vendor/t3code --filter @tomigarchy/companion run test",
     "test:plugin": "./tests/test_omarchy_plugin.sh",
     "test:packaging": "./tests/test_packaging_and_service.sh",
+    "test:smoke": "./tests/test_live_smoke.sh",
     "test:python": "python3 -m unittest discover -s tests -v",
     "start:engine": "node vendor/t3code/apps/server/src/bin.ts"
   }
