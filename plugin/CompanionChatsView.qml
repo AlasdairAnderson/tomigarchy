@@ -469,6 +469,7 @@ Item {
           // Title + Action Buttons
           Row {
             width: parent.width
+            spacing: Commons.Style.space(8)
 
             Column {
               width: parent.width - actionButtons.width - (actionButtons.width > 0 ? Commons.Style.space(8) : 0)

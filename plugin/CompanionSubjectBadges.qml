@@ -26,9 +26,13 @@ Flow {
     Text {
       id: provBadgeText
       anchors.centerIn: parent
-      text: root.subject && root.subject.key
-        ? (String(root.subject.key.providerId || "").toUpperCase() + (root.subject.key.providerInstanceId ? (":" + root.subject.key.providerInstanceId) : ""))
-        : ""
+      text: {
+        if (!root.subject || !root.subject.key) return ""
+        var pid = String(root.subject.key.providerId || "").toUpperCase()
+        var iid = String(root.subject.key.providerInstanceId || "")
+        if (!iid) return pid
+        return iid.indexOf(":") !== -1 ? iid.toUpperCase() : (pid + ":" + iid)
+      }
       color: Commons.Color.foreground
       font.family: root.uiFont
       font.pixelSize: Commons.Style.font.caption
