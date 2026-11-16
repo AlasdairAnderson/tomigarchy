@@ -195,146 +195,21 @@ Item {
             }
           }
 
-          Row {
+          CompanionSubjectActions {
             id: detailActions
-            spacing: Commons.Style.space(6)
-
-            Rectangle {
-              visible: !!(root.subject && root.subject.capabilities !== undefined && root.subject.capabilities.indexOf("resume") !== -1)
-              height: Commons.Style.space(24)
-              width: resumeDetailText.implicitWidth + Commons.Style.space(14)
-              radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
-              color: Commons.Util.alpha(Commons.Color.accent, 0.2)
-              border.width: 1
-              border.color: Commons.Color.accent
-
-              Text {
-                id: resumeDetailText
-                anchors.centerIn: parent
-                text: "Resume"
-                color: Commons.Color.accent
-                font.family: root.uiFont
-                font.pixelSize: Commons.Style.font.caption
-                font.bold: true
-              }
-
-              MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                  if (root.subject && root.controller && typeof root.controller.resumeSubject === "function") {
-                    root.controller.resumeSubject(root.subject.id)
-                  }
-                }
-              }
-            }
-
-            Rectangle {
-              visible: !!(root.subject && root.subject.unreadOutcome && root.subject.unreadOutcome.unread === true)
-              height: Commons.Style.space(24)
-              width: ackDetailText.implicitWidth + Commons.Style.space(14)
-              radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
-              color: Commons.Color.accent
-
-              Text {
-                id: ackDetailText
-                anchors.centerIn: parent
-                text: "Acknowledge"
-                color: Commons.Color.background
-                font.family: root.uiFont
-                font.pixelSize: Commons.Style.font.caption
-                font.bold: true
-              }
-
-              MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                  if (root.subject && root.controller && typeof root.controller.acknowledgeSubject === "function") {
-                    root.controller.acknowledgeSubject(root.subject.id)
-                  }
-                }
-              }
-            }
+            controller: root.controller
+            subject: root.subject
+            uiFont: root.uiFont
           }
         }
 
-        // Status Badges
-        Flow {
+        // Status & Provider Badges
+        CompanionSubjectBadges {
           width: parent.width
-          spacing: Commons.Style.space(4)
-
-          Rectangle {
-            visible: !!(root.subject && root.subject.key && root.subject.key.providerId)
-            height: Commons.Style.space(20)
-            width: provBadgeText.implicitWidth + Commons.Style.space(8)
-            radius: Commons.Style.space(4)
-            color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
-            Text {
-              id: provBadgeText
-              anchors.centerIn: parent
-              text: root.subject && root.subject.key
-                ? (String(root.subject.key.providerId || "").toUpperCase() + (root.subject.key.providerInstanceId ? (":" + root.subject.key.providerInstanceId) : ""))
-                : ""
-              color: Commons.Color.foreground
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-            }
-          }
-
-          Rectangle {
-            height: Commons.Style.space(20)
-            width: execDetailText.implicitWidth + Commons.Style.space(8)
-            radius: Commons.Style.space(4)
-            color: root.subject && root.subject.execution === "running"
-              ? Commons.Util.alpha(Commons.Color.accent, 0.25)
-              : Commons.Util.alpha(Commons.Color.foreground, 0.08)
-            Text {
-              id: execDetailText
-              anchors.centerIn: parent
-              text: "Exec: " + (root.subject ? root.subject.execution : "unknown")
-              color: root.subject && root.subject.execution === "running" ? Commons.Color.accent : Commons.Color.foreground
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-            }
-          }
-
-          Rectangle {
-            visible: !!(root.subject && root.subject.unreadOutcome && root.subject.unreadOutcome.unread)
-            height: Commons.Style.space(20)
-            width: unreadDetailText.implicitWidth + Commons.Style.space(8)
-            radius: Commons.Style.space(4)
-            color: root.subject && root.subject.unreadOutcome && root.subject.unreadOutcome.result === "failed"
-              ? Commons.Util.alpha(Commons.Color.urgent, 0.2)
-              : Commons.Util.alpha(Commons.Color.accent, 0.2)
-            Text {
-              id: unreadDetailText
-              anchors.centerIn: parent
-              text: "Unread: " + (root.subject && root.subject.unreadOutcome ? root.subject.unreadOutcome.result : "")
-              color: root.subject && root.subject.unreadOutcome && root.subject.unreadOutcome.result === "failed"
-                ? Commons.Color.urgent
-                : Commons.Color.accent
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-            }
-          }
-
-          Rectangle {
-            height: Commons.Style.space(20)
-            width: freshDetailText.implicitWidth + Commons.Style.space(8)
-            radius: Commons.Style.space(4)
-            color: root.subject && root.subject.freshness === "stale"
-              ? Commons.Util.alpha(Commons.Color.urgent, 0.2)
-              : Commons.Util.alpha(Commons.Color.foreground, 0.08)
-            Text {
-              id: freshDetailText
-              anchors.centerIn: parent
-              text: "Freshness: " + (root.subject ? root.subject.freshness : "unknown")
-              color: root.subject && root.subject.freshness === "stale" ? Commons.Color.urgent : Commons.Color.muted
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-            }
-          }
+          subject: root.subject
+          showAttentionBadge: false
+          showCoverageBadge: false
+          uiFont: root.uiFont
         }
       }
     }
@@ -399,74 +274,12 @@ Item {
     }
 
     // ---------------------------------- Prompt / Steer Composer
-    Row {
-      visible: !!root.subject && root.subject.capabilities !== undefined && root.subject.capabilities.indexOf("prompt") !== -1
+    CompanionPromptComposer {
       width: parent.width
-      spacing: Commons.Style.space(6)
-
-      Rectangle {
-        width: parent.width - detailSendBtn.width - Commons.Style.space(6)
-        height: Commons.Style.space(28)
-        radius: Commons.Style.space(4)
-        color: Commons.Util.alpha(Commons.Color.background, 0.5)
-        border.width: 1
-        border.color: Commons.Util.alpha(Commons.Color.foreground, 0.18)
-
-        TextInput {
-          id: detailPromptInput
-          anchors.fill: parent
-          anchors.margins: Commons.Style.space(4)
-          verticalAlignment: TextInput.AlignVCenter
-          color: Commons.Color.foreground
-          font.family: root.uiFont
-          font.pixelSize: Commons.Style.font.caption
-          clip: true
-
-          Text {
-            text: root.subject && root.subject.execution === "running" ? "Steer active turn..." : "Send a message..."
-            color: Commons.Color.muted
-            visible: !detailPromptInput.text && !detailPromptInput.activeFocus
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.caption
-            anchors.verticalCenter: parent.verticalCenter
-          }
-
-          function triggerPrompt() {
-            if (detailPromptInput.text.trim() !== "" && root.subject && root.controller && typeof root.controller.promptSubject === "function") {
-              root.controller.promptSubject(root.subject.id, detailPromptInput.text.trim())
-              detailPromptInput.text = ""
-            }
-          }
-
-          onAccepted: triggerPrompt()
-        }
-      }
-
-      Rectangle {
-        id: detailSendBtn
-        height: Commons.Style.space(28)
-        width: detailSendText.implicitWidth + Commons.Style.space(14)
-        radius: Commons.Style.space(4)
-        color: Commons.Util.alpha(Commons.Color.accent, 0.25)
-        border.width: 1
-        border.color: Commons.Color.accent
-
-        Text {
-          id: detailSendText
-          anchors.centerIn: parent
-          text: root.subject && root.subject.execution === "running" ? "Steer" : "Send"
-          color: Commons.Color.accent
-          font.family: root.uiFont
-          font.pixelSize: Commons.Style.font.caption
-          font.bold: true
-        }
-
-        MouseArea {
-          anchors.fill: parent
-          cursorShape: Qt.PointingHandCursor
-          onClicked: detailPromptInput.triggerPrompt()
-        }
-      }
+      controller: root.controller
+      subject: root.subject
+      showPlaceholder: true
+      uiFont: root.uiFont
     }
   }
 }

@@ -188,29 +188,18 @@ Panel {
       if (conf && typeof conf.soundEnabled === "boolean") {
         root.soundEnabled = conf.soundEnabled
       }
-      if (conf && typeof conf.terminalCommand === "string") {
-        root.terminalCommand = conf.terminalCommand
-      }
-      if (conf && typeof conf.editorCommand === "string") {
-        root.editorCommand = conf.editorCommand
-      }
-      if (conf && typeof conf.fileManagerCommand === "string") {
-        root.fileManagerCommand = conf.fileManagerCommand
-      }
-      if (conf && typeof conf.diffCommand === "string") {
-        root.diffCommand = conf.diffCommand
+      var toolKeys = ["terminalCommand", "editorCommand", "fileManagerCommand", "diffCommand"]
+      for (var k = 0; k < toolKeys.length; k++) {
+        var keyName = toolKeys[k]
+        if (conf && typeof conf[keyName] === "string") {
+          root[keyName] = conf[keyName]
+        }
       }
     }
   }
 
   function selectTab(tabName) {
-    if (root.detached) {
-      root.activeTab = "chats"
-      return
-    }
-    if (tabName === "chats" || tabName === "avatars" || tabName === "settings") {
-      root.activeTab = tabName
-    }
+    root.activeTab = Loader.resolveEffectiveTab(root.detached, tabName)
   }
 
   function selectSubject(subjectId) {
@@ -246,12 +235,9 @@ Panel {
   }
 
   function setToolOverride(key, value) {
-    var clean = String(value || "").trim()
-    if (key === "terminalCommand") root.terminalCommand = clean
-    else if (key === "editorCommand") root.editorCommand = clean
-    else if (key === "fileManagerCommand") root.fileManagerCommand = clean
-    else if (key === "diffCommand") root.diffCommand = clean
-    else return
+    var allowed = ["terminalCommand", "editorCommand", "fileManagerCommand", "diffCommand"]
+    if (allowed.indexOf(key) === -1) return
+    root[key] = String(value || "").trim()
     saveSettings()
   }
 

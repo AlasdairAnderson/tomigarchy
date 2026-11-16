@@ -36,12 +36,6 @@ Item {
     }
   }
 
-  function submitPrompt(subjectId, text) {
-    if (controller && typeof controller.promptSubject === "function") {
-      controller.promptSubject(subjectId, text)
-    }
-  }
-
   implicitHeight: root.inConversationView ? detailView.implicitHeight : listCol.implicitHeight
 
   // =========================================================================
@@ -69,62 +63,101 @@ Item {
     spacing: Commons.Style.space(10)
 
     // ---------------------------------- Compact Operational Header
-    Row {
+    Column {
       id: compactHeader
+      objectName: "compactHeader"
       width: parent.width
       spacing: Commons.Style.space(6)
 
-      Text {
-        text: "ACTIVE CHATS"
-        color: Commons.Color.muted
-        font.family: root.uiFont
-        font.pixelSize: Commons.Style.font.caption
-        font.bold: true
-        anchors.verticalCenter: parent.verticalCenter
-      }
-
-      // Compact Connection Badge when Detached (Docked displays it in Hero)
-      Rectangle {
-        visible: root.detached
-        anchors.verticalCenter: parent.verticalCenter
-        height: Commons.Style.space(18)
-        width: detachedConnText.implicitWidth + Commons.Style.space(10)
-        radius: Commons.Style.space(9)
-        color: root.engineConnected
-          ? Commons.Util.alpha(Commons.Color.accent, 0.2)
-          : Commons.Util.alpha(Commons.Color.urgent, 0.2)
-        border.width: 1
-        border.color: root.engineConnected ? Commons.Color.accent : Commons.Color.urgent
+      Row {
+        id: compactTitleRow
+        width: parent.width
+        spacing: Commons.Style.space(6)
 
         Text {
-          id: detachedConnText
-          anchors.centerIn: parent
-          text: root.engineConnected ? "Connected" : "Offline"
+          id: activeChatsHeading
+          text: "ACTIVE CHATS"
+          color: Commons.Color.muted
           font.family: root.uiFont
           font.pixelSize: Commons.Style.font.caption
-          color: root.engineConnected ? Commons.Color.accent : Commons.Color.urgent
+          font.bold: true
+          anchors.verticalCenter: parent.verticalCenter
+        }
+
+        // Compact Connection Badge when Detached (Docked displays it in Hero)
+        Rectangle {
+          id: detachedConnBadge
+          visible: root.detached
+          anchors.verticalCenter: parent.verticalCenter
+          height: Commons.Style.space(18)
+          width: detachedConnText.implicitWidth + Commons.Style.space(10)
+          radius: Commons.Style.space(9)
+          color: root.engineConnected
+            ? Commons.Util.alpha(Commons.Color.accent, 0.2)
+            : Commons.Util.alpha(Commons.Color.urgent, 0.2)
+          border.width: 1
+          border.color: root.engineConnected ? Commons.Color.accent : Commons.Color.urgent
+
+          Text {
+            id: detachedConnText
+            anchors.centerIn: parent
+            text: root.engineConnected ? "Connected" : "Offline"
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.caption
+            color: root.engineConnected ? Commons.Color.accent : Commons.Color.urgent
+          }
+        }
+
+        Item {
+          width: Math.max(
+            0,
+            parent.width
+              - activeChatsHeading.implicitWidth
+              - (root.detached ? (detachedConnBadge.width + Commons.Style.space(6)) : 0)
+              - (root.detached ? (detachedCloseBtn.width + Commons.Style.space(6)) : 0)
+              - Commons.Style.space(6)
+          )
+          height: 1
+        }
+
+        // Close Overlay button (Detached only)
+        Rectangle {
+          id: detachedCloseBtn
+          visible: root.detached
+          height: Commons.Style.space(22)
+          width: Commons.Style.space(22)
+          radius: width / 2
+          color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
+          anchors.verticalCenter: parent.verticalCenter
+
+          Text {
+            anchors.centerIn: parent
+            text: "✕"
+            color: Commons.Color.foreground
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.caption
+          }
+
+          MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.closeRequested()
+          }
         }
       }
 
-      Item {
-        width: Math.max(0, parent.width - headerLeftWidth() - headerActionsRow.width - Commons.Style.space(12))
-        height: 1
-        function headerLeftWidth() {
-          return Commons.Style.space(82) + (root.detached ? (detachedConnText.implicitWidth + Commons.Style.space(16)) : 0)
-        }
-      }
-
-      Row {
+      Flow {
         id: headerActionsRow
+        objectName: "compactHeaderActions"
+        width: parent.width
         spacing: Commons.Style.space(6)
-        anchors.verticalCenter: parent.verticalCenter
 
         // + New Chat Launcher
         Rectangle {
           id: newChatBtn
           objectName: "newChatButton"
           height: Commons.Style.space(22)
-          width: newChatText.implicitWidth + Commons.Style.space(12)
+          width: Math.min(parent.width, newChatText.implicitWidth + Commons.Style.space(12))
           radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
           color: root.newThreadDrawerOpen
             ? Commons.Util.alpha(Commons.Color.accent, 0.2)
@@ -157,7 +190,7 @@ Item {
           objectName: "detachedScreenSwitchButton"
           visible: root.detached && Quickshell.screens && Quickshell.screens.length > 1
           height: Commons.Style.space(22)
-          width: screenSwitchText.implicitWidth + Commons.Style.space(12)
+          width: Math.min(parent.width, screenSwitchText.implicitWidth + Commons.Style.space(12))
           radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
           color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
           border.width: 1
@@ -166,10 +199,12 @@ Item {
           Text {
             id: screenSwitchText
             anchors.centerIn: parent
+            width: Math.min(implicitWidth, parent.width - Commons.Style.space(12))
             text: "Screen: " + (root.controller && root.controller.petScreen && root.controller.petScreen.name ? root.controller.petScreen.name : "Display")
             color: Commons.Color.foreground
             font.family: root.uiFont
             font.pixelSize: Commons.Style.font.caption
+            elide: Text.ElideRight
           }
 
           MouseArea {
@@ -188,7 +223,7 @@ Item {
           id: surfaceToggleBtn
           objectName: "surfaceToggleButton"
           height: Commons.Style.space(22)
-          width: surfaceToggleText.implicitWidth + Commons.Style.space(12)
+          width: Math.min(parent.width, surfaceToggleText.implicitWidth + Commons.Style.space(12))
           radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
           color: root.detached
             ? Commons.Util.alpha(Commons.Color.accent, 0.2)
@@ -216,29 +251,6 @@ Item {
                 root.controller.toggleDetached()
               }
             }
-          }
-        }
-
-        // Close Overlay button (Detached only)
-        Rectangle {
-          visible: root.detached
-          height: Commons.Style.space(22)
-          width: Commons.Style.space(22)
-          radius: width / 2
-          color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
-
-          Text {
-            anchors.centerIn: parent
-            text: "✕"
-            color: Commons.Color.foreground
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.caption
-          }
-
-          MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.closeRequested()
           }
         }
       }
@@ -483,163 +495,21 @@ Item {
               }
             }
 
-            Row {
+            CompanionSubjectActions {
               id: actionButtons
-              spacing: Commons.Style.space(6)
-
-              Rectangle {
-                id: resumeBtn
-                visible: subjectCard.modelData.capabilities !== undefined && subjectCard.modelData.capabilities.indexOf("resume") !== -1
-                height: Commons.Style.space(24)
-                width: resumeText.implicitWidth + Commons.Style.space(16)
-                radius: Commons.Style.space(4)
-                color: Commons.Util.alpha(Commons.Color.accent, 0.2)
-                border.width: 1
-                border.color: Commons.Color.accent
-
-                Text {
-                  id: resumeText
-                  anchors.centerIn: parent
-                  text: "Resume"
-                  color: Commons.Color.accent
-                  font.family: root.uiFont
-                  font.pixelSize: Commons.Style.font.caption
-                  font.bold: true
-                }
-
-                MouseArea {
-                  anchors.fill: parent
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: {
-                    if (root.controller && typeof root.controller.resumeSubject === "function") {
-                      root.controller.resumeSubject(subjectCard.modelData.id)
-                    }
-                  }
-                }
-              }
-
-              Rectangle {
-                id: ackBtn
-                visible: !!(subjectCard.modelData.unreadOutcome && subjectCard.modelData.unreadOutcome.unread === true)
-                height: Commons.Style.space(24)
-                width: ackText.implicitWidth + Commons.Style.space(16)
-                radius: Commons.Style.space(4)
-                color: Commons.Color.accent
-
-                Text {
-                  id: ackText
-                  anchors.centerIn: parent
-                  text: "Acknowledge"
-                  color: Commons.Color.background
-                  font.family: root.uiFont
-                  font.pixelSize: Commons.Style.font.caption
-                  font.bold: true
-                }
-
-                MouseArea {
-                  anchors.fill: parent
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: {
-                    if (root.controller && typeof root.controller.acknowledgeSubject === "function") {
-                      root.controller.acknowledgeSubject(subjectCard.modelData.id)
-                    }
-                  }
-                }
-              }
+              controller: root.controller
+              subject: subjectCard.modelData
+              uiFont: root.uiFont
             }
           }
 
-          // Badges Row
-          Flow {
+          // Badges Row (includes ADR-0006 provider/profile badge)
+          CompanionSubjectBadges {
             width: parent.width
-            spacing: Commons.Style.space(4)
-
-            Rectangle {
-              height: Commons.Style.space(20)
-              width: execText.implicitWidth + Commons.Style.space(8)
-              radius: Commons.Style.space(4)
-              color: subjectCard.modelData.execution === "running"
-                ? Commons.Util.alpha(Commons.Color.accent, 0.25)
-                : Commons.Util.alpha(Commons.Color.foreground, 0.08)
-              Text {
-                id: execText
-                anchors.centerIn: parent
-                text: "Exec: " + subjectCard.modelData.execution
-                color: subjectCard.modelData.execution === "running" ? Commons.Color.accent : Commons.Color.foreground
-                font.family: root.uiFont
-                font.pixelSize: Commons.Style.font.caption
-              }
-            }
-
-            Rectangle {
-              property var liveAttn: (subjectCard.modelData.attention || []).filter(function(a) { return a.live })
-              visible: liveAttn.length > 0
-              height: Commons.Style.space(20)
-              width: attnText.implicitWidth + Commons.Style.space(8)
-              radius: Commons.Style.space(4)
-              color: Commons.Util.alpha(Commons.Color.urgent, 0.25)
-              Text {
-                id: attnText
-                anchors.centerIn: parent
-                text: "Attention: " + (parent.liveAttn.length > 0 ? parent.liveAttn[0].kind : "")
-                color: Commons.Color.urgent
-                font.family: root.uiFont
-                font.pixelSize: Commons.Style.font.caption
-                font.bold: true
-              }
-            }
-
-            Rectangle {
-              visible: !!(subjectCard.modelData.unreadOutcome && subjectCard.modelData.unreadOutcome.unread)
-              height: Commons.Style.space(20)
-              width: unreadText.implicitWidth + Commons.Style.space(8)
-              radius: Commons.Style.space(4)
-              color: subjectCard.modelData.unreadOutcome && subjectCard.modelData.unreadOutcome.result === "failed"
-                ? Commons.Util.alpha(Commons.Color.urgent, 0.2)
-                : Commons.Util.alpha(Commons.Color.accent, 0.2)
-              Text {
-                id: unreadText
-                anchors.centerIn: parent
-                text: "Unread: " + (subjectCard.modelData.unreadOutcome ? subjectCard.modelData.unreadOutcome.result : "")
-                color: subjectCard.modelData.unreadOutcome && subjectCard.modelData.unreadOutcome.result === "failed"
-                  ? Commons.Color.urgent
-                  : Commons.Color.accent
-                font.family: root.uiFont
-                font.pixelSize: Commons.Style.font.caption
-              }
-            }
-
-            Rectangle {
-              height: Commons.Style.space(20)
-              width: covText.implicitWidth + Commons.Style.space(8)
-              radius: Commons.Style.space(4)
-              color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
-              Text {
-                id: covText
-                anchors.centerIn: parent
-                text: "Coverage: " + subjectCard.modelData.coverage
-                color: Commons.Color.muted
-                font.family: root.uiFont
-                font.pixelSize: Commons.Style.font.caption
-              }
-            }
-
-            Rectangle {
-              height: Commons.Style.space(20)
-              width: freshText.implicitWidth + Commons.Style.space(8)
-              radius: Commons.Style.space(4)
-              color: subjectCard.modelData.freshness === "stale"
-                ? Commons.Util.alpha(Commons.Color.urgent, 0.2)
-                : Commons.Util.alpha(Commons.Color.foreground, 0.08)
-              Text {
-                id: freshText
-                anchors.centerIn: parent
-                text: "Freshness: " + subjectCard.modelData.freshness
-                color: subjectCard.modelData.freshness === "stale" ? Commons.Color.urgent : Commons.Color.muted
-                font.family: root.uiFont
-                font.pixelSize: Commons.Style.font.caption
-              }
-            }
+            subject: subjectCard.modelData
+            showAttentionBadge: true
+            showCoverageBadge: true
+            uiFont: root.uiFont
           }
 
           // Actionable Attention Section
@@ -652,65 +522,12 @@ Item {
           }
 
           // Prompt / Active Turn Steering
-          Row {
-            visible: subjectCard.modelData.capabilities !== undefined && subjectCard.modelData.capabilities.indexOf("prompt") !== -1
+          CompanionPromptComposer {
             width: parent.width
-            spacing: Commons.Style.space(6)
-
-            Rectangle {
-              width: parent.width - sendBtn.width - Commons.Style.space(6)
-              height: Commons.Style.space(26)
-              radius: Commons.Style.space(4)
-              color: Commons.Util.alpha(Commons.Color.background, 0.4)
-              border.width: 1
-              border.color: Commons.Util.alpha(Commons.Color.foreground, 0.15)
-
-              TextInput {
-                id: promptInput
-                anchors.fill: parent
-                anchors.margins: Commons.Style.space(4)
-                verticalAlignment: TextInput.AlignVCenter
-                color: Commons.Color.foreground
-                font.family: root.uiFont
-                font.pixelSize: Commons.Style.font.caption
-                clip: true
-
-                function triggerPrompt() {
-                  if (promptInput.text.trim() !== "") {
-                    root.submitPrompt(subjectCard.modelData.id, promptInput.text.trim())
-                    promptInput.text = ""
-                  }
-                }
-
-                onAccepted: triggerPrompt()
-              }
-            }
-
-            Rectangle {
-              id: sendBtn
-              height: Commons.Style.space(26)
-              width: sendText.implicitWidth + Commons.Style.space(12)
-              radius: Commons.Style.space(4)
-              color: Commons.Util.alpha(Commons.Color.accent, 0.25)
-              border.width: 1
-              border.color: Commons.Color.accent
-
-              Text {
-                id: sendText
-                anchors.centerIn: parent
-                text: subjectCard.modelData.execution === "running" ? "Steer" : "Send"
-                color: Commons.Color.accent
-                font.family: root.uiFont
-                font.pixelSize: Commons.Style.font.caption
-                font.bold: true
-              }
-
-              MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: promptInput.triggerPrompt()
-              }
-            }
+            controller: root.controller
+            subject: subjectCard.modelData
+            showPlaceholder: false
+            uiFont: root.uiFont
           }
         }
       }

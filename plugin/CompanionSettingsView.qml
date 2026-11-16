@@ -72,7 +72,7 @@ Item {
               spacing: Commons.Style.space(8)
 
               Text {
-                text: (modelData.providerId || "codex").toUpperCase() + " (" + (modelData.setupMode === "managed" ? "Managed Auth" : "Existing CLI") + ")"
+                text: (modelData.label || (modelData.providerId || "Provider").toUpperCase()) + " (" + (modelData.setupMode === "managed" ? "Managed Auth" : "Existing CLI") + ")"
                 color: Commons.Color.foreground
                 font.family: root.uiFont
                 font.pixelSize: Commons.Style.font.body
@@ -170,7 +170,7 @@ Item {
                 Text {
                   id: switchModeText
                   anchors.centerIn: parent
-                  text: modelData.setupMode === "managed" ? "Use Codex CLI" : "Use Managed Auth"
+                  text: modelData.setupMode === "managed" ? "Use Existing CLI" : "Use Managed Auth"
                   color: Commons.Color.foreground
                   font.family: root.uiFont
                   font.pixelSize: Commons.Style.font.caption

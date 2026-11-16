@@ -213,6 +213,9 @@ ShellRoot {
     if (tray.providerAlertVisible) {
       fail("Healthy provider must not trigger providerAlertBanner");
     }
+    if (!hasVisibleText(tray, "CODEX:main")) {
+      fail("Active chats list cards must display provider/profile badge");
+    }
 
     // Switch to Avatars tab via click
     var avatarsTabMouse = findByObjectName(tray, "tabMouseArea_avatars");
@@ -279,6 +282,17 @@ ShellRoot {
     }
     if (!hasVisibleText(tray, "Dock to Bar") || !hasVisibleText(tray, "+ New Chat")) {
       fail("Detached operational header must render Dock to Bar and + New Chat");
+    }
+    var compactHdr = findByObjectName(tray, "compactHeader");
+    var compactActions = findByObjectName(tray, "compactHeaderActions");
+    if (!compactHdr || !compactActions || compactHdr.width > tray.width || compactActions.width > tray.width) {
+      fail("Detached compact header must fit cleanly within overlay width");
+    }
+    for (var hi = 0; hi < compactActions.children.length; hi++) {
+      var hChild = compactActions.children[hi];
+      if (hChild && hChild.visible && (hChild.x + hChild.width > compactActions.width + 1)) {
+        fail("Detached compact header child overflowed width: " + (hChild.x + hChild.width) + " > " + compactActions.width);
+      }
     }
 
     // --- Test 4: Detached Single-Pane Chat Drill-Down ---
