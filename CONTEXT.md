@@ -4,7 +4,7 @@ A native Linux / Omarchy desktop companion that provides persistent awareness an
 
 ## Architectural Authority
 
-Follows [ADR-0005](docs/adr/0005-t3code-engine-orchestration-and-omarchy-companion.md), superseding ADR-0001, ADR-0002, and ADR-0003, and deepening ADR-0004:
+Follows [ADR-0005](docs/adr/0005-t3code-engine-orchestration-and-omarchy-companion.md) and [ADR-0006](docs/adr/0006-claude-code-and-multi-account-management.md), superseding ADR-0001, ADR-0002, and ADR-0003, and deepening ADR-0004:
 - **T3 Code Engine (`vendor/t3code/`)**: The authoritative headless orchestrator. Owns thread creation, model execution loops, turn settlement, workspace directory normalization, and runtime request resolution. The vendor seam remains 100% untouched and unpatched.
 - **Companion Aggregator (`companion/`)**: A reactive headless daemon (`@tomigarchy/companion`). Connects to the T3 engine via Effect RPC / Unix socket, projects live thread states into a unified presentation `snapshot.json`, and routes UI commands (`start`, `prompt`, `approve`, `answer`, `resume`, `auth`) back to the engine.
 - **Omarchy Presentation Plugin (`plugin/`)**: Native Quickshell plugin. Renders swappable avatar animations based on aggregate priority (`attention` > `failed` > `unread_outcome` > `running` > `idle`) across dual desktop surfaces (docked bar widget and detachable floating desktop pet).
@@ -33,7 +33,10 @@ _Avoid_: Theme, skin
 An agent thread whose activity, outcomes, and attention requests the companion tracks.
 
 **Agent Provider**:
-The agent product carrying out work, initially Codex (supporting both existing CLI login and managed ChatGPT subscription modes), with additional providers following behind the engine seam. A model name or subscription plan is not an agent provider.
+The agent product carrying out work (e.g. Codex or Claude Code), supported behind the unpatched engine seam. A model name or subscription plan is not an agent provider.
+
+**Provider Instance (Account / Profile)**:
+A configured instance of an agent provider with its own identity, credentials, environment, and rate limits (e.g., `claude:work`, `claude:personal`, `codex:default`). Bound to threads at creation.
 
 **Thread**:
 A continuing conversation with one agent provider, containing successive turns and any explicitly linked child threads.
