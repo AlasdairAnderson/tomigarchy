@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import {
   createCompanion,
   CompanionCommandError,
+  extractProviderAuthUrl,
   formatSubjectKey,
   mapServerProviderToCompanionStatus,
   mapThreadShellToObservation,
@@ -1573,11 +1574,11 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       message: "Rate limit reached. Resets in 1 hour.",
     });
 
-    expect(p3.status).toBe("unconfigured");
-    expect(p3.authMethod).toBe("api_key");
+    expect(p3!.status).toBe("unconfigured");
+    expect(p3!.authMethod).toBe("api_key");
 
-    expect(p4.status).toBe("error");
-    expect(p4.message).toBe("Binary crashed");
+    expect(p4!.status).toBe("error");
+    expect(p4!.message).toBe("Binary crashed");
 
     // Serialization verification: instanceId and rateLimitResetAt roundtrip cleanly in JSON
     const serialized = JSON.parse(JSON.stringify(snapshot));
@@ -1593,11 +1594,17 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
       configureProvider: async (input) => {
         dispatchedCalls.push({ action: "configureProvider", input });
-        return { setupMode: input.setupMode, instanceId: input.instanceId };
+        return {
+          setupMode: input.setupMode,
+          ...(input.instanceId !== undefined ? { instanceId: input.instanceId } : {}),
+        };
       },
       authStart: async (input) => {
         dispatchedCalls.push({ action: "authStart", input });
-        return { authUrl: "https://auth.example.com/login", instanceId: input.instanceId };
+        return {
+          authUrl: "https://auth.example.com/login",
+          ...(input.instanceId !== undefined ? { instanceId: input.instanceId } : {}),
+        };
       },
       authCancel: async (input) => {
         dispatchedCalls.push({ action: "authCancel", input });
@@ -1699,7 +1706,9 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       providerId: "claudeAgent",
     });
     expect(defaultStartResult.type).toBe("auth_started");
-    expect(defaultStartResult.providerId).toBe("claudeAgent");
+    if (defaultStartResult.type === "auth_started") {
+      expect(defaultStartResult.providerId).toBe("claudeAgent");
+    }
   });
 
   it("maps ServerProvider structures to CompanionProviderStatus preserving rate limits, auth types, and labels", () => {
@@ -1755,5 +1764,76 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     });
     expect(errorProvider.status).toBe("error");
     expect(errorProvider.message).toBe("Driver failed initialization");
+
+    // Managed setup without auth object resolves generically without Codex-specific branching
+    const genericManagedCodex = mapServerProviderToCompanionStatus({
+      instanceId: "codex:managed-no-auth",
+      driver: "codex",
+      installed: true,
+      setupMode: "managed",
+      status: "unauthenticated",
+    });
+    expect(genericManagedCodex.authMethod).toBe("oauth");
+    expect(genericManagedCodex.accountLabel).toBe("Managed");
+
+    // ServerProvider emitting auth.type = 'chatgpt' and auth.label = 'ChatGPT' preserves ChatGPT details
+    const upstreamChatGptCodex = mapServerProviderToCompanionStatus({
+      instanceId: "codex:default",
+      driver: "codex",
+      installed: true,
+      setupMode: "managed",
+      status: "ready",
+      auth: { status: "authenticated", type: "chatgpt", label: "ChatGPT" },
+    });
+    expect(upstreamChatGptCodex.authMethod).toBe("chatgpt");
+    expect(upstreamChatGptCodex.accountLabel).toBe("ChatGPT");
+  });
+
+  it("extracts OAuth authorization URLs from T3 ProviderAuthState shapes", () => {
+    expect(
+      extractProviderAuthUrl({
+        instanceId: "claude:work",
+        phase: "waiting",
+        flowId: "flow-1",
+        authorizationUrl: "https://claude.ai/oauth/authorize?code=123",
+        interaction: null,
+      }),
+    ).toBe("https://claude.ai/oauth/authorize?code=123");
+
+    expect(
+      extractProviderAuthUrl({
+        instanceId: "codex:default",
+        phase: "waiting",
+        flowId: "flow-2",
+        authorizationUrl: null,
+        interaction: {
+          type: "browser",
+          id: "op-1",
+          url: "https://auth.openai.com/authorize?state=xyz",
+          requiresConsent: true,
+        },
+      }),
+    ).toBe("https://auth.openai.com/authorize?state=xyz");
+
+    expect(
+      extractProviderAuthUrl({
+        instanceId: "codex:device",
+        phase: "waiting",
+        flowId: "flow-3",
+        authorizationUrl: "   ",
+        interaction: {
+          type: "deviceCode",
+          id: "op-2",
+          url: "https://auth.openai.com/device",
+          userCode: "ABCD-EFGH",
+        },
+      }),
+    ).toBe("https://auth.openai.com/device");
+
+    expect(extractProviderAuthUrl({ url: "https://legacy.example.com/auth" })).toBe(
+      "https://legacy.example.com/auth",
+    );
+    expect(extractProviderAuthUrl({ authorizationUrl: null, interaction: null })).toBeUndefined();
+    expect(extractProviderAuthUrl(null)).toBeUndefined();
   });
 });

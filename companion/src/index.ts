@@ -3,6 +3,7 @@ export { redactSecrets, sanitizeDisplayLabel, sanitizeEndpointUrl } from "./priv
 export {
   PERMISSION_REQUEST_KINDS,
   T3_ENGINE_SOURCE_ID,
+  extractProviderAuthUrl,
   isValidDirectory,
   launchDesktopBrowser,
   mapServerProviderToCompanionStatus,
@@ -39,6 +40,7 @@ export {
   type CompanionSnapshot,
   type ProviderAdminCommand,
   type ProviderAdminCommandHandlers,
+  type ProviderTarget,
   type SourceEventInput,
   type SourceSnapshotInput,
   type SourceSubjectObservation,

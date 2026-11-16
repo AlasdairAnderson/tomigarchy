@@ -213,32 +213,29 @@ export type SubjectCommand =
       readonly prompt?: string;
     };
 
+export interface ProviderTarget {
+  readonly providerId: string;
+  readonly instanceId?: string;
+}
+
 export type ProviderAdminCommand =
-  | {
+  | (ProviderTarget & {
       readonly type: "configureProvider";
-      readonly providerId: string;
-      readonly instanceId?: string;
       readonly setupMode: CompanionProviderSetupMode;
       readonly binaryPath?: string;
       readonly homePath?: string;
       readonly shadowHomePath?: string;
       readonly launchArgs?: string;
-    }
-  | {
+    })
+  | (ProviderTarget & {
       readonly type: "authStart";
-      readonly providerId: string;
-      readonly instanceId?: string;
-    }
-  | {
+    })
+  | (ProviderTarget & {
       readonly type: "authCancel";
-      readonly providerId: string;
-      readonly instanceId?: string;
-    }
-  | {
+    })
+  | (ProviderTarget & {
       readonly type: "authLogout";
-      readonly providerId: string;
-      readonly instanceId?: string;
-    };
+    });
 
 export type CompanionCommand = SubjectCommand | ProviderAdminCommand;
 
@@ -255,28 +252,20 @@ export type CompanionCommandResult =
     }
   | { readonly type: "started"; readonly subjectKey: SubjectKey }
   | { readonly type: "resumed"; readonly subjectId: string }
-  | {
+  | (ProviderTarget & {
       readonly type: "provider_configured";
-      readonly providerId: string;
-      readonly instanceId?: string;
       readonly setupMode: CompanionProviderSetupMode;
-    }
-  | {
+    })
+  | (ProviderTarget & {
       readonly type: "auth_started";
-      readonly providerId: string;
-      readonly instanceId?: string;
       readonly authUrl?: string;
-    }
-  | {
+    })
+  | (ProviderTarget & {
       readonly type: "auth_cancelled";
-      readonly providerId: string;
-      readonly instanceId?: string;
-    }
-  | {
+    })
+  | (ProviderTarget & {
       readonly type: "auth_logged_out";
-      readonly providerId: string;
-      readonly instanceId?: string;
-    };
+    });
 
 export type CompanionCommandErrorCode =
   | "subject_not_found"
@@ -298,27 +287,20 @@ export class CompanionCommandError extends Error {
 }
 
 export interface ProviderAdminCommandHandlers {
-  readonly configureProvider?: (input: {
-    readonly providerId: string;
-    readonly instanceId?: string;
-    readonly setupMode: CompanionProviderSetupMode;
-    readonly binaryPath?: string;
-    readonly homePath?: string;
-    readonly shadowHomePath?: string;
-    readonly launchArgs?: string;
-  }) => Promise<{ setupMode: CompanionProviderSetupMode; instanceId?: string }>;
-  readonly authStart?: (input: {
-    readonly providerId: string;
-    readonly instanceId?: string;
-  }) => Promise<{ authUrl?: string; instanceId?: string }>;
-  readonly authCancel?: (input: {
-    readonly providerId: string;
-    readonly instanceId?: string;
-  }) => Promise<void>;
-  readonly authLogout?: (input: {
-    readonly providerId: string;
-    readonly instanceId?: string;
-  }) => Promise<void>;
+  readonly configureProvider?: (
+    input: ProviderTarget & {
+      readonly setupMode: CompanionProviderSetupMode;
+      readonly binaryPath?: string;
+      readonly homePath?: string;
+      readonly shadowHomePath?: string;
+      readonly launchArgs?: string;
+    },
+  ) => Promise<{ setupMode: CompanionProviderSetupMode; instanceId?: string }>;
+  readonly authStart?: (
+    input: ProviderTarget,
+  ) => Promise<{ authUrl?: string; instanceId?: string }>;
+  readonly authCancel?: (input: ProviderTarget) => Promise<void>;
+  readonly authLogout?: (input: ProviderTarget) => Promise<void>;
 }
 
 export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandlers {

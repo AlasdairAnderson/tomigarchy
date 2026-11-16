@@ -52,7 +52,7 @@ Upstream T3 Code natively supports multiple provider backends (including `Claude
        readonly rateLimitResetAt?: string;
      }
      ```
-   - `ProviderAdminCommand` is generalized from `providerId: "codex"` to accept arbitrary `providerId` and optional `instanceId` across all auth actions (`authStart`, `authCancel`, `authStatus`).
+   - `ProviderAdminCommand` is generalized from `providerId: "codex"` to accept arbitrary `providerId` and optional `instanceId` across admin actions (`configureProvider`, `authStart`, `authCancel`, `authLogout`); status reads remain on `snapshot.json` and the daemon `status` socket query (upstream T3 Code exposes `server.getConfig` / `server.refreshProviders` rather than a `provider.auth.status` RPC).
 
 5. **Decoupled Request Normalization & Session Approvals**:
    - Claude Code tool permissions (bash command execution, file modifications, web fetching) map directly to Tomigarchy's existing decoupled `approve` and `answer` contracts.

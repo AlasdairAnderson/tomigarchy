@@ -59,6 +59,7 @@ import {
   type CompanionProviderSetupMode,
   type CompanionProviderStatusKind,
   type CompanionAuthMethod,
+  type ProviderTarget,
   type SourceSubjectObservation,
   type SubjectCapability,
   type SubjectCoverage,
@@ -214,17 +215,55 @@ export function launchDesktopBrowser(url: string): void {
 }
 
 function inferProviderId(providerInstanceId?: string): string {
-  if (!providerInstanceId) return "codex";
+  if (!providerInstanceId) return "unknown";
   const separatorIdx = providerInstanceId.indexOf(":");
   const base = separatorIdx >= 0 ? providerInstanceId.slice(0, separatorIdx) : providerInstanceId;
-  return base.trim() || "codex";
+  return base.trim() || "unknown";
+}
+
+function resolveTargetInstance(input: ProviderTarget): {
+  readonly resolvedInstanceId: string;
+  readonly instanceId: ProviderInstanceId;
+} {
+  const resolvedInstanceId = input.instanceId ?? input.providerId;
+  try {
+    return {
+      resolvedInstanceId,
+      instanceId: ProviderInstanceId.make(resolvedInstanceId),
+    };
+  } catch (err: any) {
+    throw new CompanionCommandError(
+      "identity_mismatch",
+      `Invalid provider instanceId "${resolvedInstanceId}": ${err?.message || String(err)}`,
+    );
+  }
+}
+
+export function extractProviderAuthUrl(authState: unknown): string | undefined {
+  if (!authState || typeof authState !== "object") return undefined;
+  const candidate = authState as {
+    authorizationUrl?: unknown;
+    url?: unknown;
+    interaction?: { url?: unknown } | null;
+  };
+  const raw =
+    typeof candidate.authorizationUrl === "string" && candidate.authorizationUrl.trim() !== ""
+      ? candidate.authorizationUrl
+      : typeof candidate.interaction?.url === "string" && candidate.interaction.url.trim() !== ""
+        ? candidate.interaction.url
+        : typeof candidate.url === "string" && candidate.url.trim() !== ""
+          ? candidate.url
+          : undefined;
+  return raw?.trim() || undefined;
 }
 
 export function mapServerProviderToCompanionStatus(
   provider: any,
   settingsInstance?: any,
 ): CompanionProviderStatus {
-  const instanceId = String(provider.instanceId ?? provider.id ?? provider.driver ?? "codex");
+  const instanceId = String(
+    provider.instanceId ?? provider.id ?? provider.driver ?? provider.providerId ?? "",
+  );
   const providerId = String(provider.driver ?? provider.providerId ?? inferProviderId(instanceId));
   const setupMode: CompanionProviderSetupMode =
     settingsInstance?.config?.setupMode === "managed" || provider.setupMode === "managed"
@@ -279,8 +318,6 @@ export function mapServerProviderToCompanionStatus(
       authMethod = "oauth";
     } else if (authType === "cli" || authType === "terminal") {
       authMethod = "cli";
-    } else if (providerId === "codex") {
-      authMethod = setupMode === "managed" ? "chatgpt" : "cli";
     } else if (setupMode === "managed") {
       authMethod = "oauth";
     } else {
@@ -294,9 +331,7 @@ export function mapServerProviderToCompanionStatus(
     provider.auth?.label ??
     provider.auth?.profileId ??
     provider.displayName ??
-    (setupMode === "managed"
-      ? (providerId === "codex" ? "ChatGPT" : "Managed")
-      : "CLI Login");
+    (setupMode === "managed" ? "Managed" : "CLI Login");
 
   return {
     instanceId,
@@ -841,27 +876,9 @@ export async function startCompanionRuntime(
           );
         });
       }
-      return [
-        {
-          instanceId: "codex",
-          providerId: "codex",
-          setupMode: "existing",
-          status: "ready",
-          authMethod: "cli",
-          accountLabel: "CLI Login",
-        },
-      ];
+      return [];
     } catch {
-      return [
-        {
-          instanceId: "codex",
-          providerId: "codex",
-          setupMode: "existing",
-          status: "ready",
-          authMethod: "cli",
-          accountLabel: "CLI Login",
-        },
-      ];
+      return [];
     }
   };
 
@@ -975,8 +992,8 @@ export async function startCompanionRuntime(
 
     if (item.kind === "thread.removed") {
       const existing = threadsById.get(item.threadId);
-      const instanceId = existing?.providerInstanceId ?? "codex";
-      dispatchSubjectRemove(item.threadId, instanceId, item.sequence);
+      if (!existing) return;
+      dispatchSubjectRemove(item.threadId, existing.providerInstanceId, item.sequence);
       return;
     }
 
@@ -1327,8 +1344,7 @@ export async function startCompanionRuntime(
     },
 
     configureProvider: async (input) => {
-      const resolvedInstanceId = input.instanceId ?? input.providerId;
-      const instanceId = ProviderInstanceId.make(resolvedInstanceId);
+      const { resolvedInstanceId, instanceId } = resolveTargetInstance(input);
       const driver = input.providerId as any;
       try {
         await Effect.runPromise(
@@ -1373,8 +1389,7 @@ export async function startCompanionRuntime(
     },
 
     authStart: async (input) => {
-      const resolvedInstanceId = input.instanceId ?? input.providerId;
-      const instanceId = ProviderInstanceId.make(resolvedInstanceId);
+      const { resolvedInstanceId, instanceId } = resolveTargetInstance(input);
       try {
         const authState: any = await Effect.runPromise(
           rpcClient["provider.auth.start"]({ instanceId }),
@@ -1391,10 +1406,9 @@ export async function startCompanionRuntime(
             currentAuthFlowId = flowId;
             authFlowIdsByInstance.set(resolvedInstanceId, flowId);
           }
-          if (typeof authState.url === "string") {
-            const resolvedUrl = authState.url;
-            authUrl = resolvedUrl;
-            launchDesktopBrowser(resolvedUrl);
+          authUrl = extractProviderAuthUrl(authState);
+          if (authUrl) {
+            launchDesktopBrowser(authUrl);
           }
         }
         const providers = await fetchProviderStatus();
@@ -1412,8 +1426,7 @@ export async function startCompanionRuntime(
     },
 
     authCancel: async (input) => {
-      const resolvedInstanceId = input.instanceId ?? input.providerId;
-      const instanceId = ProviderInstanceId.make(resolvedInstanceId);
+      const { resolvedInstanceId, instanceId } = resolveTargetInstance(input);
       try {
         const flowId = authFlowIdsByInstance.get(resolvedInstanceId) ?? currentAuthFlowId;
         if (flowId) {
@@ -1439,8 +1452,7 @@ export async function startCompanionRuntime(
     },
 
     authLogout: async (input) => {
-      const resolvedInstanceId = input.instanceId ?? input.providerId;
-      const instanceId = ProviderInstanceId.make(resolvedInstanceId);
+      const { resolvedInstanceId, instanceId } = resolveTargetInstance(input);
       try {
         await Effect.runPromise(
           rpcClient["provider.auth.logout"]({ instanceId }),
