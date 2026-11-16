@@ -41,11 +41,35 @@ ShellRoot {
       harness.passed = false;
     }
 
+    // --- Verify UI vocabulary: Tomigarchy & Docked/Detached surfaces ---
+    console.log("Cycle 1: Testing UI surface vocabulary in tooltipText: " + instance1.tooltipText);
+    if (instance1.tooltipText.indexOf("Docked Tomigarchy") === -1) {
+      console.error("SMOKE FAIL: docked tooltip must contain 'Docked Tomigarchy', got: " + instance1.tooltipText);
+      harness.passed = false;
+    }
+    if (instance1.tooltipText.toLowerCase().indexOf("companion") !== -1 || instance1.tooltipText.toLowerCase().indexOf("pet") !== -1) {
+      console.error("SMOKE FAIL: tooltipText must retire companion/pet, got: " + instance1.tooltipText);
+      harness.passed = false;
+    }
+
+    if (typeof instance1.stopSubject !== "function") {
+      console.error("SMOKE FAIL: stopSubject must be a function on CompanionWidget");
+      harness.passed = false;
+    }
+    if (typeof instance1.promptSubject !== "function") {
+      console.error("SMOKE FAIL: promptSubject must be a function on CompanionWidget");
+      harness.passed = false;
+    }
+
     // --- Test Detach to Desktop Pet Mode ---
-    console.log("Cycle 1: Testing detach to desktop pet mode...");
+    console.log("Cycle 1: Testing detach to desktop mode...");
     instance1.detach();
     if (!instance1.detached) {
       console.error("SMOKE FAIL: instance.detached should be true after detach()");
+      harness.passed = false;
+    }
+    if (instance1.tooltipText.indexOf("Detached Tomigarchy") === -1) {
+      console.error("SMOKE FAIL: detached tooltip must contain 'Detached Tomigarchy', got: " + instance1.tooltipText);
       harness.passed = false;
     }
 
@@ -103,6 +127,50 @@ ShellRoot {
 
     console.log("Cycle 2: Destroying CompanionWidget...");
     instance2.destroy();
+
+    // --- Cycle 3: Verify CompanionTrayContent instantiation and vocabulary ---
+    console.log("Cycle 3: Testing CompanionTrayContent component...");
+    var trayComponent = Qt.createComponent(Qt.resolvedUrl("CompanionTrayContent.qml"));
+    if (trayComponent.status !== Component.Ready) {
+      console.error("SMOKE FAIL: CompanionTrayContent: " + trayComponent.errorString());
+      harness.passed = false;
+      Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
+      return;
+    }
+    var trayInstance = trayComponent.createObject(scene, {
+      snapshot: {
+        engine: { connected: true, mode: "managed-headless" },
+        aggregate: { priority: "running" },
+        subjects: [
+          {
+            id: "chat-running",
+            title: "Running Chat",
+            execution: "running",
+            coverage: "managed",
+            freshness: "current",
+            capabilities: ["prompt", "stop"],
+            attention: []
+          },
+          {
+            id: "chat-idle",
+            title: "Idle Chat",
+            execution: "idle",
+            coverage: "managed",
+            freshness: "current",
+            capabilities: ["prompt"],
+            attention: []
+          }
+        ]
+      }
+    });
+    if (!trayInstance) {
+      console.error("SMOKE FAIL: could not instantiate CompanionTrayContent");
+      harness.passed = false;
+      Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
+      return;
+    }
+    console.log("Cycle 3: CompanionTrayContent instantiated successfully.");
+    trayInstance.destroy();
 
     console.log("COMPANION PLUGIN DUAL-SURFACE SMOKE PASS (REPEATABLE LOAD/UNLOAD VERIFIED)");
     Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);

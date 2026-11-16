@@ -155,17 +155,35 @@ describe("Live headless T3 engine and external-local companion integration", () 
     expect(projected.freshness).toBe("current");
     expect(projected.execution).toBe("idle");
     expect(projected.capabilities).toContain("prompt");
+    expect(projected.capabilities).not.toContain("stop");
     expect(projected.title).toContain("Live headless companion thread");
     expect(JSON.stringify(withThreadSnap)).not.toContain("Hidden second transcript line");
     expect(JSON.stringify(withThreadSnap)).not.toContain("sk-proj-1234567890abcdefghij");
 
-    // Reply to the live managed thread through the real engine dispatch path
+    // Stopping an idle thread must be rejected because stop is only available when running
+    await expect(
+      runtime.companion.dispatch({
+        type: "stop",
+        subjectKey: projected.key,
+      }),
+    ).rejects.toMatchObject({ code: "capability_unavailable" });
+
+    // Reply to the live managed thread through the real engine dispatch path in steer and queue modes
     const promptResult = await runtime.companion.dispatch({
       type: "prompt",
       subjectKey: projected.key,
       text: "Please inspect the workspace",
+      deliveryMode: "steer",
     });
     expect(promptResult.type).toBe("prompted");
+
+    const promptQueueResult = await runtime.companion.dispatch({
+      type: "prompt",
+      subjectKey: projected.key,
+      text: "Queue next inspection",
+      deliveryMode: "queue",
+    });
+    expect(promptQueueResult.type).toBe("prompted");
 
     // Approving a request the engine never issued is rejected cleanly, not forwarded
     await expect(

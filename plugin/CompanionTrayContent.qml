@@ -26,9 +26,15 @@ Item {
     }
   }
 
-  function submitPrompt(subjectId, text) {
+  function submitPrompt(subjectId, text, deliveryMode) {
     if (controller && typeof controller.promptSubject === "function") {
-      controller.promptSubject(subjectId, text)
+      controller.promptSubject(subjectId, text, deliveryMode)
+    }
+  }
+
+  function submitStop(subjectId) {
+    if (controller && typeof controller.stopSubject === "function") {
+      controller.stopSubject(subjectId)
     }
   }
 
@@ -227,7 +233,7 @@ Item {
       Column {
         width: parent.width
         spacing: Style.space(6)
-        visible: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers && root.snapshot.engine.providers.length > 0
+        visible: Boolean(root.snapshot && root.snapshot.engine && root.snapshot.engine.providers && root.snapshot.engine.providers.length > 0)
 
         Text {
           text: "PROVIDERS"
@@ -426,7 +432,7 @@ Item {
           spacing: Style.space(8)
 
           Text {
-            text: "NEW MANAGED THREAD"
+            text: "NEW CHAT"
             color: Commons.Color.muted
             font.family: root.uiFont
             font.pixelSize: Style.font.caption
@@ -450,7 +456,7 @@ Item {
             Text {
               id: toggleDrawerText
               anchors.centerIn: parent
-              text: root.newThreadDrawerOpen ? "Hide" : "New Thread"
+              text: root.newThreadDrawerOpen ? "Hide" : "New Chat"
               color: root.newThreadDrawerOpen ? Commons.Color.accent : Commons.Color.foreground
               font.family: root.uiFont
               font.pixelSize: Style.font.caption
@@ -594,13 +600,13 @@ Item {
         color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.1)
       }
 
-      // -------------------------------- Watched Subjects List
+      // -------------------------------- Watched Chats List
       Column {
         width: parent.width
         spacing: Style.space(8)
 
         Text {
-          text: "WATCHED SUBJECTS"
+          text: "WATCHED CHATS"
           color: Commons.Color.muted
           font.family: root.uiFont
           font.pixelSize: Style.font.caption
@@ -610,7 +616,7 @@ Item {
         // Empty state
         Text {
           visible: !root.snapshot || !root.snapshot.subjects || root.snapshot.subjects.length === 0
-          text: "No active or watched subjects in companion snapshot."
+          text: "No active or watched chats."
           color: Commons.Color.muted
           font.family: root.uiFont
           font.pixelSize: Style.font.body
@@ -670,6 +676,36 @@ Item {
                   id: actionButtons
                   spacing: Style.space(6)
 
+                  // Stop Button for running chats
+                  Rectangle {
+                    id: stopBtn
+                    visible: subjectCard.modelData.capabilities !== undefined && subjectCard.modelData.capabilities.indexOf("stop") !== -1
+                    height: Style.space(24)
+                    width: stopText.implicitWidth + Style.space(16)
+                    radius: Style.space(4)
+                    color: Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.2)
+                    border.width: 1
+                    border.color: Commons.Color.urgent
+
+                    Text {
+                      id: stopText
+                      anchors.centerIn: parent
+                      text: "Stop"
+                      color: Commons.Color.urgent
+                      font.family: root.uiFont
+                      font.pixelSize: Style.font.caption
+                      font.bold: true
+                    }
+
+                    MouseArea {
+                      anchors.fill: parent
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: {
+                        root.submitStop(subjectCard.modelData.id)
+                      }
+                    }
+                  }
+
                   // Resume Button for historical subjects
                   Rectangle {
                     id: resumeBtn
@@ -705,7 +741,7 @@ Item {
                   // Acknowledge Action Button for unread outcomes
                   Rectangle {
                     id: ackBtn
-                    visible: subjectCard.modelData.unreadOutcome && subjectCard.modelData.unreadOutcome.unread === true
+                    visible: Boolean(subjectCard.modelData && subjectCard.modelData.unreadOutcome && subjectCard.modelData.unreadOutcome.unread === true)
                     height: Style.space(24)
                     width: ackText.implicitWidth + Style.space(16)
                     radius: Style.space(4)
@@ -778,7 +814,7 @@ Item {
 
                 // 3. Unread Outcome Badge
                 Rectangle {
-                  visible: subjectCard.modelData.unreadOutcome && subjectCard.modelData.unreadOutcome.unread
+                  visible: Boolean(subjectCard.modelData && subjectCard.modelData.unreadOutcome && subjectCard.modelData.unreadOutcome.unread)
                   height: Style.space(20)
                   width: unreadText.implicitWidth + Style.space(8)
                   radius: Style.space(4)
@@ -1034,14 +1070,16 @@ Item {
                 }
               }
 
-              // Prompt / Active Turn Steering
+              // Prompt / Active Turn Steering & Queuing
               Row {
+                id: promptRow
                 visible: subjectCard.modelData.capabilities !== undefined && subjectCard.modelData.capabilities.indexOf("prompt") !== -1
                 width: parent.width
                 spacing: Style.space(6)
 
                 Rectangle {
-                  width: parent.width - sendBtn.width - Style.space(6)
+                  id: inputContainer
+                  width: parent.width - promptButtonsRow.width - Style.space(6)
                   height: Style.space(26)
                   radius: Style.space(4)
                   color: Qt.rgba(Commons.Color.background.r, Commons.Color.background.g, Commons.Color.background.b, 0.4)
@@ -1058,40 +1096,147 @@ Item {
                     font.pixelSize: Style.font.caption
                     clip: true
 
-                    function triggerPrompt() {
+                    Text {
+                      text: subjectCard.modelData.execution === "running" ? "Steer (Enter) or Queue (Shift+Enter)..." : "Prompt..."
+                      color: Commons.Color.muted
+                      visible: !promptInput.text && !promptInput.activeFocus
+                      font.family: root.uiFont
+                      font.pixelSize: Style.font.caption
+                      anchors.verticalCenter: parent.verticalCenter
+                    }
+
+                    function triggerSteer() {
+                      if (promptInput.text.trim() !== "") {
+                        root.submitPrompt(subjectCard.modelData.id, promptInput.text.trim(), "steer")
+                        promptInput.text = ""
+                      }
+                    }
+
+                    function triggerQueue() {
+                      if (promptInput.text.trim() !== "") {
+                        root.submitPrompt(subjectCard.modelData.id, promptInput.text.trim(), "queue")
+                        promptInput.text = ""
+                      }
+                    }
+
+                    function triggerSend() {
                       if (promptInput.text.trim() !== "") {
                         root.submitPrompt(subjectCard.modelData.id, promptInput.text.trim())
                         promptInput.text = ""
                       }
                     }
 
-                    onAccepted: triggerPrompt()
+                    Keys.onPressed: function(event) {
+                      if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                        if (subjectCard.modelData.execution === "running") {
+                          if (event.modifiers & Qt.ShiftModifier) {
+                            promptInput.triggerQueue()
+                          } else {
+                            promptInput.triggerSteer()
+                          }
+                        } else {
+                          promptInput.triggerSend()
+                        }
+                        event.accepted = true
+                      }
+                    }
+
+                    onAccepted: {
+                      if (subjectCard.modelData.execution === "running") {
+                        promptInput.triggerSteer()
+                      } else {
+                        promptInput.triggerSend()
+                      }
+                    }
                   }
                 }
 
-                Rectangle {
-                  id: sendBtn
-                  height: Style.space(26)
-                  width: sendText.implicitWidth + Style.space(12)
-                  radius: Style.space(4)
-                  color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.25)
-                  border.width: 1
-                  border.color: Commons.Color.accent
+                Row {
+                  id: promptButtonsRow
+                  spacing: Style.space(4)
 
-                  Text {
-                    id: sendText
-                    anchors.centerIn: parent
-                    text: subjectCard.modelData.execution === "running" ? "Steer" : "Send"
-                    color: Commons.Color.accent
-                    font.family: root.uiFont
-                    font.pixelSize: Style.font.caption
-                    font.bold: true
+                  // Steer button for running chats (Enter)
+                  Rectangle {
+                    id: steerBtn
+                    visible: subjectCard.modelData.execution === "running"
+                    height: Style.space(26)
+                    width: steerText.implicitWidth + Style.space(12)
+                    radius: Style.space(4)
+                    color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.25)
+                    border.width: 1
+                    border.color: Commons.Color.accent
+
+                    Text {
+                      id: steerText
+                      anchors.centerIn: parent
+                      text: "Steer ↵"
+                      color: Commons.Color.accent
+                      font.family: root.uiFont
+                      font.pixelSize: Style.font.caption
+                      font.bold: true
+                    }
+
+                    MouseArea {
+                      anchors.fill: parent
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: promptInput.triggerSteer()
+                    }
                   }
 
-                  MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: promptInput.triggerPrompt()
+                  // Queue button for running chats (Shift+Enter)
+                  Rectangle {
+                    id: queueBtn
+                    visible: subjectCard.modelData.execution === "running"
+                    height: Style.space(26)
+                    width: queueText.implicitWidth + Style.space(12)
+                    radius: Style.space(4)
+                    color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.1)
+                    border.width: 1
+                    border.color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.25)
+
+                    Text {
+                      id: queueText
+                      anchors.centerIn: parent
+                      text: "Queue ⇧↵"
+                      color: Commons.Color.foreground
+                      font.family: root.uiFont
+                      font.pixelSize: Style.font.caption
+                      font.bold: true
+                    }
+
+                    MouseArea {
+                      anchors.fill: parent
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: promptInput.triggerQueue()
+                    }
+                  }
+
+                  // Send button for idle chats
+                  Rectangle {
+                    id: sendBtn
+                    visible: subjectCard.modelData.execution !== "running"
+                    height: Style.space(26)
+                    width: sendText.implicitWidth + Style.space(12)
+                    radius: Style.space(4)
+                    color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.25)
+                    border.width: 1
+                    border.color: Commons.Color.accent
+
+                    Text {
+                      id: sendText
+                      anchors.centerIn: parent
+                      text: "Send"
+                      color: Commons.Color.accent
+                      font.family: root.uiFont
+                      font.pixelSize: Style.font.caption
+                      font.bold: true
+                    }
+
+                    MouseArea {
+                      anchors.fill: parent
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: promptInput.triggerSend()
+                    }
                   }
                 }
               }

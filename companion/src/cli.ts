@@ -17,6 +17,7 @@ import type {
   ApprovalDecision,
   CompanionCommandResult,
   CompanionSnapshot,
+  PromptDeliveryMode,
   SubjectKey,
 } from "./types.ts";
 
@@ -128,11 +129,25 @@ export function decodeStartRequest(req: Record<string, unknown>): {
 export function decodePromptRequest(req: Record<string, unknown>): {
   subjectKey: SubjectKey;
   text: string;
+  deliveryMode?: PromptDeliveryMode;
 } {
   const subjectKey = parseSubjectKeyFromRequest(req);
+  const rawMode = req.deliveryMode ?? req.mode;
+  if (
+    rawMode !== undefined &&
+    rawMode !== null &&
+    rawMode !== "" &&
+    rawMode !== "queue" &&
+    rawMode !== "steer"
+  ) {
+    throw new Error("invalid_delivery_mode");
+  }
+  const deliveryMode =
+    rawMode === "queue" ? "queue" : rawMode === "steer" ? "steer" : undefined;
   return {
     subjectKey,
     text: String(req.text || req.message || ""),
+    ...(deliveryMode ? { deliveryMode } : {}),
   };
 }
 
@@ -326,6 +341,16 @@ export async function runDaemon(): Promise<void> {
               type: "prompt",
               subjectKey: decoded.subjectKey,
               text: decoded.text,
+              ...(decoded.deliveryMode ? { deliveryMode: decoded.deliveryMode } : {}),
+            });
+          });
+        } else if (req.command === "stop") {
+          await handleDispatch(() => {
+            const key = requireSocketSubject();
+            if (!key) return;
+            return companion.dispatch({
+              type: "stop",
+              subjectKey: key,
             });
           });
         } else if (req.command === "approve") {
@@ -498,17 +523,43 @@ export async function runCli(args: string[]): Promise<void> {
     case "prompt": {
       const subjectId = requireCliSubjectId(
         args[1],
-        "Usage: tomigarchy [companion] prompt <subjectId> <message>",
+        "Usage: tomigarchy [companion] prompt <subjectId> <message> [--steer|--queue]",
       );
-      const message = args.slice(2).join(" ");
+      let deliveryMode: PromptDeliveryMode | undefined;
+      const messageTokens: string[] = [];
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (!arg) continue;
+        if (arg === "--queue" || arg === "--mode=queue") {
+          deliveryMode = "queue";
+        } else if (arg === "--steer" || arg === "--mode=steer") {
+          deliveryMode = "steer";
+        } else {
+          messageTokens.push(arg);
+        }
+      }
+      const message = messageTokens.join(" ");
       if (!message) {
-        console.error("Usage: tomigarchy [companion] prompt <subjectId> <message>");
+        console.error("Usage: tomigarchy [companion] prompt <subjectId> <message> [--steer|--queue]");
         process.exit(1);
       }
       await executeSocketCommand(paths.socketPath, {
         command: "prompt",
         subjectId,
         text: message,
+        ...(deliveryMode ? { deliveryMode } : {}),
+      });
+      break;
+    }
+
+    case "stop": {
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy [companion] stop <subjectId>",
+      );
+      await executeSocketCommand(paths.socketPath, {
+        command: "stop",
+        subjectId,
       });
       break;
     }
@@ -635,16 +686,17 @@ export async function runCli(args: string[]): Promise<void> {
 
     case "help":
     default: {
-      console.log(`Tomigarchy Companion CLI
+      console.log(`Tomigarchy CLI
 
 Commands:
-  serve, daemon                           Run the companion daemon in the foreground
-  acknowledge <subjectId>                 Acknowledge an unread outcome for a watched subject
-  start [--workspace=DIR] [--prompt=TEXT] Start a new managed Codex thread
-  prompt <subjectId> <message>            Send a prompt or steer to a managed thread
+  serve, daemon                           Run the Tomigarchy daemon in the foreground
+  acknowledge <subjectId>                 Acknowledge an unread outcome for a watched chat
+  start [--workspace=DIR] [--prompt=TEXT] Start a new managed Codex chat
+  prompt <subjectId> <message>            Send a prompt, steer, or queued follow-up to a managed chat
+  stop <subjectId>                        Stop an active run on a running chat
   approve <subjectId> <reqId> <turnId>    Submit an approval decision (accept|acceptForSession|decline|cancel)
   answer <subjectId> <reqId> <turnId> <answer> [--question-id=ID] Answer a user question
-  resume <subjectId> [message]            Resume an imported historical thread
+  resume <subjectId> [message]            Resume an imported historical chat
   auth status                             Show Codex provider and authentication status
   auth setup <cli|chatgpt|--managed|--existing> Configure Codex auth mode (CLI login or ChatGPT sharing)
   auth login                              Start ChatGPT OAuth sign-in flow

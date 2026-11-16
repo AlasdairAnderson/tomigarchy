@@ -56,6 +56,7 @@ import {
   CompanionCommandError,
   type CompanionOptions,
   type CompanionProviderStatus,
+  type PromptDeliveryMode,
   type SourceSubjectObservation,
   type SubjectCapability,
   type SubjectCoverage,
@@ -323,7 +324,7 @@ export function mapThreadShellToObservation(input: {
       prompt = `Approve ${thread.pendingRuntimeRequest.kind} operation for ${thread.title}?`;
       choices = [
         { id: "accept", label: "Approve" },
-        { id: "acceptForSession", label: "Approve for Session" },
+        { id: "acceptForSession", label: "Approve for Chat" },
         { id: "decline", label: "Deny" },
       ];
     }
@@ -368,6 +369,9 @@ export function mapThreadShellToObservation(input: {
   const capabilities: Array<Exclude<SubjectCapability, "acknowledge">> = [];
   if (coverage === "managed") {
     capabilities.push("prompt");
+    if (isRunning) {
+      capabilities.push("stop");
+    }
     if (attention.some((item) => item.live && item.kind === "approval")) {
       capabilities.push("approve");
     }
@@ -1091,7 +1095,7 @@ export async function startCompanionRuntime(
       };
     },
 
-    prompt: async (subjectKey, text) => {
+    prompt: async (subjectKey, text, options) => {
       if (subjectKey.environmentId !== environmentId) {
         throw new CompanionCommandError(
           "identity_mismatch",
@@ -1113,7 +1117,9 @@ export async function startCompanionRuntime(
       }
       const dispatchMode =
         thread?.activeRunId != null
-          ? ({ type: "steer_active", targetRunId: thread.activeRunId } as const)
+          ? options?.deliveryMode === "queue"
+            ? ({ type: "queue_after_active" } as const)
+            : ({ type: "steer_active", targetRunId: thread.activeRunId } as const)
           : ({ type: "start_immediately" } as const);
 
       try {
@@ -1134,6 +1140,43 @@ export async function startCompanionRuntime(
         throw new CompanionCommandError(
           "capability_unavailable",
           `Failed to dispatch prompt: ${err?.message || String(err)}`,
+        );
+      }
+    },
+
+    stop: async (subjectKey) => {
+      if (subjectKey.environmentId !== environmentId) {
+        throw new CompanionCommandError(
+          "identity_mismatch",
+          `Target environment ${subjectKey.environmentId} does not match connected engine ${environmentId}.`,
+        );
+      }
+      const thread = threadsById.get(subjectKey.nativeId);
+      if (!thread) {
+        throw new CompanionCommandError(
+          "subject_not_found",
+          `Thread ${subjectKey.nativeId} not found on connected engine.`,
+        );
+      }
+      if (thread.archivedAt !== null || thread.deletedAt !== null) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Thread ${subjectKey.nativeId} is archived or deleted.`,
+        );
+      }
+      try {
+        await Effect.runPromise(
+          rpcClient["orchestration.dispatchCommand"]({
+            type: "thread.stop",
+            commandId: CommandId.make(NodeCrypto.randomUUID()),
+            threadId: ThreadId.make(subjectKey.nativeId),
+            stopDelegatedTasks: true,
+          }),
+        );
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Failed to stop thread: ${err?.message || String(err)}`,
         );
       }
     },

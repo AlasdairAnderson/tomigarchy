@@ -67,21 +67,48 @@ async function verify() {
   if (!foundSubject.capabilities.includes("prompt")) {
     throw new Error("Expected live thread to advertise 'prompt' capability");
   }
+  if (foundSubject.capabilities.includes("stop")) {
+    throw new Error("Idle live thread must not advertise 'stop' capability");
+  }
   console.log(
     `  ✓ Live snapshot verified with projected subject (coverage: ${foundSubject.coverage}, execution: ${foundSubject.execution})`,
   );
 
-  // 4. Dispatch a prompt to steer the live thread
-  const promptResp = (await sendSocketCommand(socketPath, {
+  // 4. Verify stop against idle thread is rejected with capability_unavailable
+  const stopIdleResp = (await sendSocketCommand(socketPath, {
+    command: "stop",
+    subjectId: liveSubjectId,
+  })) as SocketResponse<unknown>;
+
+  if (stopIdleResp.ok !== false) {
+    throw new Error("Expected stop on idle thread to be rejected with capability_unavailable");
+  }
+  console.log("  ✓ Stop on idle thread rejected with capability_unavailable as expected");
+
+  // 5. Dispatch prompts in steer and queue delivery modes
+  const promptSteerResp = (await sendSocketCommand(socketPath, {
     command: "prompt",
     subjectId: liveSubjectId,
-    text: "Verify live headless engine prompt dispatch",
+    text: "Verify live headless engine steer prompt dispatch",
+    deliveryMode: "steer",
   })) as SocketResponse<{ type: string }>;
 
-  if (!promptResp.ok) {
-    throw new Error(`Failed to dispatch prompt to live thread: ${promptResp.error}`);
+  if (!promptSteerResp.ok) {
+    throw new Error(`Failed to dispatch steer prompt to live thread: ${promptSteerResp.error}`);
   }
-  console.log("  ✓ Prompt dispatched to live managed thread via engine socket");
+  console.log("  ✓ Prompt (steer mode) dispatched to live managed thread via engine socket");
+
+  const promptQueueResp = (await sendSocketCommand(socketPath, {
+    command: "prompt",
+    subjectId: liveSubjectId,
+    text: "Verify live headless engine queue prompt dispatch",
+    deliveryMode: "queue",
+  })) as SocketResponse<{ type: string }>;
+
+  if (!promptQueueResp.ok) {
+    throw new Error(`Failed to dispatch queue prompt to live thread: ${promptQueueResp.error}`);
+  }
+  console.log("  ✓ Prompt (queue mode) dispatched to live managed thread via engine socket");
 
   // 5. Verify answering non-existent or mismatched request on live thread is strictly rejected
   const rejectResp = (await sendSocketCommand(socketPath, {

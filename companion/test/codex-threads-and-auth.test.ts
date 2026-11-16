@@ -1457,6 +1457,29 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       text: "hello world",
     });
     expect(promptReq.text).toBe("hello world");
+    expect(promptReq.deliveryMode).toBeUndefined();
+
+    const promptSteerReq = decodePromptRequest({
+      subjectId: validSubjectId,
+      text: "steer prompt",
+      deliveryMode: "steer",
+    });
+    expect(promptSteerReq.deliveryMode).toBe("steer");
+
+    const promptQueueReq = decodePromptRequest({
+      subjectId: validSubjectId,
+      text: "queue prompt",
+      deliveryMode: "queue",
+    });
+    expect(promptQueueReq.deliveryMode).toBe("queue");
+
+    expect(() =>
+      decodePromptRequest({
+        subjectId: validSubjectId,
+        text: "invalid mode",
+        deliveryMode: "invalid" as any,
+      }),
+    ).toThrow("invalid_delivery_mode");
 
     const resumeReq = decodeResumeRequest({
       subjectId: validSubjectId,
