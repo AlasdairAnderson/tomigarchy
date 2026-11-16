@@ -5,15 +5,153 @@ import qs.Ui
 
 ShellRoot {
   id: harness
-  Item { id: scene; visible: false }
+  Item { id: scene; visible: true; width: 480; height: 600 }
   property bool passed: true
+
+  function fail(msg) {
+    console.error("SMOKE FAIL: " + msg);
+    harness.passed = false;
+  }
+
+  function findByObjectName(rootItem, name) {
+    if (!rootItem) return null;
+    if (rootItem.objectName === name) return rootItem;
+    var kids = rootItem.children || [];
+    for (var i = 0; i < kids.length; i++) {
+      var found = findByObjectName(kids[i], name);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function hasVisibleText(rootItem, textSubstr) {
+    if (!rootItem || !rootItem.visible) return false;
+    if (typeof rootItem.text === "string" && rootItem.text.indexOf(textSubstr) !== -1) {
+      return true;
+    }
+    var kids = rootItem.children || [];
+    for (var i = 0; i < kids.length; i++) {
+      if (hasVisibleText(kids[i], textSubstr)) return true;
+    }
+    return false;
+  }
+
+  function makeSnapshot(providerStatus, extraFields) {
+    var prov = {
+      providerId: "codex",
+      setupMode: "existing",
+      status: providerStatus,
+      accountLabel: "CLI Login"
+    };
+    if (extraFields) {
+      for (var k in extraFields) {
+        prov[k] = extraFields[k];
+      }
+    }
+    return {
+      schemaVersion: 1,
+      revision: 2,
+      generatedAt: new Date().toISOString(),
+      engine: {
+        mode: "managed-headless",
+        connected: true,
+        providers: [prov]
+      },
+      aggregate: {
+        priority: "attention",
+        freshness: "current",
+        hasStaleSubjects: false,
+        hasUnknownSubjects: false,
+        counts: { total: 1, attention: 1, failed: 0, unreadOutcome: 0, running: 1, idle: 0, stale: 0, unknown: 0 }
+      },
+      subjects: [
+        {
+          schemaVersion: 1,
+          id: "env:agent-thread:codex:main:thread-1",
+          key: {
+            environmentId: "env",
+            kind: "agent-thread",
+            providerId: "codex",
+            providerInstanceId: "main",
+            nativeId: "thread-1"
+          },
+          kind: "agent-thread",
+          coverage: "managed",
+          freshness: "current",
+          execution: "running",
+          currentTurnId: "turn-1",
+          attention: [
+            {
+              kind: "approval",
+              requestId: "req-1",
+              turnId: "turn-1",
+              operation: "execute_command",
+              resource: "npm test",
+              prompt: "Run test suite?",
+              live: true,
+              choices: [
+                { id: "accept", label: "Accept", style: "accent" },
+                { id: "decline", label: "Decline", style: "urgent" }
+              ]
+            }
+          ],
+          capabilities: ["prompt", "approve"],
+          title: "Implementing dual-surface companion UX",
+          workspaceLabel: "tomigarchy"
+        }
+      ]
+    };
+  }
+
+  property var instance1Ref: null
+  property var trayRef: null
+
+  Timer {
+    id: finishTimer
+    interval: 250
+    repeat: false
+    onTriggered: {
+      if (harness.trayRef) harness.trayRef.destroy();
+      if (harness.instance1Ref) harness.instance1Ref.destroy();
+
+      // --- Cycle 2: Repeatable reload ---
+      console.log("Cycle 2: Re-instantiating CompanionWidget (repeatable reload)...");
+      var component = Qt.createComponent(Qt.resolvedUrl("CompanionWidget.qml"));
+      var instance2 = component.createObject(scene, {
+        moduleName: "tomigarchy.companion"
+      });
+      if (!instance2) {
+        harness.fail("could not instantiate CompanionWidget (cycle 2)");
+        Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
+        return;
+      }
+      if (instance2.moduleName !== "tomigarchy.companion") {
+        harness.fail("unexpected moduleName in cycle 2: " + instance2.moduleName);
+      }
+      console.log("Cycle 2: Destroying CompanionWidget...");
+      instance2.destroy();
+
+      if (harness.passed) {
+        console.log("COMPANION PLUGIN DUAL-SURFACE SMOKE PASS (REPEATABLE LOAD/UNLOAD VERIFIED)");
+      } else {
+        console.error("COMPANION PLUGIN DUAL-SURFACE SMOKE FAILED");
+      }
+      Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
+    }
+  }
 
   Component.onCompleted: {
     console.log("Loading CompanionWidget component...");
     var component = Qt.createComponent(Qt.resolvedUrl("CompanionWidget.qml"));
     if (component.status !== Component.Ready) {
-      console.error("SMOKE FAIL: CompanionWidget: " + component.errorString());
-      harness.passed = false;
+      fail("CompanionWidget: " + component.errorString());
+      Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
+      return;
+    }
+
+    var trayComponent = Qt.createComponent(Qt.resolvedUrl("CompanionTrayContent.qml"));
+    if (trayComponent.status !== Component.Ready) {
+      fail("CompanionTrayContent: " + trayComponent.errorString());
       Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
       return;
     }
@@ -23,89 +161,177 @@ ShellRoot {
     var instance1 = component.createObject(scene, {
       moduleName: "tomigarchy.companion"
     });
-
     if (!instance1) {
-      console.error("SMOKE FAIL: could not instantiate CompanionWidget (cycle 1)");
-      harness.passed = false;
+      fail("could not instantiate CompanionWidget (cycle 1)");
       Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
       return;
     }
+    harness.instance1Ref = instance1;
 
     if (instance1.moduleName !== "tomigarchy.companion") {
-      console.error("SMOKE FAIL: unexpected moduleName in cycle 1: " + instance1.moduleName);
-      harness.passed = false;
+      fail("unexpected moduleName in cycle 1: " + instance1.moduleName);
     }
-
     if (instance1.detached !== false) {
-      console.error("SMOKE FAIL: initial mode must be docked (detached === false)");
-      harness.passed = false;
+      fail("initial mode must be docked (detached === false)");
     }
 
-    // --- Test Detach to Desktop Pet Mode ---
-    console.log("Cycle 1: Testing detach to desktop pet mode...");
-    instance1.detach();
-    if (!instance1.detached) {
-      console.error("SMOKE FAIL: instance.detached should be true after detach()");
-      harness.passed = false;
-    }
+    // Seed snapshot with healthy provider and active subject
+    instance1.snapshot = makeSnapshot("ready", null);
+    instance1.companionState = "attention";
+    instance1.companionSummary = "1 Needs Attention";
 
-    // --- Test Drag / Position Persistence ---
-    console.log("Cycle 1: Testing pet position update...");
-    instance1.updatePetPosition(220, 340);
-    if (instance1.petX !== 220 || instance1.petY !== 340) {
-      console.error("SMOKE FAIL: pet coordinates mismatch: " + instance1.petX + ", " + instance1.petY);
-      harness.passed = false;
-    }
-
-    // --- Test Dock back to Bar ---
-    console.log("Cycle 1: Testing dock back to bar...");
-    instance1.dock();
-    if (instance1.detached !== false) {
-      console.error("SMOKE FAIL: instance.detached should be false after dock()");
-      harness.passed = false;
-    }
-
-    // --- Test Toggle Detached ---
-    console.log("Cycle 1: Testing toggleDetached()...");
-    instance1.toggleDetached();
-    if (instance1.detached !== true) {
-      console.error("SMOKE FAIL: instance.detached should be true after first toggleDetached()");
-      harness.passed = false;
-    }
-    instance1.toggleDetached();
-    if (instance1.detached !== false) {
-      console.error("SMOKE FAIL: instance.detached should be false after second toggleDetached()");
-      harness.passed = false;
-    }
-
-    // --- Test Destroy while Detached ---
-    console.log("Cycle 1: Testing clean destruction while detached...");
-    instance1.detach();
-    instance1.destroy();
-
-    // --- Cycle 2: Repeatable reload ---
-    console.log("Cycle 2: Re-instantiating CompanionWidget (repeatable reload)...");
-    var instance2 = component.createObject(scene, {
-      moduleName: "tomigarchy.companion"
+    var tray = trayComponent.createObject(scene, {
+      controller: instance1,
+      width: 440,
+      height: 520
     });
-
-    if (!instance2) {
-      console.error("SMOKE FAIL: could not instantiate CompanionWidget (cycle 2)");
-      harness.passed = false;
+    if (!tray) {
+      fail("could not instantiate CompanionTrayContent");
       Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
       return;
     }
+    harness.trayRef = tray;
 
-    if (instance2.moduleName !== "tomigarchy.companion") {
-      console.error("SMOKE FAIL: unexpected moduleName in cycle 2: " + instance2.moduleName);
-      harness.passed = false;
+    // --- Test 1: Docked 3-tab navigation & isolation of Avatars/Providers ---
+    console.log("Cycle 1: Testing Docked 3-tab navigation (Chats, Avatars, Settings)...");
+    var tabBar = findByObjectName(tray, "dockedTabBar");
+    if (!tabBar || !tabBar.visible || !tray.tabBarVisible) {
+      fail("Docked mode must render visible 3-tab header");
+    }
+    if (tray.effectiveTab !== "chats" || !tray.chatsTabVisible || tray.avatarsTabVisible || tray.settingsTabVisible) {
+      fail("Docked mode must default to Chats tab");
+    }
+    if (!hasVisibleText(tray, "💬 Chats") || !hasVisibleText(tray, "👾 Avatars") || !hasVisibleText(tray, "⚙ Settings")) {
+      fail("Docked 3-tab header must render Chats, Avatars, and Settings tabs");
+    }
+    if (hasVisibleText(tray, "AVATAR PACKS")) {
+      fail("Default Chats view must not show AVATAR PACKS");
+    }
+    if (hasVisibleText(tray, "PROVIDERS")) {
+      fail("Default Chats view must not show PROVIDERS cards when healthy");
+    }
+    if (tray.providerAlertVisible) {
+      fail("Healthy provider must not trigger providerAlertBanner");
     }
 
-    console.log("Cycle 2: Destroying CompanionWidget...");
-    instance2.destroy();
+    // Switch to Avatars tab via click
+    var avatarsTabMouse = findByObjectName(tray, "tabMouseArea_avatars");
+    if (!avatarsTabMouse) fail("missing tabMouseArea_avatars");
+    else avatarsTabMouse.clicked(null);
+    if (tray.effectiveTab !== "avatars" || !tray.avatarsTabVisible || !hasVisibleText(tray, "AVATAR PACKS")) {
+      fail("Clicking Avatars tab must show Avatars view");
+    }
 
-    console.log("COMPANION PLUGIN DUAL-SURFACE SMOKE PASS (REPEATABLE LOAD/UNLOAD VERIFIED)");
-    Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
+    // Switch to Settings tab via click
+    var settingsTabMouse = findByObjectName(tray, "tabMouseArea_settings");
+    if (!settingsTabMouse) fail("missing tabMouseArea_settings");
+    else settingsTabMouse.clicked(null);
+    if (tray.effectiveTab !== "settings" || !tray.settingsTabVisible || !hasVisibleText(tray, "PROVIDERS") || !hasVisibleText(tray, "Attention Sound Chime") || !hasVisibleText(tray, "DEVELOPER TOOL OVERRIDES")) {
+      fail("Clicking Settings tab must show Providers, Sound Chime, and Developer Tool Overrides");
+    }
+
+    // Toggle sound chime & set tool overrides
+    var soundMouse = findByObjectName(tray, "soundToggleMouseArea");
+    if (!soundMouse) fail("missing soundToggleMouseArea");
+    else soundMouse.clicked(null);
+    if (!instance1.soundEnabled) {
+      fail("Clicking Attention Sound Chime toggle must enable soundEnabled");
+    }
+    instance1.setToolOverride("terminalCommand", "ghostty");
+    instance1.setToolOverride("diffCommand", "meld");
+
+    // Switch back to Chats tab
+    var chatsTabMouse = findByObjectName(tray, "tabMouseArea_chats");
+    if (!chatsTabMouse) fail("missing tabMouseArea_chats");
+    else chatsTabMouse.clicked(null);
+    if (tray.effectiveTab !== "chats" || !tray.chatsTabVisible) {
+      fail("Clicking Chats tab must return to Chats view");
+    }
+
+    // --- Test 2: Docked Single-Pane Chat Drill-Down ---
+    console.log("Cycle 1: Testing Docked single-pane chat drill-down...");
+    var cardMouse = findByObjectName(tray, "chatCardOpenMouseArea");
+    if (!cardMouse) fail("missing chatCardOpenMouseArea");
+    else cardMouse.clicked(null);
+    if (!tray.inConversationView || instance1.selectedSubjectId !== "env:agent-thread:codex:main:thread-1") {
+      fail("Clicking chat card in Docked mode must open Single-Chat Conversation View");
+    }
+    if (!hasVisibleText(tray, "← Back to Chats")) {
+      fail("Single-Chat Conversation View must show ← Back to Chats button");
+    }
+    var backMouse = findByObjectName(tray, "backToChatsMouseArea");
+    if (!backMouse) fail("missing backToChatsMouseArea");
+    else backMouse.clicked(null);
+    if (tray.inConversationView || instance1.selectedSubjectId !== "") {
+      fail("Clicking ← Back to Chats in Docked mode must return to Chats list");
+    }
+
+    // --- Test 3: Detached Stripped-Back Operational HUD ---
+    console.log("Cycle 1: Testing detach to stripped-back operational HUD...");
+    instance1.detach();
+    if (!instance1.detached) fail("instance.detached should be true after detach()");
+    if (tray.tabBarVisible || (tabBar && tabBar.visible)) {
+      fail("Detached mode must omit the 3-tab navigation bar");
+    }
+    tray.selectTab("settings");
+    if (tray.effectiveTab !== "chats" || tray.avatarsTabVisible || tray.settingsTabVisible) {
+      fail("Detached mode must never render Avatars or Settings tabs");
+    }
+    if (!hasVisibleText(tray, "Dock to Bar") || !hasVisibleText(tray, "+ New Chat")) {
+      fail("Detached operational header must render Dock to Bar and + New Chat");
+    }
+
+    // --- Test 4: Detached Single-Pane Chat Drill-Down ---
+    console.log("Cycle 1: Testing Detached single-pane chat drill-down...");
+    var detachedCardMouse = findByObjectName(tray, "chatCardOpenMouseArea");
+    if (!detachedCardMouse) fail("missing chatCardOpenMouseArea in Detached mode");
+    else detachedCardMouse.clicked(null);
+    if (!tray.inConversationView || !hasVisibleText(tray, "← Back to Chats")) {
+      fail("Clicking chat card in Detached mode must open Single-Chat Conversation View with ← Back to Chats");
+    }
+    var detachedBackMouse = findByObjectName(tray, "backToChatsMouseArea");
+    if (!detachedBackMouse) fail("missing backToChatsMouseArea in Detached mode");
+    else detachedBackMouse.clicked(null);
+    if (tray.inConversationView) {
+      fail("Clicking ← Back to Chats in Detached mode must return to Chats list");
+    }
+
+    // --- Test 5: Conditional Provider Alert Banner (Unauthenticated, Error, Rate-Limited) ---
+    console.log("Cycle 1: Testing conditional provider alert banner...");
+    instance1.snapshot = makeSnapshot("unauthenticated", null);
+    if (!tray.providerAlertVisible) fail("Unauthenticated provider must show alert banner");
+    instance1.snapshot = makeSnapshot("error", null);
+    if (!tray.providerAlertVisible) fail("Errored provider must show alert banner");
+    instance1.snapshot = makeSnapshot("ready", { rateLimited: true });
+    if (!tray.providerAlertVisible) fail("Rate-limited provider must show alert banner");
+
+    // Clicking alert banner navigates to Settings (docking & opening if detached)
+    var alertMouse = findByObjectName(tray, "providerAlertMouseArea");
+    if (!alertMouse) fail("missing providerAlertMouseArea");
+    else alertMouse.clicked(null);
+    if (instance1.detached !== false || tray.effectiveTab !== "settings" || !tray.settingsTabVisible) {
+      fail("Clicking provider alert banner must navigate to Docked Settings tab");
+    }
+
+    // Clear back to healthy
+    tray.selectTab("chats");
+    instance1.snapshot = makeSnapshot("ready", null);
+    if (tray.providerAlertVisible) fail("Healthy provider must hide alert banner");
+
+    // --- Test 6: Drag / Position Persistence & Toggle Detached ---
+    console.log("Cycle 1: Testing pet position update and toggleDetached()...");
+    instance1.updatePetPosition(220, 340);
+    if (instance1.petX !== 220 || instance1.petY !== 340) {
+      fail("pet coordinates mismatch: " + instance1.petX + ", " + instance1.petY);
+    }
+    instance1.toggleDetached();
+    if (instance1.detached !== true) fail("instance.detached should be true after first toggleDetached()");
+    instance1.toggleDetached();
+    if (instance1.detached !== false) fail("instance.detached should be false after second toggleDetached()");
+
+    // Flush settings synchronously before finishTimer shuts down
+    instance1.performSaveSettings();
+    finishTimer.start();
   }
 
   Timer {

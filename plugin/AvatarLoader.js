@@ -179,3 +179,68 @@ function statusSummary(snapshot) {
   }
   return counts.total > 0 ? counts.total + " Watched (" + counts.idle + " Idle)" : "Idle";
 }
+
+function isProviderAlert(provider) {
+  if (!provider || typeof provider !== "object") return false;
+  var status = String(provider.status || "").toLowerCase();
+  if (status === "unauthenticated" || status === "error" || status === "rate_limited" || status === "rate-limited") {
+    return true;
+  }
+  if (provider.rateLimited === true) {
+    return true;
+  }
+  var quota = String(provider.quotaStatus || "").toLowerCase();
+  if (quota === "rate_limited" || quota === "rate-limited" || quota === "exhausted" || quota === "error") {
+    return true;
+  }
+  return false;
+}
+
+function unhealthyProviders(providers) {
+  if (!Array.isArray(providers)) return [];
+  var out = [];
+  for (var i = 0; i < providers.length; i++) {
+    if (isProviderAlert(providers[i])) {
+      out.push(providers[i]);
+    }
+  }
+  return out;
+}
+
+function providerAlertSummary(providers) {
+  var list = unhealthyProviders(providers);
+  if (list.length === 0) return "";
+  if (list.length === 1) {
+    var p = list[0];
+    var label = String(p.providerId || "Provider").toUpperCase();
+    if (p.accountLabel) label += " (" + p.accountLabel + ")";
+    var status = String(p.status || "");
+    if (p.rateLimited === true || status === "rate_limited" || status === "rate-limited" || p.quotaStatus === "rate_limited" || p.quotaStatus === "exhausted") {
+      return label + " rate-limited — Open Settings";
+    }
+    if (status === "unauthenticated") {
+      return label + " unauthenticated — Open Settings";
+    }
+    return label + " error — Open Settings";
+  }
+  return list.length + " providers need attention — Open Settings";
+}
+
+function findSubjectById(subjects, subjectId) {
+  if (!Array.isArray(subjects) || !subjectId) return null;
+  for (var i = 0; i < subjects.length; i++) {
+    if (subjects[i] && subjects[i].id === subjectId) {
+      return subjects[i];
+    }
+  }
+  return null;
+}
+
+function resolveEffectiveTab(detached, requestedTab) {
+  if (detached) return "chats";
+  if (requestedTab === "avatars" || requestedTab === "settings" || requestedTab === "chats") {
+    return requestedTab;
+  }
+  return "chats";
+}
+

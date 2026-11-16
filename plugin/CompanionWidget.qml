@@ -34,18 +34,28 @@ Panel {
   property string companionSummary: "Offline · Stale"
   property bool newThreadDrawerOpen: false
 
+  // Asymmetric navigation & drill-down state
+  property string activeTab: "chats"
+  property string selectedSubjectId: ""
+
   // Avatar pack inventory
   property var availablePacks: []
   property string selectedAvatarId: "starter-sentinel"
   property var activeAvatarManifest: null
 
-  // Dual surface state (Docked bar mode vs Detached desktop pet mode)
+  // Dual surface & user settings state (Docked bar mode vs Detached desktop pet mode)
   property bool detached: false
+  property bool petLocked: false
+  property bool soundEnabled: false
+  property string terminalCommand: ""
+  property string editorCommand: ""
+  property string fileManagerCommand: ""
+  property string diffCommand: ""
   property int petX: -1
   property int petY: -1
   property var petScreen: root.screen || (root.bar ? root.bar.screen : null) || (Quickshell.screens && Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
 
-  readonly property string uiFont: bar ? bar.fontFamily : Style.font.family
+  readonly property string uiFont: bar ? bar.fontFamily : Commons.Style.font.family
 
   readonly property int unreadCount: {
     if (!root.snapshot || !root.snapshot.aggregate || !root.snapshot.aggregate.counts) return 0
@@ -172,7 +182,77 @@ Panel {
           }
         }
       }
+      if (conf && typeof conf.petLocked === "boolean") {
+        root.petLocked = conf.petLocked
+      }
+      if (conf && typeof conf.soundEnabled === "boolean") {
+        root.soundEnabled = conf.soundEnabled
+      }
+      if (conf && typeof conf.terminalCommand === "string") {
+        root.terminalCommand = conf.terminalCommand
+      }
+      if (conf && typeof conf.editorCommand === "string") {
+        root.editorCommand = conf.editorCommand
+      }
+      if (conf && typeof conf.fileManagerCommand === "string") {
+        root.fileManagerCommand = conf.fileManagerCommand
+      }
+      if (conf && typeof conf.diffCommand === "string") {
+        root.diffCommand = conf.diffCommand
+      }
     }
+  }
+
+  function selectTab(tabName) {
+    if (root.detached) {
+      root.activeTab = "chats"
+      return
+    }
+    if (tabName === "chats" || tabName === "avatars" || tabName === "settings") {
+      root.activeTab = tabName
+    }
+  }
+
+  function selectSubject(subjectId) {
+    root.selectedSubjectId = subjectId || ""
+    if (root.selectedSubjectId !== "") {
+      root.activeTab = "chats"
+    }
+  }
+
+  function clearSelectedSubject() {
+    root.selectedSubjectId = ""
+  }
+
+  function openSettingsTab() {
+    root.activeTab = "settings"
+    if (root.detached) {
+      root.dock()
+    }
+    root.open()
+  }
+
+  function openAvatarsTab() {
+    root.activeTab = "avatars"
+    if (root.detached) {
+      root.dock()
+    }
+    root.open()
+  }
+
+  function setSoundEnabled(enabled) {
+    root.soundEnabled = !!enabled
+    saveSettings()
+  }
+
+  function setToolOverride(key, value) {
+    var clean = String(value || "").trim()
+    if (key === "terminalCommand") root.terminalCommand = clean
+    else if (key === "editorCommand") root.editorCommand = clean
+    else if (key === "fileManagerCommand") root.fileManagerCommand = clean
+    else if (key === "diffCommand") root.diffCommand = clean
+    else return
+    saveSettings()
   }
 
   function selectAvatarPack(packId) {
@@ -270,6 +350,12 @@ Panel {
     var payload = JSON.stringify({
       avatarPack: root.selectedAvatarId,
       detached: root.detached,
+      petLocked: root.petLocked,
+      soundEnabled: root.soundEnabled,
+      terminalCommand: root.terminalCommand,
+      editorCommand: root.editorCommand,
+      fileManagerCommand: root.fileManagerCommand,
+      diffCommand: root.diffCommand,
       petX: root.petX,
       petY: root.petY,
       petScreenName: root.petScreen && root.petScreen.name ? root.petScreen.name : ""
@@ -305,6 +391,7 @@ Panel {
 
   function detach() {
     root.detached = true
+    root.activeTab = "chats"
     if (root.opened) root.close()
     saveSettings()
   }
@@ -430,7 +517,7 @@ Panel {
       anchors.centerIn: parent
       manifest: root.activeAvatarManifest
       stateName: root.companionState
-      targetSize: root.bar && root.bar.vertical ? 24 : 26
+      targetSize: root.bar && root.bar.vertical ? Commons.Style.space(24) : Commons.Style.space(26)
       opacity: root.detached ? 0.35 : 1.0
     }
 
@@ -438,8 +525,8 @@ Panel {
     CompanionBadge {
       anchors.top: parent.top
       anchors.right: parent.right
-      anchors.topMargin: 2
-      anchors.rightMargin: 2
+      anchors.topMargin: Commons.Style.space(2)
+      anchors.rightMargin: Commons.Style.space(2)
       count: root.unreadCount
       stateName: root.companionState
       fontFamily: root.uiFont
@@ -454,21 +541,21 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened && !root.detached
-    contentWidth: panel.fittedContentWidth(Style.space(440))
-    contentHeight: panel.fittedContentHeight(Math.min(Style.space(560), panel.loadedContentHeight > 0 ? panel.loadedContentHeight : Style.space(320)))
+    contentWidth: panel.fittedContentWidth(Commons.Style.space(440))
+    contentHeight: panel.fittedContentHeight(Math.min(Commons.Style.space(560), panel.loadedContentHeight > 0 ? panel.loadedContentHeight : Commons.Style.space(320)))
 
     content: Rectangle {
       id: traySurface
       color: Commons.Color.popups ? Commons.Color.popups.background : Commons.Color.background
       radius: Commons.Style.cornerRadius
       border.width: 1
-      border.color: Commons.Color.popups ? Commons.Color.popups.border : Qt.rgba(1, 1, 1, 0.12)
-      implicitHeight: trayContent.implicitHeight + Style.space(24)
+      border.color: Commons.Color.popups ? Commons.Color.popups.border : Commons.Util.alpha(Commons.Color.foreground, 0.12)
+      implicitHeight: trayContent.implicitHeight + Commons.Style.space(24)
 
       CompanionTrayContent {
         id: trayContent
         anchors.fill: parent
-        anchors.margins: Style.space(12)
+        anchors.margins: Commons.Style.space(12)
         controller: root
         onCloseRequested: root.close()
       }
