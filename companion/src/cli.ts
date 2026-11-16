@@ -364,7 +364,8 @@ export async function runDaemon(): Promise<void> {
         } else if (req.command === "configureProvider") {
           await handleDispatch(() => companion.dispatch({
             type: "configureProvider",
-            providerId: "codex",
+            providerId: req.providerId ? String(req.providerId) : "codex",
+            instanceId: req.instanceId ? String(req.instanceId) : undefined,
             setupMode: req.setupMode === "managed" ? "managed" : "existing",
             binaryPath: req.binaryPath ? String(req.binaryPath) : undefined,
             homePath: req.homePath ? String(req.homePath) : undefined,
@@ -374,19 +375,19 @@ export async function runDaemon(): Promise<void> {
         } else if (req.command === "authStart") {
           await handleDispatch(() => companion.dispatch({
             type: "authStart",
-            providerId: "codex",
+            providerId: req.providerId ? String(req.providerId) : "codex",
             instanceId: req.instanceId ? String(req.instanceId) : undefined,
           }));
         } else if (req.command === "authCancel") {
           await handleDispatch(() => companion.dispatch({
             type: "authCancel",
-            providerId: "codex",
+            providerId: req.providerId ? String(req.providerId) : "codex",
             instanceId: req.instanceId ? String(req.instanceId) : undefined,
           }));
         } else if (req.command === "authLogout") {
           await handleDispatch(() => companion.dispatch({
             type: "authLogout",
-            providerId: "codex",
+            providerId: req.providerId ? String(req.providerId) : "codex",
             instanceId: req.instanceId ? String(req.instanceId) : undefined,
           }));
         } else if (req.command === "getSnapshot") {
@@ -594,6 +595,15 @@ export async function runCli(args: string[]): Promise<void> {
 
     case "auth": {
       const subcommand = args[1] || "status";
+      let providerId = "codex";
+      let instanceId: string | undefined = undefined;
+      for (const arg of args.slice(2)) {
+        if (arg.startsWith("--provider=")) {
+          providerId = arg.slice("--provider=".length);
+        } else if (arg.startsWith("--instance=")) {
+          instanceId = arg.slice("--instance=".length);
+        }
+      }
       if (subcommand === "status") {
         await executeSocketCommand(paths.socketPath, { command: "status" });
       } else if (subcommand === "setup") {
@@ -604,14 +614,30 @@ export async function runCli(args: string[]): Promise<void> {
             : "existing";
         await executeSocketCommand(paths.socketPath, {
           command: "configureProvider",
+          providerId,
+          ...(instanceId ? { instanceId } : {}),
           setupMode: mode,
         });
       } else if (subcommand === "login") {
-        await executeSocketCommand(paths.socketPath, { command: "authStart" });
+        await executeSocketCommand(paths.socketPath, {
+          command: "authStart",
+          providerId,
+          ...(instanceId ? { instanceId } : {}),
+        });
+      } else if (subcommand === "cancel") {
+        await executeSocketCommand(paths.socketPath, {
+          command: "authCancel",
+          providerId,
+          ...(instanceId ? { instanceId } : {}),
+        });
       } else if (subcommand === "logout") {
-        await executeSocketCommand(paths.socketPath, { command: "authLogout" });
+        await executeSocketCommand(paths.socketPath, {
+          command: "authLogout",
+          providerId,
+          ...(instanceId ? { instanceId } : {}),
+        });
       } else {
-        console.error("Usage: tomigarchy [companion] auth <status|setup|login|logout>");
+        console.error("Usage: tomigarchy [companion] auth <status|setup|login|cancel|logout> [--provider=ID] [--instance=ID]");
         process.exit(1);
       }
       break;

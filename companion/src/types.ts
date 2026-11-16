@@ -87,14 +87,26 @@ export interface CompanionAggregateStatus {
 
 export type CompanionEngineMode = "managed-headless" | "external-local" | "custom";
 
+export type CompanionProviderSetupMode = "existing" | "managed";
+export type CompanionProviderStatusKind =
+  | "ready"
+  | "unconfigured"
+  | "unauthenticated"
+  | "rate_limited"
+  | "error";
+export type CompanionAuthMethod = "cli" | "oauth" | "api_key" | "chatgpt";
+
 export interface CompanionProviderStatus {
+  readonly instanceId: string;
   readonly providerId: string;
-  readonly setupMode: "existing" | "managed";
-  readonly status: "ready" | "unconfigured" | "unauthenticated" | "error";
-  readonly authMethod?: "cli" | "chatgpt";
+  readonly label?: string;
+  readonly setupMode: CompanionProviderSetupMode;
+  readonly status: CompanionProviderStatusKind;
+  readonly authMethod?: CompanionAuthMethod;
   readonly accountLabel?: string;
   readonly message?: string;
   readonly subscriptionSharing?: boolean;
+  readonly rateLimitResetAt?: string;
 }
 
 export interface CompanionEngineStatus {
@@ -204,8 +216,9 @@ export type SubjectCommand =
 export type ProviderAdminCommand =
   | {
       readonly type: "configureProvider";
-      readonly providerId: "codex";
-      readonly setupMode: "existing" | "managed";
+      readonly providerId: string;
+      readonly instanceId?: string;
+      readonly setupMode: CompanionProviderSetupMode;
       readonly binaryPath?: string;
       readonly homePath?: string;
       readonly shadowHomePath?: string;
@@ -213,17 +226,17 @@ export type ProviderAdminCommand =
     }
   | {
       readonly type: "authStart";
-      readonly providerId: "codex";
+      readonly providerId: string;
       readonly instanceId?: string;
     }
   | {
       readonly type: "authCancel";
-      readonly providerId: "codex";
+      readonly providerId: string;
       readonly instanceId?: string;
     }
   | {
       readonly type: "authLogout";
-      readonly providerId: "codex";
+      readonly providerId: string;
       readonly instanceId?: string;
     };
 
@@ -242,10 +255,28 @@ export type CompanionCommandResult =
     }
   | { readonly type: "started"; readonly subjectKey: SubjectKey }
   | { readonly type: "resumed"; readonly subjectId: string }
-  | { readonly type: "provider_configured"; readonly providerId: string; readonly setupMode: "existing" | "managed" }
-  | { readonly type: "auth_started"; readonly providerId: string; readonly authUrl?: string }
-  | { readonly type: "auth_cancelled"; readonly providerId: string }
-  | { readonly type: "auth_logged_out"; readonly providerId: string };
+  | {
+      readonly type: "provider_configured";
+      readonly providerId: string;
+      readonly instanceId?: string;
+      readonly setupMode: CompanionProviderSetupMode;
+    }
+  | {
+      readonly type: "auth_started";
+      readonly providerId: string;
+      readonly instanceId?: string;
+      readonly authUrl?: string;
+    }
+  | {
+      readonly type: "auth_cancelled";
+      readonly providerId: string;
+      readonly instanceId?: string;
+    }
+  | {
+      readonly type: "auth_logged_out";
+      readonly providerId: string;
+      readonly instanceId?: string;
+    };
 
 export type CompanionCommandErrorCode =
   | "subject_not_found"
@@ -268,23 +299,24 @@ export class CompanionCommandError extends Error {
 
 export interface ProviderAdminCommandHandlers {
   readonly configureProvider?: (input: {
-    readonly providerId: "codex";
-    readonly setupMode: "existing" | "managed";
+    readonly providerId: string;
+    readonly instanceId?: string;
+    readonly setupMode: CompanionProviderSetupMode;
     readonly binaryPath?: string;
     readonly homePath?: string;
     readonly shadowHomePath?: string;
     readonly launchArgs?: string;
-  }) => Promise<{ setupMode: "existing" | "managed" }>;
+  }) => Promise<{ setupMode: CompanionProviderSetupMode; instanceId?: string }>;
   readonly authStart?: (input: {
-    readonly providerId: "codex";
+    readonly providerId: string;
     readonly instanceId?: string;
-  }) => Promise<{ authUrl?: string }>;
+  }) => Promise<{ authUrl?: string; instanceId?: string }>;
   readonly authCancel?: (input: {
-    readonly providerId: "codex";
+    readonly providerId: string;
     readonly instanceId?: string;
   }) => Promise<void>;
   readonly authLogout?: (input: {
-    readonly providerId: "codex";
+    readonly providerId: string;
     readonly instanceId?: string;
   }) => Promise<void>;
 }

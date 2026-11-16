@@ -8,10 +8,12 @@ import {
   createCompanion,
   CompanionCommandError,
   formatSubjectKey,
+  mapServerProviderToCompanionStatus,
   mapThreadShellToObservation,
   resolveWorkspacePath,
   validateWorkspaceDirectory,
   T3_ENGINE_SOURCE_ID,
+  type CompanionProviderStatus,
   type SourceSubjectObservation,
   type SubjectKey,
 } from "../src/index.ts";
@@ -54,6 +56,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       diagnostic: "Connected",
       providers: [
         {
+          instanceId: "codex",
           providerId: "codex",
           setupMode: "existing",
           status: "ready",
@@ -66,6 +69,8 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     let snapshot = companion.getSnapshot();
     expect(snapshot.engine.providers).toBeDefined();
     expect(snapshot.engine.providers).toHaveLength(1);
+    expect(snapshot.engine.providers![0]!.instanceId).toBe("codex");
+    expect(snapshot.engine.providers![0]!.providerId).toBe("codex");
     expect(snapshot.engine.providers![0]!.setupMode).toBe("existing");
     expect(snapshot.engine.providers![0]!.status).toBe("ready");
     expect(snapshot.engine.providers![0]!.accountLabel).toBe("CLI Login");
@@ -74,6 +79,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     companion.setEngineStatus({
       providers: [
         {
+          instanceId: "codex",
           providerId: "codex",
           setupMode: "managed",
           status: "ready",
@@ -87,6 +93,8 @@ describe("Codex threads, steering, attention requests, and provider configuratio
 
     snapshot = companion.getSnapshot();
     const codex = snapshot.engine.providers![0]!;
+    expect(codex.instanceId).toBe("codex");
+    expect(codex.providerId).toBe("codex");
     expect(codex.setupMode).toBe("managed");
     expect(codex.authMethod).toBe("chatgpt");
     expect(codex.accountLabel).toBe("chatgpt-user@example.com");
@@ -790,6 +798,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       environmentId: "env-isolated",
       providers: [
         {
+          instanceId: "codex",
           providerId: "codex",
           setupMode: "managed",
           status: "ready",
@@ -1463,5 +1472,288 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       prompt: "continue task",
     });
     expect(resumeReq.prompt).toBe("continue task");
+  });
+
+  it("represents individual provider instances in snapshot with instanceId, status kinds, authMethod, and rateLimitResetAt", async () => {
+    const companion = createCompanion();
+    const futureReset = new Date(Date.now() + 3600_000).toISOString();
+
+    companion.setEngineStatus({
+      mode: "managed-headless",
+      connected: true,
+      environmentId: "env-multi",
+      providers: [
+        {
+          instanceId: "codex:default",
+          providerId: "codex",
+          label: "Codex Default",
+          setupMode: "managed",
+          status: "ready",
+          authMethod: "chatgpt",
+          accountLabel: "personal@example.com",
+          subscriptionSharing: true,
+          message: "ChatGPT subscription active",
+        },
+        {
+          instanceId: "claudeAgent",
+          providerId: "claudeAgent",
+          label: "Claude Code",
+          setupMode: "existing",
+          status: "unauthenticated",
+          authMethod: "cli",
+          accountLabel: "CLI Login",
+          message: "Run `claude auth login` and try again.",
+        },
+        {
+          instanceId: "claude:work",
+          providerId: "claudeAgent",
+          label: "Claude Work Account",
+          setupMode: "managed",
+          status: "rate_limited",
+          authMethod: "oauth",
+          accountLabel: "work@corporate.com",
+          rateLimitResetAt: futureReset,
+          message: "Rate limit reached. Resets in 1 hour.",
+        },
+        {
+          instanceId: "custom-driver",
+          providerId: "customDriver",
+          setupMode: "existing",
+          status: "unconfigured",
+          authMethod: "api_key",
+          accountLabel: "API Key",
+        },
+        {
+          instanceId: "broken-driver",
+          providerId: "brokenDriver",
+          setupMode: "existing",
+          status: "error",
+          message: "Binary crashed",
+        },
+      ],
+    });
+
+    const snapshot = companion.getSnapshot();
+    expect(snapshot.engine.providers).toBeDefined();
+    expect(snapshot.engine.providers).toHaveLength(5);
+
+    const [p0, p1, p2, p3, p4] = snapshot.engine.providers!;
+    expect(p0).toEqual({
+      instanceId: "codex:default",
+      providerId: "codex",
+      label: "Codex Default",
+      setupMode: "managed",
+      status: "ready",
+      authMethod: "chatgpt",
+      accountLabel: "personal@example.com",
+      subscriptionSharing: true,
+      message: "ChatGPT subscription active",
+    });
+
+    expect(p1).toEqual({
+      instanceId: "claudeAgent",
+      providerId: "claudeAgent",
+      label: "Claude Code",
+      setupMode: "existing",
+      status: "unauthenticated",
+      authMethod: "cli",
+      accountLabel: "CLI Login",
+      message: "Run `claude auth login` and try again.",
+    });
+
+    expect(p2).toEqual({
+      instanceId: "claude:work",
+      providerId: "claudeAgent",
+      label: "Claude Work Account",
+      setupMode: "managed",
+      status: "rate_limited",
+      authMethod: "oauth",
+      accountLabel: "work@corporate.com",
+      rateLimitResetAt: futureReset,
+      message: "Rate limit reached. Resets in 1 hour.",
+    });
+
+    expect(p3.status).toBe("unconfigured");
+    expect(p3.authMethod).toBe("api_key");
+
+    expect(p4.status).toBe("error");
+    expect(p4.message).toBe("Binary crashed");
+
+    // Serialization verification: instanceId and rateLimitResetAt roundtrip cleanly in JSON
+    const serialized = JSON.parse(JSON.stringify(snapshot));
+    expect(serialized.engine.providers[2].instanceId).toBe("claude:work");
+    expect(serialized.engine.providers[2].rateLimitResetAt).toBe(futureReset);
+    expect(serialized.engine.providers[2].status).toBe("rate_limited");
+  });
+
+  it("routes generalized ProviderAdminCommand to engine handlers without hardcoded Codex branching", async () => {
+    const companion = createCompanion();
+    const dispatchedCalls: any[] = [];
+
+    companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
+      configureProvider: async (input) => {
+        dispatchedCalls.push({ action: "configureProvider", input });
+        return { setupMode: input.setupMode, instanceId: input.instanceId };
+      },
+      authStart: async (input) => {
+        dispatchedCalls.push({ action: "authStart", input });
+        return { authUrl: "https://auth.example.com/login", instanceId: input.instanceId };
+      },
+      authCancel: async (input) => {
+        dispatchedCalls.push({ action: "authCancel", input });
+      },
+      authLogout: async (input) => {
+        dispatchedCalls.push({ action: "authLogout", input });
+      },
+    });
+
+    // 1. configureProvider with arbitrary providerId (e.g. claudeAgent) and instanceId
+    const configResult = await companion.dispatch({
+      type: "configureProvider",
+      providerId: "claudeAgent",
+      instanceId: "claude:work",
+      setupMode: "managed",
+      binaryPath: "/opt/claude/bin/claude",
+    });
+    expect(configResult).toEqual({
+      type: "provider_configured",
+      providerId: "claudeAgent",
+      instanceId: "claude:work",
+      setupMode: "managed",
+    });
+    expect(dispatchedCalls[0]).toEqual({
+      action: "configureProvider",
+      input: {
+        type: "configureProvider",
+        providerId: "claudeAgent",
+        instanceId: "claude:work",
+        setupMode: "managed",
+        binaryPath: "/opt/claude/bin/claude",
+      },
+    });
+
+    // 2. authStart with arbitrary providerId and instanceId
+    const authStartResult = await companion.dispatch({
+      type: "authStart",
+      providerId: "claudeAgent",
+      instanceId: "claude:work",
+    });
+    expect(authStartResult).toEqual({
+      type: "auth_started",
+      providerId: "claudeAgent",
+      instanceId: "claude:work",
+      authUrl: "https://auth.example.com/login",
+    });
+    expect(dispatchedCalls[1]).toEqual({
+      action: "authStart",
+      input: {
+        type: "authStart",
+        providerId: "claudeAgent",
+        instanceId: "claude:work",
+      },
+    });
+
+    // 3. authCancel with arbitrary providerId and instanceId
+    const authCancelResult = await companion.dispatch({
+      type: "authCancel",
+      providerId: "claudeAgent",
+      instanceId: "claude:work",
+    });
+    expect(authCancelResult).toEqual({
+      type: "auth_cancelled",
+      providerId: "claudeAgent",
+      instanceId: "claude:work",
+    });
+    expect(dispatchedCalls[2]).toEqual({
+      action: "authCancel",
+      input: {
+        type: "authCancel",
+        providerId: "claudeAgent",
+        instanceId: "claude:work",
+      },
+    });
+
+    // 4. authLogout with arbitrary providerId and instanceId
+    const authLogoutResult = await companion.dispatch({
+      type: "authLogout",
+      providerId: "claudeAgent",
+      instanceId: "claude:work",
+    });
+    expect(authLogoutResult).toEqual({
+      type: "auth_logged_out",
+      providerId: "claudeAgent",
+      instanceId: "claude:work",
+    });
+    expect(dispatchedCalls[3]).toEqual({
+      action: "authLogout",
+      input: {
+        type: "authLogout",
+        providerId: "claudeAgent",
+        instanceId: "claude:work",
+      },
+    });
+
+    // 5. Omitted instanceId is handled gracefully across all admin commands
+    const defaultStartResult = await companion.dispatch({
+      type: "authStart",
+      providerId: "claudeAgent",
+    });
+    expect(defaultStartResult.type).toBe("auth_started");
+    expect(defaultStartResult.providerId).toBe("claudeAgent");
+  });
+
+  it("maps ServerProvider structures to CompanionProviderStatus preserving rate limits, auth types, and labels", () => {
+    const futureReset = new Date(Date.now() + 7200_000).toISOString();
+
+    // Provider with exhausted usage limits
+    const rateLimitedProvider = mapServerProviderToCompanionStatus({
+      instanceId: "claude:team",
+      driver: "claudeAgent",
+      displayName: "Claude Team",
+      installed: true,
+      status: "ready",
+      auth: { status: "authenticated", type: "oauth", email: "team@company.com" },
+      usageLimits: {
+        windows: [
+          { kind: "session", label: "Session Limits", usedPercent: 100, resetsAt: futureReset },
+        ],
+      },
+    });
+    expect(rateLimitedProvider.instanceId).toBe("claude:team");
+    expect(rateLimitedProvider.providerId).toBe("claudeAgent");
+    expect(rateLimitedProvider.status).toBe("rate_limited");
+    expect(rateLimitedProvider.rateLimitResetAt).toBe(futureReset);
+    expect(rateLimitedProvider.authMethod).toBe("oauth");
+    expect(rateLimitedProvider.accountLabel).toBe("team@company.com");
+
+    // Provider with apiKey auth
+    const apiKeyProvider = mapServerProviderToCompanionStatus({
+      instanceId: "claude:direct",
+      driver: "claudeAgent",
+      installed: true,
+      status: "ready",
+      auth: { status: "authenticated", type: "api_key" },
+    });
+    expect(apiKeyProvider.authMethod).toBe("api_key");
+
+    // Provider uninstalled or disabled maps to unconfigured
+    const uninstalledProvider = mapServerProviderToCompanionStatus({
+      instanceId: "codex:test",
+      driver: "codex",
+      installed: false,
+      status: "ready",
+    });
+    expect(uninstalledProvider.status).toBe("unconfigured");
+
+    // Provider error
+    const errorProvider = mapServerProviderToCompanionStatus({
+      instanceId: "error:test",
+      driver: "codex",
+      installed: true,
+      status: "error",
+      message: "Driver failed initialization",
+    });
+    expect(errorProvider.status).toBe("error");
+    expect(errorProvider.message).toBe("Driver failed initialization");
   });
 });

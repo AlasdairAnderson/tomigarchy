@@ -568,7 +568,12 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
             : {}),
         ...(diagnostic !== undefined ? { diagnostic } : {}),
         ...(status.providers !== undefined
-          ? { providers: status.providers }
+          ? {
+              providers: status.providers.map((p) => ({
+                ...p,
+                instanceId: p.instanceId ?? p.providerId,
+              })),
+            }
           : engineStatus.providers !== undefined
             ? { providers: engineStatus.providers }
             : {}),
@@ -744,9 +749,11 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           "No connected engine handler supports configuring providers.",
         );
         const result = await handler(command);
+        const resolvedInstanceId = command.instanceId ?? result.instanceId;
         return {
           type: "provider_configured",
           providerId: command.providerId,
+          ...(resolvedInstanceId ? { instanceId: resolvedInstanceId } : {}),
           setupMode: result.setupMode,
         };
       }
@@ -758,9 +765,11 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           "No connected engine handler supports provider authentication.",
         );
         const result = await handler(command);
+        const resolvedInstanceId = command.instanceId ?? result.instanceId;
         return {
           type: "auth_started",
           providerId: command.providerId,
+          ...(resolvedInstanceId ? { instanceId: resolvedInstanceId } : {}),
           ...(result.authUrl !== undefined ? { authUrl: result.authUrl } : {}),
         };
       }
@@ -772,7 +781,11 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           "No connected engine handler supports cancelling provider authentication.",
         );
         await handler(command);
-        return { type: "auth_cancelled", providerId: command.providerId };
+        return {
+          type: "auth_cancelled",
+          providerId: command.providerId,
+          ...(command.instanceId ? { instanceId: command.instanceId } : {}),
+        };
       }
 
       if (command.type === "authLogout") {
@@ -782,7 +795,11 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           "No connected engine handler supports provider logout.",
         );
         await handler(command);
-        return { type: "auth_logged_out", providerId: command.providerId };
+        return {
+          type: "auth_logged_out",
+          providerId: command.providerId,
+          ...(command.instanceId ? { instanceId: command.instanceId } : {}),
+        };
       }
 
       const subjectId = formatSubjectKey(command.subjectKey);

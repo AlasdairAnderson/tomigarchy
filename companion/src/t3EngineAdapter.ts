@@ -56,6 +56,9 @@ import {
   CompanionCommandError,
   type CompanionOptions,
   type CompanionProviderStatus,
+  type CompanionProviderSetupMode,
+  type CompanionProviderStatusKind,
+  type CompanionAuthMethod,
   type SourceSubjectObservation,
   type SubjectCapability,
   type SubjectCoverage,
@@ -215,6 +218,102 @@ function inferProviderId(providerInstanceId?: string): string {
   const separatorIdx = providerInstanceId.indexOf(":");
   const base = separatorIdx >= 0 ? providerInstanceId.slice(0, separatorIdx) : providerInstanceId;
   return base.trim() || "codex";
+}
+
+export function mapServerProviderToCompanionStatus(
+  provider: any,
+  settingsInstance?: any,
+): CompanionProviderStatus {
+  const instanceId = String(provider.instanceId ?? provider.id ?? provider.driver ?? "codex");
+  const providerId = String(provider.driver ?? provider.providerId ?? inferProviderId(instanceId));
+  const setupMode: CompanionProviderSetupMode =
+    settingsInstance?.config?.setupMode === "managed" || provider.setupMode === "managed"
+      ? "managed"
+      : "existing";
+
+  let isRateLimited = false;
+  let rateLimitResetAt: string | undefined = undefined;
+
+  if (provider.rateLimitResetAt) {
+    isRateLimited = true;
+    rateLimitResetAt = String(provider.rateLimitResetAt);
+  } else if (provider.usageLimits?.windows && Array.isArray(provider.usageLimits.windows)) {
+    const exhausted = provider.usageLimits.windows.find(
+      (w: any) =>
+        (w.usedPercent ?? 0) >= 100 &&
+        (!w.resetsAt || !Number.isFinite(Date.parse(w.resetsAt)) || Date.parse(w.resetsAt) > Date.now()),
+    );
+    if (exhausted) {
+      isRateLimited = true;
+      if (exhausted.resetsAt) {
+        rateLimitResetAt = String(exhausted.resetsAt);
+      }
+    }
+  }
+
+  let status: CompanionProviderStatusKind = "ready";
+  if (!provider.installed || provider.enabled === false) {
+    status = "unconfigured";
+  } else if (provider.auth?.status === "unauthenticated" || provider.status === "unauthenticated") {
+    status = "unauthenticated";
+  } else if (provider.status === "error") {
+    status = "error";
+  } else if (isRateLimited || provider.status === "rate_limited") {
+    status = "rate_limited";
+  } else if (provider.status === "unconfigured") {
+    status = "unconfigured";
+  } else {
+    status = "ready";
+  }
+
+  let authMethod: CompanionAuthMethod | undefined = undefined;
+  if (provider.authMethod) {
+    authMethod = provider.authMethod;
+  } else {
+    const authType = provider.auth?.type;
+    if (authType === "chatgpt" || authType === "chatgptAuthTokens") {
+      authMethod = "chatgpt";
+    } else if (authType === "apiKey" || authType === "api_key") {
+      authMethod = "api_key";
+    } else if (authType === "oauth" || authType === "browser") {
+      authMethod = "oauth";
+    } else if (authType === "cli" || authType === "terminal") {
+      authMethod = "cli";
+    } else if (providerId === "codex") {
+      authMethod = setupMode === "managed" ? "chatgpt" : "cli";
+    } else if (setupMode === "managed") {
+      authMethod = "oauth";
+    } else {
+      authMethod = "cli";
+    }
+  }
+
+  const accountLabel =
+    provider.accountLabel ??
+    provider.auth?.email ??
+    provider.auth?.label ??
+    provider.auth?.profileId ??
+    provider.displayName ??
+    (setupMode === "managed"
+      ? (providerId === "codex" ? "ChatGPT" : "Managed")
+      : "CLI Login");
+
+  return {
+    instanceId,
+    providerId,
+    ...(provider.displayName || provider.label ? { label: provider.displayName ?? provider.label } : {}),
+    setupMode,
+    status,
+    ...(authMethod !== undefined ? { authMethod } : {}),
+    ...(accountLabel !== undefined ? { accountLabel } : {}),
+    ...(provider.message ? { message: String(provider.message) } : {}),
+    ...(provider.auth?.subscriptionSharing !== undefined
+      ? { subscriptionSharing: provider.auth.subscriptionSharing }
+      : provider.subscriptionSharing !== undefined
+        ? { subscriptionSharing: provider.subscriptionSharing }
+        : {}),
+    ...(rateLimitResetAt ? { rateLimitResetAt } : {}),
+  };
 }
 
 export function mapThreadShellToObservation(input: {
@@ -674,6 +773,7 @@ export async function startCompanionRuntime(
   const threadsById = new Map<string, OrchestrationV2ThreadShell>();
   const questionsByRequestId = new Map<string, ReadonlyArray<any>>();
   let currentAuthFlowId: string | undefined;
+  const authFlowIdsByInstance = new Map<string, string>();
   let epoch = Date.now();
   let lastEngineSequence = 0;
   let adapterSequence = 0;
@@ -719,47 +819,42 @@ export async function startCompanionRuntime(
   const fetchProviderStatus = async (): Promise<ReadonlyArray<CompanionProviderStatus>> => {
     try {
       const config: any = await Effect.runPromise(rpcClient["server.getConfig"]({}));
-      const codexProvider = config.providers?.find((p: any) => p.driver === "codex");
-      const codexInstance = config.settings?.providerInstances?.codex;
-      const setupMode = codexInstance?.config?.setupMode === "managed" ? "managed" : "existing";
-      if (!codexProvider) {
-        return [
-          {
-            providerId: "codex",
-            setupMode,
-            status: "ready",
-            authMethod: setupMode === "managed" ? "chatgpt" : "cli",
-            accountLabel: setupMode === "managed" ? "ChatGPT" : "CLI Login",
-          },
-        ];
+      const providerInstancesSettings = config.settings?.providerInstances ?? {};
+      if (Array.isArray(config.providers) && config.providers.length > 0) {
+        return config.providers.map((p: any) =>
+          mapServerProviderToCompanionStatus(p, providerInstancesSettings[p.instanceId]),
+        );
       }
-      let status: CompanionProviderStatus["status"] = "ready";
-      if (!codexProvider.installed) {
-        status = "unconfigured";
-      } else if (codexProvider.auth?.status === "unauthenticated") {
-        status = "unauthenticated";
-      } else if (codexProvider.status === "error") {
-        status = "error";
+      const settingKeys = Object.keys(providerInstancesSettings);
+      if (settingKeys.length > 0) {
+        return settingKeys.map((instId) => {
+          const inst = providerInstancesSettings[instId];
+          return mapServerProviderToCompanionStatus(
+            {
+              instanceId: instId,
+              driver: inst.driver ?? inferProviderId(instId),
+              displayName: inst.displayName,
+              installed: true,
+              status: "ready",
+            },
+            inst,
+          );
+        });
       }
       return [
         {
+          instanceId: "codex",
           providerId: "codex",
-          setupMode,
-          status,
-          authMethod: setupMode === "managed" ? "chatgpt" : "cli",
-          accountLabel:
-            codexProvider.auth?.email ??
-            codexProvider.auth?.label ??
-            (setupMode === "managed" ? "ChatGPT" : "CLI Login"),
-          ...(codexProvider.message ? { message: codexProvider.message } : {}),
-          ...(codexProvider.auth?.subscriptionSharing !== undefined
-            ? { subscriptionSharing: codexProvider.auth.subscriptionSharing }
-            : {}),
+          setupMode: "existing",
+          status: "ready",
+          authMethod: "cli",
+          accountLabel: "CLI Login",
         },
       ];
     } catch {
       return [
         {
+          instanceId: "codex",
           providerId: "codex",
           setupMode: "existing",
           status: "ready",
@@ -1232,16 +1327,18 @@ export async function startCompanionRuntime(
     },
 
     configureProvider: async (input) => {
-      const instanceId = "codex";
+      const resolvedInstanceId = input.instanceId ?? input.providerId;
+      const instanceId = ProviderInstanceId.make(resolvedInstanceId);
+      const driver = input.providerId as any;
       try {
         await Effect.runPromise(
           rpcClient["server.updateSettings"]({
             patch: {},
             providerInstanceMutation: {
               operation: "upsert",
-              instanceId: ProviderInstanceId.make(instanceId),
+              instanceId,
               instance: {
-                driver: "codex" as any,
+                driver,
                 enabled: true,
                 config: {
                   setupMode: input.setupMode,
@@ -1257,7 +1354,7 @@ export async function startCompanionRuntime(
         try {
           await Effect.runPromise(
             rpcClient["server.refreshProviders"]({
-              instanceId: ProviderInstanceId.make(instanceId),
+              instanceId,
               fresh: true,
             }),
           );
@@ -1272,21 +1369,27 @@ export async function startCompanionRuntime(
       }
       const providers = await fetchProviderStatus();
       companion.setEngineStatus({ providers });
-      return { setupMode: input.setupMode };
+      return { setupMode: input.setupMode, instanceId: resolvedInstanceId };
     },
 
     authStart: async (input) => {
-      const instanceId = ProviderInstanceId.make(input.instanceId ?? "codex");
+      const resolvedInstanceId = input.instanceId ?? input.providerId;
+      const instanceId = ProviderInstanceId.make(resolvedInstanceId);
       try {
         const authState: any = await Effect.runPromise(
           rpcClient["provider.auth.start"]({ instanceId }),
         );
         let authUrl: string | undefined;
         if (authState && typeof authState === "object") {
-          if (typeof authState.flowId === "string") {
-            currentAuthFlowId = authState.flowId;
-          } else if (typeof authState.operationId === "string") {
-            currentAuthFlowId = authState.operationId;
+          const flowId =
+            typeof authState.flowId === "string"
+              ? authState.flowId
+              : typeof authState.operationId === "string"
+                ? authState.operationId
+                : undefined;
+          if (flowId) {
+            currentAuthFlowId = flowId;
+            authFlowIdsByInstance.set(resolvedInstanceId, flowId);
           }
           if (typeof authState.url === "string") {
             const resolvedUrl = authState.url;
@@ -1296,7 +1399,10 @@ export async function startCompanionRuntime(
         }
         const providers = await fetchProviderStatus();
         companion.setEngineStatus({ providers });
-        return authUrl !== undefined ? { authUrl } : {};
+        return {
+          ...(authUrl !== undefined ? { authUrl } : {}),
+          instanceId: resolvedInstanceId,
+        };
       } catch (err: any) {
         throw new CompanionCommandError(
           "capability_unavailable",
@@ -1306,16 +1412,21 @@ export async function startCompanionRuntime(
     },
 
     authCancel: async (input) => {
-      const instanceId = ProviderInstanceId.make(input.instanceId ?? "codex");
+      const resolvedInstanceId = input.instanceId ?? input.providerId;
+      const instanceId = ProviderInstanceId.make(resolvedInstanceId);
       try {
-        if (currentAuthFlowId) {
+        const flowId = authFlowIdsByInstance.get(resolvedInstanceId) ?? currentAuthFlowId;
+        if (flowId) {
           await Effect.runPromise(
             rpcClient["provider.auth.cancel"]({
               instanceId,
-              flowId: currentAuthFlowId as any,
+              flowId: flowId as any,
             }),
           );
-          currentAuthFlowId = undefined;
+          authFlowIdsByInstance.delete(resolvedInstanceId);
+          if (currentAuthFlowId === flowId) {
+            currentAuthFlowId = undefined;
+          }
         }
         const providers = await fetchProviderStatus();
         companion.setEngineStatus({ providers });
@@ -1328,11 +1439,13 @@ export async function startCompanionRuntime(
     },
 
     authLogout: async (input) => {
-      const instanceId = ProviderInstanceId.make(input.instanceId ?? "codex");
+      const resolvedInstanceId = input.instanceId ?? input.providerId;
+      const instanceId = ProviderInstanceId.make(resolvedInstanceId);
       try {
         await Effect.runPromise(
           rpcClient["provider.auth.logout"]({ instanceId }),
         );
+        authFlowIdsByInstance.delete(resolvedInstanceId);
         const providers = await fetchProviderStatus();
         companion.setEngineStatus({ providers });
       } catch (err: any) {
