@@ -1,0 +1,8 @@
+ M companion/src/t3EngineAdapter.ts
+ M companion/test/thread-history.test.ts
+ M plugin/CompanionTrayContent.qml
+ M plugin/CompanionWidget.qml
+ M tests/fixtures/dual_surface_smoke.qml
+ M tests/test_omarchy_plugin.sh
+?? .scratch/resolve-findings/issue-56/
+?? .scratch/verification/issue-56/

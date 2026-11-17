@@ -312,6 +312,37 @@ export interface ProviderAdminCommandHandlers {
   readonly authLogout?: (input: ProviderTarget) => Promise<void>;
 }
 
+export type HistoryEntryKind =
+  | "user_message"
+  | "assistant_message"
+  | "tool_activity"
+  | "attention_request"
+  | "system_notice";
+
+export interface ThreadHistoryEntry {
+  readonly id: string;
+  readonly kind: HistoryEntryKind;
+  readonly turnId?: string;
+  readonly createdAt?: string;
+  readonly status?: string;
+  readonly toolType?: string;
+  readonly summary: string;
+  readonly markdown?: string;
+  readonly attention?: AttentionRequest;
+}
+
+export interface ThreadHistoryPage {
+  readonly subjectId: string;
+  readonly entries: ReadonlyArray<ThreadHistoryEntry>;
+  readonly nextCursor: string | null;
+  readonly hasMore: boolean;
+}
+
+export interface GetThreadHistoryInput {
+  readonly subjectKey: SubjectKey;
+  readonly cursor?: string;
+}
+
 export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandlers {
   readonly prompt?: (
     subjectKey: SubjectKey,
@@ -345,6 +376,7 @@ export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandle
     readonly subjectKey: SubjectKey;
     readonly prompt?: string;
   }) => Promise<void>;
+  readonly getHistory?: (input: GetThreadHistoryInput) => Promise<ThreadHistoryPage>;
 }
 
 export interface CompanionLogEntry {
@@ -375,5 +407,6 @@ export interface Companion {
     options?: { readonly diagnostic?: string },
   ): void;
   dispatch(command: CompanionCommand): Promise<CompanionCommandResult>;
+  getHistory(input: GetThreadHistoryInput): Promise<ThreadHistoryPage>;
   dispose(): Promise<void>;
 }

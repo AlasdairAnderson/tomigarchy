@@ -3,6 +3,7 @@ import * as Path from "node:path";
 import { randomUUID } from "node:crypto";
 
 import {
+  redactSecrets,
   sanitizeDisplayLabel,
   sanitizeEndpointUrl,
   sanitizeLogFields,
@@ -20,6 +21,8 @@ import {
   type CompanionOptions,
   type CompanionPriorityState,
   type CompanionSnapshot,
+  type GetThreadHistoryInput,
+  type HistoryEntryKind,
   type ProviderTarget,
   type SourceEventInput,
   type SourceSnapshotInput,
@@ -30,6 +33,8 @@ import {
   type SubjectFreshness,
   type SubjectKey,
   type SubjectSourceCommandHandlers,
+  type ThreadHistoryEntry,
+  type ThreadHistoryPage,
   type UnreadOutcome,
   type WatchedSubject,
   type PromptDeliveryMode,
@@ -235,6 +240,77 @@ function findAndValidateAttentionRequest(
   return matchingRequest;
 }
 
+function sanitizeAttentionRequest(
+  item: AttentionRequest,
+  isCurrent: boolean,
+): AttentionRequest {
+  const requestId = item.requestId || item.id || "req-unknown";
+  const summary = sanitizeOptionalLabel(item.summary);
+  const operation = sanitizeOptionalLabel(item.operation);
+  const resource = sanitizeOptionalLabel(item.resource);
+  const scope = sanitizeOptionalLabel(item.scope);
+  const prompt = sanitizeOptionalLabel(item.prompt);
+  const choices = item.choices?.map((c) => ({
+    id: c.id,
+    label: sanitizeDisplayLabel(c.label, c.id),
+  }));
+  const questionId = item.questionId;
+  const questionHeader = sanitizeOptionalLabel(item.questionHeader);
+  return {
+    ...(item.id !== undefined ? { id: item.id } : {}),
+    requestId,
+    kind: item.kind,
+    ...(item.turnId !== undefined ? { turnId: item.turnId } : {}),
+    live: isCurrent ? Boolean(item.live) : false,
+    ...(summary !== undefined ? { summary } : {}),
+    ...(operation !== undefined ? { operation } : {}),
+    ...(resource !== undefined ? { resource } : {}),
+    ...(scope !== undefined ? { scope } : {}),
+    ...(prompt !== undefined ? { prompt } : {}),
+    ...(choices !== undefined ? { choices } : {}),
+    ...(questionId !== undefined ? { questionId } : {}),
+    ...(questionHeader !== undefined ? { questionHeader } : {}),
+  };
+}
+
+function defaultHistorySummary(kind: HistoryEntryKind): string {
+  switch (kind) {
+    case "user_message":
+      return "User message";
+    case "assistant_message":
+      return "Assistant reply";
+    case "tool_activity":
+      return "Tool activity";
+    case "attention_request":
+      return "Attention required";
+    case "system_notice":
+      return "System notice";
+  }
+}
+
+function sanitizeHistoryEntry(
+  entry: ThreadHistoryEntry,
+  isCurrent: boolean,
+): ThreadHistoryEntry {
+  const summary = sanitizeDisplayLabel(entry.summary, defaultHistorySummary(entry.kind));
+  const markdown = entry.markdown !== undefined ? redactSecrets(entry.markdown) : undefined;
+  const attention =
+    entry.attention !== undefined
+      ? sanitizeAttentionRequest(entry.attention, isCurrent)
+      : undefined;
+  return {
+    id: entry.id,
+    kind: entry.kind,
+    ...(entry.turnId !== undefined ? { turnId: entry.turnId } : {}),
+    ...(entry.createdAt !== undefined ? { createdAt: entry.createdAt } : {}),
+    ...(entry.status !== undefined ? { status: entry.status } : {}),
+    ...(entry.toolType !== undefined ? { toolType: entry.toolType } : {}),
+    summary,
+    ...(markdown !== undefined ? { markdown } : {}),
+    ...(attention !== undefined ? { attention } : {}),
+  };
+}
+
 export function createCompanion(options: CompanionOptions = {}): Companion {
   const now = options.now ?? (() => new Date());
   const records = new Map<string, StoredSubjectRecord>();
@@ -377,35 +453,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       }
     }
 
-    const sanitizedAttention: ReadonlyArray<AttentionRequest> = obs.attention.map((item) => {
-      const requestId = item.requestId || item.id || "req-unknown";
-      const summary = sanitizeOptionalLabel(item.summary);
-      const operation = sanitizeOptionalLabel(item.operation);
-      const resource = sanitizeOptionalLabel(item.resource);
-      const scope = sanitizeOptionalLabel(item.scope);
-      const prompt = sanitizeOptionalLabel(item.prompt);
-      const choices = item.choices?.map((c) => ({
-        id: c.id,
-        label: sanitizeDisplayLabel(c.label, c.id),
-      }));
-      const questionId = item.questionId;
-      const questionHeader = sanitizeOptionalLabel(item.questionHeader);
-      return {
-        ...(item.id !== undefined ? { id: item.id } : {}),
-        requestId,
-        kind: item.kind,
-        ...(item.turnId !== undefined ? { turnId: item.turnId } : {}),
-        live: freshness === "current" ? item.live : false,
-        ...(summary !== undefined ? { summary } : {}),
-        ...(operation !== undefined ? { operation } : {}),
-        ...(resource !== undefined ? { resource } : {}),
-        ...(scope !== undefined ? { scope } : {}),
-        ...(prompt !== undefined ? { prompt } : {}),
-        ...(choices !== undefined ? { choices } : {}),
-        ...(questionId !== undefined ? { questionId } : {}),
-        ...(questionHeader !== undefined ? { questionHeader } : {}),
-      };
-    });
+    const sanitizedAttention: ReadonlyArray<AttentionRequest> = obs.attention.map((item) =>
+      sanitizeAttentionRequest(item, freshness === "current"),
+    );
 
     const capabilities = normalizeCapabilities(
       obs.coverage,
@@ -1017,6 +1067,38 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
 
       const exhaustive: never = command;
       throw new Error(`Unhandled command: ${JSON.stringify(exhaustive)}`);
+    },
+
+    async getHistory(input: GetThreadHistoryInput): Promise<ThreadHistoryPage> {
+      const subjectId = formatSubjectKey(input.subjectKey);
+      const record = records.get(subjectId);
+      if (!record) {
+        throw new CompanionCommandError(
+          "subject_not_found",
+          `Watched subject not found: ${subjectId}`,
+        );
+      }
+      if (record.sourceId === "t3-engine" && !engineStatus.connected) {
+        throw new CompanionCommandError(
+          "engine_unavailable",
+          "Cannot fetch conversation history while the engine is disconnected.",
+        );
+      }
+      const handlers = handlersBySource.get(record.sourceId);
+      if (!handlers?.getHistory) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Source adapter '${record.sourceId}' does not support conversation history.`,
+        );
+      }
+      const rawPage = await handlers.getHistory(input);
+      const isCurrent = record.subject.freshness === "current";
+      return {
+        subjectId,
+        entries: rawPage.entries.map((entry) => sanitizeHistoryEntry(entry, isCurrent)),
+        nextCursor: rawPage.nextCursor ?? null,
+        hasMore: Boolean(rawPage.hasMore),
+      };
     },
 
     async dispose() {

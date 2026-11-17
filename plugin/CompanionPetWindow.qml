@@ -14,6 +14,16 @@ PanelWindow {
   readonly property int petSize: 56
   readonly property string uiFont: controller ? controller.uiFont : Style.font.family
 
+  onOverlayOpenChanged: {
+    if (overlayOpen) {
+      Qt.callLater(function() {
+        if (petWindow.overlayOpen) {
+          trayContent.forceActiveFocus()
+        }
+      })
+    }
+  }
+
   visible: controller ? controller.detached : false
   screen: controller && controller.petScreen ? controller.petScreen : (Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
   color: "transparent"
@@ -299,6 +309,7 @@ PanelWindow {
       // Shared Unified Tray Content
       CompanionTrayContent {
         id: trayContent
+        focus: true
         width: parent.width
         height: parent.height - Style.space(28)
         controller: petWindow.controller

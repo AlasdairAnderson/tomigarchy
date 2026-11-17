@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "candidate": {
+    "repository": "AlasdairAnderson/tomigarchy",
+    "branch": "t3/implement-issue-56",
+    "commit": "076a639acba7f3eb8532b3a82a497ed767cdd289",
+    "tree": "a92b919f067d83c790044f2f604de76dad55c475",
+    "clean": false,
+    "dirtyPatchSha256": "93054edba5687079162277325cbedab72b5ea1e3e53fc24b84b27ae8b49f3e81",
+    "base": "96de2b2d8069d3e5a6b394a3e6a799f577b9d51a"
+  },
+  "base": "96de2b2d8069d3e5a6b394a3e6a799f577b9d51a",
+  "planHash": null,
+  "reviewer": "Codex fresh Standards and Spec reviewers, current conversation",
+  "reviewedAt": "2026-11-17T19:31:35.859289+00:00",
+  "status": "approved",
+  "resolution": "resolved",
+  "references": [
+    "Latest two-axis code review in current conversation: Standards 0, Spec 0",
+    "/home/kingbooty/.t3/worktrees/tomigarchy/t3-2db01e8a-72db74e7b115a7a8/.scratch/resolve-findings/issue-56/review-drafts/report.md"
+  ],
+  "limitation": "Attributable review snapshot; not a valid final completion record because an owner-maintained governing plan/planHash and clean candidate are unavailable."
+}

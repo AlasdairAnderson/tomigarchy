@@ -137,6 +137,20 @@ async function verify() {
     throw new Error("decodeAnswerRequest failed to map questionId key");
   }
   console.log("  ✓ Question answering schema normalization and key-binding verified");
+
+  // 7. Verify read-only on-demand conversation history socket query against live engine
+  const historyResp = (await sendSocketCommand(socketPath, {
+    command: "getHistory",
+    subjectId: liveSubjectId,
+    limit: 10,
+  })) as SocketResponse<unknown> & { history?: { subjectId: string; entries: unknown[] } };
+
+  if (!historyResp.ok || !historyResp.history || historyResp.history.subjectId !== liveSubjectId) {
+    throw new Error(`Expected getHistory to return history for live thread: ${historyResp.error}`);
+  }
+  console.log(
+    `  ✓ Live thread history socket query verified (${historyResp.history.entries.length} entries)`,
+  );
 }
 
 verify().catch((err) => {

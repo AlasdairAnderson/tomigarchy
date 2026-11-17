@@ -1,0 +1,8 @@
+    if (existing.loading || existing.loadingOlder) {
+      if (!appendOlder && existing.loadingOlder) {
+        var queued = cloneObj(root.pendingHistoryRefreshBySubject)
+        queued[subjectId] = true
+        root.pendingHistoryRefreshBySubject = queued
+      }
+      return
+    }

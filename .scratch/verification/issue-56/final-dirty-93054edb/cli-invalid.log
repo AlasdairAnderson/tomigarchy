@@ -1,0 +1,2 @@
+Invalid subject ID format: "invalid-id".
+Usage: tomigarchy [companion] history <subjectId> [--cursor=CURSOR]
