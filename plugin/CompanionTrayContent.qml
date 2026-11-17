@@ -1105,48 +1105,25 @@ Item {
                       anchors.verticalCenter: parent.verticalCenter
                     }
 
-                    function triggerSteer() {
-                      if (promptInput.text.trim() !== "") {
-                        root.submitPrompt(subjectCard.modelData.id, promptInput.text.trim(), "steer")
-                        promptInput.text = ""
-                      }
-                    }
-
-                    function triggerQueue() {
-                      if (promptInput.text.trim() !== "") {
-                        root.submitPrompt(subjectCard.modelData.id, promptInput.text.trim(), "queue")
-                        promptInput.text = ""
-                      }
-                    }
-
-                    function triggerSend() {
-                      if (promptInput.text.trim() !== "") {
-                        root.submitPrompt(subjectCard.modelData.id, promptInput.text.trim())
+                    function submitMode(deliveryMode) {
+                      var trimmed = promptInput.text.trim()
+                      if (trimmed !== "") {
+                        root.submitPrompt(subjectCard.modelData.id, trimmed, deliveryMode)
                         promptInput.text = ""
                       }
                     }
 
                     Keys.onPressed: function(event) {
                       if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                        if (subjectCard.modelData.execution === "running") {
-                          if (event.modifiers & Qt.ShiftModifier) {
-                            promptInput.triggerQueue()
-                          } else {
-                            promptInput.triggerSteer()
-                          }
-                        } else {
-                          promptInput.triggerSend()
-                        }
+                        var isRunning = subjectCard.modelData.execution === "running"
+                        var mode = isRunning ? ((event.modifiers & Qt.ShiftModifier) ? "queue" : "steer") : undefined
+                        promptInput.submitMode(mode)
                         event.accepted = true
                       }
                     }
 
                     onAccepted: {
-                      if (subjectCard.modelData.execution === "running") {
-                        promptInput.triggerSteer()
-                      } else {
-                        promptInput.triggerSend()
-                      }
+                      promptInput.submitMode(subjectCard.modelData.execution === "running" ? "steer" : undefined)
                     }
                   }
                 }
@@ -1155,87 +1132,45 @@ Item {
                   id: promptButtonsRow
                   spacing: Style.space(4)
 
-                  // Steer button for running chats (Enter)
-                  Rectangle {
-                    id: steerBtn
-                    visible: subjectCard.modelData.execution === "running"
-                    height: Style.space(26)
-                    width: steerText.implicitWidth + Style.space(12)
-                    radius: Style.space(4)
-                    color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.25)
-                    border.width: 1
-                    border.color: Commons.Color.accent
+                  Repeater {
+                    model: subjectCard.modelData.execution === "running"
+                      ? [
+                          { label: "Steer ↵", mode: "steer", accent: true },
+                          { label: "Queue ⇧↵", mode: "queue", accent: false }
+                        ]
+                      : [
+                          { label: "Send", mode: "", accent: true }
+                        ]
 
-                    Text {
-                      id: steerText
-                      anchors.centerIn: parent
-                      text: "Steer ↵"
-                      color: Commons.Color.accent
-                      font.family: root.uiFont
-                      font.pixelSize: Style.font.caption
-                      font.bold: true
-                    }
+                    delegate: Rectangle {
+                      id: actionBtn
+                      required property var modelData
+                      height: Style.space(26)
+                      width: actionText.implicitWidth + Style.space(12)
+                      radius: Style.space(4)
+                      color: actionBtn.modelData.accent
+                        ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.25)
+                        : Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.1)
+                      border.width: 1
+                      border.color: actionBtn.modelData.accent
+                        ? Commons.Color.accent
+                        : Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.25)
 
-                    MouseArea {
-                      anchors.fill: parent
-                      cursorShape: Qt.PointingHandCursor
-                      onClicked: promptInput.triggerSteer()
-                    }
-                  }
+                      Text {
+                        id: actionText
+                        anchors.centerIn: parent
+                        text: actionBtn.modelData.label
+                        color: actionBtn.modelData.accent ? Commons.Color.accent : Commons.Color.foreground
+                        font.family: root.uiFont
+                        font.pixelSize: Style.font.caption
+                        font.bold: true
+                      }
 
-                  // Queue button for running chats (Shift+Enter)
-                  Rectangle {
-                    id: queueBtn
-                    visible: subjectCard.modelData.execution === "running"
-                    height: Style.space(26)
-                    width: queueText.implicitWidth + Style.space(12)
-                    radius: Style.space(4)
-                    color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.1)
-                    border.width: 1
-                    border.color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.25)
-
-                    Text {
-                      id: queueText
-                      anchors.centerIn: parent
-                      text: "Queue ⇧↵"
-                      color: Commons.Color.foreground
-                      font.family: root.uiFont
-                      font.pixelSize: Style.font.caption
-                      font.bold: true
-                    }
-
-                    MouseArea {
-                      anchors.fill: parent
-                      cursorShape: Qt.PointingHandCursor
-                      onClicked: promptInput.triggerQueue()
-                    }
-                  }
-
-                  // Send button for idle chats
-                  Rectangle {
-                    id: sendBtn
-                    visible: subjectCard.modelData.execution !== "running"
-                    height: Style.space(26)
-                    width: sendText.implicitWidth + Style.space(12)
-                    radius: Style.space(4)
-                    color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.25)
-                    border.width: 1
-                    border.color: Commons.Color.accent
-
-                    Text {
-                      id: sendText
-                      anchors.centerIn: parent
-                      text: "Send"
-                      color: Commons.Color.accent
-                      font.family: root.uiFont
-                      font.pixelSize: Style.font.caption
-                      font.bold: true
-                    }
-
-                    MouseArea {
-                      anchors.fill: parent
-                      cursorShape: Qt.PointingHandCursor
-                      onClicked: promptInput.triggerSend()
+                      MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: promptInput.submitMode(actionBtn.modelData.mode || undefined)
+                      }
                     }
                   }
                 }

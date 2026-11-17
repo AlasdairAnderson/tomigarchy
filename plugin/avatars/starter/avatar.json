@@ -6,7 +6,7 @@
   "version": "1.0.0",
   "author": "Tomigarchy",
   "license": "CC0-1.0",
-  "description": "Original pixel-art companion sentinel with live state animations",
+  "description": "Original pixel-art Tomigarchy sentinel with live state animations",
   "spriteSheet": "sprites.png",
   "frameWidth": 32,
   "frameHeight": 32,

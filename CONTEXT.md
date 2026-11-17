@@ -1,33 +1,34 @@
-# Agent Companion (ADR-0005)
+# Tomigarchy (ADR-0005 / ADR-0007)
 
-A native Linux / Omarchy desktop companion that provides persistent awareness and interactive steering across agent threads running on an upstream-tracked headless T3 Code engine (`vendor/t3code`).
+A native Linux / Omarchy desktop awareness and interactive steering surface (**Tomigarchy** in UI copy; **Companion** in daemon/code modules) across agent threads running on an upstream-tracked headless T3 Code engine (`vendor/t3code`).
 
 ## Architectural Authority
 
-Follows [ADR-0005](docs/adr/0005-t3code-engine-orchestration-and-omarchy-companion.md) and [ADR-0006](docs/adr/0006-claude-code-and-multi-account-management.md), superseding ADR-0001, ADR-0002, and ADR-0003, and deepening ADR-0004:
+Follows [ADR-0005](docs/adr/0005-t3code-engine-orchestration-and-omarchy-companion.md), [ADR-0006](docs/adr/0006-claude-code-and-multi-account-management.md), and [ADR-0007](docs/adr/0007-mid-turn-steering-stop-and-tomigarchy-vocabulary.md), superseding ADR-0001, ADR-0002, and ADR-0003, and deepening ADR-0004:
 - **T3 Code Engine (`vendor/t3code/`)**: The authoritative headless orchestrator. Owns thread creation, model execution loops, turn settlement, workspace directory normalization, and runtime request resolution. The vendor seam remains 100% untouched and unpatched.
-- **Companion Aggregator (`companion/`)**: A reactive headless daemon (`@tomigarchy/companion`). Connects to the T3 engine via Effect RPC / Unix socket, projects live thread states into a unified presentation `snapshot.json`, and routes UI commands (`start`, `prompt`, `approve`, `answer`, `resume`, `auth`) back to the engine.
-- **Omarchy Presentation Plugin (`plugin/`)**: Native Quickshell plugin. Renders swappable avatar animations based on aggregate priority (`attention` > `failed` > `unread_outcome` > `running` > `idle`) across dual desktop surfaces (docked bar widget and detachable floating desktop pet).
+- **Companion Aggregator (`companion/`)**: A reactive headless daemon (`@tomigarchy/companion`). Connects to the T3 engine via Effect RPC / Unix socket, projects live thread states into a unified presentation `snapshot.json`, and routes UI commands (`start`, `prompt`, `stop`, `approve`, `answer`, `resume`, `auth`) back to the engine.
+- **Omarchy Presentation Plugin (`plugin/`)**: Native Quickshell plugin. Renders swappable avatar animations based on aggregate priority (`attention` > `failed` > `unread_outcome` > `running` > `idle`) across dual desktop surfaces (**Docked Tomigarchy** bar widget and **Detached Tomigarchy** floating surface).
 
 ## Retired Seams
 
 - **Retire Window Focus Jumping**: Window-address tracking, foreign CLI hook multiplexing, and window-focus jumping across Hyprland are retired from the core companion model.
-- **Strict Capability Set**: Capabilities are strictly `acknowledge`, `prompt`, `approve`, `answer`, `start`, and `resume`.
+- **Strict Capability Set**: Capabilities are strictly `acknowledge`, `prompt`, `stop`, `approve`, `answer`, `start`, and `resume` (`stop` is exposed on managed subjects only while `execution === "running"`).
 - **Decoupled Request Contracts**: Permission approvals (`approve`) and user-input questions (`answer`) are cleanly decoupled, turn-bound, and schema-key mapped.
+- **No Active-Run Restart on `prompt`**: Prompting a running thread dispatches `steer` (default, `steer_active`) or `queue` (`queue_after_active`); interrupting work is explicit via `stop`.
 
 ## Language & Domain Concepts
 
-**Companion**:
-The user's desktop character and attention surface across watched agent threads.
-_Avoid_: ChatGPT clone
+**Tomigarchy** (UI / user-facing) / **Companion** (internal daemon & codebase):
+The user's desktop character and attention surface across watched agent threads. User-facing plugin strings, tooltips, and metadata refer to the character as **Tomigarchy**; internal daemon APIs, symbols, and technical plugin IDs (`tomigarchy.companion`) retain **Companion**.
+_Avoid_: ChatGPT clone; avoid `"companion"` or `"pet"` in user-facing UI labels.
 
 **Avatar**:
-A replaceable character pack whose animations express the companion's highest-priority state.
+A replaceable character pack whose animations express Tomigarchy's highest-priority state.
 _Avoid_: Theme, skin
 
-**Dual-Surface Companion UX**:
-- **Docked Surface**: Companion avatar and activity indicators embedded cleanly in the Omarchy panel.
-- **Detached Surface (Desktop Pet)**: Transparent, borderless layer-shell window displaying the animated avatar freely positioned and draggable on the desktop. Clicking opens the companion card overlay; double-clicking or docking returns it to the panel.
+**Dual-Surface Tomigarchy UX**:
+- **Docked Tomigarchy**: Tomigarchy avatar and activity indicators embedded cleanly in the Omarchy panel.
+- **Detached Tomigarchy**: Transparent, borderless layer-shell window displaying the animated avatar freely positioned and draggable on the desktop (implemented internally by `CompanionPetWindow`). Clicking opens the Tomigarchy card overlay; double-clicking or docking returns it to the panel.
 
 **Watched Subject**:
 An agent thread whose activity, outcomes, and attention requests the companion tracks.
@@ -38,12 +39,15 @@ The agent product carrying out work (e.g. Codex or Claude Code), supported behin
 **Provider Instance (Account / Profile)**:
 A configured instance of an agent provider with its own identity, credentials, environment, and rate limits (e.g., `claude:work`, `claude:personal`, `codex:default`). Bound to threads at creation.
 
-**Thread**:
-A continuing conversation with one agent provider, containing successive turns and any explicitly linked child threads.
+**Thread** (domain & code) / **Chat** (UI / user-facing):
+A continuing conversation with one agent provider, containing successive turns and any explicitly linked child threads. Use **Thread** in domain models, daemon contracts, and tests; label threads as **chats** in user-facing UI strings (retiring `"thread"` and `"session"` in UI copy).
 _Avoid_: Task (when referring to the conversation)
 
 **Turn**:
-One attempt by an agent to respond or carry out work within a thread. A finished turn does not establish that the user's whole task is complete.
+One attempt by an agent to respond or carry out work within a thread. A finished turn does not establish that the user's whole task is complete. When a turn is interrupted via `stop`, it settles with an `interrupted` turn outcome.
+
+**Prompt Delivery Mode (`steer` vs `queue`)**:
+When `execution === "running"`, `prompt` accepts `deliveryMode: "steer"` (default, `Enter`, injects into the active turn via `steer_active`) or `"queue"` (`Shift+Enter`, queues a follow-up via `queue_after_active`). When `execution === "idle"`, `prompt` starts immediately (`start_immediately`).
 
 **Attention Request**:
 An unresolved request for user input (`answer`), permission (`approve`), or intervention associated with a watched subject. It can coexist with ongoing work.
@@ -58,4 +62,4 @@ A known conversation for which no current execution observation has been establi
 The confidence that the last observation still describes current activity: `current`, `stale`, or `unknown`.
 
 **Unread Outcome**:
-A reported turn or subject result the user has not yet acknowledged in the companion. Acknowledging it does not resolve an attention request.
+A reported turn or subject result the user has not yet acknowledged (`completed`, `failed`, or `interrupted`). Acknowledging it does not resolve an attention request.

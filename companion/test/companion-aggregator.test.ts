@@ -546,7 +546,7 @@ describe("Companion WatchedSubject normalization and priority reduction", () => 
       nativeId: "thread-delivery-modes",
     };
 
-    const promptCalls: Array<{ key: SubjectKey; text: string; options?: { deliveryMode?: string } }> = [];
+    const promptCalls: Array<{ key: SubjectKey; text: string; options?: { deliveryMode?: string | undefined } | undefined }> = [];
     companion.registerSourceHandlers("t3-engine", {
       prompt: async (key, text, options) => {
         promptCalls.push({ key, text, options });

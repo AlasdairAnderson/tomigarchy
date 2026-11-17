@@ -85,7 +85,8 @@ Panel {
     function toggleDetached(): void { root.toggleDetached() }
     function selectAvatar(id: string): void { root.selectAvatarPack(id) }
     function acknowledge(subjectId: string): void { root.acknowledgeSubject(subjectId) }
-    function prompt(subjectId: string, text: string, deliveryMode: string): void { root.promptSubject(subjectId, text, deliveryMode) }
+    function prompt(subjectId: string, text: string): void { root.promptSubject(subjectId, text) }
+    function promptWithMode(subjectId: string, text: string, deliveryMode: string): void { root.promptSubject(subjectId, text, deliveryMode) }
     function stop(subjectId: string): void { root.stopSubject(subjectId) }
     function resume(subjectId: string, prompt: string): void { root.resumeSubject(subjectId, prompt) }
     function approve(subjectId: string, requestId: string, turnId: string, decision: string): void { root.approveSubject(subjectId, requestId, turnId, decision) }

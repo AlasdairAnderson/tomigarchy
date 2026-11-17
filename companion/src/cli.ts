@@ -132,7 +132,7 @@ export function decodePromptRequest(req: Record<string, unknown>): {
   deliveryMode?: PromptDeliveryMode;
 } {
   const subjectKey = parseSubjectKeyFromRequest(req);
-  const rawMode = req.deliveryMode ?? req.mode;
+  const rawMode = req.deliveryMode;
   if (
     rawMode !== undefined &&
     rawMode !== null &&
@@ -258,39 +258,8 @@ export async function sendSocketCommand(
   });
 }
 
-export async function runDaemon(): Promise<void> {
-  const paths = resolveXdgPaths();
-  FS.mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 });
-  FS.mkdirSync(paths.runtimeDir, { recursive: true, mode: 0o700 });
-
-  let runtime: any;
-  let companion: any;
-  try {
-    runtime = await startCompanionRuntime({
-      companionOptions: {
-        stateFile: paths.statePath,
-        snapshotFile: paths.snapshotPath,
-      },
-    });
-    companion = runtime.companion;
-  } catch (err: any) {
-    console.warn(`[tomigarchy-companion] Managed engine startup deferred (${err?.message}); running standalone aggregator.`);
-    companion = createCompanion({
-      stateFile: paths.statePath,
-      snapshotFile: paths.snapshotPath,
-    });
-  }
-
-  // Clean up existing dead socket
-  try {
-    if (FS.existsSync(paths.socketPath)) {
-      FS.unlinkSync(paths.socketPath);
-    }
-  } catch {
-    /* ignore */
-  }
-
-  const server = Net.createServer((socket) => {
+export function createDaemonSocketServer(companion: ReturnType<typeof createCompanion>): Net.Server {
+  return Net.createServer((socket) => {
     let buf = "";
     socket.on("data", async (chunk) => {
       buf += chunk.toString("utf8");
@@ -331,7 +300,7 @@ export async function runDaemon(): Promise<void> {
               providerId: "codex",
               cwd: decoded.cwd,
               prompt: decoded.prompt,
-              title: decoded.title,
+              ...(decoded.title !== undefined ? { title: decoded.title } : {}),
             });
           });
         } else if (req.command === "prompt") {
@@ -345,14 +314,14 @@ export async function runDaemon(): Promise<void> {
             });
           });
         } else if (req.command === "stop") {
-          await handleDispatch(() => {
-            const key = requireSocketSubject();
-            if (!key) return;
-            return companion.dispatch({
+          const key = requireSocketSubject();
+          if (!key) return;
+          await handleDispatch(() =>
+            companion.dispatch({
               type: "stop",
               subjectKey: key,
-            });
-          });
+            }),
+          );
         } else if (req.command === "approve") {
           await handleDispatch(() => {
             const decoded = decodeApproveRequest(req);
@@ -374,7 +343,7 @@ export async function runDaemon(): Promise<void> {
               requestId: decoded.requestId,
               text: decoded.text,
               ...(decoded.questionId !== undefined ? { questionId: decoded.questionId } : {}),
-              answers: decoded.answers,
+              ...(decoded.answers !== undefined ? { answers: decoded.answers } : {}),
             });
           });
         } else if (req.command === "resume") {
@@ -383,7 +352,7 @@ export async function runDaemon(): Promise<void> {
             return companion.dispatch({
               type: "resume",
               subjectKey: decoded.subjectKey,
-              prompt: decoded.prompt,
+              ...(decoded.prompt !== undefined ? { prompt: decoded.prompt } : {}),
             });
           });
         } else if (req.command === "configureProvider") {
@@ -391,28 +360,28 @@ export async function runDaemon(): Promise<void> {
             type: "configureProvider",
             providerId: "codex",
             setupMode: req.setupMode === "managed" ? "managed" : "existing",
-            binaryPath: req.binaryPath ? String(req.binaryPath) : undefined,
-            homePath: req.homePath ? String(req.homePath) : undefined,
-            shadowHomePath: req.shadowHomePath ? String(req.shadowHomePath) : undefined,
-            launchArgs: req.launchArgs ? String(req.launchArgs) : undefined,
+            ...(req.binaryPath ? { binaryPath: String(req.binaryPath) } : {}),
+            ...(req.homePath ? { homePath: String(req.homePath) } : {}),
+            ...(req.shadowHomePath ? { shadowHomePath: String(req.shadowHomePath) } : {}),
+            ...(req.launchArgs ? { launchArgs: String(req.launchArgs) } : {}),
           }));
         } else if (req.command === "authStart") {
           await handleDispatch(() => companion.dispatch({
             type: "authStart",
             providerId: "codex",
-            instanceId: req.instanceId ? String(req.instanceId) : undefined,
+            ...(req.instanceId ? { instanceId: String(req.instanceId) } : {}),
           }));
         } else if (req.command === "authCancel") {
           await handleDispatch(() => companion.dispatch({
             type: "authCancel",
             providerId: "codex",
-            instanceId: req.instanceId ? String(req.instanceId) : undefined,
+            ...(req.instanceId ? { instanceId: String(req.instanceId) } : {}),
           }));
         } else if (req.command === "authLogout") {
           await handleDispatch(() => companion.dispatch({
             type: "authLogout",
             providerId: "codex",
-            instanceId: req.instanceId ? String(req.instanceId) : undefined,
+            ...(req.instanceId ? { instanceId: String(req.instanceId) } : {}),
           }));
         } else if (req.command === "getSnapshot") {
           socket.write(JSON.stringify({ ok: true, snapshot: companion.getSnapshot() }) + "\n");
@@ -426,6 +395,41 @@ export async function runDaemon(): Promise<void> {
       }
     });
   });
+}
+
+export async function runDaemon(): Promise<void> {
+  const paths = resolveXdgPaths();
+  FS.mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 });
+  FS.mkdirSync(paths.runtimeDir, { recursive: true, mode: 0o700 });
+
+  let runtime: any;
+  let companion: any;
+  try {
+    runtime = await startCompanionRuntime({
+      companionOptions: {
+        stateFile: paths.statePath,
+        snapshotFile: paths.snapshotPath,
+      },
+    });
+    companion = runtime.companion;
+  } catch (err: any) {
+    console.warn(`[tomigarchy-companion] Managed engine startup deferred (${err?.message}); running standalone aggregator.`);
+    companion = createCompanion({
+      stateFile: paths.statePath,
+      snapshotFile: paths.snapshotPath,
+    });
+  }
+
+  // Clean up existing dead socket
+  try {
+    if (FS.existsSync(paths.socketPath)) {
+      FS.unlinkSync(paths.socketPath);
+    }
+  } catch {
+    /* ignore */
+  }
+
+  const server = createDaemonSocketServer(companion);
 
   server.listen(paths.socketPath, () => {
     try {
@@ -530,9 +534,9 @@ export async function runCli(args: string[]): Promise<void> {
       for (let i = 2; i < args.length; i++) {
         const arg = args[i];
         if (!arg) continue;
-        if (arg === "--queue" || arg === "--mode=queue") {
+        if (arg === "--queue") {
           deliveryMode = "queue";
-        } else if (arg === "--steer" || arg === "--mode=steer") {
+        } else if (arg === "--steer") {
           deliveryMode = "steer";
         } else {
           messageTokens.push(arg);

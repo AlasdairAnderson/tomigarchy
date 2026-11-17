@@ -845,8 +845,9 @@ export async function startCompanionRuntime(
       return;
     }
 
-    const hasSequenceGap = lastEngineSequence > 0 && item.sequence > lastEngineSequence + 1;
-    lastEngineSequence = item.sequence;
+    if (item.sequence > lastEngineSequence) {
+      lastEngineSequence = item.sequence;
+    }
 
     if (item.kind === "project.updated" || item.kind === "project.removed") {
       if (item.kind === "project.updated") {
@@ -854,23 +855,17 @@ export async function startCompanionRuntime(
       } else {
         projectsById.delete(item.projectId);
       }
-      if (hasSequenceGap) {
-        companion.markSourceDisconnected(T3_ENGINE_SOURCE_ID, {
-          diagnostic: "Detected sequence gap on engine project stream",
-        });
-      }
       return;
     }
 
-    adapterSequence += hasSequenceGap ? 2 : 1;
-
     const dispatchSubjectRemove = (threadId: string, instanceId: string, sequence: number) => {
       threadsById.delete(threadId);
+      adapterSequence += 1;
       companion.ingestSourceEvent({
         sourceId: T3_ENGINE_SOURCE_ID,
         epoch,
         sequence: adapterSequence,
-        eventId: `engine-seq-${sequence}`,
+        eventId: `engine-seq-${sequence}-${adapterSequence}`,
         kind: "subject.remove",
         subjectKey: {
           environmentId,
@@ -914,11 +909,12 @@ export async function startCompanionRuntime(
       });
       if (!mapped) return;
 
+      adapterSequence += 1;
       companion.ingestSourceEvent({
         sourceId: T3_ENGINE_SOURCE_ID,
         epoch,
         sequence: adapterSequence,
-        eventId: `engine-seq-${item.sequence}`,
+        eventId: `engine-seq-${item.sequence}-${adapterSequence}`,
         kind: "subject.upsert",
         subject: mapped,
       });
@@ -1029,6 +1025,29 @@ export async function startCompanionRuntime(
     return thread;
   };
 
+  const requireManagedThread = (subjectKey: SubjectKey): OrchestrationV2ThreadShell => {
+    if (subjectKey.environmentId !== environmentId) {
+      throw new CompanionCommandError(
+        "identity_mismatch",
+        `Target environment ${subjectKey.environmentId} does not match connected engine ${environmentId}.`,
+      );
+    }
+    const thread = threadsById.get(subjectKey.nativeId);
+    if (!thread) {
+      throw new CompanionCommandError(
+        "subject_not_found",
+        `Thread ${subjectKey.nativeId} not found on connected engine.`,
+      );
+    }
+    if (thread.archivedAt !== null || thread.deletedAt !== null) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Thread ${subjectKey.nativeId} is archived or deleted.`,
+      );
+    }
+    return thread;
+  };
+
   const unregisterHandlers = companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
     start: async (input) => {
       if (input.providerId !== "codex") {
@@ -1096,27 +1115,9 @@ export async function startCompanionRuntime(
     },
 
     prompt: async (subjectKey, text, options) => {
-      if (subjectKey.environmentId !== environmentId) {
-        throw new CompanionCommandError(
-          "identity_mismatch",
-          `Target environment ${subjectKey.environmentId} does not match connected engine ${environmentId}.`,
-        );
-      }
-      const thread = threadsById.get(subjectKey.nativeId);
-      if (!thread) {
-        throw new CompanionCommandError(
-          "subject_not_found",
-          `Thread ${subjectKey.nativeId} not found on connected engine.`,
-        );
-      }
-      if (thread.archivedAt !== null || thread.deletedAt !== null) {
-        throw new CompanionCommandError(
-          "capability_unavailable",
-          `Thread ${subjectKey.nativeId} is archived or deleted.`,
-        );
-      }
+      const thread = requireManagedThread(subjectKey);
       const dispatchMode =
-        thread?.activeRunId != null
+        thread.activeRunId != null
           ? options?.deliveryMode === "queue"
             ? ({ type: "queue_after_active" } as const)
             : ({ type: "steer_active", targetRunId: thread.activeRunId } as const)
@@ -1145,25 +1146,7 @@ export async function startCompanionRuntime(
     },
 
     stop: async (subjectKey) => {
-      if (subjectKey.environmentId !== environmentId) {
-        throw new CompanionCommandError(
-          "identity_mismatch",
-          `Target environment ${subjectKey.environmentId} does not match connected engine ${environmentId}.`,
-        );
-      }
-      const thread = threadsById.get(subjectKey.nativeId);
-      if (!thread) {
-        throw new CompanionCommandError(
-          "subject_not_found",
-          `Thread ${subjectKey.nativeId} not found on connected engine.`,
-        );
-      }
-      if (thread.archivedAt !== null || thread.deletedAt !== null) {
-        throw new CompanionCommandError(
-          "capability_unavailable",
-          `Thread ${subjectKey.nativeId} is archived or deleted.`,
-        );
-      }
+      requireManagedThread(subjectKey);
       try {
         await Effect.runPromise(
           rpcClient["orchestration.dispatchCommand"]({
