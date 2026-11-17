@@ -392,6 +392,11 @@ function findAnimationWithUnreadAlias(
   return undefined;
 }
 
+function extractBaseState(stateKey: string): string {
+  const colonIdx = stateKey.indexOf(":");
+  return colonIdx > 0 ? stateKey.slice(0, colonIdx) : "";
+}
+
 export function resolveAvatarAnimation(
   manifest: AvatarManifest | undefined,
   requestedState: string,
@@ -428,9 +433,8 @@ export function resolveAvatarAnimation(
   }
 
   // 3. Hierarchical <state>:<substate> fallback to base state prefix
-  const colonIdx = requestedState.indexOf(":");
-  if (colonIdx > 0) {
-    const baseState = requestedState.split(":")[0]!;
+  const baseState = extractBaseState(requestedState);
+  if (baseState !== "") {
     const baseMatch = findAnimationWithUnreadAlias(animations, baseState);
     if (baseMatch) {
       return formatResolvedAnimation(baseMatch.def, baseMatch.key, packFps);

@@ -29,12 +29,7 @@ Item {
   readonly property bool animFlipX: currentAnimation.flipX === true
   readonly property string animNext: typeof currentAnimation.next === "string" ? currentAnimation.next : ""
 
-  readonly property bool useSmoothScaling: {
-    if (!root.manifest) return false
-    if (root.manifest.scalingMode === "smooth") return true
-    if (root.manifest.scalingMode === "pixel") return false
-    return root.manifest.smooth === true
-  }
+  readonly property bool useSmoothScaling: Loader.isSmoothScaling(root.manifest)
 
   readonly property alias spriteSmooth: spriteImage.smooth
   readonly property alias spriteMipmap: spriteImage.mipmap
@@ -61,23 +56,22 @@ Item {
     if (root.animNext !== "") {
       return root.animNext
     }
-    var req = root.effectiveRequestedState
-    var colonIdx = req.indexOf(":")
-    if (colonIdx > 0) {
-      return req.split(":")[0]
+    return Loader.extractBaseState(root.effectiveRequestedState)
+  }
+
+  function syncAnimTimer() {
+    if (root.shouldAnimate) {
+      animTimer.restart()
+    } else {
+      animTimer.stop()
     }
-    return ""
   }
 
   function resetPlaybackState() {
     root.currentFrame = 0
     root.loopSleeping = false
     root.clipCompleted = false
-    if (root.shouldAnimate) {
-      animTimer.restart()
-    } else {
-      animTimer.stop()
-    }
+    syncAnimTimer()
   }
 
   onManifestChanged: {
@@ -96,17 +90,11 @@ Item {
   }
 
   onVisibleChanged: {
-    if (root.shouldAnimate) {
-      animTimer.restart()
-    } else {
-      animTimer.stop()
-    }
+    syncAnimTimer()
   }
 
   Component.onCompleted: {
-    if (root.shouldAnimate) {
-      animTimer.restart()
-    }
+    syncAnimTimer()
   }
 
   SequentialAnimation {

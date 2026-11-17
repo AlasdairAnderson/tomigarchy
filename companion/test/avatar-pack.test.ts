@@ -516,7 +516,9 @@ describe("Avatar pack manifest validation, animation resolution, and fallback sa
   it("declares extended timing, chaining, scaling, and sound properties in avatars/schema.json", () => {
     const schemaPath = Path.resolve(__dirname, "../../avatars/schema.json");
     const schema = JSON.parse(FS.readFileSync(schemaPath, "utf8")) as {
-      properties: Record<string, unknown>;
+      properties: Record<string, unknown> & {
+        sounds?: { additionalProperties?: { pattern?: string } };
+      };
       $defs: { animationDef: { properties: Record<string, unknown> } };
     };
 
@@ -527,5 +529,15 @@ describe("Avatar pack manifest validation, animation resolution, and fallback sa
     expect(schema.$defs.animationDef.properties.loopDelayMs).toBeDefined();
     expect(schema.$defs.animationDef.properties.next).toBeDefined();
     expect(schema.$defs.animationDef.properties.flipX).toBeDefined();
+
+    const soundPattern = new RegExp(schema.properties.sounds!.additionalProperties!.pattern!);
+    expect(soundPattern.test("sfx/ping.ogg")).toBe(true);
+    expect(soundPattern.test("sfx/LAND.WAV")).toBe(true);
+    expect(soundPattern.test("../escape.ogg")).toBe(false);
+    expect(soundPattern.test("/abs/sound.wav")).toBe(false);
+    expect(soundPattern.test("\\unc\\sound.wav")).toBe(false);
+    expect(soundPattern.test("C:sound.wav")).toBe(false);
+    expect(soundPattern.test("file://sound.ogg")).toBe(false);
+    expect(soundPattern.test("sfx/bad.mp3")).toBe(false);
   });
 });

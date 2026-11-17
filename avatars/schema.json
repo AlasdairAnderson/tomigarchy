@@ -86,7 +86,7 @@
       "description": "Optional map of state or sub-state keys to relative .ogg or .wav audio files inside the avatar pack directory (<= 512 KB)",
       "additionalProperties": {
         "type": "string",
-        "pattern": "^(?!/)(?!.*(?:^|[\\\\/])\\.\\.(?:[\\\\/]|$)).+\\.(ogg|wav)$"
+        "pattern": "^(?![\\\\/])(?![a-zA-Z]:)(?!.*://)(?!.*(?:^|[\\\\/])\\.\\.(?:[\\\\/]|$)).+\\.(?:[oO][gG][gG]|[wW][aA][vV])$"
       }
     },
     "animations": {

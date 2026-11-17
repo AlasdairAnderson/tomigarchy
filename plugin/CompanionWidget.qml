@@ -218,23 +218,26 @@ Panel {
     var script = 'BASE=$(readlink -f -- "$1" 2>/dev/null || true); shift; for f in "$@"; do ' +
       'if [[ -n "$BASE" && -f "$f" ]]; then REAL=$(readlink -f -- "$f" 2>/dev/null || true); ' +
       'case "$REAL" in "$BASE"/*) SZ=$(stat -c %s -- "$REAL" 2>/dev/null || echo 999999); ' +
-      'if [[ "$SZ" -le 524288 ]]; then echo "1"; else echo "0"; fi ;; ' +
+      'if [[ "$SZ" -le ' + Loader.MAX_AVATAR_SOUND_BYTES + ' ]]; then echo "1"; else echo "0"; fi ;; ' +
       '*) echo "0" ;; esac; else echo "0"; fi; done'
     proc.command = ["bash", "-c", script, "verify", dirPath].concat(paths)
     proc.onExited.connect(function(code) {
+      var allValid = false
       if (code === 0 && collector.text) {
         var lines = String(collector.text).trim().split("\n")
-        var safeSounds = {}
-        for (var j = 0; j < keys.length; j++) {
-          if (lines[j] && lines[j].trim() === "1") {
-            safeSounds[keys[j]] = validated.sounds[keys[j]]
+        if (lines.length === keys.length) {
+          allValid = true
+          for (var j = 0; j < keys.length; j++) {
+            if (!lines[j] || lines[j].trim() !== "1") {
+              allValid = false
+              break
+            }
           }
         }
-        validated.sounds = safeSounds
-      } else {
-        validated.sounds = {}
       }
-      addPack(validated, isBundled)
+      if (allValid) {
+        addPack(validated, isBundled)
+      }
       proc.destroy()
     })
     proc.running = true

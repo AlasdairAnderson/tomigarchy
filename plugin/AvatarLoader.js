@@ -1,6 +1,8 @@
 // Pure JS helpers for avatar manifest validation, animation resolution, and companion status logic.
 .pragma library
 
+var MAX_AVATAR_SOUND_BYTES = 524288;
+
 var DEFAULT_ANIMATION = {
   row: 0,
   frameCount: 1,
@@ -18,6 +20,19 @@ function safeJsonParse(text, fallback) {
   } catch (e) {
     return fallback;
   }
+}
+
+function extractBaseState(stateKey) {
+  if (typeof stateKey !== "string") return "";
+  var colonIdx = stateKey.indexOf(":");
+  return colonIdx > 0 ? stateKey.slice(0, colonIdx) : "";
+}
+
+function isSmoothScaling(manifest) {
+  if (!manifest) return false;
+  if (manifest.scalingMode === "smooth") return true;
+  if (manifest.scalingMode === "pixel") return false;
+  return manifest.smooth === true;
 }
 
 function isSafeRelativePath(candidate) {
@@ -92,24 +107,25 @@ function validateManifest(raw, sourceDir) {
   var validAnims = {};
   for (var key in anims) {
     if (!Object.prototype.hasOwnProperty.call(anims, key)) continue;
-    if (isValidAnimationDef(anims[key])) {
-      var src = anims[key];
-      var entry = {
-        row: src.row,
-        frameCount: src.frameCount,
-        fps: src.fps !== undefined ? src.fps : (raw.fps || 8),
-        loop: src.loop !== undefined ? src.loop : true,
-        loopDelayMs: src.loopDelayMs !== undefined ? src.loopDelayMs : 0,
-        flipX: src.flipX !== undefined ? src.flipX : false
-      };
-      if (src.frameDurations !== undefined) {
-        entry.frameDurations = src.frameDurations.slice();
-      }
-      if (src.next !== undefined) {
-        entry.next = src.next;
-      }
-      validAnims[key] = entry;
+    if (!isValidAnimationDef(anims[key])) {
+      return null;
     }
+    var src = anims[key];
+    var entry = {
+      row: src.row,
+      frameCount: src.frameCount,
+      fps: src.fps !== undefined ? src.fps : (raw.fps || 8),
+      loop: src.loop !== undefined ? src.loop : true,
+      loopDelayMs: src.loopDelayMs !== undefined ? src.loopDelayMs : 0,
+      flipX: src.flipX !== undefined ? src.flipX : false
+    };
+    if (src.frameDurations !== undefined) {
+      entry.frameDurations = src.frameDurations.slice();
+    }
+    if (src.next !== undefined) {
+      entry.next = src.next;
+    }
+    validAnims[key] = entry;
   }
 
   var base = String(sourceDir || "").replace(/\/$/, "");
@@ -223,9 +239,8 @@ function resolveAnimation(manifest, requestedState) {
   }
 
   // 3. Hierarchical <state>:<substate> fallback to base state
-  var colonIdx = req.indexOf(":");
-  if (colonIdx > 0) {
-    var baseState = req.split(":")[0];
+  var baseState = extractBaseState(req);
+  if (baseState !== "") {
     var baseMatch = findAnimationWithUnreadAlias(anims, baseState);
     if (baseMatch) {
       return formatResolvedAnimation(baseMatch.def, baseMatch.key, packFps);
