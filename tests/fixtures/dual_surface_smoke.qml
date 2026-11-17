@@ -453,14 +453,405 @@ ShellRoot {
           harness.passed = false;
         }
         av.destroy();
-        if (harness.passed) {
-          console.log("COMPANION PLUGIN DUAL-SURFACE SMOKE PASS (REPEATABLE LOAD/UNLOAD VERIFIED)");
-        } else {
-          console.error("COMPANION PLUGIN DUAL-SURFACE SMOKE FAIL");
-        }
-        Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
+        runIssue56Cycle();
       }
     }
+  }
+
+  function collectTextNodes(node, out) {
+    if (!node || node.visible === false) return;
+    if (typeof node.text === "string" && node.text.length > 0) {
+      out.push({ text: node.text, maximumLineCount: node.maximumLineCount, elide: node.elide, textFormat: node.textFormat });
+    }
+    if (node.children) {
+      for (var i = 0; i < node.children.length; i++) {
+        collectTextNodes(node.children[i], out);
+      }
+    }
+  }
+
+  property var issue56Widget: null
+  property int issue56Phase: 0
+  property int issue56Retries: 0
+
+  function runIssue56Cycle() {
+    console.log("Cycle 6: Testing Issue #56 active-chat filtering, priority sorting, history pagination, drafts, and focus-scoped cycling...");
+
+    // 1. Verify Loader active-chat filter & priority ordering
+    var filterSnap = {
+      subjects: [
+        { id: "env:agent-thread:codex:main:idle-ack", coverage: "managed", execution: "idle", unreadOutcome: { unread: false }, attention: [] },
+        { id: "env:agent-thread:codex:main:hist", coverage: "historical", execution: "idle", unreadOutcome: { unread: false }, attention: [] },
+        { id: "env:agent-thread:codex:main:run", coverage: "managed", execution: "running", unreadOutcome: { unread: false }, attention: [] },
+        { id: "env:agent-thread:codex:main:unread", coverage: "managed", execution: "idle", unreadOutcome: { unread: true, result: "completed" }, attention: [] },
+        { id: "env:agent-thread:codex:main:failed", coverage: "managed", execution: "idle", unreadOutcome: { unread: true, result: "failed" }, attention: [] },
+        { id: "env:agent-thread:codex:main:attn", coverage: "managed", execution: "running", attention: [{ kind: "approval", requestId: "r1", live: true }] }
+      ]
+    };
+    if (typeof Loader.getActiveChats !== "function") {
+      console.error("SMOKE FAIL: Loader.getActiveChats missing");
+      harness.passed = false;
+      finishSmoke();
+      return;
+    }
+    var ordered = Loader.getActiveChats(filterSnap);
+    if (!ordered || ordered.length !== 4) {
+      console.error("SMOKE FAIL: expected 4 active chats, got " + (ordered ? ordered.length : "null"));
+      harness.passed = false;
+    } else {
+      var expectedIds = [
+        "env:agent-thread:codex:main:attn",
+        "env:agent-thread:codex:main:failed",
+        "env:agent-thread:codex:main:unread",
+        "env:agent-thread:codex:main:run"
+      ];
+      for (var i = 0; i < expectedIds.length; i++) {
+        if (ordered[i].id !== expectedIds[i]) {
+          console.error("SMOKE FAIL: priority order mismatch at " + i + ": got " + ordered[i].id + " expected " + expectedIds[i]);
+          harness.passed = false;
+        }
+      }
+    }
+
+    // 2. Verify Loader.mergeHistoryEntries deduplicates and prepends older turns
+    if (typeof Loader.mergeHistoryEntries !== "function") {
+      console.error("SMOKE FAIL: Loader.mergeHistoryEntries missing");
+      harness.passed = false;
+    } else {
+      var mergedOlder = Loader.mergeHistoryEntries(
+        [{ id: "h-2", summary: "two" }, { id: "h-3", summary: "three" }],
+        [{ id: "h-1", summary: "one" }, { id: "h-2", summary: "two-updated" }],
+        true
+      );
+      if (mergedOlder.length !== 3 || mergedOlder[0].id !== "h-1" || mergedOlder[1].id !== "h-2" || mergedOlder[2].id !== "h-3") {
+        console.error("SMOKE FAIL: mergeHistoryEntries older prepend mismatch: " + JSON.stringify(mergedOlder));
+        harness.passed = false;
+      }
+    }
+
+    // 3. Instantiate live CompanionWidget backed by mock snapshot.json + mock CLI
+    var widgetComp = Qt.createComponent(Qt.resolvedUrl("CompanionWidget.qml"));
+    if (widgetComp.status !== Component.Ready) {
+      console.error("SMOKE FAIL: CompanionWidget reload failed: " + widgetComp.errorString());
+      harness.passed = false;
+      finishSmoke();
+      return;
+    }
+    var w = widgetComp.createObject(scene, { moduleName: "tomigarchy.companion" });
+    if (!w) {
+      console.error("SMOKE FAIL: could not create Issue #56 CompanionWidget");
+      harness.passed = false;
+      finishSmoke();
+      return;
+    }
+    harness.issue56Widget = w;
+    harness.issue56Phase = 1;
+    harness.issue56Retries = 0;
+    issue56Timer.interval = 60;
+    issue56Timer.restart();
+  }
+
+  function seedFallbackIssue56State(w) {
+    w.snapshot = {
+      schemaVersion: 1,
+      revision: 99,
+      generatedAt: new Date().toISOString(),
+      engine: { mode: "managed-headless", connected: true },
+      aggregate: { priority: "attention", freshness: "current", counts: { total: 6, attention: 1, failed: 1, unreadOutcome: 2, running: 2, idle: 4, stale: 0, unknown: 0 } },
+      subjects: [
+        { id: "env:agent-thread:codex:main:thread-idle-ack", coverage: "managed", freshness: "current", execution: "idle", unreadOutcome: { unread: false }, attention: [], capabilities: ["prompt"], title: "Idle Acknowledged Chat", workspaceLabel: "tomigarchy" },
+        { id: "env:agent-thread:codex:main:thread-historical", coverage: "historical", freshness: "current", execution: "idle", attention: [], capabilities: ["resume"], title: "Historical Archived Chat", workspaceLabel: "tomigarchy" },
+        { id: "env:agent-thread:codex:main:thread-running", coverage: "managed", freshness: "current", execution: "running", attention: [], capabilities: ["prompt", "stop"], title: "Running Background Chat", workspaceLabel: "tomigarchy" },
+        { id: "env:agent-thread:codex:main:thread-unread", coverage: "managed", freshness: "current", execution: "idle", unreadOutcome: { unread: true, result: "completed" }, capabilities: ["prompt", "acknowledge"], title: "Unread Completed Chat", workspaceLabel: "tomigarchy" },
+        { id: "env:agent-thread:codex:main:thread-failed", coverage: "managed", freshness: "current", execution: "idle", unreadOutcome: { unread: true, result: "failed" }, capabilities: ["prompt", "acknowledge"], title: "Failed Unread Chat", workspaceLabel: "tomigarchy" },
+        { id: "env:agent-thread:codex:main:thread-attention", coverage: "managed", freshness: "current", execution: "running", attention: [{ kind: "approval", requestId: "req-1", turnId: "turn-1", operation: "execute_command", resource: "npm test", prompt: "Run test suite?", live: true, choices: [{ id: "accept", label: "Accept", style: "accent" }] }], capabilities: ["prompt", "approve", "stop"], title: "Implementing active chat history UX", workspaceLabel: "tomigarchy" }
+      ]
+    };
+    var histMap = {};
+    histMap["env:agent-thread:codex:main:thread-attention"] = {
+      entries: [
+        { id: "h-old-1", kind: "user_message", markdown: "Older prompt message", summary: "Older prompt message" },
+        { id: "h-new-2", kind: "tool_activity", toolType: "command", status: "completed", summary: "npm test passed in 1.2s" },
+        { id: "h-new-4", kind: "assistant_message", markdown: "**Ready!** Waiting on your approval.", summary: "Ready! Waiting on your approval." }
+      ],
+      nextCursor: null,
+      hasMore: false,
+      loading: false,
+      loadingOlder: false,
+      error: ""
+    };
+    w.historyBySubjectId = histMap;
+  }
+
+  Timer {
+    id: issue56Timer
+    repeat: false
+    onTriggered: {
+      var w = harness.issue56Widget;
+      if (!w) return;
+      var hasFixtureEnv = Quickshell.env("TOMIGARCHY_PLUGIN_SMOKE_FIXTURE") === "1";
+
+      var attnId = "env:agent-thread:codex:main:thread-attention";
+      var failedId = "env:agent-thread:codex:main:thread-failed";
+      var unreadId = "env:agent-thread:codex:main:thread-unread";
+      var runId = "env:agent-thread:codex:main:thread-running";
+
+      if (harness.issue56Phase === 1) {
+        if (!hasFixtureEnv) {
+          harness.seedFallbackIssue56State(w);
+          harness.issue56Phase = 3;
+          issue56Timer.interval = 20;
+          issue56Timer.restart();
+          return;
+        }
+        if (!w.activeChats || w.activeChats.length !== 4) {
+          harness.issue56Retries += 1;
+          if (harness.issue56Retries < 30) {
+            issue56Timer.interval = 60;
+            issue56Timer.restart();
+            return;
+          }
+          console.error("SMOKE FAIL: CompanionWidget did not load 4 activeChats from snapshot.json");
+          harness.passed = false;
+          w.destroy();
+          harness.finishSmoke();
+          return;
+        }
+        // Check priority order from real snapshot.json
+        if (w.activeChats[0].id !== attnId || w.activeChats[1].id !== failedId ||
+            w.activeChats[2].id !== unreadId || w.activeChats[3].id !== runId) {
+          console.error("SMOKE FAIL: activeChats snapshot order incorrect: " + JSON.stringify(w.activeChats.map(function(s) { return s.id; })));
+          harness.passed = false;
+        }
+        if (w.selectedChatId !== "") {
+          console.error("SMOKE FAIL: initial selectedChatId must be empty (menu view)");
+          harness.passed = false;
+        }
+
+        // Open first active chat -> triggers CLI history load
+        w.openChat(attnId);
+        if (w.selectedChatId !== attnId) {
+          console.error("SMOKE FAIL: openChat did not set selectedChatId");
+          harness.passed = false;
+        }
+        harness.issue56Phase = 2;
+        harness.issue56Retries = 0;
+        issue56Timer.interval = 80;
+        issue56Timer.restart();
+        return;
+      }
+
+      if (harness.issue56Phase === 2) {
+        var page1 = w.historyBySubjectId ? w.historyBySubjectId[attnId] : null;
+        if (!page1 || !page1.entries || page1.entries.length < 4) {
+          harness.issue56Retries += 1;
+          if (harness.issue56Retries < 30) {
+            issue56Timer.interval = 80;
+            issue56Timer.restart();
+            return;
+          }
+          console.error("SMOKE FAIL: history page 1 not loaded via CLI for " + attnId);
+          harness.passed = false;
+          w.destroy();
+          harness.finishSmoke();
+          return;
+        }
+        if (!page1.hasMore || page1.nextCursor !== "page-older-1") {
+          console.error("SMOKE FAIL: expected hasMore=true and nextCursor=page-older-1");
+          harness.passed = false;
+        }
+        // Trigger Load older turns
+        w.loadOlderTurns(attnId);
+        harness.issue56Phase = 3;
+        harness.issue56Retries = 0;
+        issue56Timer.interval = 80;
+        issue56Timer.restart();
+        return;
+      }
+
+      if (harness.issue56Phase === 3) {
+        if (hasFixtureEnv) {
+          var page2 = w.historyBySubjectId ? w.historyBySubjectId[attnId] : null;
+          if (!page2 || !page2.entries || page2.entries.length < 6) {
+            harness.issue56Retries += 1;
+            if (harness.issue56Retries < 30) {
+              issue56Timer.interval = 80;
+              issue56Timer.restart();
+              return;
+            }
+            console.error("SMOKE FAIL: older turns not prepended for " + attnId);
+            harness.passed = false;
+            w.destroy();
+            harness.finishSmoke();
+            return;
+          }
+          if (page2.entries[0].id !== "h-old-1" || page2.entries[2].id !== "h-new-1" || page2.hasMore !== false) {
+            console.error("SMOKE FAIL: merged pagination entries order/hasMore mismatch");
+            harness.passed = false;
+          }
+        } else {
+          w.selectedChatId = attnId;
+        }
+
+        // Draft preservation across cycling, Back navigation, and Docked <-> Detached
+        w.setDraft(attnId, "Draft A keep me");
+        w.cycleActiveChat(1);
+        if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
+        if (w.selectedChatId !== failedId) {
+          console.error("SMOKE FAIL: cycleActiveChat(1) expected " + failedId + ", got " + w.selectedChatId);
+          harness.passed = false;
+        }
+        w.setDraft(failedId, "Unsent draft for failed chat");
+        w.cycleActiveChat(-1);
+        if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
+        if (w.selectedChatId !== attnId || w.getDraft(attnId) !== "Draft A keep me") {
+          console.error("SMOKE FAIL: cycle back failed or lost Draft A");
+          harness.passed = false;
+        }
+        // Wrap around backwards: attnId -> runId
+        w.cycleActiveChat(-1);
+        if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
+        if (w.selectedChatId !== runId) {
+          console.error("SMOKE FAIL: wrap-around backward expected " + runId + ", got " + w.selectedChatId);
+          harness.passed = false;
+        }
+        // Wrap around forwards: runId -> attnId
+        w.cycleActiveChat(1);
+        if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
+        if (w.selectedChatId !== attnId) {
+          console.error("SMOKE FAIL: wrap-around forward expected " + attnId + ", got " + w.selectedChatId);
+          harness.passed = false;
+        }
+
+        // Back navigation -> re-open -> draft still intact
+        w.goBackToMenu();
+        if (w.selectedChatId !== "") {
+          console.error("SMOKE FAIL: goBackToMenu did not clear selectedChatId");
+          harness.passed = false;
+        }
+        w.openChat(failedId);
+        if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
+        if (w.getDraft(failedId) !== "Unsent draft for failed chat") {
+          console.error("SMOKE FAIL: draft lost after Back navigation");
+          harness.passed = false;
+        }
+
+        // Docked -> Detached -> Docked preserves selectedChatId & drafts
+        w.detach();
+        if (!w.detached || w.selectedChatId !== failedId || w.getDraft(failedId) !== "Unsent draft for failed chat") {
+          console.error("SMOKE FAIL: detach() lost selectedChatId or draft");
+          harness.passed = false;
+        }
+        w.dock();
+        if (w.detached || w.selectedChatId !== failedId || w.getDraft(failedId) !== "Unsent draft for failed chat") {
+          console.error("SMOKE FAIL: dock() lost selectedChatId or draft");
+          harness.passed = false;
+        }
+
+        // Submitting prompt clears draft ONLY for submitted chat
+        w.promptSubject(attnId, "Ship it now");
+        if (w.getDraft(attnId) !== "" || w.getDraft(failedId) !== "Unsent draft for failed chat") {
+          console.error("SMOKE FAIL: promptSubject should clear submitted draft and keep others");
+          harness.passed = false;
+        }
+
+        // 4. CompanionTrayContent view rendering + card-scoped keyboard shortcuts + vocabulary check
+        var trayStage = Qt.createQmlObject('import QtQuick; Item { visible: true; width: 440; height: 540 }', harness);
+        var trayComp = Qt.createComponent(Qt.resolvedUrl("CompanionTrayContent.qml"));
+        var tray = trayComp.createObject(trayStage, { controller: w, width: 420, height: 520 });
+        if (!tray) {
+          console.error("SMOKE FAIL: failed to create CompanionTrayContent with Issue #56 controller");
+          harness.passed = false;
+        } else {
+          // Verify unfocused card ignores cycling keys
+          var beforeUnfocused = w.selectedChatId;
+          if (typeof tray.handleCardKey !== "function") {
+            console.error("SMOKE FAIL: CompanionTrayContent.handleCardKey missing");
+            harness.passed = false;
+          } else {
+            var ignored = tray.handleCardKey(Qt.Key_Right, Qt.AltModifier, false);
+            if (ignored !== false || w.selectedChatId !== beforeUnfocused) {
+              console.error("SMOKE FAIL: unfocused card must ignore cycling key");
+              harness.passed = false;
+            }
+            // TextInput-focused plain Left/Right/Brackets must NOT cycle
+            var textIgnored = tray.handleCardKey(Qt.Key_Right, Qt.NoModifier, true, true);
+            if (textIgnored !== false || w.selectedChatId !== beforeUnfocused) {
+              console.error("SMOKE FAIL: plain navigation keys must not hijack TextInput cursor");
+              harness.passed = false;
+            }
+            // Focused Alt+Right DOES cycle forward
+            var consumed = tray.handleCardKey(Qt.Key_Right, Qt.AltModifier, true, true);
+            if (consumed !== true || w.selectedChatId !== "env:agent-thread:codex:main:thread-unread") {
+              console.error("SMOKE FAIL: focused Alt+Right must cycle active chat forward; got " + w.selectedChatId);
+              harness.passed = false;
+            }
+            // Cycle back to attention chat (rendered with Markdown, 1-line tool row, Load older turns, Back)
+            tray.handleCardKey(Qt.Key_Left, Qt.AltModifier, true, false);
+            tray.handleCardKey(Qt.Key_Left, Qt.AltModifier, true, false);
+          }
+
+          var texts = [];
+          harness.collectTextNodes(tray, texts);
+          var joined = texts.map(function(t) { return t.text; }).join("\n");
+          if (joined.indexOf("Back") === -1) {
+            console.error("SMOKE FAIL: single-chat view missing Back control");
+            harness.passed = false;
+          }
+          if (joined.indexOf("Ready! Waiting on your approval.") === -1 && joined.indexOf("**Ready!**") === -1) {
+            console.error("SMOKE FAIL: single-chat view missing assistant markdown message");
+            harness.passed = false;
+          }
+          var foundSingleLineTool = false;
+          for (var j = 0; j < texts.length; j++) {
+            if (texts[j].text.indexOf("npm test passed in 1.2s") !== -1) {
+              if (texts[j].maximumLineCount === 1 && texts[j].elide === Text.ElideRight) {
+                foundSingleLineTool = true;
+              }
+            }
+          }
+          if (!foundSingleLineTool) {
+            console.error("SMOKE FAIL: tool_activity row must render as collapsed 1-line elided text");
+            harness.passed = false;
+          }
+          var lowerJoined = joined.toLowerCase();
+          if (lowerJoined.indexOf("companion") !== -1 || lowerJoined.indexOf("pet") !== -1 ||
+              lowerJoined.indexOf("session") !== -1 || lowerJoined.indexOf("thread") !== -1) {
+            console.error("SMOKE FAIL: retired vocabulary found in rendered UI: " + joined);
+            harness.passed = false;
+          }
+
+          // Return to menu view & verify hidden idle-ack / historical chats are excluded
+          w.goBackToMenu();
+          var menuTexts = [];
+          harness.collectTextNodes(tray, menuTexts);
+          var menuJoined = menuTexts.map(function(t) { return t.text; }).join("\n");
+          if (menuJoined.indexOf("Idle Acknowledged Chat") !== -1 || menuJoined.indexOf("Historical Archived Chat") !== -1) {
+            console.error("SMOKE FAIL: active menu must hide idle acknowledged and historical chats");
+            harness.passed = false;
+          }
+          if (menuJoined.indexOf("ACTIVE CHATS") === -1) {
+            console.error("SMOKE FAIL: menu must label active list as ACTIVE CHATS");
+            harness.passed = false;
+          }
+
+          tray.destroy();
+        }
+        trayStage.destroy();
+
+        w.destroy();
+        harness.finishSmoke();
+      }
+    }
+  }
+
+  function finishSmoke() {
+    if (harness.passed) {
+      console.log("COMPANION PLUGIN DUAL-SURFACE SMOKE PASS (REPEATABLE LOAD/UNLOAD VERIFIED)");
+    } else {
+      console.error("COMPANION PLUGIN DUAL-SURFACE SMOKE FAIL");
+    }
+    Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
   }
 
   Timer {

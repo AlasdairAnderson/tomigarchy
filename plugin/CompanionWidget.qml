@@ -34,6 +34,12 @@ Panel {
   property string companionSummary: "Offline · Stale"
   property bool newThreadDrawerOpen: false
 
+  // Issue #56: Strictly in-memory active chat navigation, per-chat drafts, and paginated history
+  property string selectedChatId: ""
+  property var draftsBySubjectId: ({})
+  property var historyBySubjectId: ({})
+  readonly property var activeChats: Loader.getActiveChats(root.snapshot)
+
   // Avatar pack inventory
   property var availablePacks: []
   property string selectedAvatarId: "starter-sentinel"
@@ -141,9 +147,13 @@ Panel {
       handleSnapshotMissing()
       return
     }
+    var prevRevision = root.snapshot && typeof root.snapshot.revision === "number" ? root.snapshot.revision : -1
     root.snapshot = data
     root.companionState = Loader.resolveCompanionState(data)
     root.companionSummary = Loader.statusSummary(data)
+    if (root.selectedChatId !== "" && data.revision !== prevRevision) {
+      refreshOpenChatHistory()
+    }
   }
 
   // ---------------------------------------------------- Avatar Pack Loader
@@ -367,19 +377,162 @@ Panel {
     }
   }
 
-  // ------------------------------------------------- Command Dispatcher
+  // ------------------------------------------------- Command Dispatcher & History
+  readonly property string cliRunnerScript: 'PLUGIN_DIR="$1"; shift; ' +
+    'if command -v tomigarchy >/dev/null 2>&1; then tomigarchy companion "$@"; ' +
+    'elif [[ -x "$HOME/.local/bin/tomigarchy" ]]; then "$HOME/.local/bin/tomigarchy" companion "$@"; ' +
+    'elif [[ -x "$PLUGIN_DIR/../bin/tomigarchy" ]]; then "$PLUGIN_DIR/../bin/tomigarchy" companion "$@"; ' +
+    'elif [[ -x "$PLUGIN_DIR/bin/tomigarchy" ]]; then "$PLUGIN_DIR/bin/tomigarchy" companion "$@"; ' +
+    'elif command -v tomigarchy-companion >/dev/null 2>&1; then tomigarchy-companion "$@"; ' +
+    'elif [[ -x "$HOME/.local/bin/tomigarchy-companion" ]]; then "$HOME/.local/bin/tomigarchy-companion" "$@"; ' +
+    'elif [[ -x "$PLUGIN_DIR/../bin/tomigarchy-companion" ]]; then "$PLUGIN_DIR/../bin/tomigarchy-companion" "$@"; ' +
+    'elif [[ -x "$PLUGIN_DIR/bin/tomigarchy-companion" ]]; then "$PLUGIN_DIR/bin/tomigarchy-companion" "$@"; fi'
+
+  function cloneObj(src) {
+    var out = {}
+    if (src && typeof src === "object") {
+      var keys = Object.keys(src)
+      for (var i = 0; i < keys.length; i++) {
+        out[keys[i]] = src[keys[i]]
+      }
+    }
+    return out
+  }
+
+  function getDraft(subjectId) {
+    if (!subjectId || !root.draftsBySubjectId) return ""
+    var val = root.draftsBySubjectId[subjectId]
+    return typeof val === "string" ? val : ""
+  }
+
+  function setDraft(subjectId, text) {
+    if (!subjectId) return
+    var next = cloneObj(root.draftsBySubjectId)
+    var str = typeof text === "string" ? text : ""
+    if (str.length > 0) {
+      next[subjectId] = str
+    } else {
+      delete next[subjectId]
+    }
+    root.draftsBySubjectId = next
+  }
+
+  function clearDraft(subjectId) {
+    setDraft(subjectId, "")
+  }
+
+  function getHistoryState(subjectId) {
+    if (!subjectId || !root.historyBySubjectId || !root.historyBySubjectId[subjectId]) {
+      return { entries: [], nextCursor: null, hasMore: false, loading: false, loadingOlder: false, error: "" }
+    }
+    return root.historyBySubjectId[subjectId]
+  }
+
+  function openChat(subjectId) {
+    var id = subjectId ? String(subjectId) : ""
+    root.selectedChatId = id
+    if (id !== "") {
+      fetchChatHistory(id, "", false)
+    }
+  }
+
+  function goBackToMenu() {
+    root.selectedChatId = ""
+  }
+
+  function cycleActiveChat(delta) {
+    var list = root.activeChats || []
+    if (list.length === 0) return ""
+    var step = typeof delta === "number" && delta !== 0 ? (delta > 0 ? 1 : -1) : 1
+    var curIdx = -1
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].id === root.selectedChatId) {
+        curIdx = i
+        break
+      }
+    }
+    var nextIdx = curIdx >= 0
+      ? ((curIdx + step) % list.length + list.length) % list.length
+      : (step > 0 ? 0 : list.length - 1)
+    var nextId = list[nextIdx].id
+    openChat(nextId)
+    return nextId
+  }
+
+  function fetchChatHistory(subjectId, cursor, appendOlder) {
+    if (!subjectId) return
+    var curMap = cloneObj(root.historyBySubjectId)
+    var existing = curMap[subjectId] || { entries: [], nextCursor: null, hasMore: false, loading: false, loadingOlder: false, error: "" }
+    if (appendOlder && existing.loadingOlder) return
+    if (!appendOlder && existing.loading) return
+
+    curMap[subjectId] = {
+      entries: existing.entries || [],
+      nextCursor: existing.nextCursor !== undefined ? existing.nextCursor : null,
+      hasMore: Boolean(existing.hasMore),
+      loading: !appendOlder,
+      loadingOlder: Boolean(appendOlder),
+      error: ""
+    }
+    root.historyBySubjectId = curMap
+
+    var args = ["history", subjectId]
+    if (cursor && String(cursor).trim() !== "") {
+      args.push("--cursor=" + String(cursor).trim())
+    }
+
+    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
+    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
+    proc.stdout = collector
+    proc.command = ["bash", "-c", root.cliRunnerScript, "history", root.pluginSourceDir].concat(args)
+    proc.onExited.connect(function(code) {
+      var parsed = code === 0 && collector.text ? Loader.safeJsonParse(collector.text, null) : null
+      var nextMap = cloneObj(root.historyBySubjectId)
+      var prevState = nextMap[subjectId] || { entries: [], nextCursor: null, hasMore: false, loading: false, loadingOlder: false, error: "" }
+      if (parsed && parsed.ok === true && parsed.history && Array.isArray(parsed.history.entries)) {
+        var prevEntries = prevState.entries || []
+        var merged = Loader.mergeHistoryEntries(prevEntries, parsed.history.entries, Boolean(appendOlder))
+        var keepOlderPagination = !appendOlder && prevEntries.length > 0 && merged.length > parsed.history.entries.length
+        nextMap[subjectId] = {
+          entries: merged,
+          nextCursor: keepOlderPagination ? prevState.nextCursor : (parsed.history.nextCursor || null),
+          hasMore: keepOlderPagination ? Boolean(prevState.hasMore) : Boolean(parsed.history.hasMore),
+          loading: false,
+          loadingOlder: false,
+          error: ""
+        }
+      } else {
+        var errMsg = parsed && parsed.error ? String(parsed.error) : (code !== 0 ? "Failed to load chat history" : "Unavailable")
+        nextMap[subjectId] = {
+          entries: prevState.entries || [],
+          nextCursor: prevState.nextCursor !== undefined ? prevState.nextCursor : null,
+          hasMore: Boolean(prevState.hasMore),
+          loading: false,
+          loadingOlder: false,
+          error: errMsg
+        }
+      }
+      root.historyBySubjectId = nextMap
+      proc.destroy()
+    })
+    proc.running = true
+  }
+
+  function loadOlderTurns(subjectId) {
+    if (!subjectId) return
+    var state = getHistoryState(subjectId)
+    if (!state.hasMore || !state.nextCursor || state.loadingOlder) return
+    fetchChatHistory(subjectId, state.nextCursor, true)
+  }
+
+  function refreshOpenChatHistory() {
+    if (!root.selectedChatId) return
+    fetchChatHistory(root.selectedChatId, "", false)
+  }
+
   function dispatchCli(actionArgs) {
     var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    var script = 'PLUGIN_DIR="$1"; shift; ' +
-      'if command -v tomigarchy >/dev/null 2>&1; then tomigarchy companion "$@"; ' +
-      'elif [[ -x "$HOME/.local/bin/tomigarchy" ]]; then "$HOME/.local/bin/tomigarchy" companion "$@"; ' +
-      'elif [[ -x "$PLUGIN_DIR/../bin/tomigarchy" ]]; then "$PLUGIN_DIR/../bin/tomigarchy" companion "$@"; ' +
-      'elif [[ -x "$PLUGIN_DIR/bin/tomigarchy" ]]; then "$PLUGIN_DIR/bin/tomigarchy" companion "$@"; ' +
-      'elif command -v tomigarchy-companion >/dev/null 2>&1; then tomigarchy-companion "$@"; ' +
-      'elif [[ -x "$HOME/.local/bin/tomigarchy-companion" ]]; then "$HOME/.local/bin/tomigarchy-companion" "$@"; ' +
-      'elif [[ -x "$PLUGIN_DIR/../bin/tomigarchy-companion" ]]; then "$PLUGIN_DIR/../bin/tomigarchy-companion" "$@"; ' +
-      'elif [[ -x "$PLUGIN_DIR/bin/tomigarchy-companion" ]]; then "$PLUGIN_DIR/bin/tomigarchy-companion" "$@"; fi'
-    proc.command = ["bash", "-c", script, "dispatch", root.pluginSourceDir].concat(actionArgs)
+    proc.command = ["bash", "-c", root.cliRunnerScript, "dispatch", root.pluginSourceDir].concat(actionArgs)
     proc.onExited.connect(function(code) {
       proc.destroy()
       snapshotView.reload()
@@ -394,6 +547,7 @@ Panel {
 
   function promptSubject(subjectId, text, deliveryMode) {
     if (!subjectId || !text) return
+    clearDraft(subjectId)
     var args = ["prompt", subjectId, text]
     if (deliveryMode === "queue") {
       args.push("--queue")
@@ -410,6 +564,7 @@ Panel {
 
   function resumeSubject(subjectId, prompt) {
     if (!subjectId) return
+    if (prompt) clearDraft(subjectId)
     var args = ["resume", subjectId]
     if (prompt) args.push(prompt)
     dispatchCli(args)
@@ -509,21 +664,32 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened && !root.detached
+    focusTarget: panel.loadedContent
     contentWidth: panel.fittedContentWidth(Style.space(440))
     contentHeight: panel.fittedContentHeight(Math.min(Style.space(560), panel.loadedContentHeight > 0 ? panel.loadedContentHeight : Style.space(320)))
 
     content: Rectangle {
       id: traySurface
+      focus: true
       color: Commons.Color.popups ? Commons.Color.popups.background : Commons.Color.background
       radius: Commons.Style.cornerRadius
       border.width: 1
       border.color: Commons.Color.popups ? Commons.Color.popups.border : Qt.rgba(1, 1, 1, 0.12)
       implicitHeight: trayContent.implicitHeight + Style.space(24)
 
+      onActiveFocusChanged: {
+        if (activeFocus) trayContent.forceActiveFocus()
+      }
+
+      Component.onCompleted: {
+        if (panel.open) trayContent.forceActiveFocus()
+      }
+
       CompanionTrayContent {
         id: trayContent
         anchors.fill: parent
         anchors.margins: Style.space(12)
+        focus: true
         controller: root
         onCloseRequested: root.close()
       }

@@ -312,3 +312,105 @@ function statusSummary(snapshot) {
   }
   return counts.total > 0 ? counts.total + " Watched (" + counts.idle + " Idle)" : "Idle";
 }
+
+function hasLiveAttention(subject) {
+  if (!subject || !Array.isArray(subject.attention)) return false;
+  for (var i = 0; i < subject.attention.length; i++) {
+    if (subject.attention[i] && subject.attention[i].live === true) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isActiveChat(subject) {
+  if (!subject || typeof subject !== "object") return false;
+  if (subject.coverage === "historical") return false;
+  if (subject.execution === "running") return true;
+  if (hasLiveAttention(subject)) return true;
+  if (subject.unreadOutcome && subject.unreadOutcome.unread === true) return true;
+  return false;
+}
+
+function chatPriorityRank(subject) {
+  if (hasLiveAttention(subject)) return 0;
+  if (subject && subject.unreadOutcome && subject.unreadOutcome.unread === true) {
+    return subject.unreadOutcome.result === "failed" ? 1 : 2;
+  }
+  if (subject && subject.execution === "running") return 3;
+  return 4;
+}
+
+function sortActiveChats(subjects) {
+  if (!Array.isArray(subjects)) return [];
+  var tagged = [];
+  for (var i = 0; i < subjects.length; i++) {
+    tagged.push({ item: subjects[i], rank: chatPriorityRank(subjects[i]), index: i });
+  }
+  tagged.sort(function(a, b) {
+    if (a.rank !== b.rank) return a.rank - b.rank;
+    return a.index - b.index;
+  });
+  var out = [];
+  for (var j = 0; j < tagged.length; j++) {
+    out.push(tagged[j].item);
+  }
+  return out;
+}
+
+function getActiveChats(snapshot) {
+  if (!snapshot || !Array.isArray(snapshot.subjects)) return [];
+  var active = [];
+  for (var i = 0; i < snapshot.subjects.length; i++) {
+    if (isActiveChat(snapshot.subjects[i])) {
+      active.push(snapshot.subjects[i]);
+    }
+  }
+  return sortActiveChats(active);
+}
+
+function mergeHistoryEntries(existing, incoming, prependOlder) {
+  var prev = Array.isArray(existing) ? existing : [];
+  var next = Array.isArray(incoming) ? incoming : [];
+  if (prev.length === 0) return next.slice();
+  if (next.length === 0) return prev.slice();
+
+  var incomingIds = {};
+  for (var i = 0; i < next.length; i++) {
+    if (next[i] && next[i].id) {
+      incomingIds[next[i].id] = true;
+    }
+  }
+
+  if (prependOlder === true) {
+    var outOlder = next.slice();
+    for (var j = 0; j < prev.length; j++) {
+      var item = prev[j];
+      if (!item || !item.id || !incomingIds[item.id]) {
+        outOlder.push(item);
+      }
+    }
+    return outOlder;
+  }
+
+  // Latest refresh: preserve any previously loaded older prefix before the first overlapping id
+  var firstOverlapPrevIdx = -1;
+  for (var p = 0; p < prev.length; p++) {
+    if (prev[p] && prev[p].id && incomingIds[prev[p].id]) {
+      firstOverlapPrevIdx = p;
+      break;
+    }
+  }
+  if (firstOverlapPrevIdx > 0) {
+    var outLatest = [];
+    for (var k = 0; k < firstOverlapPrevIdx; k++) {
+      outLatest.push(prev[k]);
+    }
+    for (var m = 0; m < next.length; m++) {
+      outLatest.push(next[m]);
+    }
+    return outLatest;
+  }
+  return next.slice();
+}
+

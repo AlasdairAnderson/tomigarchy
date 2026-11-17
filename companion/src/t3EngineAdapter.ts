@@ -48,8 +48,8 @@ import * as Stream from "effect/Stream";
 import { resolveServerConfig } from "../../vendor/t3code/apps/server/src/cli/config.ts";
 import * as ServerConfig from "../../vendor/t3code/apps/server/src/config.ts";
 import { runServer } from "../../vendor/t3code/apps/server/src/server.ts";
-import { createCompanion, normalizeAnswerMap } from "./companion.ts";
-import { sanitizeDisplayLabel } from "./privacy.ts";
+import { createCompanion, formatSubjectKey, normalizeAnswerMap } from "./companion.ts";
+import { redactSecrets, sanitizeDisplayLabel } from "./privacy.ts";
 import {
   type AttentionRequest,
   type Companion,
@@ -67,6 +67,7 @@ import {
   type SubjectExecution,
   type SubjectFreshness,
   type SubjectKey,
+  type ThreadHistoryEntry,
 } from "./types.ts";
 
 export const T3_ENGINE_SOURCE_ID = "t3-engine";
@@ -540,6 +541,347 @@ export function mapThreadShellToObservation(input: {
       ? DateTime.formatIso(thread.updatedAt)
       : new Date(thread.updatedAt as any).toISOString(),
   };
+}
+
+function toIsoTimestamp(value: unknown): string | undefined {
+  if (!value) return undefined;
+  if (typeof value === "string") return value;
+  if (DateTime.isDateTime(value)) return DateTime.formatIso(value);
+  if (value instanceof Date) return value.toISOString();
+  return undefined;
+}
+
+export function mapTurnItemsToHistoryEntries(input: {
+  readonly items: ReadonlyArray<any>;
+  readonly runtimeRequests?: ReadonlyArray<any> | undefined;
+  readonly pendingRequestId?: string | undefined;
+}): ReadonlyArray<ThreadHistoryEntry> {
+  const runtimeRequestStatusById = new Map<string, string>();
+  for (const req of input.runtimeRequests ?? []) {
+    if (req && typeof req.id === "string" && typeof req.status === "string") {
+      runtimeRequestStatusById.set(req.id, req.status);
+    }
+  }
+
+  const entries: ThreadHistoryEntry[] = [];
+  for (let idx = 0; idx < input.items.length; idx += 1) {
+    const rawRow = input.items[idx];
+    const item = rawRow && typeof rawRow === "object" && "item" in rawRow ? rawRow.item : rawRow;
+    if (!item || typeof item !== "object" || typeof item.type !== "string") continue;
+
+    const id = String(rawRow?.sourceItemId ?? item.id ?? `entry-${idx}`);
+    const turnId = typeof item.runId === "string" && item.runId ? item.runId : undefined;
+    const createdAt = toIsoTimestamp(item.startedAt ?? item.updatedAt);
+    const status = typeof item.status === "string" ? item.status : undefined;
+
+    switch (item.type) {
+      case "user_message": {
+        const text = typeof item.text === "string" ? item.text : "";
+        entries.push({
+          id,
+          kind: "user_message",
+          ...(turnId !== undefined ? { turnId } : {}),
+          ...(createdAt !== undefined ? { createdAt } : {}),
+          ...(status !== undefined ? { status } : {}),
+          summary: sanitizeDisplayLabel(text, "User prompt"),
+          markdown: redactSecrets(text),
+        });
+        break;
+      }
+
+      case "assistant_message": {
+        const text = typeof item.text === "string" ? item.text : "";
+        entries.push({
+          id,
+          kind: "assistant_message",
+          ...(turnId !== undefined ? { turnId } : {}),
+          ...(createdAt !== undefined ? { createdAt } : {}),
+          ...(status !== undefined ? { status } : {}),
+          summary: sanitizeDisplayLabel(text, "Assistant reply"),
+          markdown: redactSecrets(text),
+        });
+        break;
+      }
+
+      case "proposed_plan": {
+        const markdown = typeof item.markdown === "string" ? item.markdown : "";
+        entries.push({
+          id,
+          kind: "assistant_message",
+          ...(turnId !== undefined ? { turnId } : {}),
+          ...(createdAt !== undefined ? { createdAt } : {}),
+          ...(status !== undefined ? { status } : {}),
+          summary: sanitizeDisplayLabel(markdown, "Proposed plan"),
+          markdown: redactSecrets(markdown),
+        });
+        break;
+      }
+
+      case "command_execution": {
+        const command = typeof item.input === "string" ? item.input : "";
+        const rawSummary = item.title
+          ? `${item.title}: ${command}`
+          : command || "Command execution";
+        entries.push({
+          id,
+          kind: "tool_activity",
+          ...(turnId !== undefined ? { turnId } : {}),
+          ...(createdAt !== undefined ? { createdAt } : {}),
+          ...(status !== undefined ? { status } : {}),
+          toolType: "command",
+          summary: sanitizeDisplayLabel(rawSummary, "Command execution"),
+        });
+        break;
+      }
+
+      case "file_change": {
+        const fileName = typeof item.fileName === "string" ? item.fileName : "file";
+        const delta =
+          item.additions !== undefined || item.deletions !== undefined
+            ? ` (+${item.additions ?? 0}/-${item.deletions ?? 0})`
+            : "";
+        entries.push({
+          id,
+          kind: "tool_activity",
+          ...(turnId !== undefined ? { turnId } : {}),
+          ...(createdAt !== undefined ? { createdAt } : {}),
+          ...(status !== undefined ? { status } : {}),
+          toolType: "file_change",
+          summary: sanitizeDisplayLabel(`Edited ${fileName}${delta}`, "Edited file"),
+        });
+        break;
+      }
+
+      case "file_search": {
+        const label = item.pattern ? `File search: ${item.pattern}` : "File search";
+        entries.push({
+          id,
+          kind: "tool_activity",
+          ...(turnId !== undefined ? { turnId } : {}),
+          ...(createdAt !== undefined ? { createdAt } : {}),
+          ...(status !== undefined ? { status } : {}),
+          toolType: "file_search",
+          summary: sanitizeDisplayLabel(label, "File search"),
+        });
+        break;
+      }
+
+      case "web_search": {
+        const label =
+          Array.isArray(item.patterns) && item.patterns.length > 0
+            ? `Web search: ${item.patterns.join(", ")}`
+            : "Web search";
+        entries.push({
+          id,
+          kind: "tool_activity",
+          ...(turnId !== undefined ? { turnId } : {}),
+          ...(createdAt !== undefined ? { createdAt } : {}),
+          ...(status !== undefined ? { status } : {}),
+          toolType: "web_search",
+          summary: sanitizeDisplayLabel(label, "Web search"),
+        });
+        break;
+      }
+
+      case "dynamic_tool": {
+        const label = item.viewedImagePath
+          ? `Viewed ${item.viewedImagePath}`
+          : item.toolName
+            ? `Tool: ${item.toolName}`
+            : item.title || "Tool activity";
+        entries.push({
+          id,
+          kind: "tool_activity",
+          ...(turnId !== undefined ? { turnId } : {}),
+          ...(createdAt !== undefined ? { createdAt } : {}),
+          ...(status !== undefined ? { status } : {}),
+          toolType: typeof item.toolName === "string" && item.toolName ? item.toolName : "dynamic_tool",
+          summary: sanitizeDisplayLabel(label, "Tool activity"),
+        });
+        break;
+      }
+
+      case "subagent": {
+        const label = item.title || item.prompt || "Subagent task";
+        entries.push({
+          id,
+          kind: "tool_activity",
+          ...(turnId !== undefined ? { turnId } : {}),
+          ...(createdAt !== undefined ? { createdAt } : {}),
+          ...(status !== undefined ? { status } : {}),
+          toolType: "subagent",
+          summary: sanitizeDisplayLabel(label, "Subagent task"),
+        });
+        break;
+      }
+
+      case "todo_list": {
+        const stepCount = Array.isArray(item.steps) ? item.steps.length : 0;
+        const label = item.explanation || `Updated tasks (${stepCount})`;
+        entries.push({
+          id,
+          kind: "tool_activity",
+          ...(turnId !== undefined ? { turnId } : {}),
+          ...(createdAt !== undefined ? { createdAt } : {}),
+          ...(status !== undefined ? { status } : {}),
+          toolType: "todo_list",
+          summary: sanitizeDisplayLabel(label, "Updated tasks"),
+        });
+        break;
+      }
+
+      case "approval_request": {
+        const requestId = String(item.requestId ?? item.id ?? "req-unknown");
+        const reqStatus = runtimeRequestStatusById.get(requestId);
+        const live =
+          reqStatus !== undefined
+            ? reqStatus === "pending"
+            : input.pendingRequestId !== undefined
+              ? input.pendingRequestId === requestId
+              : status === "running" || status === "pending";
+        const operation = typeof item.requestKind === "string" ? item.requestKind : "permission";
+        const promptText =
+          typeof item.prompt === "string" && item.prompt.trim().length > 0
+            ? item.prompt
+            : typeof item.reason === "string" && item.reason.trim().length > 0
+              ? item.reason
+              : `Approve ${operation} request?`;
+        const summary = sanitizeDisplayLabel(`Approval (${operation}): ${promptText}`, "Approval required");
+        const choices =
+          Array.isArray(item.options) && item.options.length > 0
+            ? item.options.map((opt: any) => ({
+                id: String(opt.id ?? opt.decision ?? opt.label ?? "accept"),
+                label: sanitizeDisplayLabel(opt.label ?? opt.id, "Approve"),
+              }))
+            : [
+                { id: "accept", label: "Approve" },
+                { id: "acceptForSession", label: "Approve for Chat" },
+                { id: "decline", label: "Deny" },
+              ];
+        entries.push({
+          id,
+          kind: "attention_request",
+          ...(turnId !== undefined ? { turnId } : {}),
+          ...(createdAt !== undefined ? { createdAt } : {}),
+          status: live ? "pending" : status ?? "resolved",
+          summary,
+          attention: {
+            id: requestId,
+            requestId,
+            kind: "approval",
+            ...(turnId !== undefined ? { turnId } : {}),
+            live,
+            summary,
+            operation,
+            prompt: sanitizeDisplayLabel(promptText, summary),
+            choices,
+          },
+        });
+        break;
+      }
+
+      case "user_input_request": {
+        const requestId = String(item.requestId ?? item.id ?? "req-unknown");
+        const reqStatus = runtimeRequestStatusById.get(requestId);
+        const live =
+          item.questionAnswer != null
+            ? false
+            : reqStatus !== undefined
+              ? reqStatus === "pending"
+              : input.pendingRequestId !== undefined
+                ? input.pendingRequestId === requestId
+                : status === "running" || status === "pending";
+        const firstQuestion =
+          Array.isArray(item.questions) && item.questions.length > 0
+            ? item.questions[0]
+            : undefined;
+        const promptText =
+          firstQuestion?.question || firstQuestion?.header || "Question awaiting response";
+        const summary = sanitizeDisplayLabel(
+          firstQuestion?.header ? `Question (${firstQuestion.header})` : promptText,
+          "Question",
+        );
+        const choices =
+          Array.isArray(firstQuestion?.options) && firstQuestion.options.length > 0
+            ? firstQuestion.options.map((opt: any) => ({
+                id: String(opt.value ?? opt.label),
+                label: sanitizeDisplayLabel(opt.label, String(opt.value ?? opt.label)),
+              }))
+            : undefined;
+        entries.push({
+          id,
+          kind: "attention_request",
+          ...(turnId !== undefined ? { turnId } : {}),
+          ...(createdAt !== undefined ? { createdAt } : {}),
+          status: live ? "pending" : status ?? "resolved",
+          summary,
+          attention: {
+            id: requestId,
+            requestId,
+            kind: "answer",
+            ...(turnId !== undefined ? { turnId } : {}),
+            live,
+            summary,
+            operation: "user_input",
+            prompt: sanitizeDisplayLabel(promptText, summary),
+            ...(choices !== undefined ? { choices } : {}),
+            ...(firstQuestion?.id !== undefined ? { questionId: String(firstQuestion.id) } : {}),
+            ...(firstQuestion?.header !== undefined
+              ? { questionHeader: sanitizeDisplayLabel(firstQuestion.header, "Question") }
+              : {}),
+          },
+        });
+        break;
+      }
+
+      case "error": {
+        const msg = item.failure?.message || item.title || "Provider error";
+        entries.push({
+          id,
+          kind: "system_notice",
+          ...(turnId !== undefined ? { turnId } : {}),
+          ...(createdAt !== undefined ? { createdAt } : {}),
+          status: status ?? "failed",
+          summary: sanitizeDisplayLabel(msg, "Provider error"),
+        });
+        break;
+      }
+
+      case "system_notice":
+      case "run_interrupt_request":
+      case "run_interrupt_result":
+      case "notification": {
+        const msg = item.message || item.title || item.body || "System notice";
+        entries.push({
+          id,
+          kind: "system_notice",
+          ...(turnId !== undefined ? { turnId } : {}),
+          ...(createdAt !== undefined ? { createdAt } : {}),
+          ...(status !== undefined ? { status } : {}),
+          summary: sanitizeDisplayLabel(msg, "System notice"),
+        });
+        break;
+      }
+
+      case "compaction": {
+        const msg = item.summary || "Conversation history compacted";
+        entries.push({
+          id,
+          kind: "system_notice",
+          ...(turnId !== undefined ? { turnId } : {}),
+          ...(createdAt !== undefined ? { createdAt } : {}),
+          ...(status !== undefined ? { status } : {}),
+          summary: sanitizeDisplayLabel(msg, "Conversation history compacted"),
+        });
+        break;
+      }
+
+      default:
+        break;
+    }
+  }
+
+  return entries;
 }
 
 async function waitForRuntimeOrigin(
@@ -1493,6 +1835,126 @@ export async function startCompanionRuntime(
           `Failed to logout provider: ${err?.message || String(err)}`,
         );
       }
+    },
+
+    getHistory: async (input) => {
+      if (input.subjectKey.environmentId !== environmentId) {
+        throw new CompanionCommandError(
+          "identity_mismatch",
+          `Target environment ${input.subjectKey.environmentId} does not match connected engine ${environmentId}.`,
+        );
+      }
+      const thread = threadsById.get(input.subjectKey.nativeId);
+      if (!thread) {
+        throw new CompanionCommandError(
+          "subject_not_found",
+          `Thread ${input.subjectKey.nativeId} not found on connected engine.`,
+        );
+      }
+      if (thread.archivedAt !== null || thread.deletedAt !== null) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Thread ${input.subjectKey.nativeId} is archived or deleted.`,
+        );
+      }
+
+      const headers = {
+        authorization: `Bearer ${bearerToken}`,
+        [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
+      };
+      const encodedThreadId = encodeURIComponent(thread.id);
+      const subjectId = formatSubjectKey(input.subjectKey);
+
+      if (input.cursor) {
+        const url = `${origin}/api/orchestration/threads/${encodedThreadId}/history?cursor=${encodeURIComponent(input.cursor)}`;
+        let response: Response;
+        try {
+          response = await fetch(url, { headers });
+        } catch (err: any) {
+          throw new CompanionCommandError(
+            "engine_unavailable",
+            `Failed to query thread history: ${err?.message || String(err)}`,
+          );
+        }
+        if (response.status === 404) {
+          throw new CompanionCommandError(
+            "subject_not_found",
+            `Thread ${input.subjectKey.nativeId} not found on engine.`,
+          );
+        }
+        if (response.status === 400) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            `Invalid history cursor for thread ${input.subjectKey.nativeId}.`,
+          );
+        }
+        if (!response.ok) {
+          throw new CompanionCommandError(
+            "engine_unavailable",
+            `Engine history endpoint returned status ${response.status}.`,
+          );
+        }
+        const payload = (await response.json()) as {
+          items?: ReadonlyArray<any>;
+          nextCursor?: string | null;
+          hasMoreHistory?: boolean;
+        };
+        const entries = mapTurnItemsToHistoryEntries({
+          items: payload.items ?? [],
+          runtimeRequests: [],
+          pendingRequestId: thread.pendingRuntimeRequest?.id,
+        });
+        return {
+          subjectId,
+          entries,
+          nextCursor: payload.nextCursor ?? null,
+          hasMore: Boolean(payload.hasMoreHistory),
+        };
+      }
+
+      const url = `${origin}/api/orchestration/threads/${encodedThreadId}/bounded`;
+      let response: Response;
+      try {
+        response = await fetch(url, { headers });
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "engine_unavailable",
+          `Failed to query bounded thread projection: ${err?.message || String(err)}`,
+        );
+      }
+      if (response.status === 404) {
+        throw new CompanionCommandError(
+          "subject_not_found",
+          `Thread ${input.subjectKey.nativeId} not found on engine.`,
+        );
+      }
+      if (!response.ok) {
+        throw new CompanionCommandError(
+          "engine_unavailable",
+          `Engine bounded projection endpoint returned status ${response.status}.`,
+        );
+      }
+      const payload = (await response.json()) as {
+        projection?: {
+          visibleTurnItems?: ReadonlyArray<any>;
+          turnItems?: ReadonlyArray<any>;
+          runtimeRequests?: ReadonlyArray<any>;
+        };
+        historyCursor?: string | null;
+        hasMoreHistory?: boolean;
+      };
+      const rawItems = payload.projection?.visibleTurnItems ?? payload.projection?.turnItems ?? [];
+      const entries = mapTurnItemsToHistoryEntries({
+        items: rawItems,
+        runtimeRequests: payload.projection?.runtimeRequests ?? [],
+        pendingRequestId: thread.pendingRuntimeRequest?.id,
+      });
+      return {
+        subjectId,
+        entries,
+        nextCursor: payload.historyCursor ?? null,
+        hasMore: Boolean(payload.hasMoreHistory),
+      };
     },
   });
 

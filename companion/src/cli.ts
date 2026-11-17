@@ -209,6 +209,28 @@ export function decodeResumeRequest(req: Record<string, unknown>): {
   };
 }
 
+export function decodeGetHistoryRequest(req: Record<string, unknown>): {
+  subjectKey: SubjectKey;
+  cursor?: string;
+  limit?: number;
+} {
+  const subjectKey = parseSubjectKeyFromRequest(req);
+  const rawCursor = typeof req.cursor === "string" ? req.cursor.trim() : "";
+  let limit: number | undefined;
+  if (req.limit !== undefined && req.limit !== null && req.limit !== "") {
+    const parsedLimit = Number(req.limit);
+    if (!Number.isInteger(parsedLimit) || parsedLimit <= 0) {
+      throw new Error("invalid_history_limit");
+    }
+    limit = parsedLimit;
+  }
+  return {
+    subjectKey,
+    ...(rawCursor.length > 0 ? { cursor: rawCursor } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+  };
+}
+
 function readTrimmedString(value: unknown): string {
   return value == null ? "" : String(value).trim();
 }
@@ -470,6 +492,10 @@ export function createDaemonSocketServer(companion: ReturnType<typeof createComp
           );
         } else if (req.command === "getSnapshot") {
           socket.write(JSON.stringify({ ok: true, snapshot: companion.getSnapshot() }) + "\n");
+        } else if (req.command === "getHistory") {
+          const decoded = decodeGetHistoryRequest(req);
+          const history = await companion.getHistory(decoded);
+          socket.write(JSON.stringify({ ok: true, history }) + "\n");
         } else if (req.command === "status") {
           socket.write(JSON.stringify({ ok: true, engine: companion.getSnapshot().engine }) + "\n");
         } else {
@@ -732,6 +758,37 @@ export async function runCli(args: string[]): Promise<void> {
       break;
     }
 
+    case "history": {
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy [companion] history <subjectId> [--cursor=CURSOR] [--limit=N]",
+      );
+      let cursor: string | undefined;
+      let limit: number | undefined;
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (!arg) continue;
+        if (arg.startsWith("--cursor=")) {
+          const val = arg.slice("--cursor=".length).trim();
+          if (val) cursor = val;
+        } else if (arg.startsWith("--limit=")) {
+          const parsed = Number(arg.slice("--limit=".length));
+          if (!Number.isInteger(parsed) || parsed <= 0) {
+            console.error(`Invalid limit "${arg.slice("--limit=".length)}". Expected positive integer.`);
+            process.exit(1);
+          }
+          limit = parsed;
+        }
+      }
+      await executeSocketCommand(paths.socketPath, {
+        command: "getHistory",
+        subjectId,
+        ...(cursor !== undefined ? { cursor } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+      });
+      break;
+    }
+
     case "auth": {
       const parsed = parseAuthCliArgs(args[1] || "status", args.slice(2));
       if (!parsed.ok) {
@@ -771,6 +828,7 @@ Commands:
   approve <subjectId> <reqId> <turnId>    Submit an approval decision (accept|acceptForSession|decline|cancel)
   answer <subjectId> <reqId> <turnId> <answer> [--question-id=ID] Answer a user question
   resume <subjectId> [message]            Resume an imported historical chat
+  history <subjectId> [--cursor=C] [--limit=N] Query bounded thread conversation history
   auth status                             Show provider and authentication status
   auth setup <cli|chatgpt|--managed|--existing> [--provider=ID] [--instance=ID] Configure provider auth mode
   auth login [--provider=ID] [--instance=ID]  Start provider OAuth sign-in flow
