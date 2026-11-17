@@ -215,8 +215,8 @@ Panel {
     var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
     var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
     proc.stdout = collector
-    var script = 'BASE=$(readlink -f -- "$1"); shift; for f in "$@"; do ' +
-      'if [[ -f "$f" ]]; then REAL=$(readlink -f -- "$f"); ' +
+    var script = 'BASE=$(readlink -f -- "$1" 2>/dev/null || true); shift; for f in "$@"; do ' +
+      'if [[ -n "$BASE" && -f "$f" ]]; then REAL=$(readlink -f -- "$f" 2>/dev/null || true); ' +
       'case "$REAL" in "$BASE"/*) SZ=$(stat -c %s -- "$REAL" 2>/dev/null || echo 999999); ' +
       'if [[ "$SZ" -le 524288 ]]; then echo "1"; else echo "0"; fi ;; ' +
       '*) echo "0" ;; esac; else echo "0"; fi; done'

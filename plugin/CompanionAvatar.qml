@@ -131,7 +131,7 @@ Item {
         animTimer.restart()
       } else {
         var target = root.resolveChainTarget()
-        if (target !== "" && target !== root.effectiveRequestedState) {
+        if (target !== "" && target !== root.effectiveRequestedState && (root.animNext !== "" || target !== root.effectiveState)) {
           root.activeClipState = target
         } else {
           root.clipCompleted = true
