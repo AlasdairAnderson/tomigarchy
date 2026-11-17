@@ -379,10 +379,9 @@ FocusScope {
     }
   }
 
-  function handleCardKey(key, modifiers, hasFocus, isTyping) {
-    var cardFocused = hasFocus !== undefined ? Boolean(hasFocus) : root.activeFocus
-    if (!cardFocused) return false
-    var typing = isTyping !== undefined ? Boolean(isTyping) : root.anyTextInputFocused
+  function handleCardKey(key, modifiers) {
+    if (!root.activeFocus) return false
+    var typing = root.anyTextInputFocused
     var hasAlt = (modifiers & Qt.AltModifier) !== 0
     var hasCtrl = (modifiers & Qt.ControlModifier) !== 0
     var hasShift = (modifiers & Qt.ShiftModifier) !== 0
@@ -1688,13 +1687,16 @@ FocusScope {
           clip: true
 
           property bool syncingDraft: false
+          readonly property string savedDraft: root.getDraft(root.effectiveSelectedChatId)
 
           function syncFromController() {
+            if (text === savedDraft) return
             syncingDraft = true
-            text = root.getDraft(root.effectiveSelectedChatId)
+            text = savedDraft
             syncingDraft = false
           }
 
+          onSavedDraftChanged: syncFromController()
           Component.onCompleted: syncFromController()
           onActiveFocusChanged: root.setInputFocused(chatPromptInput, activeFocus)
           onVisibleChanged: if (!visible) root.setInputFocused(chatPromptInput, false)
@@ -1703,13 +1705,6 @@ FocusScope {
           onTextChanged: {
             if (!syncingDraft && root.effectiveSelectedChatId !== "") {
               root.setDraft(root.effectiveSelectedChatId, text)
-            }
-          }
-
-          Connections {
-            target: root
-            function onEffectiveSelectedChatIdChanged() {
-              chatPromptInput.syncFromController()
             }
           }
 

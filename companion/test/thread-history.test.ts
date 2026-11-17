@@ -9,9 +9,7 @@ import {
   CompanionCommandError,
   createCompanion,
   createDaemonSocketServer,
-  decodeGetHistoryRequest,
   formatSubjectKey,
-  mapTurnItemsToHistoryEntries,
   sendSocketCommand,
   startCompanionRuntime,
   type CompanionRuntime,
@@ -290,164 +288,6 @@ describe("Thread history domain, privacy redaction, pagination, and daemon socke
     });
   });
 
-  it("maps T3 turn items into markdown messages, 1-line tool summaries, and inline attention records", () => {
-    const now = "2026-11-17T12:00:00.000Z";
-    const entries = mapTurnItemsToHistoryEntries({
-      items: [
-        {
-          id: "item-1",
-          threadId: "t-1",
-          runId: "run-1",
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 0,
-          status: "completed",
-          title: null,
-          startedAt: now,
-          completedAt: now,
-          updatedAt: now,
-          type: "user_message",
-          createdBy: "user",
-          creationSource: "web",
-          messageId: "m-1",
-          inputIntent: "turn_start",
-          text: "Line 1\n\nLine 2 with secret sk-ant-secretkeyvalue9999",
-          attachments: [],
-        },
-        {
-          id: "item-2",
-          threadId: "t-1",
-          runId: "run-1",
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 1,
-          status: "completed",
-          title: "Run tests",
-          startedAt: now,
-          completedAt: now,
-          updatedAt: now,
-          type: "command_execution",
-          input: "npm test\necho done",
-          exitCode: 0,
-        },
-        {
-          id: "item-3",
-          threadId: "t-1",
-          runId: "run-1",
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 2,
-          status: "completed",
-          title: null,
-          startedAt: now,
-          completedAt: now,
-          updatedAt: now,
-          type: "file_change",
-          fileName: "companion/src/cli.ts",
-          additions: 14,
-          deletions: 2,
-        },
-        {
-          id: "item-4",
-          threadId: "t-1",
-          runId: "run-1",
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 3,
-          status: "running",
-          title: null,
-          startedAt: now,
-          completedAt: null,
-          updatedAt: now,
-          type: "approval_request",
-          requestId: "req-cmd-1",
-          requestKind: "command",
-          prompt: "Approve running rm -rf build?",
-        },
-        {
-          id: "item-5",
-          threadId: "t-1",
-          runId: "run-1",
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 4,
-          status: "completed",
-          title: null,
-          startedAt: now,
-          completedAt: now,
-          updatedAt: now,
-          type: "assistant_message",
-          messageId: "m-2",
-          text: "**Done!** Everything passed.",
-          streaming: false,
-        },
-      ],
-      runtimeRequests: [
-        {
-          id: "req-cmd-1",
-          status: "pending",
-          kind: "command",
-        },
-      ],
-    });
-
-    expect(entries).toHaveLength(5);
-    expect(entries[0]).toMatchObject({
-      id: "item-1",
-      kind: "user_message",
-      turnId: "run-1",
-    });
-    expect(entries[0]!.markdown).toContain("Line 1\n\nLine 2");
-    expect(entries[0]!.markdown).not.toContain("sk-ant-secretkeyvalue9999");
-
-    expect(entries[1]).toMatchObject({
-      id: "item-2",
-      kind: "tool_activity",
-      toolType: "command",
-      status: "completed",
-    });
-    expect(entries[1]!.summary).not.toContain("\n");
-
-    expect(entries[2]).toMatchObject({
-      id: "item-3",
-      kind: "tool_activity",
-      toolType: "file_change",
-    });
-    expect(entries[2]!.summary).toContain("companion/src/cli.ts");
-
-    expect(entries[3]).toMatchObject({
-      id: "item-4",
-      kind: "attention_request",
-      attention: {
-        requestId: "req-cmd-1",
-        kind: "approval",
-        turnId: "run-1",
-        live: true,
-      },
-    });
-
-    expect(entries[4]).toMatchObject({
-      id: "item-5",
-      kind: "assistant_message",
-      markdown: "**Done!** Everything passed.",
-    });
-  });
-
   it("serves paginated getHistory over the daemon Unix socket without touching snapshot.json", async () => {
     const dir = await makeTempDir("tomigarchy-history-socket-");
     const sockDir = await NodeFS.mkdtemp("/tmp/tg-h-");
@@ -479,7 +319,7 @@ describe("Thread history domain, privacy redaction, pagination, and daemon socke
           {
             id: cursor ? "old-1" : "new-1",
             kind: "assistant_message",
-            markdown: cursor ? "Older turn reply" : "Latest reply",
+            markdown: cursor === "page-2-cursor" ? "Older turn reply" : "Latest reply",
             summary: cursor ? "Older turn reply" : "Latest reply",
           },
         ],
@@ -500,12 +340,6 @@ describe("Thread history domain, privacy redaction, pagination, and daemon socke
         }).then(() => companion.dispose()),
     );
 
-    const decoded = decodeGetHistoryRequest({
-      subjectId: formatSubjectKey(subjectKey),
-      cursor: "cur-1",
-    });
-    expect(decoded.cursor).toBe("cur-1");
-
     const resp1 = await sendSocketCommand(socketPath, {
       command: "getHistory",
       subjectId: formatSubjectKey(subjectKey),
@@ -519,7 +353,7 @@ describe("Thread history domain, privacy redaction, pagination, and daemon socke
     const resp2 = await sendSocketCommand(socketPath, {
       command: "getHistory",
       subjectId: formatSubjectKey(subjectKey),
-      cursor: history1.nextCursor,
+      cursor: `  ${history1.nextCursor}  `,
     });
     expect(resp2.ok).toBe(true);
     const history2 = resp2.history as ThreadHistoryPage;

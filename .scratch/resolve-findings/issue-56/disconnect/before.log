@@ -1,0 +1,10 @@
+$ vp test run test/t3-engine-integration.test.ts -t 'connects to an explicitly configured external-local'
+
+ RUN  v5.0.5 /home/kingbooty/.t3/worktrees/tomigarchy/t3-2db01e8a-72db74e7b115a7a8/companion
+
+
+ Test Files  1 passed (1)
+      Tests  1 passed | 2 skipped (3)
+   Start at  19:36:05
+   Duration  5.47s (import 41%, tests 38%, transform 21%)
+

@@ -55,6 +55,18 @@ if [[ "\$SUBCMD" == "history" ]]; then
       --cursor=*) CURSOR="\${arg#--cursor=}" ;;
     esac
   done
+  # Publish a completion revision while the first running-chat reply is in flight.
+  if [[ "\$SUBJECT_ID" == *:thread-running ]]; then
+    if [[ ! -f "$TEST_DIR/race-started" ]]; then
+      touch "$TEST_DIR/race-started"
+      node -e 'const fs = require("node:fs"); const p = process.argv[1]; const s = JSON.parse(fs.readFileSync(p)); s.revision += 1; fs.writeFileSync(p, JSON.stringify(s));' "$TEST_DIR/home/.local/state/tomigarchy/snapshot.json"
+      sleep 0.4
+      printf '{"ok":true,"history":{"entries":[{"id":"race-reply","kind":"assistant_message","markdown":"Reply before completion","summary":"Reply before completion"}],"nextCursor":null,"hasMore":false}}\n'
+    else
+      printf '{"ok":true,"history":{"entries":[{"id":"race-reply","kind":"assistant_message","markdown":"Final reply after completion","summary":"Final reply after completion"}],"nextCursor":null,"hasMore":false}}\n'
+    fi
+    exit 0
+  fi
   if [[ "\$CURSOR" == "page-older-1" ]]; then
     cat <<JSON
 {"ok":true,"history":{"subjectId":"\$SUBJECT_ID","entries":[{"id":"h-old-1","kind":"user_message","markdown":"Older prompt message","summary":"Older prompt message"},{"id":"h-old-2","kind":"tool_activity","toolType":"file_change","status":"completed","summary":"Updated helper.ts (+4/-1)"}],"nextCursor":null,"hasMore":false}}

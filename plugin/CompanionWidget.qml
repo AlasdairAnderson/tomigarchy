@@ -446,7 +446,7 @@ Panel {
     var curMap = cloneObj(root.historyBySubjectId)
     var existing = curMap[subjectId] || { entries: [], nextCursor: null, hasMore: false, olderLoaded: false, loading: false, loadingOlder: false, error: "" }
     if (existing.loading || existing.loadingOlder) {
-      if (!appendOlder && existing.loadingOlder) {
+      if (!appendOlder) {
         var queued = cloneObj(root.pendingHistoryRefreshBySubject)
         queued[subjectId] = true
         root.pendingHistoryRefreshBySubject = queued

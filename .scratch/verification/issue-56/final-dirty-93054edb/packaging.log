@@ -1,0 +1,36 @@
+
+> tomigarchy@0.1.0 test:packaging
+> ./tests/test_packaging_and_service.sh
+
+=== 1. Testing systemd unit validity with systemd-analyze ===
+  ✓ systemd-analyze verify passed directly for tomigarchy-companion.service
+=== 2. Testing plugin installer in isolated XDG environment ===
+Validating plugin manifest and files...
+  ✓ Validated with omarchy-plugin-validate
+Validating plugin manifest and files...
+  ✓ Validated with omarchy-plugin-validate
+Installing Tomigarchy companion...
+  ✓ Linked tomigarchy in /tmp/tg-box-l3X9es/home/.local/bin
+  ✓ Installed starter avatar pack to /tmp/tg-box-l3X9es/home/.local/share/tomigarchy/avatars/starter
+  ✓ Registered plugin at /tmp/tg-box-l3X9es/home/.config/omarchy/plugins/tomigarchy (alias /tmp/tg-box-l3X9es/home/.config/omarchy/plugins/tomigarchy.companion)
+  ✓ Installed systemd service to /tmp/tg-box-l3X9es/home/.config/systemd/user/tomigarchy-companion.service
+  ✓ Triggered Omarchy shell plugin rescan
+Tomigarchy companion installation complete!
+  ✓ Plugin installer correctly sets up all artifacts
+  ✓ Unified CLI entrypoint responds to help and canonical commands
+Uninstalling Tomigarchy companion...
+  ✓ Removed /tmp/tg-box-l3X9es/home/.config/systemd/user/tomigarchy-companion.service
+  ✓ Removed /tmp/tg-box-l3X9es/home/.config/omarchy/plugins/tomigarchy
+  ✓ Removed /tmp/tg-box-l3X9es/home/.config/omarchy/plugins/tomigarchy.companion
+  ✓ Removed /tmp/tg-box-l3X9es/home/.local/share/tomigarchy/avatars/starter
+  ✓ Removed /tmp/tg-box-l3X9es/home/.local/bin/tomigarchy
+Tomigarchy companion uninstalled successfully.
+  ✓ Plugin uninstaller cleanly removes all registered components including avatar assets
+=== 3. Testing systemctl --user service lifecycle CLI ===
+  ✓ tomigarchy service lifecycle command routes to systemctl --user
+=== 4. Testing companion daemon lifecycle, socket binding, and SIGTERM ===
+  ✓ Daemon started, bound socket (0600), and published valid presentation snapshot
+  ✓ Daemon handled SIGTERM gracefully and cleaned up socket
+=== 5. Testing companion survival during desktop restarts and theme switches ===
+  ✓ Companion daemon and plugin cleanly survive desktop restarts and theme switches
+=== All Packaging, Systemd, and Lifecycle Tests PASSED ===

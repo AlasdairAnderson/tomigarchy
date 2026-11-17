@@ -574,15 +574,19 @@ export function mapTurnItemsToHistoryEntries(input: {
     const createdAt = toIsoTimestamp(item.startedAt ?? item.updatedAt);
     const status = typeof item.status === "string" ? item.status : undefined;
 
+    const metadata = {
+      id,
+      ...(turnId !== undefined ? { turnId } : {}),
+      ...(createdAt !== undefined ? { createdAt } : {}),
+      ...(status !== undefined ? { status } : {}),
+    };
+
     switch (item.type) {
       case "user_message": {
         const text = typeof item.text === "string" ? item.text : "";
         entries.push({
-          id,
+          ...metadata,
           kind: "user_message",
-          ...(turnId !== undefined ? { turnId } : {}),
-          ...(createdAt !== undefined ? { createdAt } : {}),
-          ...(status !== undefined ? { status } : {}),
           summary: sanitizeDisplayLabel(text, "User prompt"),
           markdown: redactSecrets(text),
         });
@@ -592,11 +596,8 @@ export function mapTurnItemsToHistoryEntries(input: {
       case "assistant_message": {
         const text = typeof item.text === "string" ? item.text : "";
         entries.push({
-          id,
+          ...metadata,
           kind: "assistant_message",
-          ...(turnId !== undefined ? { turnId } : {}),
-          ...(createdAt !== undefined ? { createdAt } : {}),
-          ...(status !== undefined ? { status } : {}),
           summary: sanitizeDisplayLabel(text, "Assistant reply"),
           markdown: redactSecrets(text),
         });
@@ -606,11 +607,8 @@ export function mapTurnItemsToHistoryEntries(input: {
       case "proposed_plan": {
         const markdown = typeof item.markdown === "string" ? item.markdown : "";
         entries.push({
-          id,
+          ...metadata,
           kind: "assistant_message",
-          ...(turnId !== undefined ? { turnId } : {}),
-          ...(createdAt !== undefined ? { createdAt } : {}),
-          ...(status !== undefined ? { status } : {}),
           summary: sanitizeDisplayLabel(markdown, "Proposed plan"),
           markdown: redactSecrets(markdown),
         });
@@ -623,11 +621,8 @@ export function mapTurnItemsToHistoryEntries(input: {
           ? `${item.title}: ${command}`
           : command || "Command execution";
         entries.push({
-          id,
+          ...metadata,
           kind: "tool_activity",
-          ...(turnId !== undefined ? { turnId } : {}),
-          ...(createdAt !== undefined ? { createdAt } : {}),
-          ...(status !== undefined ? { status } : {}),
           toolType: "command",
           summary: sanitizeDisplayLabel(rawSummary, "Command execution"),
         });
@@ -641,11 +636,8 @@ export function mapTurnItemsToHistoryEntries(input: {
             ? ` (+${item.additions ?? 0}/-${item.deletions ?? 0})`
             : "";
         entries.push({
-          id,
+          ...metadata,
           kind: "tool_activity",
-          ...(turnId !== undefined ? { turnId } : {}),
-          ...(createdAt !== undefined ? { createdAt } : {}),
-          ...(status !== undefined ? { status } : {}),
           toolType: "file_change",
           summary: sanitizeDisplayLabel(`Edited ${fileName}${delta}`, "Edited file"),
         });
@@ -655,11 +647,8 @@ export function mapTurnItemsToHistoryEntries(input: {
       case "file_search": {
         const label = item.pattern ? `File search: ${item.pattern}` : "File search";
         entries.push({
-          id,
+          ...metadata,
           kind: "tool_activity",
-          ...(turnId !== undefined ? { turnId } : {}),
-          ...(createdAt !== undefined ? { createdAt } : {}),
-          ...(status !== undefined ? { status } : {}),
           toolType: "file_search",
           summary: sanitizeDisplayLabel(label, "File search"),
         });
@@ -672,11 +661,8 @@ export function mapTurnItemsToHistoryEntries(input: {
             ? `Web search: ${item.patterns.join(", ")}`
             : "Web search";
         entries.push({
-          id,
+          ...metadata,
           kind: "tool_activity",
-          ...(turnId !== undefined ? { turnId } : {}),
-          ...(createdAt !== undefined ? { createdAt } : {}),
-          ...(status !== undefined ? { status } : {}),
           toolType: "web_search",
           summary: sanitizeDisplayLabel(label, "Web search"),
         });
@@ -690,11 +676,8 @@ export function mapTurnItemsToHistoryEntries(input: {
             ? `Tool: ${item.toolName}`
             : item.title || "Tool activity";
         entries.push({
-          id,
+          ...metadata,
           kind: "tool_activity",
-          ...(turnId !== undefined ? { turnId } : {}),
-          ...(createdAt !== undefined ? { createdAt } : {}),
-          ...(status !== undefined ? { status } : {}),
           toolType: typeof item.toolName === "string" && item.toolName ? item.toolName : "dynamic_tool",
           summary: sanitizeDisplayLabel(label, "Tool activity"),
         });
@@ -704,11 +687,8 @@ export function mapTurnItemsToHistoryEntries(input: {
       case "subagent": {
         const label = item.title || item.prompt || "Subagent task";
         entries.push({
-          id,
+          ...metadata,
           kind: "tool_activity",
-          ...(turnId !== undefined ? { turnId } : {}),
-          ...(createdAt !== undefined ? { createdAt } : {}),
-          ...(status !== undefined ? { status } : {}),
           toolType: "subagent",
           summary: sanitizeDisplayLabel(label, "Subagent task"),
         });
@@ -719,11 +699,8 @@ export function mapTurnItemsToHistoryEntries(input: {
         const stepCount = Array.isArray(item.steps) ? item.steps.length : 0;
         const label = item.explanation || `Updated tasks (${stepCount})`;
         entries.push({
-          id,
+          ...metadata,
           kind: "tool_activity",
-          ...(turnId !== undefined ? { turnId } : {}),
-          ...(createdAt !== undefined ? { createdAt } : {}),
-          ...(status !== undefined ? { status } : {}),
           toolType: "todo_list",
           summary: sanitizeDisplayLabel(label, "Updated tasks"),
         });
@@ -764,10 +741,8 @@ export function mapTurnItemsToHistoryEntries(input: {
                   { id: "decline", label: "Deny" },
                 ];
           entries.push({
-            id,
+            ...metadata,
             kind: "attention_request",
-            ...(turnId !== undefined ? { turnId } : {}),
-            ...(createdAt !== undefined ? { createdAt } : {}),
             status: live ? "pending" : status ?? "resolved",
             summary,
             attention: {
@@ -801,10 +776,8 @@ export function mapTurnItemsToHistoryEntries(input: {
                 }))
               : undefined;
           entries.push({
-            id,
+            ...metadata,
             kind: "attention_request",
-            ...(turnId !== undefined ? { turnId } : {}),
-            ...(createdAt !== undefined ? { createdAt } : {}),
             status: live ? "pending" : status ?? "resolved",
             summary,
             attention: {
@@ -830,10 +803,8 @@ export function mapTurnItemsToHistoryEntries(input: {
       case "error": {
         const msg = item.failure?.message || item.title || "Provider error";
         entries.push({
-          id,
+          ...metadata,
           kind: "system_notice",
-          ...(turnId !== undefined ? { turnId } : {}),
-          ...(createdAt !== undefined ? { createdAt } : {}),
           status: status ?? "failed",
           summary: sanitizeDisplayLabel(msg, "Provider error"),
         });
@@ -846,11 +817,8 @@ export function mapTurnItemsToHistoryEntries(input: {
       case "notification": {
         const msg = item.message || item.title || item.body || "System notice";
         entries.push({
-          id,
+          ...metadata,
           kind: "system_notice",
-          ...(turnId !== undefined ? { turnId } : {}),
-          ...(createdAt !== undefined ? { createdAt } : {}),
-          ...(status !== undefined ? { status } : {}),
           summary: sanitizeDisplayLabel(msg, "System notice"),
         });
         break;
@@ -859,11 +827,8 @@ export function mapTurnItemsToHistoryEntries(input: {
       case "compaction": {
         const msg = item.summary || "Conversation history compacted";
         entries.push({
-          id,
+          ...metadata,
           kind: "system_notice",
-          ...(turnId !== undefined ? { turnId } : {}),
-          ...(createdAt !== undefined ? { createdAt } : {}),
-          ...(status !== undefined ? { status } : {}),
           summary: sanitizeDisplayLabel(msg, "Conversation history compacted"),
         });
         break;
@@ -1232,6 +1197,14 @@ export async function startCompanionRuntime(
     }
 
     if (item.kind === "snapshot") {
+      // Upstream enrichment snapshots update project metadata only; their empty
+      // thread list is not an authoritative replacement of the watched threads.
+      if (item.resolvedRepositoryIdentityRoots !== undefined) {
+        for (const project of item.snapshot.projects) {
+          projectsById.set(project.id, project);
+        }
+        return;
+      }
       epoch += 1;
       lastEngineSequence = item.snapshot.snapshotSequence;
       adapterSequence = 1;

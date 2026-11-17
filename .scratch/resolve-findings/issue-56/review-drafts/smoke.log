@@ -1,0 +1,47 @@
+
+> tomigarchy@0.1.0 test:smoke
+> ./tests/test_live_smoke.sh
+
+=== Live End-to-End Smoke Test: Headless Engine, Companion Daemon, Question Answering & Quickshell Dual-Surface ===
+--- 1. Testing headless engine startup and companion daemon snapshot generation ---
+  ✓ Headless engine started, daemon bound socket (0600), and published valid presentation snapshot
+--- 2. Testing live question answering, attention resolution, and command dispatch ---
+  ✓ Daemon engine status query verified (engine mode: managed-headless)
+  ✓ Started live managed thread via socket: c3ead6be-d85d-4f6a-8b98-969b4d894863:agent-thread:codex:codex:f4713fa9-f743-4053-b4c7-250277d9fef0
+  ✓ Live snapshot verified with projected subject (coverage: managed, execution: idle)
+  ✓ Stop on idle thread rejected with capability_unavailable as expected
+  ✓ Prompt (steer mode) dispatched to live managed thread via engine socket
+  ✓ Prompt (queue mode) dispatched to live managed thread via engine socket
+  ✓ Daemon strictly rejects unissued/expired question answer requests
+  ✓ Question answering schema normalization and key-binding verified
+  ✓ Live thread history socket query verified (1 entries)
+  ✓ Question answering and attention resolution verified
+--- 3. Testing Quickshell dual-surface rendering (docked bar widget & floating desktop pet) ---
+Terminated                 env HOME="$SANDBOX_DIR/home" XDG_CONFIG_HOME="$SANDBOX_DIR/home/.config" XDG_STATE_HOME="$SANDBOX_DIR/home/.local/state" XDG_DATA_HOME="$SANDBOX_DIR/home/.local/share" XDG_CACHE_HOME="$SANDBOX_DIR/cache" XDG_RUNTIME_DIR="$SANDBOX_DIR/runtime" WAYLAND_DISPLAY="$HOST_WAYLAND" QT_QPA_PLATFORM=wayland QT_QPA_PLATFORMTHEME=none timeout 15 quickshell -p "$PLUGIN_TEST_DIR" --no-color > "$SANDBOX_DIR/quickshell.log" 2>&1
+  INFO: Launching config: "/tmp/tg-smoke-SFoaNQ/plugin-test/shell.qml"
+  INFO: Shell ID: "54a3e21de66c1460af9f73f4d24e04f2" Path ID "54a3e21de66c1460af9f73f4d24e04f2"
+  INFO: Saving logs to "/tmp/tg-smoke-SFoaNQ/runtime/quickshell/by-id/vdtw1pprnot/log.qslog"
+ DEBUG qml: Loading CompanionWidget component...
+ DEBUG qml: Cycle 1: Instantiating CompanionWidget in Docked mode...
+  WARN: Unable to find hyprland socket. Cannot connect to hyprland.
+ DEBUG qml: Cycle 1: Testing UI surface vocabulary in tooltipText: Docked Tomigarchy · Offline · Stale
+ DEBUG qml: Cycle 1: Testing detach to desktop mode...
+ DEBUG qml: Cycle 1: Testing pet position update...
+ DEBUG qml: Cycle 1: Testing dock back to bar...
+ DEBUG qml: Cycle 1: Testing toggleDetached()...
+ DEBUG qml: Cycle 1: Testing clean destruction while detached...
+ DEBUG qml: Cycle 2: Re-instantiating CompanionWidget (repeatable reload)...
+ DEBUG qml: Cycle 2: Destroying CompanionWidget...
+ DEBUG qml: Cycle 3: Testing CompanionTrayContent component...
+ DEBUG qml: Cycle 3: CompanionTrayContent instantiated successfully.
+ DEBUG qml: Cycle 4: Testing AvatarLoader extended manifest & substate resolution...
+ DEBUG qml: Cycle 4: AvatarLoader extended manifest & substate resolution passed.
+ DEBUG qml: Cycle 5: Testing CompanionAvatar playback, mirroring, and scalingMode...
+  WARN scene: QML ShellIpc at @CompanionWidget.qml[65:3]: Handler was registered but will not be used because another handler is registered for target tomigarchy.companion
+  INFO: Configuration Loaded
+ DEBUG qml: Cycle 6: Testing Issue #56 active-chat filtering, priority sorting, history pagination, drafts, and focus-scoped cycling...
+ DEBUG qml: COMPANION PLUGIN DUAL-SURFACE SMOKE PASS (REPEATABLE LOAD/UNLOAD VERIFIED)
+  ✓ Quickshell dual-surface rendering verified (docked bar widget & floating desktop pet)
+--- 4. Testing graceful daemon shutdown and socket cleanup ---
+  ✓ Daemon stopped cleanly and unlinked socket on SIGTERM
+=== All Live Smoke Tests PASSED ===

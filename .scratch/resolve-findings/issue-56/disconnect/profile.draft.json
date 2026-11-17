@@ -1,0 +1,204 @@
+{
+  "schemaVersion": 1,
+  "policyVersion": "issue-56-proposed-1",
+  "repository": "AlasdairAnderson/tomigarchy",
+  "criteria": [
+    "AC01",
+    "AC02",
+    "AC03",
+    "AC04",
+    "AC05",
+    "AC06",
+    "AC07",
+    "AC08",
+    "AC09",
+    "AC10",
+    "AC11",
+    "AC12",
+    "AC13",
+    "AC14",
+    "AC15",
+    "AC16"
+  ],
+  "checks": [
+    {
+      "id": "repository-suite",
+      "criterionIds": [
+        "AC01",
+        "AC02",
+        "AC03",
+        "AC04",
+        "AC05",
+        "AC06",
+        "AC07",
+        "AC08",
+        "AC09",
+        "AC10",
+        "AC11",
+        "AC12",
+        "AC13",
+        "AC14",
+        "AC15"
+      ],
+      "procedure": "Run the complete repository suite without excluding failed tests.",
+      "required": true,
+      "source": "automated",
+      "environment": {
+        "name": "local-omarchy",
+        "toolchain": "node-26.13.0_pnpm-12.18.0_quickshell-0.3.2-2b4501a",
+        "configuration": "tomigarchy-issue-56-local-isolated-home-xdg"
+      },
+      "mode": "ordinary",
+      "maxAgeSeconds": 86400,
+      "applicability": {
+        "kind": "required"
+      },
+      "argv": [
+        "npm",
+        "test"
+      ],
+      "timeoutMs": 600000
+    },
+    {
+      "id": "typecheck",
+      "criterionIds": [
+        "AC15"
+      ],
+      "procedure": "Run repository and companion typechecking.",
+      "required": true,
+      "source": "automated",
+      "environment": {
+        "name": "local-omarchy",
+        "toolchain": "node-26.13.0_pnpm-12.18.0_quickshell-0.3.2-2b4501a",
+        "configuration": "tomigarchy-issue-56-local-isolated-home-xdg"
+      },
+      "mode": "ordinary",
+      "maxAgeSeconds": 86400,
+      "applicability": {
+        "kind": "required"
+      },
+      "argv": [
+        "npm",
+        "run",
+        "typecheck"
+      ],
+      "timeoutMs": 600000
+    },
+    {
+      "id": "live-smoke",
+      "criterionIds": [
+        "AC06",
+        "AC09",
+        "AC10",
+        "AC14",
+        "AC15"
+      ],
+      "procedure": "Run live engine, daemon socket, desktop surfaces and shutdown smoke.",
+      "required": true,
+      "source": "automated",
+      "environment": {
+        "name": "local-omarchy",
+        "toolchain": "node-26.13.0_pnpm-12.18.0_quickshell-0.3.2-2b4501a",
+        "configuration": "tomigarchy-issue-56-local-isolated-home-xdg"
+      },
+      "mode": "ordinary",
+      "maxAgeSeconds": 86400,
+      "applicability": {
+        "kind": "required"
+      },
+      "argv": [
+        "npm",
+        "run",
+        "test:smoke"
+      ],
+      "timeoutMs": 600000
+    },
+    {
+      "id": "rendered-journey",
+      "criterionIds": [
+        "AC01",
+        "AC02",
+        "AC03",
+        "AC04",
+        "AC05",
+        "AC07",
+        "AC08",
+        "AC10",
+        "AC11",
+        "AC12"
+      ],
+      "procedure": "Using candidate QML and isolated fixtures, click an active chat, Load older turns and Back; assert markdown, one-line tools and inline attention; inject actual focus/cycle/wrap keyboard events; edit/submit across retained and detached presenters, reload the plugin widget and confirm no draft returns; observe the queued history completion refresh.",
+      "required": true,
+      "source": "manual",
+      "environment": {
+        "name": "local-omarchy",
+        "toolchain": "node-26.13.0_pnpm-12.18.0_quickshell-0.3.2-2b4501a",
+        "configuration": "tomigarchy-issue-56-local-isolated-home-xdg"
+      },
+      "mode": "ordinary",
+      "maxAgeSeconds": 86400,
+      "applicability": {
+        "kind": "required"
+      }
+    },
+    {
+      "id": "privacy-boundary",
+      "criterionIds": [
+        "AC06",
+        "AC09"
+      ],
+      "procedure": "Inspect candidate daemon socket history with secrets and multiline markdown and read back status/state/settings files: secrets are redacted, labels are single-line and bounded, transcript bodies and drafts are absent.",
+      "required": true,
+      "source": "manual",
+      "environment": {
+        "name": "local-omarchy",
+        "toolchain": "node-26.13.0_pnpm-12.18.0_quickshell-0.3.2-2b4501a",
+        "configuration": "tomigarchy-issue-56-local-isolated-home-xdg"
+      },
+      "mode": "ordinary",
+      "maxAgeSeconds": 86400,
+      "applicability": {
+        "kind": "required"
+      }
+    },
+    {
+      "id": "invalid-subject",
+      "criterionIds": [
+        "AC16"
+      ],
+      "procedure": "Invoke history with an invalid subject ID; observe nonzero exit with validation error and no fetch.",
+      "required": true,
+      "source": "manual",
+      "environment": {
+        "name": "local-omarchy",
+        "toolchain": "node-26.13.0_pnpm-12.18.0_quickshell-0.3.2-2b4501a",
+        "configuration": "tomigarchy-issue-56-local-isolated-home-xdg"
+      },
+      "mode": "ordinary",
+      "maxAgeSeconds": 86400,
+      "applicability": {
+        "kind": "required"
+      }
+    },
+    {
+      "id": "vendor-integrity",
+      "criterionIds": [
+        "AC15"
+      ],
+      "procedure": "Read git status and diff for vendor/t3code against the established review base; confirm no vendor changes.",
+      "required": true,
+      "source": "manual",
+      "environment": {
+        "name": "local-omarchy",
+        "toolchain": "node-26.13.0_pnpm-12.18.0_quickshell-0.3.2-2b4501a",
+        "configuration": "tomigarchy-issue-56-local-isolated-home-xdg"
+      },
+      "mode": "ordinary",
+      "maxAgeSeconds": 86400,
+      "applicability": {
+        "kind": "required"
+      }
+    }
+  ],
+  "invalidations": []
+}
