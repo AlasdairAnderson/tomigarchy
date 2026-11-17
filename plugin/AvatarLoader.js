@@ -1,11 +1,15 @@
 // Pure JS helpers for avatar manifest validation, animation resolution, and companion status logic.
 .pragma library
 
+var MAX_AVATAR_SOUND_BYTES = 524288;
+
 var DEFAULT_ANIMATION = {
   row: 0,
   frameCount: 1,
   fps: 2,
   loop: true,
+  loopDelayMs: 0,
+  flipX: false,
   effectiveState: "idle"
 };
 
@@ -18,8 +22,32 @@ function safeJsonParse(text, fallback) {
   }
 }
 
+function extractBaseState(stateKey) {
+  if (typeof stateKey !== "string") return "";
+  var colonIdx = stateKey.indexOf(":");
+  return colonIdx > 0 ? stateKey.slice(0, colonIdx) : "";
+}
+
+function isSmoothScaling(manifest) {
+  if (!manifest) return false;
+  if (manifest.scalingMode === "smooth") return true;
+  if (manifest.scalingMode === "pixel") return false;
+  return manifest.smooth === true;
+}
+
+function isSafeRelativePath(candidate) {
+  if (typeof candidate !== "string" || candidate.trim() === "") return false;
+  if (candidate.indexOf("/") === 0 || candidate.indexOf("\\") === 0) return false;
+  if (/^[a-zA-Z]:/.test(candidate) || candidate.indexOf("://") !== -1) return false;
+  var parts = candidate.split(/[\\/]/);
+  for (var i = 0; i < parts.length; i++) {
+    if (parts[i] === "..") return false;
+  }
+  return true;
+}
+
 function isValidAnimationDef(def) {
-  if (!def || typeof def !== "object") return false;
+  if (!def || typeof def !== "object" || Array.isArray(def)) return false;
   if (typeof def.row !== "number" || !isFinite(def.row) || def.row < 0 || Math.floor(def.row) !== def.row) {
     return false;
   }
@@ -32,42 +60,103 @@ function isValidAnimationDef(def) {
   if (def.loop !== undefined && typeof def.loop !== "boolean") {
     return false;
   }
+  if (def.frameDurations !== undefined) {
+    if (!Array.isArray(def.frameDurations) || def.frameDurations.length !== def.frameCount) {
+      return false;
+    }
+    for (var i = 0; i < def.frameDurations.length; i++) {
+      var dur = def.frameDurations[i];
+      if (typeof dur !== "number" || !isFinite(dur) || dur <= 0) {
+        return false;
+      }
+    }
+  }
+  if (def.loopDelayMs !== undefined && (typeof def.loopDelayMs !== "number" || !isFinite(def.loopDelayMs) || def.loopDelayMs < 0)) {
+    return false;
+  }
+  if (def.next !== undefined && (typeof def.next !== "string" || def.next.trim() === "")) {
+    return false;
+  }
+  if (def.flipX !== undefined && typeof def.flipX !== "boolean") {
+    return false;
+  }
   return true;
 }
 
 function validateManifest(raw, sourceDir) {
-  if (!raw || typeof raw !== "object") return null;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
 
   if (raw.schemaVersion !== 1) return null;
   if (typeof raw.id !== "string" || !/^[a-zA-Z0-9_-]+$/.test(raw.id)) return null;
   if (typeof raw.name !== "string" || raw.name.trim() === "") return null;
   if (typeof raw.spriteSheet !== "string" || raw.spriteSheet.trim() === "") return null;
-  if (typeof raw.frameWidth !== "number" || raw.frameWidth <= 0) return null;
-  if (typeof raw.frameHeight !== "number" || raw.frameHeight <= 0) return null;
+  if (typeof raw.frameWidth !== "number" || !isFinite(raw.frameWidth) || raw.frameWidth <= 0) return null;
+  if (typeof raw.frameHeight !== "number" || !isFinite(raw.frameHeight) || raw.frameHeight <= 0) return null;
+
+  if (raw.scalingMode !== undefined && raw.scalingMode !== "pixel" && raw.scalingMode !== "smooth") {
+    return null;
+  }
+  if (raw.smooth !== undefined && typeof raw.smooth !== "boolean") {
+    return null;
+  }
 
   var anims = raw.animations;
-  if (!anims || typeof anims !== "object") return null;
+  if (!anims || typeof anims !== "object" || Array.isArray(anims)) return null;
   if (!isValidAnimationDef(anims.idle)) return null;
 
   var validAnims = {};
   for (var key in anims) {
-    if (isValidAnimationDef(anims[key])) {
-      validAnims[key] = {
-        row: anims[key].row,
-        frameCount: anims[key].frameCount,
-        fps: anims[key].fps !== undefined ? anims[key].fps : (raw.fps || 8),
-        loop: anims[key].loop !== undefined ? anims[key].loop : true
-      };
+    if (!Object.prototype.hasOwnProperty.call(anims, key)) continue;
+    if (!isValidAnimationDef(anims[key])) {
+      return null;
     }
+    var src = anims[key];
+    var entry = {
+      row: src.row,
+      frameCount: src.frameCount,
+      fps: src.fps !== undefined ? src.fps : (raw.fps || 8),
+      loop: src.loop !== undefined ? src.loop : true,
+      loopDelayMs: src.loopDelayMs !== undefined ? src.loopDelayMs : 0,
+      flipX: src.flipX !== undefined ? src.flipX : false
+    };
+    if (src.frameDurations !== undefined) {
+      entry.frameDurations = src.frameDurations.slice();
+    }
+    if (src.next !== undefined) {
+      entry.next = src.next;
+    }
+    validAnims[key] = entry;
   }
 
   var base = String(sourceDir || "").replace(/\/$/, "");
+  var validSounds;
+  if (raw.sounds !== undefined) {
+    if (!raw.sounds || typeof raw.sounds !== "object" || Array.isArray(raw.sounds)) {
+      return null;
+    }
+    validSounds = {};
+    for (var sKey in raw.sounds) {
+      if (!Object.prototype.hasOwnProperty.call(raw.sounds, sKey)) continue;
+      if (String(sKey).trim() === "") return null;
+      var sPath = raw.sounds[sKey];
+      if (!isSafeRelativePath(sPath) || !/\.(ogg|wav)$/i.test(sPath)) {
+        return null;
+      }
+      validSounds[sKey] = base !== "" ? (base + "/" + sPath) : sPath;
+    }
+  }
+
   var spritePath = raw.spriteSheet;
   if (base !== "" && spritePath.indexOf("/") !== 0 && spritePath.indexOf("file://") !== 0) {
+    if (!isSafeRelativePath(spritePath)) return null;
     spritePath = base + "/" + spritePath;
   }
 
-  return {
+  var resolvedScalingMode = (raw.scalingMode === "smooth" || raw.scalingMode === "pixel")
+    ? raw.scalingMode
+    : (raw.smooth === true ? "smooth" : "pixel");
+
+  var manifest = {
     schemaVersion: 1,
     id: raw.id,
     name: raw.name,
@@ -79,8 +168,50 @@ function validateManifest(raw, sourceDir) {
     frameWidth: Math.floor(raw.frameWidth),
     frameHeight: Math.floor(raw.frameHeight),
     fps: raw.fps && raw.fps > 0 ? raw.fps : 8,
+    scalingMode: resolvedScalingMode,
     animations: validAnims
   };
+
+  if (typeof raw.smooth === "boolean") {
+    manifest.smooth = raw.smooth;
+  }
+  if (validSounds !== undefined) {
+    manifest.sounds = validSounds;
+  }
+
+  return manifest;
+}
+
+function formatResolvedAnimation(def, effectiveState, packFps, overrideFlipX) {
+  var resolved = {
+    row: def.row,
+    frameCount: def.frameCount,
+    fps: def.fps || packFps,
+    loop: def.loop !== undefined ? def.loop : true,
+    loopDelayMs: def.loopDelayMs !== undefined ? def.loopDelayMs : 0,
+    flipX: overrideFlipX !== undefined ? overrideFlipX : (def.flipX === true),
+    effectiveState: effectiveState
+  };
+  if (def.frameDurations !== undefined) {
+    resolved.frameDurations = def.frameDurations.slice();
+  }
+  if (def.next !== undefined) {
+    resolved.next = def.next;
+  }
+  return resolved;
+}
+
+function findAnimationWithUnreadAlias(anims, stateKey) {
+  if (Object.prototype.hasOwnProperty.call(anims, stateKey) && isValidAnimationDef(anims[stateKey])) {
+    return { key: stateKey, def: anims[stateKey] };
+  }
+  if (stateKey === "unread_outcome" && Object.prototype.hasOwnProperty.call(anims, "unread") && isValidAnimationDef(anims.unread)) {
+    return { key: "unread", def: anims.unread };
+  }
+  if (stateKey === "unread" && Object.prototype.hasOwnProperty.call(anims, "unread_outcome") && isValidAnimationDef(anims.unread_outcome)) {
+    return { key: "unread_outcome", def: anims.unread_outcome };
+  }
+  return null;
 }
 
 function resolveAnimation(manifest, requestedState) {
@@ -89,37 +220,39 @@ function resolveAnimation(manifest, requestedState) {
   }
 
   var packFps = manifest.fps || 8;
-  var target = manifest.animations[requestedState];
+  var anims = manifest.animations;
+  var req = typeof requestedState === "string" ? requestedState : "idle";
 
-  // If requestedState is unread_outcome but manifest defines unread, or vice versa, fallback smoothly
-  if (!target && requestedState === "unread_outcome" && manifest.animations.unread) {
-    target = manifest.animations.unread;
-  } else if (!target && requestedState === "unread" && manifest.animations.unread_outcome) {
-    target = manifest.animations.unread_outcome;
+  // 1. Exact match (with top-level unread_outcome <-> unread alias)
+  var exact = findAnimationWithUnreadAlias(anims, req);
+  if (exact) {
+    return formatResolvedAnimation(exact.def, exact.key, packFps);
   }
 
-  if (isValidAnimationDef(target)) {
-    return {
-      row: target.row,
-      frameCount: target.frameCount,
-      fps: target.fps || packFps,
-      loop: target.loop !== undefined ? target.loop : true,
-      effectiveState: requestedState
-    };
+  // 2. Directional walk fallback from pet:walk
+  if ((req === "pet:walk_left" || req === "pet:walk_right") &&
+      Object.prototype.hasOwnProperty.call(anims, "pet:walk") &&
+      isValidAnimationDef(anims["pet:walk"])) {
+    var petWalk = anims["pet:walk"];
+    var flipX = req === "pet:walk_left" ? !(petWalk.flipX === true) : (petWalk.flipX === true);
+    return formatResolvedAnimation(petWalk, "pet:walk", packFps, flipX);
   }
 
-  // Fallback to idle
-  var idle = manifest.animations.idle;
-  if (isValidAnimationDef(idle)) {
-    return {
-      row: idle.row,
-      frameCount: idle.frameCount,
-      fps: idle.fps || packFps,
-      loop: idle.loop !== undefined ? idle.loop : true,
-      effectiveState: "idle"
-    };
+  // 3. Hierarchical <state>:<substate> fallback to base state
+  var baseState = extractBaseState(req);
+  if (baseState !== "") {
+    var baseMatch = findAnimationWithUnreadAlias(anims, baseState);
+    if (baseMatch) {
+      return formatResolvedAnimation(baseMatch.def, baseMatch.key, packFps);
+    }
   }
 
+  // 4. Fallback to idle
+  if (Object.prototype.hasOwnProperty.call(anims, "idle") && isValidAnimationDef(anims.idle)) {
+    return formatResolvedAnimation(anims.idle, "idle", packFps);
+  }
+
+  // 5. Safe default
   return DEFAULT_ANIMATION;
 }
 

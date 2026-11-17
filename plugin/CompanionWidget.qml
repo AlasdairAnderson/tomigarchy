@@ -202,6 +202,47 @@ Panel {
     loadManifestFromDir(starterDir, true)
   }
 
+  function verifyPackSoundsAndAdd(dirPath, validated, isBundled) {
+    if (!validated.sounds || Object.keys(validated.sounds).length === 0) {
+      addPack(validated, isBundled)
+      return
+    }
+    var keys = Object.keys(validated.sounds)
+    var paths = []
+    for (var i = 0; i < keys.length; i++) {
+      paths.push(validated.sounds[keys[i]])
+    }
+    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
+    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
+    proc.stdout = collector
+    var script = 'BASE=$(readlink -f -- "$1" 2>/dev/null || true); shift; for f in "$@"; do ' +
+      'if [[ -n "$BASE" && -f "$f" ]]; then REAL=$(readlink -f -- "$f" 2>/dev/null || true); ' +
+      'case "$REAL" in "$BASE"/*) SZ=$(stat -c %s -- "$REAL" 2>/dev/null || echo 999999); ' +
+      'if [[ "$SZ" -le ' + Loader.MAX_AVATAR_SOUND_BYTES + ' ]]; then echo "1"; else echo "0"; fi ;; ' +
+      '*) echo "0" ;; esac; else echo "0"; fi; done'
+    proc.command = ["bash", "-c", script, "verify", dirPath].concat(paths)
+    proc.onExited.connect(function(code) {
+      var allValid = false
+      if (code === 0 && collector.text) {
+        var lines = String(collector.text).trim().split("\n")
+        if (lines.length === keys.length) {
+          allValid = true
+          for (var j = 0; j < keys.length; j++) {
+            if (!lines[j] || lines[j].trim() !== "1") {
+              allValid = false
+              break
+            }
+          }
+        }
+      }
+      if (allValid) {
+        addPack(validated, isBundled)
+      }
+      proc.destroy()
+    })
+    proc.running = true
+  }
+
   function loadManifestFromDir(dirPath, isBundled) {
     var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
     var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
@@ -212,7 +253,7 @@ Panel {
         var raw = Loader.safeJsonParse(collector.text, null)
         var validated = Loader.validateManifest(raw, dirPath)
         if (validated) {
-          addPack(validated, isBundled)
+          verifyPackSoundsAndAdd(dirPath, validated, isBundled)
         }
       }
       proc.destroy()
