@@ -778,6 +778,33 @@ describe("Companion WatchedSubject normalization and priority reduction", () => 
       providerId: "codex",
       providerInstanceId: "codex-personal",
     });
+
+    // 8. When providers list is empty, hyphenated Claude instance IDs infer claudeAgent for both default and explicit starts
+    companion.setEngineStatus({ connected: true, providers: [] });
+    await companion.dispatch({
+      type: "setDefaultProviderInstance",
+      providerInstanceId: "claude-work",
+    });
+    await companion.dispatch({
+      type: "start",
+      cwd: "/tmp/ws",
+      prompt: "Infer driver from empty providers default",
+    });
+    expect(startCalls.at(-1)).toMatchObject({
+      providerId: "claudeAgent",
+      providerInstanceId: "claude-work",
+    });
+
+    await companion.dispatch({
+      type: "start",
+      providerInstanceId: "claude_personal",
+      cwd: "/tmp/ws",
+      prompt: "Infer driver from empty providers explicit",
+    });
+    expect(startCalls.at(-1)).toMatchObject({
+      providerId: "claudeAgent",
+      providerInstanceId: "claude_personal",
+    });
   });
 });
 

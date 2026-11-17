@@ -2043,7 +2043,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
         calls.push(input);
         return {
           operation: input.operation,
-          ...(input.providerId ? { providerId: input.providerId } : {}),
+          ...(input.operation !== "remove" && input.providerId ? { providerId: input.providerId } : {}),
           instanceId: input.instanceId,
         };
       },
@@ -2195,7 +2195,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
       mutateProviderInstance: async (input) => ({
         operation: input.operation,
-        ...(input.providerId ? { providerId: input.providerId } : {}),
+        ...(input.operation !== "remove" && input.providerId ? { providerId: input.providerId } : {}),
         instanceId: input.instanceId,
       }),
       start: async (input) => {

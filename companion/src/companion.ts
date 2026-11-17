@@ -807,6 +807,35 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         };
       }
 
+      const inferDriverFromInstanceId = (instanceId: string): string => {
+        if (instanceId.includes(":")) {
+          const prefix = instanceId.split(":")[0]!.trim();
+          if (prefix) return prefix;
+        }
+        if (
+          instanceId === "claudeAgent" ||
+          instanceId.startsWith("claude-") ||
+          instanceId.startsWith("claude_")
+        ) {
+          return "claudeAgent";
+        }
+        return "codex";
+      };
+
+      const selectPreferredOrHealthyInstance = (
+        candidates: ReadonlyArray<{ readonly instanceId: string; readonly providerId: string; readonly status: string }>,
+        defaultId: string | undefined,
+      ) => {
+        const defaultEntry = defaultId
+          ? candidates.find((p) => p.instanceId === defaultId)
+          : undefined;
+        const firstHealthy = candidates.find((p) => p.status === "ready");
+        if (defaultEntry && (defaultEntry.status === "ready" || !firstHealthy)) {
+          return defaultEntry;
+        }
+        return firstHealthy;
+      };
+
       const resolveStartTarget = (
         startCmd: Extract<SubjectCommand, { readonly type: "start" }>,
       ): { readonly providerId: string; readonly providerInstanceId?: string } => {
@@ -827,16 +856,11 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
 
         if (requestedInstanceId) {
           const matched = providers.find((p) => p.instanceId === requestedInstanceId);
-          const inferredProviderId =
-            requestedProviderId ||
-            matched?.providerId ||
-            (requestedInstanceId.includes(":")
-              ? requestedInstanceId.split(":")[0]!.trim()
-              : requestedInstanceId === "claudeAgent"
-                ? "claudeAgent"
-                : "codex");
           return {
-            providerId: inferredProviderId || "codex",
+            providerId:
+              requestedProviderId ||
+              matched?.providerId ||
+              inferDriverFromInstanceId(requestedInstanceId),
             providerInstanceId: requestedInstanceId,
           };
         }
@@ -845,68 +869,25 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
 
         if (requestedProviderId) {
           const matchingProviders = providers.filter((p) => p.providerId === requestedProviderId);
-          const defaultMatch = defaultId
-            ? matchingProviders.find((p) => p.instanceId === defaultId)
-            : undefined;
-          const firstHealthyMatch = matchingProviders.find((p) => p.status === "ready");
-          if (defaultMatch && (defaultMatch.status === "ready" || !firstHealthyMatch)) {
-            return {
-              providerId: requestedProviderId,
-              providerInstanceId: defaultMatch.instanceId,
-            };
-          }
-          if (firstHealthyMatch) {
-            return {
-              providerId: requestedProviderId,
-              providerInstanceId: firstHealthyMatch.instanceId,
-            };
-          }
-          if (matchingProviders.length > 0) {
-            return {
-              providerId: requestedProviderId,
-              providerInstanceId: matchingProviders[0]!.instanceId,
-            };
-          }
+          const selected =
+            selectPreferredOrHealthyInstance(matchingProviders, defaultId) ?? matchingProviders[0];
+          return selected
+            ? { providerId: requestedProviderId, providerInstanceId: selected.instanceId }
+            : { providerId: requestedProviderId };
+        }
+
+        const selected = selectPreferredOrHealthyInstance(providers, defaultId);
+        if (selected) {
           return {
-            providerId: requestedProviderId,
+            providerId: selected.providerId,
+            providerInstanceId: selected.instanceId,
           };
         }
 
-        const defaultEntry = defaultId
-          ? providers.find((p) => p.instanceId === defaultId)
-          : undefined;
-        const firstHealthy = providers.find((p) => p.status === "ready");
-
-        if (defaultId) {
-          if (defaultEntry) {
-            if (defaultEntry.status === "ready" || !firstHealthy) {
-              return {
-                providerId: defaultEntry.providerId,
-                providerInstanceId: defaultEntry.instanceId,
-              };
-            }
-            return {
-              providerId: firstHealthy.providerId,
-              providerInstanceId: firstHealthy.instanceId,
-            };
-          }
-          if (providers.length === 0) {
-            const inferredDefaultProvider = defaultId.includes(":")
-              ? defaultId.split(":")[0]!.trim() || "codex"
-              : defaultId === "claudeAgent"
-                ? "claudeAgent"
-                : "codex";
-            return {
-              providerId: inferredDefaultProvider,
-              providerInstanceId: defaultId,
-            };
-          }
-        }
-
-        if (firstHealthy) {
+        if (defaultId && providers.length === 0) {
           return {
-            providerId: firstHealthy.providerId,
-            providerInstanceId: firstHealthy.instanceId,
+            providerId: inferDriverFromInstanceId(defaultId),
+            providerInstanceId: defaultId,
           };
         }
 
@@ -1009,7 +990,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         emitLog("info", "Mutating provider instance", {
           operation: command.operation,
           instanceId: trimmedInstanceId,
-          ...(command.providerId ? { providerId: command.providerId.trim() } : {}),
+          ...(command.operation !== "remove" ? { providerId: command.providerId.trim() } : {}),
         });
         const { type: _commandType, ...mutationInput } = command;
         const result = await handler(mutationInput);

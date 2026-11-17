@@ -61,7 +61,9 @@ import {
   type CompanionProviderSetupMode,
   type CompanionProviderStatusKind,
   type CompanionAuthMethod,
+  type MutateProviderInstanceInput,
   type PromptDeliveryMode,
+  type ProviderInstanceLaunchConfig,
   type ProviderTarget,
   type SourceSubjectObservation,
   type SubjectCapability,
@@ -846,6 +848,7 @@ export async function startCompanionRuntime(
   const questionsByRequestId = new Map<string, ReadonlyArray<any>>();
   const authFlowIdsByInstance = new Map<string, string>();
   const providerIdByInstanceId = new Map<string, string>();
+  const providerEnabledByInstanceId = new Map<string, boolean | undefined>();
   let epoch = Date.now();
   let lastEngineSequence = 0;
   let adapterSequence = 0;
@@ -893,10 +896,15 @@ export async function startCompanionRuntime(
     try {
       const config: any = await Effect.runPromise(rpcClient["server.getConfig"]({}));
       const providerInstancesSettings = config.settings?.providerInstances ?? {};
+      providerEnabledByInstanceId.clear();
       for (const [instId, inst] of Object.entries<any>(providerInstancesSettings)) {
         if (inst?.driver) {
           providerIdByInstanceId.set(instId, String(inst.driver));
         }
+        providerEnabledByInstanceId.set(
+          instId,
+          typeof inst?.enabled === "boolean" ? inst.enabled : undefined,
+        );
       }
       if (Array.isArray(config.providers) && config.providers.length > 0) {
         const mapped = config.providers.map((p: any) =>
@@ -1212,6 +1220,157 @@ export async function startCompanionRuntime(
     return thread;
   };
 
+  const buildProviderConfigObject = (
+    input: ProviderInstanceLaunchConfig & { readonly config?: Readonly<Record<string, unknown>> },
+  ): Record<string, unknown> => ({
+    ...(input.config ?? {}),
+    ...(input.setupMode !== undefined ? { setupMode: input.setupMode } : {}),
+    ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
+    ...(input.homePath ? { homePath: input.homePath } : {}),
+    ...(input.shadowHomePath ? { shadowHomePath: input.shadowHomePath } : {}),
+    ...(input.launchArgs ? { launchArgs: input.launchArgs } : {}),
+  });
+
+  const applyProviderInstanceMutation = async (
+    input: MutateProviderInstanceInput,
+  ): Promise<{
+    readonly operation: "create" | "upsert" | "remove";
+    readonly providerId?: string;
+    readonly instanceId: string;
+  }> => {
+    const trimmedInstanceId = input.instanceId.trim();
+    let instanceId: ProviderInstanceId;
+    try {
+      instanceId = ProviderInstanceId.make(trimmedInstanceId);
+    } catch (err: any) {
+      throw new CompanionCommandError(
+        "identity_mismatch",
+        `Invalid provider instanceId "${trimmedInstanceId}": ${err?.message || String(err)}`,
+      );
+    }
+
+    if (input.operation === "remove") {
+      try {
+        await Effect.runPromise(
+          rpcClient["server.updateSettings"]({
+            patch: {},
+            providerInstanceMutation: {
+              operation: "remove",
+              instanceId,
+            },
+          }),
+        );
+        providerIdByInstanceId.delete(trimmedInstanceId);
+        providerEnabledByInstanceId.delete(trimmedInstanceId);
+        authFlowIdsByInstance.delete(trimmedInstanceId);
+        try {
+          await Effect.runPromise(
+            rpcClient["server.refreshProviders"]({
+              reloadSecrets: true,
+            }),
+          );
+        } catch {
+          /* Refresh error is non-fatal */
+        }
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Failed to remove provider instance ${trimmedInstanceId}: ${redactSecrets(err?.message || String(err))}`,
+        );
+      }
+      const providers = await fetchProviderStatus();
+      companion.setEngineStatus({ providers });
+      return {
+        operation: "remove",
+        instanceId: trimmedInstanceId,
+      };
+    }
+
+    const trimmedProviderId = input.providerId.trim();
+    let driver: ProviderDriverKind;
+    try {
+      driver = ProviderDriverKind.make(trimmedProviderId);
+    } catch (err: any) {
+      throw new CompanionCommandError(
+        "identity_mismatch",
+        `Invalid provider driver "${trimmedProviderId}": ${err?.message || String(err)}`,
+      );
+    }
+
+    const environmentEntries = input.environment?.map((entry) => {
+      const trimmedName = entry.name.trim();
+      try {
+        return {
+          name: ProviderInstanceEnvironmentVariableName.make(trimmedName),
+          value: entry.value,
+          sensitive: entry.sensitive ?? true,
+        };
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "identity_mismatch",
+          `Invalid environment variable name "${trimmedName}": ${err?.message || String(err)}`,
+        );
+      }
+    });
+
+    const mergedConfig = buildProviderConfigObject(input);
+    const trimmedDisplayName = input.displayName?.trim();
+    const trimmedAccentColor = input.accentColor?.trim();
+    const resolvedEnabled =
+      input.enabled !== undefined
+        ? input.enabled
+        : input.operation === "upsert"
+          ? providerEnabledByInstanceId.get(trimmedInstanceId)
+          : undefined;
+
+    try {
+      await Effect.runPromise(
+        rpcClient["server.updateSettings"]({
+          patch: {},
+          providerInstanceMutation: {
+            operation: input.operation,
+            instanceId,
+            instance: {
+              driver,
+              ...(trimmedDisplayName ? { displayName: trimmedDisplayName } : {}),
+              ...(trimmedAccentColor ? { accentColor: trimmedAccentColor } : {}),
+              ...(resolvedEnabled !== undefined ? { enabled: resolvedEnabled } : {}),
+              ...(environmentEntries !== undefined ? { environment: environmentEntries } : {}),
+              ...(Object.keys(mergedConfig).length > 0 ? { config: mergedConfig } : {}),
+            },
+          },
+        }),
+      );
+      providerIdByInstanceId.set(trimmedInstanceId, driver);
+      if (resolvedEnabled !== undefined) {
+        providerEnabledByInstanceId.set(trimmedInstanceId, resolvedEnabled);
+      }
+      try {
+        await Effect.runPromise(
+          rpcClient["server.refreshProviders"]({
+            instanceId,
+            fresh: true,
+            reloadSecrets: true,
+          }),
+        );
+      } catch {
+        /* Refresh error is non-fatal */
+      }
+    } catch (err: any) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Failed to ${input.operation} provider instance ${trimmedInstanceId}: ${redactSecrets(err?.message || String(err))}`,
+      );
+    }
+    const providers = await fetchProviderStatus();
+    companion.setEngineStatus({ providers });
+    return {
+      operation: input.operation,
+      providerId: driver,
+      instanceId: trimmedInstanceId,
+    };
+  };
+
   const unregisterHandlers = companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
     start: async (input) => {
       if (input.providerId !== "codex") {
@@ -1426,182 +1585,22 @@ export async function startCompanionRuntime(
     },
 
     configureProvider: async (input) => {
-      const { resolvedInstanceId, instanceId } = resolveTargetInstance(input);
-      const driver = input.providerId as any;
-      try {
-        await Effect.runPromise(
-          rpcClient["server.updateSettings"]({
-            patch: {},
-            providerInstanceMutation: {
-              operation: "upsert",
-              instanceId,
-              instance: {
-                driver,
-                enabled: true,
-                config: {
-                  setupMode: input.setupMode,
-                  ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
-                  ...(input.homePath ? { homePath: input.homePath } : {}),
-                  ...(input.shadowHomePath ? { shadowHomePath: input.shadowHomePath } : {}),
-                  ...(input.launchArgs ? { launchArgs: input.launchArgs } : {}),
-                },
-              },
-            },
-          }),
-        );
-        providerIdByInstanceId.set(resolvedInstanceId, input.providerId);
-        try {
-          await Effect.runPromise(
-            rpcClient["server.refreshProviders"]({
-              instanceId,
-              fresh: true,
-            }),
-          );
-        } catch {
-          /* Refresh error is non-fatal */
-        }
-      } catch (err: any) {
-        throw new CompanionCommandError(
-          "capability_unavailable",
-          `Failed to configure provider ${input.providerId}: ${redactSecrets(err?.message || String(err))}`,
-        );
-      }
-      const providers = await fetchProviderStatus();
-      companion.setEngineStatus({ providers });
-      return { setupMode: input.setupMode, instanceId: resolvedInstanceId };
-    },
-
-    mutateProviderInstance: async (input) => {
-      const trimmedInstanceId = input.instanceId.trim();
-      let instanceId: ProviderInstanceId;
-      try {
-        instanceId = ProviderInstanceId.make(trimmedInstanceId);
-      } catch (err: any) {
-        throw new CompanionCommandError(
-          "identity_mismatch",
-          `Invalid provider instanceId "${trimmedInstanceId}": ${err?.message || String(err)}`,
-        );
-      }
-
-      if (input.operation === "remove") {
-        try {
-          await Effect.runPromise(
-            rpcClient["server.updateSettings"]({
-              patch: {},
-              providerInstanceMutation: {
-                operation: "remove",
-                instanceId,
-              },
-            }),
-          );
-          providerIdByInstanceId.delete(trimmedInstanceId);
-          authFlowIdsByInstance.delete(trimmedInstanceId);
-          try {
-            await Effect.runPromise(
-              rpcClient["server.refreshProviders"]({
-                reloadSecrets: true,
-              }),
-            );
-          } catch {
-            /* Refresh error is non-fatal */
-          }
-        } catch (err: any) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            `Failed to remove provider instance ${trimmedInstanceId}: ${redactSecrets(err?.message || String(err))}`,
-          );
-        }
-        const providers = await fetchProviderStatus();
-        companion.setEngineStatus({ providers });
-        return {
-          operation: "remove",
-          instanceId: trimmedInstanceId,
-        };
-      }
-
-      const trimmedProviderId = input.providerId.trim();
-      let driver: ProviderDriverKind;
-      try {
-        driver = ProviderDriverKind.make(trimmedProviderId);
-      } catch (err: any) {
-        throw new CompanionCommandError(
-          "identity_mismatch",
-          `Invalid provider driver "${trimmedProviderId}": ${err?.message || String(err)}`,
-        );
-      }
-
-      const environmentEntries = input.environment?.map((entry) => {
-        const trimmedName = entry.name.trim();
-        try {
-          return {
-            name: ProviderInstanceEnvironmentVariableName.make(trimmedName),
-            value: entry.value,
-            sensitive: entry.sensitive ?? true,
-          };
-        } catch (err: any) {
-          throw new CompanionCommandError(
-            "identity_mismatch",
-            `Invalid environment variable name "${trimmedName}": ${err?.message || String(err)}`,
-          );
-        }
-      });
-
-      const mergedConfig: Record<string, unknown> = {
-        ...(input.config ?? {}),
-        ...(input.setupMode !== undefined ? { setupMode: input.setupMode } : {}),
+      const { resolvedInstanceId } = resolveTargetInstance(input);
+      await applyProviderInstanceMutation({
+        operation: "upsert",
+        providerId: input.providerId,
+        instanceId: resolvedInstanceId,
+        enabled: true,
+        setupMode: input.setupMode,
         ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
         ...(input.homePath ? { homePath: input.homePath } : {}),
         ...(input.shadowHomePath ? { shadowHomePath: input.shadowHomePath } : {}),
         ...(input.launchArgs ? { launchArgs: input.launchArgs } : {}),
-      };
-
-      const trimmedDisplayName = input.displayName?.trim();
-      const trimmedAccentColor = input.accentColor?.trim();
-
-      try {
-        await Effect.runPromise(
-          rpcClient["server.updateSettings"]({
-            patch: {},
-            providerInstanceMutation: {
-              operation: input.operation,
-              instanceId,
-              instance: {
-                driver,
-                ...(trimmedDisplayName ? { displayName: trimmedDisplayName } : {}),
-                ...(trimmedAccentColor ? { accentColor: trimmedAccentColor } : {}),
-                enabled: input.enabled ?? true,
-                ...(environmentEntries !== undefined ? { environment: environmentEntries } : {}),
-                ...(Object.keys(mergedConfig).length > 0 ? { config: mergedConfig } : {}),
-              },
-            },
-          }),
-        );
-        providerIdByInstanceId.set(trimmedInstanceId, driver);
-        try {
-          await Effect.runPromise(
-            rpcClient["server.refreshProviders"]({
-              instanceId,
-              fresh: true,
-              reloadSecrets: true,
-            }),
-          );
-        } catch {
-          /* Refresh error is non-fatal */
-        }
-      } catch (err: any) {
-        throw new CompanionCommandError(
-          "capability_unavailable",
-          `Failed to ${input.operation} provider instance ${trimmedInstanceId}: ${redactSecrets(err?.message || String(err))}`,
-        );
-      }
-      const providers = await fetchProviderStatus();
-      companion.setEngineStatus({ providers });
-      return {
-        operation: input.operation,
-        providerId: driver,
-        instanceId: trimmedInstanceId,
-      };
+      });
+      return { setupMode: input.setupMode, instanceId: resolvedInstanceId };
     },
+
+    mutateProviderInstance: applyProviderInstanceMutation,
 
     authStart: async (input) => {
       const { resolvedInstanceId, instanceId } = resolveTargetInstance(input);

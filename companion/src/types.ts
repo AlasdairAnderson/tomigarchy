@@ -239,37 +239,36 @@ export interface ProviderInstanceEnvironmentEntry {
   readonly sensitive?: boolean;
 }
 
+export interface ProviderInstanceLaunchConfig {
+  readonly setupMode?: CompanionProviderSetupMode;
+  readonly binaryPath?: string;
+  readonly homePath?: string;
+  readonly shadowHomePath?: string;
+  readonly launchArgs?: string;
+}
+
 export type MutateProviderInstanceInput =
-  | {
+  | (ProviderInstanceLaunchConfig & {
       readonly operation: "create" | "upsert";
       readonly providerId: string;
       readonly instanceId: string;
       readonly displayName?: string;
       readonly accentColor?: string;
       readonly enabled?: boolean;
-      readonly setupMode?: CompanionProviderSetupMode;
-      readonly binaryPath?: string;
-      readonly homePath?: string;
-      readonly shadowHomePath?: string;
-      readonly launchArgs?: string;
       readonly environment?: ReadonlyArray<ProviderInstanceEnvironmentEntry>;
       readonly config?: Readonly<Record<string, unknown>>;
-    }
+    })
   | {
       readonly operation: "remove";
       readonly instanceId: string;
-      readonly providerId?: string;
     };
 
 export type ProviderAdminCommand =
-  | (ProviderTarget & {
-      readonly type: "configureProvider";
-      readonly setupMode: CompanionProviderSetupMode;
-      readonly binaryPath?: string;
-      readonly homePath?: string;
-      readonly shadowHomePath?: string;
-      readonly launchArgs?: string;
-    })
+  | (ProviderTarget &
+      ProviderInstanceLaunchConfig & {
+        readonly type: "configureProvider";
+        readonly setupMode: CompanionProviderSetupMode;
+      })
   | (MutateProviderInstanceInput & {
       readonly type: "mutateProviderInstance";
     })

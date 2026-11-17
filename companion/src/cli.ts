@@ -240,16 +240,15 @@ export function decodeMutateProviderInstanceRequest(
   if (!instanceId) {
     throw new Error("missing_instance_id");
   }
-  const providerId = readTrimmedString(req.providerId);
 
   if (operation === "remove") {
     return {
       operation: "remove",
       instanceId,
-      ...(providerId ? { providerId } : {}),
     };
   }
 
+  const providerId = readTrimmedString(req.providerId);
   if (!providerId) {
     throw new Error("missing_provider_id");
   }
@@ -396,25 +395,22 @@ export function parseProviderCliArgs(
   }
 
   if (subcommand === "remove") {
-    let providerId: string | undefined;
     const positional: string[] = [];
     for (const arg of restArgs) {
-      if (arg.startsWith("--provider=")) {
-        const value = arg.slice("--provider=".length).trim();
-        if (value) providerId = value;
-      } else if (arg.startsWith("-")) {
+      if (arg.startsWith("-")) {
         return {
           ok: false,
-          usage: "Usage: tomigarchy [companion] provider remove <instanceId> [--provider=ID]",
+          usage: "Usage: tomigarchy [companion] provider remove <instanceId>",
         };
-      } else if (arg.trim()) {
+      }
+      if (arg.trim()) {
         positional.push(arg.trim());
       }
     }
     if (positional.length !== 1) {
       return {
         ok: false,
-        usage: "Usage: tomigarchy [companion] provider remove <instanceId> [--provider=ID]",
+        usage: "Usage: tomigarchy [companion] provider remove <instanceId>",
       };
     }
     return {
@@ -423,7 +419,6 @@ export function parseProviderCliArgs(
         command: "mutateProviderInstance",
         operation: "remove",
         instanceId: positional[0]!,
-        ...(providerId ? { providerId } : {}),
       },
     };
   }

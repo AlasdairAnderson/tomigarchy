@@ -44,6 +44,7 @@ export {
   type ProviderAdminCommand,
   type ProviderAdminCommandHandlers,
   type ProviderInstanceEnvironmentEntry,
+  type ProviderInstanceLaunchConfig,
   type ProviderInstanceMutationOperation,
   type ProviderTarget,
   type SourceEventInput,

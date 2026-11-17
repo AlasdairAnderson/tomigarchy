@@ -986,5 +986,53 @@ rl.on("line", (line) => {
     if (fallbackStart.type !== "started") throw new Error("Expected started result");
     expect(fallbackStart.subjectKey.providerId).toBe("codex");
     expect(fallbackStart.subjectKey.providerInstanceId).toBe("codex-personal");
+
+    // 6. Upserting a disabled instance without `enabled` preserves its disabled state
+    await runtime2.companion.dispatch({
+      type: "mutateProviderInstance",
+      operation: "create",
+      providerId: "codex",
+      instanceId: "codex-disabled",
+      displayName: "Codex Disabled",
+      enabled: false,
+      setupMode: "existing",
+      binaryPath: mockCodexPath,
+      homePath: codexPersonalHome,
+    });
+    await waitForSnapshot(
+      runtime2,
+      (s) =>
+        Boolean(
+          s.engine.providers?.some(
+            (p) =>
+              p.instanceId === "codex-disabled" &&
+              p.label === "Codex Disabled" &&
+              p.status === "unconfigured",
+          ),
+        ),
+      10_000,
+    );
+
+    await runtime2.companion.dispatch({
+      type: "mutateProviderInstance",
+      operation: "upsert",
+      providerId: "codex",
+      instanceId: "codex-disabled",
+      displayName: "Codex Disabled Renamed",
+    });
+    const disabledAfterUpsert = await waitForSnapshot(
+      runtime2,
+      (s) =>
+        Boolean(
+          s.engine.providers?.some(
+            (p) => p.instanceId === "codex-disabled" && p.label === "Codex Disabled Renamed",
+          ),
+        ),
+      10_000,
+    );
+    const disabledProvider = disabledAfterUpsert.engine.providers!.find(
+      (p) => p.instanceId === "codex-disabled",
+    );
+    expect(disabledProvider?.status).toBe("unconfigured");
   }, 45_000);
 });
