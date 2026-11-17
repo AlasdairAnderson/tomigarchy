@@ -52,7 +52,7 @@
 - `companion/test/t3-engine-integration.test.ts`: Added live headless engine checks for `engine.providers` population, generalized `configureProvider("claudeAgent", "claude-work")`, and `authCancel("claudeAgent", "claude-work")`. (Confirmed upstream `ProviderInstanceId` requires slug pattern `^[a-zA-Z][a-zA-Z0-9_-]*$`.)
 - `docs/adr/0006-claude-code-and-multi-account-management.md`: Clarified §4 `ProviderAdminCommand` vs read-only status projection.
 
-### Checks Executed
+### Checks Executed (Pass 1)
 - `npm run typecheck`: Passed with 0 diagnostics across `@tomigarchy/companion` and `vendor/t3code`.
 - `npm run test:companion`: Passed 7/7 test files, 51/51 tests (including live headless & external-local integration tests).
 - `npm test`: Passed all 5 test gates (Vitest companion suite, Python state machine tests, Quickshell headless Wayland smoke test, packaging/systemd tests, and live end-to-end smoke test).
@@ -60,7 +60,50 @@
 
 ---
 
-## 4. Next Steps
+## 4. Pass 2 Re-review Findings & Resolution Ledger (`origin/main..3aa1132`)
 
-1. Commit remediation changes on branch `t3/14367570` and push to `origin/t3/14367570` (updating PR #75).
+| ID / Source | Claim / Location | Evidence / Requirement | Resolution Path | Status / Rationale |
+|---|---|---|---|---|
+| **STD2-1** (Standards — Smell: Duplicated Code) | `companion/src/cli.ts:364-393` repeats `providerId: req.providerId ? String(req.providerId) : "codex"`, `instanceId: req.instanceId ? String(req.instanceId) : undefined`, and similar optional-string decoding across 4 daemon socket branches (`configureProvider`, `authStart`, `authCancel`, `authLogout`). | Inspected `runDaemon` socket dispatcher in `companion/src/cli.ts`; assigning `undefined` to optional properties also risked future `exactOptionalPropertyTypes` drift. | Extract `decodeProviderTarget(req)` returning `ProviderTarget` (defaulting omitted `providerId` to `"codex"` for pre-#59 QML IPC) and use conditional spreads for optional `configureProvider` string paths; collapse `authStart`/`authCancel`/`authLogout` dispatch. | **FIXED**: Extracted `decodeProviderTarget` in `companion/src/cli.ts` (exported via `companion/src/index.ts`), refactored `runDaemon`, and added unit tests. |
+| **STD2-2** (Standards — Smell: Duplicated Code) | `companion/src/cli.ts:598-641` (`case "auth"`) duplicates `{ providerId, ...(instanceId ? { instanceId } : {}) }` payload assembly across 4 subcommands and mixes flag parsing with command dispatch. | Inspected `runCli` `case "auth"` and help text in `companion/src/cli.ts`. | Extract `parseAuthCliArgs(subcommand, restArgs)` building `ProviderTarget` once and mapping `login`/`cancel`/`logout` via `AUTH_SOCKET_COMMANDS`; update CLI help text to list `auth cancel` and `[--provider=ID] [--instance=ID]`. | **FIXED**: Extracted `parseAuthCliArgs` in `companion/src/cli.ts` (exported via `companion/src/index.ts`), refactored `case "auth"`, and updated help output. |
+| **STD2-3** (Standards — Smell: Duplicated Code) | `companion/src/companion.ts:745-803` repeats `providerId: command.providerId` and `...(instanceId ? { instanceId } : {})` across 4 provider admin branches in `dispatch`. | Inspected `dispatch` in `companion/src/companion.ts`. | Extract local `toProviderTarget(target, fallbackInstanceId?)` helper inside `dispatch` and reuse across `configureProvider`, `authStart`, `authCancel`, and `authLogout`. | **FIXED**: Extracted `toProviderTarget` in `companion/src/companion.ts`. |
+| **STD2-4** (Standards — Smell: Divergent Change) | `.scratch/resolve-findings/issue-54/report.md` is tracked in git inside the feature PR diff. | Verified via `git ls-files .scratch/`: this repo intentionally commits per-issue resolve-findings and verification ledgers alongside implementation PRs (e.g., `issue-27`, `issue-38`, `issue-39`, `issue-40`, `issue-41`, and `.scratch/verification/issue-*`). | Document repository convention in Pass 2 ledger. | **DISPUTED**: Follows established repository workflow (`git ls-files .scratch/` shows all prior issue ledgers committed on `origin/main`). |
+| **SPEC2-1** (Spec — Scope Creep) | `.scratch/resolve-findings/issue-54/report.md` committed in PR diff. | Duplicate of **STD2-4** on Spec axis. | Link to **STD2-4**. | **DUPLICATE** of **STD2-4** (**DISPUTED**; standard committed audit ledger in this repository). |
+| **SPEC2-2** (Spec — Scope Creep) | `companion/src/cli.ts` additions for `--provider=`, `--instance=`, `auth cancel`, and daemon socket pass-through were not explicitly listed in Issue #54 AC. | Inspected `companion/src/cli.ts` and `companion/test/codex-threads-and-auth.test.ts`: daemon socket IPC (`runDaemon`) and CLI (`tomigarchy auth`) form the local boundary exercising `ProviderAdminCommand` until Quickshell UI integration in Issue #59, while defaulting omitted `providerId` to `"codex"` for pre-#59 QML compatibility. | Retain minimal backwards-compatible pass-through; keep Issue #59 QML updates out of PR #75. | **DISPUTED**: Minimal backwards-compatible CLI/daemon boundary required to dispatch generalized `ProviderAdminCommand`s before Issue #59. |
+| **SPEC2-3** (Spec — Scope Creep) | `docs/adr/0006-claude-code-and-multi-account-management.md:55` edited in PR #75. | Directly implements the engineer's explicit Pass 1 `ask_question` decision (**STD-3** / **SPEC-4**) reconciling ADR-0006 §4 with Issue #54 AC (`authStatus` omitted; status read via `snapshot.json` and socket `status`). | Preserve approved ADR clarification. | **DISPUTED**: Approved engineer decision from Pass 1 (`STD-3` / `SPEC-4`). |
+| **SPEC2-4** (Spec — Wrong Implementation) | `companion/src/t3EngineAdapter.ts:810, 1431-1444`: `authCancel` falls back to global `currentAuthFlowId` when `authFlowIdsByInstance` has no entry for `resolvedInstanceId`, allowing cancellation of instance B to cancel and clear instance A's active OAuth flow. | Inspected `authStart` and `authCancel` in `companion/src/t3EngineAdapter.ts` (`git grep -n "currentAuthFlowId"` confirmed no external callers). | Remove global `currentAuthFlowId` and scope `authCancel` strictly to `authFlowIdsByInstance.get(resolvedInstanceId)`. | **FIXED**: Removed `currentAuthFlowId` completely from `companion/src/t3EngineAdapter.ts`. |
+| **SPEC2-5** (Spec — Wrong Implementation) | `companion/src/t3EngineAdapter.ts:294, 870-875`: `mapServerProviderToCompanionStatus` checked `provider.enabled === false` but ignored `settingsInstance?.enabled === false`, and `fetchProviderStatus` fallback synthesized `status: "ready"` without forwarding `enabled: inst.enabled !== false`. | Verified `mapServerProviderToCompanionStatus` and `fetchProviderStatus` settings fallback in `companion/src/t3EngineAdapter.ts`. | Check `settingsInstance?.enabled === false` in `mapServerProviderToCompanionStatus`, forward `enabled: inst.enabled !== false` and `status: inst.enabled === false ? "unconfigured" : "ready"` in fallback, and add regression unit tests. | **FIXED**: Updated both sites in `companion/src/t3EngineAdapter.ts` and added unit tests in `companion/test/codex-threads-and-auth.test.ts`. |
+| **SPEC2-6** (Spec — Wrong Implementation) | `companion/src/cli.ts:612-615`: `auth setup` read positional `args[2]` instead of non-flag args, so `tomigarchy auth setup --provider=claudeAgent managed` read `args[2] === "--provider=claudeAgent"` and silently forced `setupMode: "existing"`. | Verified `case "auth"` in `companion/src/cli.ts`. | Resolved via `parseAuthCliArgs` (**STD2-2**) collecting non-target tokens into `positionalArgs` before parsing `setupMode`, plus unit tests covering `--provider=...` before `managed` / `--managed` / `chatgpt` / `cli`. | **FIXED**: Implemented in `parseAuthCliArgs` in `companion/src/cli.ts` and covered by unit tests in `companion/test/codex-threads-and-auth.test.ts`. |
+
+---
+
+## 5. Pass 2 Fixes & Verification Evidence
+
+### Changed Files (Pass 2 Remediation)
+- `companion/src/t3EngineAdapter.ts`:
+  - Removed global `currentAuthFlowId` fallback in `authCancel` so cancellations only affect the matching `resolvedInstanceId` (`SPEC2-4`).
+  - Checked `settingsInstance?.enabled === false` in `mapServerProviderToCompanionStatus` and set `enabled: inst.enabled !== false` / `status: inst.enabled === false ? "unconfigured" : "ready"` in `fetchProviderStatus` settings fallback (`SPEC2-5`).
+- `companion/src/cli.ts` & `companion/src/index.ts`:
+  - Extracted and exported `decodeProviderTarget` and `parseAuthCliArgs` (eliminating socket/CLI `ProviderTarget` duplication and fixing `auth setup` flag ordering), refactored `runDaemon` and `runCli` `case "auth"`, and updated CLI `help` text (`STD2-1`, `STD2-2`, `SPEC2-6`).
+- `companion/src/companion.ts`:
+  - Extracted `toProviderTarget` inside `dispatch` across all 4 `ProviderAdminCommand` branches (`STD2-3`).
+- `companion/test/codex-threads-and-auth.test.ts`:
+  - Added regression tests for disabled settings/provider instances (`SPEC2-5`), `decodeProviderTarget` (`STD2-1`), and `parseAuthCliArgs` flag ordering across `setup`/`login`/`cancel`/`logout`/`status` (`STD2-2`, `SPEC2-6`).
+
+### Checks Executed (Pass 2)
+- `npm run typecheck`: Passed with 0 errors across `@tomigarchy/companion` and `vendor/t3code`.
+- `npm test`: Passed all 5 test gates:
+  1. Companion Vitest suite: 7/7 test files, 52/52 tests passed.
+  2. Python state machine tests: 14/14 tests passed (`OK`).
+  3. Quickshell dual-surface Wayland smoke test: `PASSED`.
+  4. Packaging, systemd, and lifecycle tests: `PASSED`.
+  5. Live end-to-end smoke test (headless engine, daemon, question answering, Quickshell dual-surface): `PASSED`.
+- `git status vendor/t3code`: Clean (100% untouched).
+
+---
+
+## 6. Next Steps
+
+1. Commit Pass 2 remediation changes on branch `t3/14367570` and push to `origin/t3/14367570` (updating PR #75).
 2. Re-run `code-review` on the updated diff (`origin/main...HEAD`), followed by `verify-implementation` as the final completion gate.
+

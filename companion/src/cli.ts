@@ -16,7 +16,9 @@ import {
 import type {
   ApprovalDecision,
   CompanionCommandResult,
+  CompanionProviderSetupMode,
   CompanionSnapshot,
+  ProviderTarget,
   SubjectKey,
 } from "./types.ts";
 
@@ -192,6 +194,97 @@ export function decodeResumeRequest(req: Record<string, unknown>): {
   };
 }
 
+export function decodeProviderTarget(req: Record<string, unknown>): ProviderTarget {
+  const rawProviderId =
+    typeof req.providerId === "string"
+      ? req.providerId.trim()
+      : req.providerId != null
+        ? String(req.providerId).trim()
+        : "";
+  const rawInstanceId =
+    typeof req.instanceId === "string"
+      ? req.instanceId.trim()
+      : req.instanceId != null
+        ? String(req.instanceId).trim()
+        : "";
+  return {
+    providerId: rawProviderId || "codex",
+    ...(rawInstanceId ? { instanceId: rawInstanceId } : {}),
+  };
+}
+
+export type ParsedAuthCliCommand =
+  | { ok: true; payload: Record<string, unknown> }
+  | { ok: false; usage: string };
+
+const AUTH_SOCKET_COMMANDS: Record<string, "authStart" | "authCancel" | "authLogout"> = {
+  login: "authStart",
+  cancel: "authCancel",
+  logout: "authLogout",
+};
+
+export function parseAuthCliArgs(
+  subcommand: string,
+  restArgs: ReadonlyArray<string>,
+): ParsedAuthCliCommand {
+  if (subcommand === "status") {
+    return { ok: true, payload: { command: "status" } };
+  }
+
+  let providerId = "codex";
+  let instanceId: string | undefined;
+  const positionalArgs: string[] = [];
+
+  for (const arg of restArgs) {
+    if (arg.startsWith("--provider=")) {
+      const value = arg.slice("--provider=".length).trim();
+      if (value) providerId = value;
+    } else if (arg.startsWith("--instance=")) {
+      const value = arg.slice("--instance=".length).trim();
+      if (value) instanceId = value;
+    } else if (arg) {
+      positionalArgs.push(arg);
+    }
+  }
+
+  const target: ProviderTarget = {
+    providerId,
+    ...(instanceId ? { instanceId } : {}),
+  };
+
+  if (subcommand === "setup") {
+    const setupArg = (positionalArgs[0] ?? "").toLowerCase();
+    const setupMode: CompanionProviderSetupMode =
+      setupArg === "chatgpt" || setupArg === "managed" || setupArg === "--managed"
+        ? "managed"
+        : "existing";
+    return {
+      ok: true,
+      payload: {
+        command: "configureProvider",
+        ...target,
+        setupMode,
+      },
+    };
+  }
+
+  const socketCommand = AUTH_SOCKET_COMMANDS[subcommand];
+  if (socketCommand) {
+    return {
+      ok: true,
+      payload: {
+        command: socketCommand,
+        ...target,
+      },
+    };
+  }
+
+  return {
+    ok: false,
+    usage: "Usage: tomigarchy [companion] auth <status|setup|login|cancel|logout> [--provider=ID] [--instance=ID]",
+  };
+}
+
 export async function executeSocketCommand(
   socketPath: string,
   payload: Record<string, unknown>,
@@ -364,32 +457,29 @@ export async function runDaemon(): Promise<void> {
         } else if (req.command === "configureProvider") {
           await handleDispatch(() => companion.dispatch({
             type: "configureProvider",
-            providerId: req.providerId ? String(req.providerId) : "codex",
-            instanceId: req.instanceId ? String(req.instanceId) : undefined,
+            ...decodeProviderTarget(req),
             setupMode: req.setupMode === "managed" ? "managed" : "existing",
-            binaryPath: req.binaryPath ? String(req.binaryPath) : undefined,
-            homePath: req.homePath ? String(req.homePath) : undefined,
-            shadowHomePath: req.shadowHomePath ? String(req.shadowHomePath) : undefined,
-            launchArgs: req.launchArgs ? String(req.launchArgs) : undefined,
+            ...(req.binaryPath ? { binaryPath: String(req.binaryPath) } : {}),
+            ...(req.homePath ? { homePath: String(req.homePath) } : {}),
+            ...(req.shadowHomePath ? { shadowHomePath: String(req.shadowHomePath) } : {}),
+            ...(req.launchArgs ? { launchArgs: String(req.launchArgs) } : {}),
           }));
-        } else if (req.command === "authStart") {
-          await handleDispatch(() => companion.dispatch({
-            type: "authStart",
-            providerId: req.providerId ? String(req.providerId) : "codex",
-            instanceId: req.instanceId ? String(req.instanceId) : undefined,
-          }));
-        } else if (req.command === "authCancel") {
-          await handleDispatch(() => companion.dispatch({
-            type: "authCancel",
-            providerId: req.providerId ? String(req.providerId) : "codex",
-            instanceId: req.instanceId ? String(req.instanceId) : undefined,
-          }));
-        } else if (req.command === "authLogout") {
-          await handleDispatch(() => companion.dispatch({
-            type: "authLogout",
-            providerId: req.providerId ? String(req.providerId) : "codex",
-            instanceId: req.instanceId ? String(req.instanceId) : undefined,
-          }));
+        } else if (
+          req.command === "authStart" ||
+          req.command === "authCancel" ||
+          req.command === "authLogout"
+        ) {
+          const target = decodeProviderTarget(req);
+          const commandType = req.command;
+          await handleDispatch(() =>
+            companion.dispatch(
+              commandType === "authStart"
+                ? { type: "authStart", ...target }
+                : commandType === "authCancel"
+                  ? { type: "authCancel", ...target }
+                  : { type: "authLogout", ...target },
+            ),
+          );
         } else if (req.command === "getSnapshot") {
           socket.write(JSON.stringify({ ok: true, snapshot: companion.getSnapshot() }) + "\n");
         } else if (req.command === "status") {
@@ -594,52 +684,12 @@ export async function runCli(args: string[]): Promise<void> {
     }
 
     case "auth": {
-      const subcommand = args[1] || "status";
-      let providerId = "codex";
-      let instanceId: string | undefined = undefined;
-      for (const arg of args.slice(2)) {
-        if (arg.startsWith("--provider=")) {
-          providerId = arg.slice("--provider=".length);
-        } else if (arg.startsWith("--instance=")) {
-          instanceId = arg.slice("--instance=".length);
-        }
-      }
-      if (subcommand === "status") {
-        await executeSocketCommand(paths.socketPath, { command: "status" });
-      } else if (subcommand === "setup") {
-        const setupArg = (args[2] || "").toLowerCase();
-        const mode =
-          setupArg === "chatgpt" || setupArg === "managed" || setupArg === "--managed"
-            ? "managed"
-            : "existing";
-        await executeSocketCommand(paths.socketPath, {
-          command: "configureProvider",
-          providerId,
-          ...(instanceId ? { instanceId } : {}),
-          setupMode: mode,
-        });
-      } else if (subcommand === "login") {
-        await executeSocketCommand(paths.socketPath, {
-          command: "authStart",
-          providerId,
-          ...(instanceId ? { instanceId } : {}),
-        });
-      } else if (subcommand === "cancel") {
-        await executeSocketCommand(paths.socketPath, {
-          command: "authCancel",
-          providerId,
-          ...(instanceId ? { instanceId } : {}),
-        });
-      } else if (subcommand === "logout") {
-        await executeSocketCommand(paths.socketPath, {
-          command: "authLogout",
-          providerId,
-          ...(instanceId ? { instanceId } : {}),
-        });
-      } else {
-        console.error("Usage: tomigarchy [companion] auth <status|setup|login|cancel|logout> [--provider=ID] [--instance=ID]");
+      const parsed = parseAuthCliArgs(args[1] || "status", args.slice(2));
+      if (!parsed.ok) {
+        console.error(parsed.usage);
         process.exit(1);
       }
+      await executeSocketCommand(paths.socketPath, parsed.payload);
       break;
     }
 
@@ -671,10 +721,11 @@ Commands:
   approve <subjectId> <reqId> <turnId>    Submit an approval decision (accept|acceptForSession|decline|cancel)
   answer <subjectId> <reqId> <turnId> <answer> [--question-id=ID] Answer a user question
   resume <subjectId> [message]            Resume an imported historical thread
-  auth status                             Show Codex provider and authentication status
-  auth setup <cli|chatgpt|--managed|--existing> Configure Codex auth mode (CLI login or ChatGPT sharing)
-  auth login                              Start ChatGPT OAuth sign-in flow
-  auth logout                             Log out Codex provider instance
+  auth status                             Show provider and authentication status
+  auth setup <cli|chatgpt|--managed|--existing> [--provider=ID] [--instance=ID] Configure provider auth mode
+  auth login [--provider=ID] [--instance=ID]  Start provider OAuth sign-in flow
+  auth cancel [--provider=ID] [--instance=ID] Cancel an in-progress provider auth flow
+  auth logout [--provider=ID] [--instance=ID] Log out a provider instance
   snapshot                                Print the current public presentation snapshot
   avatars                                 List available bundled and user avatar packs
 `);

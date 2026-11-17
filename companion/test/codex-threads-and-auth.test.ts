@@ -22,10 +22,12 @@ import {
   decodeAnswerRequest,
   decodeApproveRequest,
   decodePromptRequest,
+  decodeProviderTarget,
   decodeResumeRequest,
   decodeStartRequest,
   isValidDirectory,
   parseApprovalDecision,
+  parseAuthCliArgs,
   parseSocketSubjectKey,
   requireCliSubjectId,
   resolveAndValidateWorkspaceDirectory,
@@ -1754,6 +1756,26 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     });
     expect(uninstalledProvider.status).toBe("unconfigured");
 
+    const disabledSettingsProvider = mapServerProviderToCompanionStatus(
+      {
+        instanceId: "claude-disabled",
+        driver: "claudeAgent",
+        installed: true,
+        status: "ready",
+      },
+      { enabled: false },
+    );
+    expect(disabledSettingsProvider.status).toBe("unconfigured");
+
+    const disabledProvider = mapServerProviderToCompanionStatus({
+      instanceId: "claude-disabled-direct",
+      driver: "claudeAgent",
+      installed: true,
+      enabled: false,
+      status: "ready",
+    });
+    expect(disabledProvider.status).toBe("unconfigured");
+
     // Provider error
     const errorProvider = mapServerProviderToCompanionStatus({
       instanceId: "error:test",
@@ -1835,5 +1857,91 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     );
     expect(extractProviderAuthUrl({ authorizationUrl: null, interaction: null })).toBeUndefined();
     expect(extractProviderAuthUrl(null)).toBeUndefined();
+  });
+
+  it("decodes socket ProviderTarget payloads and parses CLI auth arguments regardless of flag order", () => {
+    expect(decodeProviderTarget({})).toEqual({ providerId: "codex" });
+    expect("instanceId" in decodeProviderTarget({})).toBe(false);
+    expect(decodeProviderTarget({ providerId: "  claudeAgent ", instanceId: " claude-work " })).toEqual({
+      providerId: "claudeAgent",
+      instanceId: "claude-work",
+    });
+
+    expect(
+      parseAuthCliArgs("setup", ["--provider=claudeAgent", "--instance=claude-work", "managed"]),
+    ).toEqual({
+      ok: true,
+      payload: {
+        command: "configureProvider",
+        providerId: "claudeAgent",
+        instanceId: "claude-work",
+        setupMode: "managed",
+      },
+    });
+
+    expect(parseAuthCliArgs("setup", ["--provider=claudeAgent", "--managed"])).toEqual({
+      ok: true,
+      payload: {
+        command: "configureProvider",
+        providerId: "claudeAgent",
+        setupMode: "managed",
+      },
+    });
+
+    expect(parseAuthCliArgs("setup", ["--instance=codex-alt", "chatgpt"])).toEqual({
+      ok: true,
+      payload: {
+        command: "configureProvider",
+        providerId: "codex",
+        instanceId: "codex-alt",
+        setupMode: "managed",
+      },
+    });
+
+    expect(parseAuthCliArgs("setup", ["--provider=claudeAgent", "cli"])).toEqual({
+      ok: true,
+      payload: {
+        command: "configureProvider",
+        providerId: "claudeAgent",
+        setupMode: "existing",
+      },
+    });
+
+    expect(parseAuthCliArgs("login", ["--provider=claudeAgent", "--instance=claude-work"])).toEqual({
+      ok: true,
+      payload: {
+        command: "authStart",
+        providerId: "claudeAgent",
+        instanceId: "claude-work",
+      },
+    });
+
+    expect(parseAuthCliArgs("cancel", ["--provider=claudeAgent", "--instance=claude-work"])).toEqual({
+      ok: true,
+      payload: {
+        command: "authCancel",
+        providerId: "claudeAgent",
+        instanceId: "claude-work",
+      },
+    });
+
+    expect(parseAuthCliArgs("logout", ["--provider=claudeAgent", "--instance=claude-work"])).toEqual({
+      ok: true,
+      payload: {
+        command: "authLogout",
+        providerId: "claudeAgent",
+        instanceId: "claude-work",
+      },
+    });
+
+    expect(parseAuthCliArgs("status", [])).toEqual({
+      ok: true,
+      payload: { command: "status" },
+    });
+
+    expect(parseAuthCliArgs("unknown", [])).toMatchObject({
+      ok: false,
+      usage: expect.stringContaining("auth <status|setup|login|cancel|logout>"),
+    });
   });
 });

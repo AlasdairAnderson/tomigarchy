@@ -291,7 +291,7 @@ export function mapServerProviderToCompanionStatus(
   }
 
   let status: CompanionProviderStatusKind = "ready";
-  if (!provider.installed || provider.enabled === false) {
+  if (!provider.installed || provider.enabled === false || settingsInstance?.enabled === false) {
     status = "unconfigured";
   } else if (provider.auth?.status === "unauthenticated" || provider.status === "unauthenticated") {
     status = "unauthenticated";
@@ -807,7 +807,6 @@ export async function startCompanionRuntime(
   const projectsById = new Map<string, OrchestrationProjectShell>();
   const threadsById = new Map<string, OrchestrationV2ThreadShell>();
   const questionsByRequestId = new Map<string, ReadonlyArray<any>>();
-  let currentAuthFlowId: string | undefined;
   const authFlowIdsByInstance = new Map<string, string>();
   let epoch = Date.now();
   let lastEngineSequence = 0;
@@ -870,7 +869,8 @@ export async function startCompanionRuntime(
               driver: inst.driver ?? inferProviderId(instId),
               displayName: inst.displayName,
               installed: true,
-              status: "ready",
+              enabled: inst.enabled !== false,
+              status: inst.enabled === false ? "unconfigured" : "ready",
             },
             inst,
           );
@@ -1403,7 +1403,6 @@ export async function startCompanionRuntime(
                 ? authState.operationId
                 : undefined;
           if (flowId) {
-            currentAuthFlowId = flowId;
             authFlowIdsByInstance.set(resolvedInstanceId, flowId);
           }
           authUrl = extractProviderAuthUrl(authState);
@@ -1428,7 +1427,7 @@ export async function startCompanionRuntime(
     authCancel: async (input) => {
       const { resolvedInstanceId, instanceId } = resolveTargetInstance(input);
       try {
-        const flowId = authFlowIdsByInstance.get(resolvedInstanceId) ?? currentAuthFlowId;
+        const flowId = authFlowIdsByInstance.get(resolvedInstanceId);
         if (flowId) {
           await Effect.runPromise(
             rpcClient["provider.auth.cancel"]({
@@ -1437,9 +1436,6 @@ export async function startCompanionRuntime(
             }),
           );
           authFlowIdsByInstance.delete(resolvedInstanceId);
-          if (currentAuthFlowId === flowId) {
-            currentAuthFlowId = undefined;
-          }
         }
         const providers = await fetchProviderStatus();
         companion.setEngineStatus({ providers });
