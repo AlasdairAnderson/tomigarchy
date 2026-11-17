@@ -38,6 +38,7 @@ Panel {
   property string selectedChatId: ""
   property var draftsBySubjectId: ({})
   property var historyBySubjectId: ({})
+  property var pendingHistoryRefreshBySubject: ({})
   readonly property var activeChats: Loader.getActiveChats(root.snapshot)
 
   // Avatar pack inventory
@@ -407,14 +408,7 @@ Panel {
 
   function setDraft(subjectId, text) {
     if (!subjectId) return
-    var next = cloneObj(root.draftsBySubjectId)
-    var str = typeof text === "string" ? text : ""
-    if (str.length > 0) {
-      next[subjectId] = str
-    } else {
-      delete next[subjectId]
-    }
-    root.draftsBySubjectId = next
+    root.draftsBySubjectId = Loader.withUpdatedDraft(root.draftsBySubjectId, subjectId, text)
   }
 
   function clearDraft(subjectId) {
@@ -423,7 +417,7 @@ Panel {
 
   function getHistoryState(subjectId) {
     if (!subjectId || !root.historyBySubjectId || !root.historyBySubjectId[subjectId]) {
-      return { entries: [], nextCursor: null, hasMore: false, loading: false, loadingOlder: false, error: "" }
+      return { entries: [], nextCursor: null, hasMore: false, olderLoaded: false, loading: false, loadingOlder: false, error: "" }
     }
     return root.historyBySubjectId[subjectId]
   }
@@ -441,20 +435,8 @@ Panel {
   }
 
   function cycleActiveChat(delta) {
-    var list = root.activeChats || []
-    if (list.length === 0) return ""
-    var step = typeof delta === "number" && delta !== 0 ? (delta > 0 ? 1 : -1) : 1
-    var curIdx = -1
-    for (var i = 0; i < list.length; i++) {
-      if (list[i] && list[i].id === root.selectedChatId) {
-        curIdx = i
-        break
-      }
-    }
-    var nextIdx = curIdx >= 0
-      ? ((curIdx + step) % list.length + list.length) % list.length
-      : (step > 0 ? 0 : list.length - 1)
-    var nextId = list[nextIdx].id
+    var nextId = Loader.nextWrappedChatId(root.activeChats || [], root.selectedChatId, delta)
+    if (!nextId) return ""
     openChat(nextId)
     return nextId
   }
@@ -462,14 +444,21 @@ Panel {
   function fetchChatHistory(subjectId, cursor, appendOlder) {
     if (!subjectId) return
     var curMap = cloneObj(root.historyBySubjectId)
-    var existing = curMap[subjectId] || { entries: [], nextCursor: null, hasMore: false, loading: false, loadingOlder: false, error: "" }
-    if (appendOlder && existing.loadingOlder) return
-    if (!appendOlder && existing.loading) return
+    var existing = curMap[subjectId] || { entries: [], nextCursor: null, hasMore: false, olderLoaded: false, loading: false, loadingOlder: false, error: "" }
+    if (existing.loading || existing.loadingOlder) {
+      if (!appendOlder && existing.loadingOlder) {
+        var queued = cloneObj(root.pendingHistoryRefreshBySubject)
+        queued[subjectId] = true
+        root.pendingHistoryRefreshBySubject = queued
+      }
+      return
+    }
 
     curMap[subjectId] = {
       entries: existing.entries || [],
       nextCursor: existing.nextCursor !== undefined ? existing.nextCursor : null,
       hasMore: Boolean(existing.hasMore),
+      olderLoaded: Boolean(existing.olderLoaded),
       loading: !appendOlder,
       loadingOlder: Boolean(appendOlder),
       error: ""
@@ -488,15 +477,22 @@ Panel {
     proc.onExited.connect(function(code) {
       var parsed = code === 0 && collector.text ? Loader.safeJsonParse(collector.text, null) : null
       var nextMap = cloneObj(root.historyBySubjectId)
-      var prevState = nextMap[subjectId] || { entries: [], nextCursor: null, hasMore: false, loading: false, loadingOlder: false, error: "" }
+      var prevState = nextMap[subjectId] || { entries: [], nextCursor: null, hasMore: false, olderLoaded: false, loading: false, loadingOlder: false, error: "" }
       if (parsed && parsed.ok === true && parsed.history && Array.isArray(parsed.history.entries)) {
         var prevEntries = prevState.entries || []
-        var merged = Loader.mergeHistoryEntries(prevEntries, parsed.history.entries, Boolean(appendOlder))
-        var keepOlderPagination = !appendOlder && prevEntries.length > 0 && merged.length > parsed.history.entries.length
+        var olderWasLoaded = Boolean(appendOlder || prevState.olderLoaded)
+        var merged = Loader.mergeHistoryEntries(
+          prevEntries,
+          parsed.history.entries,
+          Boolean(appendOlder),
+          Boolean(prevState.olderLoaded)
+        )
+        var keepOlderPagination = !appendOlder && prevState.olderLoaded && prevEntries.length > 0 && merged.length > parsed.history.entries.length
         nextMap[subjectId] = {
           entries: merged,
           nextCursor: keepOlderPagination ? prevState.nextCursor : (parsed.history.nextCursor || null),
           hasMore: keepOlderPagination ? Boolean(prevState.hasMore) : Boolean(parsed.history.hasMore),
+          olderLoaded: olderWasLoaded,
           loading: false,
           loadingOlder: false,
           error: ""
@@ -507,6 +503,7 @@ Panel {
           entries: prevState.entries || [],
           nextCursor: prevState.nextCursor !== undefined ? prevState.nextCursor : null,
           hasMore: Boolean(prevState.hasMore),
+          olderLoaded: Boolean(prevState.olderLoaded),
           loading: false,
           loadingOlder: false,
           error: errMsg
@@ -514,6 +511,15 @@ Panel {
       }
       root.historyBySubjectId = nextMap
       proc.destroy()
+
+      if (root.pendingHistoryRefreshBySubject && root.pendingHistoryRefreshBySubject[subjectId]) {
+        var nextPending = cloneObj(root.pendingHistoryRefreshBySubject)
+        delete nextPending[subjectId]
+        root.pendingHistoryRefreshBySubject = nextPending
+        if (root.selectedChatId === subjectId) {
+          fetchChatHistory(subjectId, "", false)
+        }
+      }
     })
     proc.running = true
   }

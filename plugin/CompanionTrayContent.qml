@@ -26,7 +26,224 @@ FocusScope {
   property string localSelectedChatId: ""
   property var localDraftsBySubjectId: ({})
   property bool newThreadDrawerOpen: false
-  property bool anyTextInputFocused: false
+  property var focusedTextInputs: []
+  readonly property bool anyTextInputFocused: root.focusedTextInputs.length > 0
+
+  function setInputFocused(inputItem, active) {
+    if (!inputItem) return
+    var next = []
+    for (var i = 0; i < root.focusedTextInputs.length; i++) {
+      var candidate = root.focusedTextInputs[i]
+      if (candidate && candidate !== inputItem && candidate.visible && candidate.activeFocus) {
+        next.push(candidate)
+      }
+    }
+    if (active && inputItem.visible && inputItem.activeFocus) {
+      next.push(inputItem)
+    }
+    root.focusedTextInputs = next
+  }
+
+  component InlineAttentionCard: Rectangle {
+    id: attnCard
+    property var attnData: null
+    property string fallbackSummary: ""
+    property bool showPromptWhenFallbackOnly: true
+    readonly property bool isLive: Boolean(attnData && attnData.live === true)
+
+    width: parent ? parent.width : 0
+    implicitHeight: visible ? (attnCol.implicitHeight + Style.space(12)) : 0
+    radius: Style.space(6)
+    color: isLive
+      ? Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.08)
+      : Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.04)
+    border.width: 1
+    border.color: isLive
+      ? Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.35)
+      : Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.1)
+
+    function dispatchChoice(choiceId) {
+      if (!attnCard.attnData || !root.controller) return
+      if (attnCard.attnData.kind === "answer") {
+        if (typeof root.controller.answerSubject === "function") {
+          root.controller.answerSubject(
+            root.effectiveSelectedChatId,
+            attnCard.attnData.requestId,
+            attnCard.attnData.turnId || "",
+            choiceId,
+            attnCard.attnData.questionId || ""
+          )
+        }
+      } else if (typeof root.controller.approveSubject === "function") {
+        root.controller.approveSubject(
+          root.effectiveSelectedChatId,
+          attnCard.attnData.requestId,
+          attnCard.attnData.turnId || "",
+          choiceId
+        )
+      }
+    }
+
+    Column {
+      id: attnCol
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.top: parent.top
+      anchors.margins: Style.space(6)
+      spacing: Style.space(6)
+
+      Row {
+        width: parent.width
+        spacing: Style.space(6)
+
+        Text {
+          text: {
+            var isAnswer = attnCard.attnData && attnCard.attnData.kind === "answer"
+            if (!attnCard.isLive) {
+              return isAnswer ? "RESOLVED QUESTION" : "RESOLVED APPROVAL"
+            }
+            return isAnswer ? "QUESTION" : "APPROVAL REQUIRED"
+          }
+          color: attnCard.isLive ? Commons.Color.urgent : Commons.Color.muted
+          font.family: root.uiFont
+          font.pixelSize: Style.font.caption
+          font.bold: true
+        }
+
+        Text {
+          visible: Boolean(attnCard.attnData && attnCard.attnData.operation)
+          text: attnCard.attnData && attnCard.attnData.operation
+            ? ("• " + attnCard.attnData.operation + (attnCard.attnData.resource ? (" on " + attnCard.attnData.resource) : ""))
+            : ""
+          color: Commons.Color.foreground
+          font.family: root.uiFont
+          font.pixelSize: Style.font.caption
+          elide: Text.ElideRight
+          width: Math.max(0, parent.width - Style.space(130))
+        }
+      }
+
+      Text {
+        visible: attnCard.showPromptWhenFallbackOnly
+          ? Boolean((attnCard.attnData && attnCard.attnData.prompt) || attnCard.fallbackSummary)
+          : Boolean(attnCard.attnData && attnCard.attnData.prompt)
+        width: parent.width
+        text: (attnCard.attnData && attnCard.attnData.prompt) || attnCard.fallbackSummary || ""
+        color: Commons.Color.foreground
+        font.family: root.uiFont
+        font.pixelSize: Style.font.caption
+        wrapMode: Text.Wrap
+      }
+
+      Flow {
+        visible: Boolean(attnCard.isLive && attnCard.attnData && attnCard.attnData.choices && attnCard.attnData.choices.length > 0)
+        width: parent.width
+        spacing: Style.space(6)
+
+        Repeater {
+          model: attnCard.attnData && attnCard.attnData.choices ? attnCard.attnData.choices : []
+
+          Rectangle {
+            id: attnChoiceBtn
+            required property var modelData
+            height: Style.space(24)
+            width: attnChoiceTxt.implicitWidth + Style.space(14)
+            radius: Style.space(4)
+            color: attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "urgent"
+              ? Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.25)
+              : (attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "accent"
+                ? Commons.Color.accent
+                : Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.15))
+            border.width: 1
+            border.color: attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "urgent"
+              ? Commons.Color.urgent
+              : (attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "accent" ? Commons.Color.accent : Qt.rgba(1, 1, 1, 0.1))
+
+            Text {
+              id: attnChoiceTxt
+              anchors.centerIn: parent
+              text: attnChoiceBtn.modelData ? attnChoiceBtn.modelData.label : ""
+              color: attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "accent"
+                ? Commons.Color.background
+                : (attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "urgent" ? Commons.Color.urgent : Commons.Color.foreground)
+              font.family: root.uiFont
+              font.pixelSize: Style.font.caption
+              font.bold: true
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: attnCard.dispatchChoice(attnChoiceBtn.modelData.id)
+            }
+          }
+        }
+      }
+
+      Row {
+        visible: Boolean(attnCard.isLive && attnCard.attnData && attnCard.attnData.kind === "answer")
+        width: parent.width
+        spacing: Style.space(6)
+
+        Rectangle {
+          width: parent.width - attnSubmitBtn.width - Style.space(6)
+          height: Style.space(26)
+          radius: Style.space(4)
+          color: Qt.rgba(Commons.Color.background.r, Commons.Color.background.g, Commons.Color.background.b, 0.6)
+          border.width: 1
+          border.color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.2)
+
+          TextInput {
+            id: attnAnswerInput
+            anchors.fill: parent
+            anchors.margins: Style.space(4)
+            verticalAlignment: TextInput.AlignVCenter
+            color: Commons.Color.foreground
+            font.family: root.uiFont
+            font.pixelSize: Style.font.caption
+            clip: true
+            focus: false
+            onActiveFocusChanged: root.setInputFocused(attnAnswerInput, activeFocus)
+            onVisibleChanged: if (!visible) root.setInputFocused(attnAnswerInput, false)
+            Component.onDestruction: root.setInputFocused(attnAnswerInput, false)
+
+            function triggerAnswer() {
+              if (attnAnswerInput.text.trim() !== "") {
+                attnCard.dispatchChoice(attnAnswerInput.text.trim())
+                attnAnswerInput.text = ""
+              }
+            }
+
+            onAccepted: triggerAnswer()
+          }
+        }
+
+        Rectangle {
+          id: attnSubmitBtn
+          height: Style.space(26)
+          width: attnSubmitTxt.implicitWidth + Style.space(12)
+          radius: Style.space(4)
+          color: Commons.Color.accent
+
+          Text {
+            id: attnSubmitTxt
+            anchors.centerIn: parent
+            text: "Submit"
+            color: Commons.Color.background
+            font.family: root.uiFont
+            font.pixelSize: Style.font.caption
+            font.bold: true
+          }
+
+          MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: attnAnswerInput.triggerAnswer()
+          }
+        }
+      }
+    }
+  }
 
   readonly property var activeChats: Loader.getActiveChats(root.snapshot)
   readonly property string effectiveSelectedChatId: root.controller && typeof root.controller.selectedChatId === "string"
@@ -107,15 +324,10 @@ FocusScope {
     if (root.controller && typeof root.controller.cycleActiveChat === "function") {
       return root.controller.cycleActiveChat(delta)
     }
-    var list = root.activeChats || []
-    if (list.length === 0) return ""
-    var step = typeof delta === "number" && delta !== 0 ? (delta > 0 ? 1 : -1) : 1
-    var idx = root.activeChatIndex
-    var nextIdx = idx >= 0
-      ? ((idx + step) % list.length + list.length) % list.length
-      : (step > 0 ? 0 : list.length - 1)
-    root.localSelectedChatId = list[nextIdx].id
-    return root.localSelectedChatId
+    var nextId = Loader.nextWrappedChatId(root.activeChats || [], root.effectiveSelectedChatId, delta)
+    if (!nextId) return ""
+    root.localSelectedChatId = nextId
+    return nextId
   }
 
   function loadOlder() {
@@ -138,17 +350,7 @@ FocusScope {
       root.controller.setDraft(subjectId, text)
       return
     }
-    var copy = {}
-    var keys = Object.keys(root.localDraftsBySubjectId || {})
-    for (var i = 0; i < keys.length; i++) {
-      copy[keys[i]] = root.localDraftsBySubjectId[keys[i]]
-    }
-    if (text && String(text).length > 0) {
-      copy[subjectId] = String(text)
-    } else {
-      delete copy[subjectId]
-    }
-    root.localDraftsBySubjectId = copy
+    root.localDraftsBySubjectId = Loader.withUpdatedDraft(root.localDraftsBySubjectId, subjectId, text)
   }
 
   function submitThread(workspace, prompt) {
@@ -684,7 +886,9 @@ FocusScope {
                 clip: true
                 focus: false
                 text: ""
-                onActiveFocusChanged: root.anyTextInputFocused = activeFocus
+                onActiveFocusChanged: root.setInputFocused(workspaceInput, activeFocus)
+                onVisibleChanged: if (!visible) root.setInputFocused(workspaceInput, false)
+                Component.onDestruction: root.setInputFocused(workspaceInput, false)
 
                 Text {
                   text: "Workspace directory (e.g. ~/projects/my-app)"
@@ -720,7 +924,9 @@ FocusScope {
                   clip: true
                   focus: false
                   text: ""
-                  onActiveFocusChanged: root.anyTextInputFocused = activeFocus
+                  onActiveFocusChanged: root.setInputFocused(newChatPromptInput, activeFocus)
+                  onVisibleChanged: if (!visible) root.setInputFocused(newChatPromptInput, false)
+                  Component.onDestruction: root.setInputFocused(newChatPromptInput, false)
 
                   Text {
                     text: "Prompt (optional)"
@@ -1403,208 +1609,13 @@ FocusScope {
             }
 
             // Inline Attention Request (Live or Resolved)
-            Rectangle {
+            InlineAttentionCard {
               id: attnHistoryBox
-              property var attnData: entryItem.modelData.attention || null
-              property bool isLive: Boolean(attnData && attnData.live === true)
               visible: entryItem.modelData.kind === "attention_request"
               width: parent.width
-              implicitHeight: visible ? (attnHistCol.implicitHeight + Style.space(12)) : 0
-              radius: Style.space(6)
-              color: isLive
-                ? Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.08)
-                : Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.04)
-              border.width: 1
-              border.color: isLive
-                ? Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.35)
-                : Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.1)
-
-              Column {
-                id: attnHistCol
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: Style.space(6)
-                spacing: Style.space(6)
-
-                Row {
-                  width: parent.width
-                  spacing: Style.space(6)
-
-                  Text {
-                    text: {
-                      var isAnswer = attnHistoryBox.attnData && attnHistoryBox.attnData.kind === "answer"
-                      if (!attnHistoryBox.isLive) {
-                        return isAnswer ? "RESOLVED QUESTION" : "RESOLVED APPROVAL"
-                      }
-                      return isAnswer ? "QUESTION" : "APPROVAL REQUIRED"
-                    }
-                    color: attnHistoryBox.isLive ? Commons.Color.urgent : Commons.Color.muted
-                    font.family: root.uiFont
-                    font.pixelSize: Style.font.caption
-                    font.bold: true
-                  }
-
-                  Text {
-                    visible: Boolean(attnHistoryBox.attnData && attnHistoryBox.attnData.operation)
-                    text: attnHistoryBox.attnData && attnHistoryBox.attnData.operation
-                      ? ("• " + attnHistoryBox.attnData.operation + (attnHistoryBox.attnData.resource ? (" on " + attnHistoryBox.attnData.resource) : ""))
-                      : ""
-                    color: Commons.Color.foreground
-                    font.family: root.uiFont
-                    font.pixelSize: Style.font.caption
-                    elide: Text.ElideRight
-                    width: Math.max(0, parent.width - Style.space(130))
-                  }
-                }
-
-                Text {
-                  width: parent.width
-                  text: (attnHistoryBox.attnData && attnHistoryBox.attnData.prompt) || entryItem.modelData.summary || ""
-                  color: Commons.Color.foreground
-                  font.family: root.uiFont
-                  font.pixelSize: Style.font.caption
-                  wrapMode: Text.Wrap
-                }
-
-                // Choice buttons when live
-                Flow {
-                  visible: Boolean(attnHistoryBox.isLive && attnHistoryBox.attnData && attnHistoryBox.attnData.choices && attnHistoryBox.attnData.choices.length > 0)
-                  width: parent.width
-                  spacing: Style.space(6)
-
-                  Repeater {
-                    model: attnHistoryBox.attnData && attnHistoryBox.attnData.choices ? attnHistoryBox.attnData.choices : []
-
-                    Rectangle {
-                      id: histChoiceBtn
-                      required property var modelData
-                      height: Style.space(24)
-                      width: histChoiceTxt.implicitWidth + Style.space(14)
-                      radius: Style.space(4)
-                      color: histChoiceBtn.modelData && histChoiceBtn.modelData.style === "urgent"
-                        ? Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.25)
-                        : (histChoiceBtn.modelData && histChoiceBtn.modelData.style === "accent"
-                          ? Commons.Color.accent
-                          : Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.15))
-                      border.width: 1
-                      border.color: histChoiceBtn.modelData && histChoiceBtn.modelData.style === "urgent"
-                        ? Commons.Color.urgent
-                        : (histChoiceBtn.modelData && histChoiceBtn.modelData.style === "accent" ? Commons.Color.accent : Qt.rgba(1, 1, 1, 0.1))
-
-                      Text {
-                        id: histChoiceTxt
-                        anchors.centerIn: parent
-                        text: histChoiceBtn.modelData ? histChoiceBtn.modelData.label : ""
-                        color: histChoiceBtn.modelData && histChoiceBtn.modelData.style === "accent"
-                          ? Commons.Color.background
-                          : (histChoiceBtn.modelData && histChoiceBtn.modelData.style === "urgent" ? Commons.Color.urgent : Commons.Color.foreground)
-                        font.family: root.uiFont
-                        font.pixelSize: Style.font.caption
-                        font.bold: true
-                      }
-
-                      MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                          if (!attnHistoryBox.attnData) return
-                          if (attnHistoryBox.attnData.kind === "answer") {
-                            if (root.controller && typeof root.controller.answerSubject === "function") {
-                              root.controller.answerSubject(
-                                root.effectiveSelectedChatId,
-                                attnHistoryBox.attnData.requestId,
-                                attnHistoryBox.attnData.turnId || "",
-                                histChoiceBtn.modelData.id,
-                                attnHistoryBox.attnData.questionId || ""
-                              )
-                            }
-                          } else {
-                            if (root.controller && typeof root.controller.approveSubject === "function") {
-                              root.controller.approveSubject(
-                                root.effectiveSelectedChatId,
-                                attnHistoryBox.attnData.requestId,
-                                attnHistoryBox.attnData.turnId || "",
-                                histChoiceBtn.modelData.id
-                              )
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-
-                // Freeform answer input when live question allows text answer
-                Row {
-                  visible: Boolean(attnHistoryBox.isLive && attnHistoryBox.attnData && attnHistoryBox.attnData.kind === "answer")
-                  width: parent.width
-                  spacing: Style.space(6)
-
-                  Rectangle {
-                    width: parent.width - histSubmitBtn.width - Style.space(6)
-                    height: Style.space(26)
-                    radius: Style.space(4)
-                    color: Qt.rgba(Commons.Color.background.r, Commons.Color.background.g, Commons.Color.background.b, 0.6)
-                    border.width: 1
-                    border.color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.2)
-
-                    TextInput {
-                      id: histAnswerInput
-                      anchors.fill: parent
-                      anchors.margins: Style.space(4)
-                      verticalAlignment: TextInput.AlignVCenter
-                      color: Commons.Color.foreground
-                      font.family: root.uiFont
-                      font.pixelSize: Style.font.caption
-                      clip: true
-                      focus: false
-                      onActiveFocusChanged: root.anyTextInputFocused = activeFocus
-
-                      function triggerAnswer() {
-                        if (histAnswerInput.text.trim() !== "" && attnHistoryBox.attnData) {
-                          if (root.controller && typeof root.controller.answerSubject === "function") {
-                            root.controller.answerSubject(
-                              root.effectiveSelectedChatId,
-                              attnHistoryBox.attnData.requestId,
-                              attnHistoryBox.attnData.turnId || "",
-                              histAnswerInput.text.trim(),
-                              attnHistoryBox.attnData.questionId || ""
-                            )
-                          }
-                          histAnswerInput.text = ""
-                        }
-                      }
-
-                      onAccepted: triggerAnswer()
-                    }
-                  }
-
-                  Rectangle {
-                    id: histSubmitBtn
-                    height: Style.space(26)
-                    width: histSubmitTxt.implicitWidth + Style.space(12)
-                    radius: Style.space(4)
-                    color: Commons.Color.accent
-
-                    Text {
-                      id: histSubmitTxt
-                      anchors.centerIn: parent
-                      text: "Submit"
-                      color: Commons.Color.background
-                      font.family: root.uiFont
-                      font.pixelSize: Style.font.caption
-                      font.bold: true
-                    }
-
-                    MouseArea {
-                      anchors.fill: parent
-                      cursorShape: Qt.PointingHandCursor
-                      onClicked: histAnswerInput.triggerAnswer()
-                    }
-                  }
-                }
-              }
+              attnData: entryItem.modelData.attention || null
+              fallbackSummary: entryItem.modelData.summary || ""
+              showPromptWhenFallbackOnly: true
             }
 
             // System Notice
@@ -1636,192 +1647,13 @@ FocusScope {
         Repeater {
           model: root.unrenderedLiveAttention
 
-          Rectangle {
+          InlineAttentionCard {
             id: liveAttnCard
             required property var modelData
             width: parent.width
-            implicitHeight: liveAttnCol.implicitHeight + Style.space(12)
-            radius: Style.space(6)
-            color: Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.08)
-            border.width: 1
-            border.color: Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.35)
-
-            Column {
-              id: liveAttnCol
-              anchors.left: parent.left
-              anchors.right: parent.right
-              anchors.top: parent.top
-              anchors.margins: Style.space(8)
-              spacing: Style.space(6)
-
-              Row {
-                width: parent.width
-                spacing: Style.space(6)
-
-                Text {
-                  text: liveAttnCard.modelData.kind === "answer" ? "QUESTION" : "APPROVAL REQUIRED"
-                  color: Commons.Color.urgent
-                  font.family: root.uiFont
-                  font.pixelSize: Style.font.caption
-                  font.bold: true
-                }
-
-                Text {
-                  visible: Boolean(liveAttnCard.modelData.operation)
-                  text: "• " + (liveAttnCard.modelData.operation || "") + (liveAttnCard.modelData.resource ? (" on " + liveAttnCard.modelData.resource) : "")
-                  color: Commons.Color.foreground
-                  font.family: root.uiFont
-                  font.pixelSize: Style.font.caption
-                  elide: Text.ElideRight
-                  width: Math.max(0, parent.width - Style.space(140))
-                }
-              }
-
-              Text {
-                visible: Boolean(liveAttnCard.modelData.prompt)
-                text: liveAttnCard.modelData.prompt || ""
-                color: Commons.Color.foreground
-                font.family: root.uiFont
-                font.pixelSize: Style.font.body
-                wrapMode: Text.Wrap
-                width: parent.width
-              }
-
-              Flow {
-                visible: Boolean(liveAttnCard.modelData.choices && liveAttnCard.modelData.choices.length > 0)
-                width: parent.width
-                spacing: Style.space(6)
-
-                Repeater {
-                  model: liveAttnCard.modelData.choices || []
-
-                  Rectangle {
-                    id: liveChoiceBtn
-                    required property var modelData
-                    height: Style.space(24)
-                    width: liveChoiceTxt.implicitWidth + Style.space(14)
-                    radius: Style.space(4)
-                    color: liveChoiceBtn.modelData && liveChoiceBtn.modelData.style === "urgent"
-                      ? Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.25)
-                      : (liveChoiceBtn.modelData && liveChoiceBtn.modelData.style === "accent"
-                        ? Commons.Color.accent
-                        : Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.15))
-                    border.width: 1
-                    border.color: liveChoiceBtn.modelData && liveChoiceBtn.modelData.style === "urgent"
-                      ? Commons.Color.urgent
-                      : (liveChoiceBtn.modelData && liveChoiceBtn.modelData.style === "accent" ? Commons.Color.accent : Qt.rgba(1, 1, 1, 0.1))
-
-                    Text {
-                      id: liveChoiceTxt
-                      anchors.centerIn: parent
-                      text: liveChoiceBtn.modelData ? liveChoiceBtn.modelData.label : ""
-                      color: liveChoiceBtn.modelData && liveChoiceBtn.modelData.style === "accent"
-                        ? Commons.Color.background
-                        : (liveChoiceBtn.modelData && liveChoiceBtn.modelData.style === "urgent" ? Commons.Color.urgent : Commons.Color.foreground)
-                      font.family: root.uiFont
-                      font.pixelSize: Style.font.caption
-                      font.bold: true
-                    }
-
-                    MouseArea {
-                      anchors.fill: parent
-                      cursorShape: Qt.PointingHandCursor
-                      onClicked: {
-                        if (liveAttnCard.modelData.kind === "answer") {
-                          if (root.controller && typeof root.controller.answerSubject === "function") {
-                            root.controller.answerSubject(
-                              root.effectiveSelectedChatId,
-                              liveAttnCard.modelData.requestId,
-                              liveAttnCard.modelData.turnId || "",
-                              liveChoiceBtn.modelData.id,
-                              liveAttnCard.modelData.questionId || ""
-                            )
-                          }
-                        } else {
-                          if (root.controller && typeof root.controller.approveSubject === "function") {
-                            root.controller.approveSubject(
-                              root.effectiveSelectedChatId,
-                              liveAttnCard.modelData.requestId,
-                              liveAttnCard.modelData.turnId || "",
-                              liveChoiceBtn.modelData.id
-                            )
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-
-              Row {
-                visible: liveAttnCard.modelData.kind === "answer"
-                width: parent.width
-                spacing: Style.space(6)
-
-                Rectangle {
-                  width: parent.width - liveSubmitBtn.width - Style.space(6)
-                  height: Style.space(26)
-                  radius: Style.space(4)
-                  color: Qt.rgba(Commons.Color.background.r, Commons.Color.background.g, Commons.Color.background.b, 0.6)
-                  border.width: 1
-                  border.color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.2)
-
-                  TextInput {
-                    id: liveAnswerInput
-                    anchors.fill: parent
-                    anchors.margins: Style.space(4)
-                    verticalAlignment: TextInput.AlignVCenter
-                    color: Commons.Color.foreground
-                    font.family: root.uiFont
-                    font.pixelSize: Style.font.caption
-                    clip: true
-                    focus: false
-                    onActiveFocusChanged: root.anyTextInputFocused = activeFocus
-
-                    function triggerAnswer() {
-                      if (liveAnswerInput.text.trim() !== "") {
-                        if (root.controller && typeof root.controller.answerSubject === "function") {
-                          root.controller.answerSubject(
-                            root.effectiveSelectedChatId,
-                            liveAttnCard.modelData.requestId,
-                            liveAttnCard.modelData.turnId || "",
-                            liveAnswerInput.text.trim(),
-                            liveAttnCard.modelData.questionId || ""
-                          )
-                        }
-                        liveAnswerInput.text = ""
-                      }
-                    }
-
-                    onAccepted: triggerAnswer()
-                  }
-                }
-
-                Rectangle {
-                  id: liveSubmitBtn
-                  height: Style.space(26)
-                  width: liveSubmitTxt.implicitWidth + Style.space(12)
-                  radius: Style.space(4)
-                  color: Commons.Color.accent
-
-                  Text {
-                    id: liveSubmitTxt
-                    anchors.centerIn: parent
-                    text: "Submit"
-                    color: Commons.Color.background
-                    font.family: root.uiFont
-                    font.pixelSize: Style.font.caption
-                    font.bold: true
-                  }
-
-                  MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: liveAnswerInput.triggerAnswer()
-                  }
-                }
-              }
-            }
+            attnData: liveAttnCard.modelData
+            fallbackSummary: ""
+            showPromptWhenFallbackOnly: false
           }
         }
       }
@@ -1864,7 +1696,9 @@ FocusScope {
           }
 
           Component.onCompleted: syncFromController()
-          onActiveFocusChanged: root.anyTextInputFocused = activeFocus
+          onActiveFocusChanged: root.setInputFocused(chatPromptInput, activeFocus)
+          onVisibleChanged: if (!visible) root.setInputFocused(chatPromptInput, false)
+          Component.onDestruction: root.setInputFocused(chatPromptInput, false)
 
           onTextChanged: {
             if (!syncingDraft && root.effectiveSelectedChatId !== "") {

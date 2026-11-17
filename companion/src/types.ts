@@ -341,7 +341,6 @@ export interface ThreadHistoryPage {
 export interface GetThreadHistoryInput {
   readonly subjectKey: SubjectKey;
   readonly cursor?: string;
-  readonly limit?: number;
 }
 
 export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandlers {

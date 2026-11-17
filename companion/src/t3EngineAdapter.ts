@@ -730,107 +730,100 @@ export function mapTurnItemsToHistoryEntries(input: {
         break;
       }
 
-      case "approval_request": {
+      case "approval_request":
+      case "user_input_request": {
         const requestId = String(item.requestId ?? item.id ?? "req-unknown");
         const reqStatus = runtimeRequestStatusById.get(requestId);
-        const live =
-          reqStatus !== undefined
+        const alreadyAnswered = item.type === "user_input_request" && item.questionAnswer != null;
+        const live = alreadyAnswered
+          ? false
+          : reqStatus !== undefined
             ? reqStatus === "pending"
             : input.pendingRequestId !== undefined
               ? input.pendingRequestId === requestId
               : status === "running" || status === "pending";
-        const operation = typeof item.requestKind === "string" ? item.requestKind : "permission";
-        const promptText =
-          typeof item.prompt === "string" && item.prompt.trim().length > 0
-            ? item.prompt
-            : typeof item.reason === "string" && item.reason.trim().length > 0
-              ? item.reason
-              : `Approve ${operation} request?`;
-        const summary = sanitizeDisplayLabel(`Approval (${operation}): ${promptText}`, "Approval required");
-        const choices =
-          Array.isArray(item.options) && item.options.length > 0
-            ? item.options.map((opt: any) => ({
-                id: String(opt.id ?? opt.decision ?? opt.label ?? "accept"),
-                label: sanitizeDisplayLabel(opt.label ?? opt.id, "Approve"),
-              }))
-            : [
-                { id: "accept", label: "Approve" },
-                { id: "acceptForSession", label: "Approve for Chat" },
-                { id: "decline", label: "Deny" },
-              ];
-        entries.push({
-          id,
-          kind: "attention_request",
-          ...(turnId !== undefined ? { turnId } : {}),
-          ...(createdAt !== undefined ? { createdAt } : {}),
-          status: live ? "pending" : status ?? "resolved",
-          summary,
-          attention: {
-            id: requestId,
-            requestId,
-            kind: "approval",
-            ...(turnId !== undefined ? { turnId } : {}),
-            live,
-            summary,
-            operation,
-            prompt: sanitizeDisplayLabel(promptText, summary),
-            choices,
-          },
-        });
-        break;
-      }
 
-      case "user_input_request": {
-        const requestId = String(item.requestId ?? item.id ?? "req-unknown");
-        const reqStatus = runtimeRequestStatusById.get(requestId);
-        const live =
-          item.questionAnswer != null
-            ? false
-            : reqStatus !== undefined
-              ? reqStatus === "pending"
-              : input.pendingRequestId !== undefined
-                ? input.pendingRequestId === requestId
-                : status === "running" || status === "pending";
-        const firstQuestion =
-          Array.isArray(item.questions) && item.questions.length > 0
-            ? item.questions[0]
-            : undefined;
-        const promptText =
-          firstQuestion?.question || firstQuestion?.header || "Question awaiting response";
-        const summary = sanitizeDisplayLabel(
-          firstQuestion?.header ? `Question (${firstQuestion.header})` : promptText,
-          "Question",
-        );
-        const choices =
-          Array.isArray(firstQuestion?.options) && firstQuestion.options.length > 0
-            ? firstQuestion.options.map((opt: any) => ({
-                id: String(opt.value ?? opt.label),
-                label: sanitizeDisplayLabel(opt.label, String(opt.value ?? opt.label)),
-              }))
-            : undefined;
-        entries.push({
-          id,
-          kind: "attention_request",
-          ...(turnId !== undefined ? { turnId } : {}),
-          ...(createdAt !== undefined ? { createdAt } : {}),
-          status: live ? "pending" : status ?? "resolved",
-          summary,
-          attention: {
-            id: requestId,
-            requestId,
-            kind: "answer",
+        if (item.type === "approval_request") {
+          const operation = typeof item.requestKind === "string" ? item.requestKind : "permission";
+          const promptText =
+            typeof item.prompt === "string" && item.prompt.trim().length > 0
+              ? item.prompt
+              : typeof item.reason === "string" && item.reason.trim().length > 0
+                ? item.reason
+                : `Approve ${operation} request?`;
+          const summary = sanitizeDisplayLabel(`Approval (${operation}): ${promptText}`, "Approval required");
+          const choices =
+            Array.isArray(item.options) && item.options.length > 0
+              ? item.options.map((opt: any) => ({
+                  id: String(opt.id ?? opt.decision ?? opt.label ?? "accept"),
+                  label: sanitizeDisplayLabel(opt.label ?? opt.id, "Approve"),
+                }))
+              : [
+                  { id: "accept", label: "Approve" },
+                  { id: "acceptForSession", label: "Approve for Chat" },
+                  { id: "decline", label: "Deny" },
+                ];
+          entries.push({
+            id,
+            kind: "attention_request",
             ...(turnId !== undefined ? { turnId } : {}),
-            live,
+            ...(createdAt !== undefined ? { createdAt } : {}),
+            status: live ? "pending" : status ?? "resolved",
             summary,
-            operation: "user_input",
-            prompt: sanitizeDisplayLabel(promptText, summary),
-            ...(choices !== undefined ? { choices } : {}),
-            ...(firstQuestion?.id !== undefined ? { questionId: String(firstQuestion.id) } : {}),
-            ...(firstQuestion?.header !== undefined
-              ? { questionHeader: sanitizeDisplayLabel(firstQuestion.header, "Question") }
-              : {}),
-          },
-        });
+            attention: {
+              id: requestId,
+              requestId,
+              kind: "approval",
+              ...(turnId !== undefined ? { turnId } : {}),
+              live,
+              summary,
+              operation,
+              prompt: sanitizeDisplayLabel(promptText, summary),
+              choices,
+            },
+          });
+        } else {
+          const firstQuestion =
+            Array.isArray(item.questions) && item.questions.length > 0
+              ? item.questions[0]
+              : undefined;
+          const promptText =
+            firstQuestion?.question || firstQuestion?.header || "Question awaiting response";
+          const summary = sanitizeDisplayLabel(
+            firstQuestion?.header ? `Question (${firstQuestion.header})` : promptText,
+            "Question",
+          );
+          const choices =
+            Array.isArray(firstQuestion?.options) && firstQuestion.options.length > 0
+              ? firstQuestion.options.map((opt: any) => ({
+                  id: String(opt.value ?? opt.label),
+                  label: sanitizeDisplayLabel(opt.label, String(opt.value ?? opt.label)),
+                }))
+              : undefined;
+          entries.push({
+            id,
+            kind: "attention_request",
+            ...(turnId !== undefined ? { turnId } : {}),
+            ...(createdAt !== undefined ? { createdAt } : {}),
+            status: live ? "pending" : status ?? "resolved",
+            summary,
+            attention: {
+              id: requestId,
+              requestId,
+              kind: "answer",
+              ...(turnId !== undefined ? { turnId } : {}),
+              live,
+              summary,
+              operation: "user_input",
+              prompt: sanitizeDisplayLabel(promptText, summary),
+              ...(choices !== undefined ? { choices } : {}),
+              ...(firstQuestion?.id !== undefined ? { questionId: String(firstQuestion.id) } : {}),
+              ...(firstQuestion?.header !== undefined
+                ? { questionHeader: sanitizeDisplayLabel(firstQuestion.header, "Question") }
+                : {}),
+            },
+          });
+        }
         break;
       }
 
@@ -1865,15 +1858,18 @@ export async function startCompanionRuntime(
       const encodedThreadId = encodeURIComponent(thread.id);
       const subjectId = formatSubjectKey(input.subjectKey);
 
-      if (input.cursor) {
-        const url = `${origin}/api/orchestration/threads/${encodedThreadId}/history?cursor=${encodeURIComponent(input.cursor)}`;
+      const fetchHistoryJson = async <T>(
+        endpointUrl: string,
+        label: string,
+        invalidCursorStatus = false,
+      ): Promise<T> => {
         let response: Response;
         try {
-          response = await fetch(url, { headers });
+          response = await fetch(endpointUrl, { headers });
         } catch (err: any) {
           throw new CompanionCommandError(
             "engine_unavailable",
-            `Failed to query thread history: ${err?.message || String(err)}`,
+            `Failed to query ${label}: ${err?.message || String(err)}`,
           );
         }
         if (response.status === 404) {
@@ -1882,7 +1878,7 @@ export async function startCompanionRuntime(
             `Thread ${input.subjectKey.nativeId} not found on engine.`,
           );
         }
-        if (response.status === 400) {
+        if (invalidCursorStatus && response.status === 400) {
           throw new CompanionCommandError(
             "capability_unavailable",
             `Invalid history cursor for thread ${input.subjectKey.nativeId}.`,
@@ -1891,14 +1887,22 @@ export async function startCompanionRuntime(
         if (!response.ok) {
           throw new CompanionCommandError(
             "engine_unavailable",
-            `Engine history endpoint returned status ${response.status}.`,
+            `Engine ${label} returned status ${response.status}.`,
           );
         }
-        const payload = (await response.json()) as {
+        return (await response.json()) as T;
+      };
+
+      if (input.cursor) {
+        const payload = await fetchHistoryJson<{
           items?: ReadonlyArray<any>;
           nextCursor?: string | null;
           hasMoreHistory?: boolean;
-        };
+        }>(
+          `${origin}/api/orchestration/threads/${encodedThreadId}/history?cursor=${encodeURIComponent(input.cursor)}`,
+          "thread history",
+          true,
+        );
         const entries = mapTurnItemsToHistoryEntries({
           items: payload.items ?? [],
           runtimeRequests: [],
@@ -1912,29 +1916,7 @@ export async function startCompanionRuntime(
         };
       }
 
-      const url = `${origin}/api/orchestration/threads/${encodedThreadId}/bounded`;
-      let response: Response;
-      try {
-        response = await fetch(url, { headers });
-      } catch (err: any) {
-        throw new CompanionCommandError(
-          "engine_unavailable",
-          `Failed to query bounded thread projection: ${err?.message || String(err)}`,
-        );
-      }
-      if (response.status === 404) {
-        throw new CompanionCommandError(
-          "subject_not_found",
-          `Thread ${input.subjectKey.nativeId} not found on engine.`,
-        );
-      }
-      if (!response.ok) {
-        throw new CompanionCommandError(
-          "engine_unavailable",
-          `Engine bounded projection endpoint returned status ${response.status}.`,
-        );
-      }
-      const payload = (await response.json()) as {
+      const payload = await fetchHistoryJson<{
         projection?: {
           visibleTurnItems?: ReadonlyArray<any>;
           turnItems?: ReadonlyArray<any>;
@@ -1942,7 +1924,10 @@ export async function startCompanionRuntime(
         };
         historyCursor?: string | null;
         hasMoreHistory?: boolean;
-      };
+      }>(
+        `${origin}/api/orchestration/threads/${encodedThreadId}/bounded`,
+        "bounded thread projection",
+      );
       const rawItems = payload.projection?.visibleTurnItems ?? payload.projection?.turnItems ?? [];
       const entries = mapTurnItemsToHistoryEntries({
         items: rawItems,

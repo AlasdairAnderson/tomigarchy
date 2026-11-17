@@ -369,7 +369,7 @@ function getActiveChats(snapshot) {
   return sortActiveChats(active);
 }
 
-function mergeHistoryEntries(existing, incoming, prependOlder) {
+function mergeHistoryEntries(existing, incoming, prependOlder, preserveDisjointOlder) {
   var prev = Array.isArray(existing) ? existing : [];
   var next = Array.isArray(incoming) ? incoming : [];
   if (prev.length === 0) return next.slice();
@@ -411,6 +411,48 @@ function mergeHistoryEntries(existing, incoming, prependOlder) {
     }
     return outLatest;
   }
+  if (firstOverlapPrevIdx === -1 && preserveDisjointOlder === true) {
+    var outDisjoint = prev.slice();
+    for (var d = 0; d < next.length; d++) {
+      outDisjoint.push(next[d]);
+    }
+    return outDisjoint;
+  }
   return next.slice();
+}
+
+function nextWrappedChatId(chats, currentId, delta) {
+  if (!Array.isArray(chats) || chats.length === 0) return "";
+  var step = typeof delta === "number" && delta !== 0 ? (delta > 0 ? 1 : -1) : 1;
+  var idx = -1;
+  for (var i = 0; i < chats.length; i++) {
+    if (chats[i] && chats[i].id === currentId) {
+      idx = i;
+      break;
+    }
+  }
+  var nextIdx = idx >= 0
+    ? ((idx + step) % chats.length + chats.length) % chats.length
+    : (step > 0 ? 0 : chats.length - 1);
+  return chats[nextIdx] && chats[nextIdx].id ? String(chats[nextIdx].id) : "";
+}
+
+function withUpdatedDraft(draftsMap, subjectId, text) {
+  var next = {};
+  if (draftsMap && typeof draftsMap === "object") {
+    var keys = Object.keys(draftsMap);
+    for (var i = 0; i < keys.length; i++) {
+      next[keys[i]] = draftsMap[keys[i]];
+    }
+  }
+  var str = typeof text === "string" ? text : (text ? String(text) : "");
+  if (subjectId) {
+    if (str.length > 0) {
+      next[subjectId] = str;
+    } else {
+      delete next[subjectId];
+    }
+  }
+  return next;
 }
 

@@ -527,6 +527,16 @@ ShellRoot {
         console.error("SMOKE FAIL: mergeHistoryEntries older prepend mismatch: " + JSON.stringify(mergedOlder));
         harness.passed = false;
       }
+      var mergedDisjoint = Loader.mergeHistoryEntries(
+        [{ id: "h-1", summary: "one" }, { id: "h-2", summary: "two" }],
+        [{ id: "h-10", summary: "ten" }],
+        false,
+        true
+      );
+      if (mergedDisjoint.length !== 3 || mergedDisjoint[0].id !== "h-1" || mergedDisjoint[2].id !== "h-10") {
+        console.error("SMOKE FAIL: mergeHistoryEntries disjoint older preservation failed: " + JSON.stringify(mergedDisjoint));
+        harness.passed = false;
+      }
     }
 
     // 3. Instantiate live CompanionWidget backed by mock snapshot.json + mock CLI

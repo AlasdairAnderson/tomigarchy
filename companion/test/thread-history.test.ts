@@ -473,13 +473,13 @@ describe("Thread history domain, privacy redaction, pagination, and daemon socke
       ],
     });
     companion.registerSourceHandlers("t3-engine", {
-      getHistory: async ({ cursor, limit }) => ({
+      getHistory: async ({ cursor }) => ({
         subjectId: formatSubjectKey(subjectKey),
         entries: [
           {
             id: cursor ? "old-1" : "new-1",
             kind: "assistant_message",
-            markdown: cursor ? "Older turn reply" : `Latest reply (limit=${limit ?? "default"})`,
+            markdown: cursor ? "Older turn reply" : "Latest reply",
             summary: cursor ? "Older turn reply" : "Latest reply",
           },
         ],
@@ -503,21 +503,18 @@ describe("Thread history domain, privacy redaction, pagination, and daemon socke
     const decoded = decodeGetHistoryRequest({
       subjectId: formatSubjectKey(subjectKey),
       cursor: "cur-1",
-      limit: 10,
     });
     expect(decoded.cursor).toBe("cur-1");
-    expect(decoded.limit).toBe(10);
 
     const resp1 = await sendSocketCommand(socketPath, {
       command: "getHistory",
       subjectId: formatSubjectKey(subjectKey),
-      limit: 10,
     });
     expect(resp1.ok).toBe(true);
     const history1 = resp1.history as ThreadHistoryPage;
     expect(history1.hasMore).toBe(true);
     expect(history1.nextCursor).toBe("page-2-cursor");
-    expect(history1.entries[0]!.markdown).toBe("Latest reply (limit=10)");
+    expect(history1.entries[0]!.markdown).toBe("Latest reply");
 
     const resp2 = await sendSocketCommand(socketPath, {
       command: "getHistory",
