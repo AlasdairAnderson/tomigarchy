@@ -1776,12 +1776,21 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     });
     expect(disabledProvider.status).toBe("unconfigured");
 
-    // Provider error
+    const disabledStateProvider = mapServerProviderToCompanionStatus({
+      instanceId: "claude-disabled-state",
+      driver: "claudeAgent",
+      installed: true,
+      status: "disabled",
+    });
+    expect(disabledStateProvider.status).toBe("unconfigured");
+
+    // Provider error takes precedence over unauthenticated auth status
     const errorProvider = mapServerProviderToCompanionStatus({
       instanceId: "error:test",
       driver: "codex",
       installed: true,
       status: "error",
+      auth: { status: "unauthenticated", type: "cli" },
       message: "Driver failed initialization",
     });
     expect(errorProvider.status).toBe("error");

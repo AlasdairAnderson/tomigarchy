@@ -194,19 +194,13 @@ export function decodeResumeRequest(req: Record<string, unknown>): {
   };
 }
 
+function readTrimmedString(value: unknown): string {
+  return value == null ? "" : String(value).trim();
+}
+
 export function decodeProviderTarget(req: Record<string, unknown>): ProviderTarget {
-  const rawProviderId =
-    typeof req.providerId === "string"
-      ? req.providerId.trim()
-      : req.providerId != null
-        ? String(req.providerId).trim()
-        : "";
-  const rawInstanceId =
-    typeof req.instanceId === "string"
-      ? req.instanceId.trim()
-      : req.instanceId != null
-        ? String(req.instanceId).trim()
-        : "";
+  const rawProviderId = readTrimmedString(req.providerId);
+  const rawInstanceId = readTrimmedString(req.instanceId);
   return {
     providerId: rawProviderId || "codex",
     ...(rawInstanceId ? { instanceId: rawInstanceId } : {}),

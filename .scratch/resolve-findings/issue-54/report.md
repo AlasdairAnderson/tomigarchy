@@ -102,8 +102,41 @@
 
 ---
 
-## 6. Next Steps
+## 6. Pass 3 Re-review Findings & Resolution Ledger (`origin/main..48b390f`)
 
-1. Commit Pass 2 remediation changes on branch `t3/14367570` and push to `origin/t3/14367570` (updating PR #75).
-2. Re-run `code-review` on the updated diff (`origin/main...HEAD`), followed by `verify-implementation` as the final completion gate.
+| ID / Source | Claim / Location | Evidence / Requirement | Resolution Path | Status / Rationale |
+|---|---|---|---|---|
+| **STD3-1** (Standards — Smell: Duplicated Code) | `companion/src/cli.ts:197-209` (`decodeProviderTarget`): repeats `typeof`/null-check/trim coercion for `providerId` and `instanceId`. | Inspected `decodeProviderTarget` in `companion/src/cli.ts`. | Extract local `readTrimmedString(value: unknown)` helper and simplify `decodeProviderTarget`. | **FIXED**: Added `readTrimmedString` helper in `companion/src/cli.ts`. |
+| **STD3-2** (Standards — Smell: Divergent Change) | `.scratch/resolve-findings/issue-54/report.md` committed alongside `companion/` and `docs/adr/0006-...`. | Same as **STD2-4** (`git ls-files .scratch/` confirms committed per-issue ledgers are repo convention). | Link to **STD2-4**. | **DUPLICATE** of **STD2-4** (**DISPUTED**: standard repo audit ledger convention). |
+| **SPEC3-1** (Spec — Scope Creep) | `companion/src/cli.ts` adds `--provider=`, `--instance=`, `auth cancel`, and `decodeProviderTarget` daemon pass-through. | Same as **SPEC2-2**. | Link to **SPEC2-2**. | **DUPLICATE** of **SPEC2-2** (**DISPUTED**: minimal backwards-compatible CLI/daemon boundary pre-#59). |
+| **SPEC3-2** (Spec — Scope Creep) | `companion/src/types.ts:95` adds `label?: string` on `CompanionProviderStatus`. | Verified `docs/adr/0006-claude-code-and-multi-account-management.md` §4 (`readonly label?: string;` in the `CompanionProviderStatus` specification). Issue #54 explicitly cites ADR-0006 as its Decision Reference. | Verify ADR-0006 §4 contract alignment. | **DISPUTED**: Explicitly specified in ADR-0006 §4, Issue #54's decision reference. |
+| **SPEC3-3** (Spec — Scope Creep) | `docs/adr/0006-...md` (§4 clarification) and `.scratch/resolve-findings/issue-54/report.md` are outside runtime code. | Same as **SPEC2-3** and **STD2-4**. | Link to **SPEC2-3** and **STD2-4**. | **DUPLICATE** of **SPEC2-3** / **STD2-4** (**DISPUTED**). |
+| **SPEC3-4** (Spec — Minor Edge Case) | `mapServerProviderToCompanionStatus` (`companion/src/t3EngineAdapter.ts:294`): `provider.auth?.status === "unauthenticated"` preceded `provider.status === "error"`, and `ServerProviderState` `"disabled"` relied on `enabled === false`. | Verified `vendor/t3code/packages/contracts/src/server.ts:53` (`ServerProviderState = ["ready", "warning", "error", "disabled"]`) and `ProviderRegistry.ts:722` (post-update refresh sets `status: "error"` while preserving prior `auth`). | Map `provider.status === "disabled"` to `"unconfigured"`, prioritize `provider.status === "error"` ahead of `provider.auth?.status === "unauthenticated"`, and add unit tests. | **FIXED**: Updated `mapServerProviderToCompanionStatus` in `companion/src/t3EngineAdapter.ts` and added regression tests in `companion/test/codex-threads-and-auth.test.ts`. |
+
+---
+
+## 7. Pass 3 Fixes & Verification Evidence
+
+### Changed Files (Pass 3 Remediation)
+- `companion/src/cli.ts`: Extracted `readTrimmedString` helper to deduplicate coercion in `decodeProviderTarget` (`STD3-1`).
+- `companion/src/t3EngineAdapter.ts`: Mapped `provider.status === "disabled"` to `"unconfigured"` and checked `provider.status === "error"` before `provider.auth?.status === "unauthenticated"` in `mapServerProviderToCompanionStatus` (`SPEC3-4`).
+- `companion/test/codex-threads-and-auth.test.ts`: Added unit tests covering `status: "disabled"` and `status: "error"` with `auth.status: "unauthenticated"` (`SPEC3-4`).
+
+### Checks Executed (Pass 3)
+- `npm run typecheck`: Passed with 0 errors across `@tomigarchy/companion` and `vendor/t3code`.
+- `npm test`: Passed all 5 test gates:
+  1. Companion Vitest suite: 7/7 test files, 52/52 tests passed.
+  2. Python state machine tests: 14/14 tests passed (`OK`).
+  3. Quickshell dual-surface Wayland smoke test: `PASSED`.
+  4. Packaging, systemd, and lifecycle tests: `PASSED`.
+  5. Live end-to-end smoke test (headless engine, daemon, question answering, Quickshell dual-surface): `PASSED`.
+- `git status vendor/t3code`: Clean (100% untouched).
+
+---
+
+## 8. Next Steps
+
+1. Commit Pass 3 remediation changes on branch `t3/14367570` and push to `origin/t3/14367570` (updating PR #75).
+2. Proceed to `verify-implementation` (or re-run `code-review` if desired) as the completion gate for Issue #54.
+
 

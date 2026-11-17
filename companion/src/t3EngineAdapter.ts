@@ -291,12 +291,17 @@ export function mapServerProviderToCompanionStatus(
   }
 
   let status: CompanionProviderStatusKind = "ready";
-  if (!provider.installed || provider.enabled === false || settingsInstance?.enabled === false) {
+  if (
+    !provider.installed ||
+    provider.enabled === false ||
+    settingsInstance?.enabled === false ||
+    provider.status === "disabled"
+  ) {
     status = "unconfigured";
-  } else if (provider.auth?.status === "unauthenticated" || provider.status === "unauthenticated") {
-    status = "unauthenticated";
   } else if (provider.status === "error") {
     status = "error";
+  } else if (provider.auth?.status === "unauthenticated" || provider.status === "unauthenticated") {
+    status = "unauthenticated";
   } else if (isRateLimited || provider.status === "rate_limited") {
     status = "rate_limited";
   } else if (provider.status === "unconfigured") {
