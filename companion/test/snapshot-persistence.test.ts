@@ -141,4 +141,62 @@ describe("Companion snapshot presentation persistence and acknowledge handling",
 
     await companion.dispose();
   });
+
+  it("persists instance-aware engine.providers array with rate limits to snapshot.json", async () => {
+    const companion = createCompanion({ snapshotFile, stateFile });
+    const resetAt = new Date(Date.now() + 1800_000).toISOString();
+
+    companion.setEngineStatus({
+      mode: "managed-headless",
+      connected: true,
+      environmentId: "env-multi",
+      providers: [
+        {
+          instanceId: "codex:personal",
+          providerId: "codex",
+          label: "Codex Personal",
+          setupMode: "managed",
+          status: "ready",
+          authMethod: "chatgpt",
+          accountLabel: "personal@example.com",
+        },
+        {
+          instanceId: "claude:work",
+          providerId: "claudeAgent",
+          label: "Claude Work",
+          setupMode: "managed",
+          status: "rate_limited",
+          authMethod: "oauth",
+          accountLabel: "work@example.com",
+          message: "Usage quota reached",
+          rateLimitResetAt: resetAt,
+        },
+      ],
+    });
+
+    const persisted = JSON.parse(FS.readFileSync(snapshotFile, "utf8")) as CompanionSnapshot;
+    expect(persisted.engine.providers).toHaveLength(2);
+    expect(persisted.engine.providers?.[0]).toEqual({
+      instanceId: "codex:personal",
+      providerId: "codex",
+      label: "Codex Personal",
+      setupMode: "managed",
+      status: "ready",
+      authMethod: "chatgpt",
+      accountLabel: "personal@example.com",
+    });
+    expect(persisted.engine.providers?.[1]).toEqual({
+      instanceId: "claude:work",
+      providerId: "claudeAgent",
+      label: "Claude Work",
+      setupMode: "managed",
+      status: "rate_limited",
+      authMethod: "oauth",
+      accountLabel: "work@example.com",
+      message: "Usage quota reached",
+      rateLimitResetAt: resetAt,
+    });
+
+    await companion.dispose();
+  });
 });

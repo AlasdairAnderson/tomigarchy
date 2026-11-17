@@ -119,10 +119,53 @@ describe("Live headless T3 engine and external-local companion integration", () 
 
     const connectedSnap = await waitForSnapshot(
       runtime,
-      (s) => s.engine.connected && Boolean(s.engine.environmentId),
+      (s) =>
+        s.engine.connected &&
+        Boolean(s.engine.environmentId) &&
+        Array.isArray(s.engine.providers) &&
+        s.engine.providers.length > 0,
     );
     expect(connectedSnap.engine.mode).toBe("managed-headless");
     expect(connectedSnap.engine.environmentId).toBe(runtime.environmentId);
+    expect(connectedSnap.engine.providers?.some((p) => Boolean(p.instanceId) && Boolean(p.providerId))).toBe(
+      true,
+    );
+
+    // Exercise generalized ProviderAdminCommand routing against the real headless engine
+    const configuredClaude = await runtime.companion.dispatch({
+      type: "configureProvider",
+      providerId: "claudeAgent",
+      instanceId: "claude-work",
+      setupMode: "existing",
+    });
+    expect(configuredClaude).toEqual({
+      type: "provider_configured",
+      providerId: "claudeAgent",
+      instanceId: "claude-work",
+      setupMode: "existing",
+    });
+
+    const configuredSnap = await waitForSnapshot(runtime, (s) =>
+      Boolean(
+        s.engine.providers?.some(
+          (p) => p.instanceId === "claude-work" && p.providerId === "claudeAgent",
+        ),
+      ),
+    );
+    const claudeWork = configuredSnap.engine.providers!.find((p) => p.instanceId === "claude-work")!;
+    expect(claudeWork.providerId).toBe("claudeAgent");
+    expect(claudeWork.setupMode).toBe("existing");
+
+    const cancelClaude = await runtime.companion.dispatch({
+      type: "authCancel",
+      providerId: "claudeAgent",
+      instanceId: "claude-work",
+    });
+    expect(cancelClaude).toEqual({
+      type: "auth_cancelled",
+      providerId: "claudeAgent",
+      instanceId: "claude-work",
+    });
 
     // Verify isolated Tomigarchy XDG state was created and ~/.t3 was untouched
     await expect(
