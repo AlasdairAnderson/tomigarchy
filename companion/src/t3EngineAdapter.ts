@@ -1232,7 +1232,8 @@ export async function startCompanionRuntime(
     },
 
     configureProvider: async (input) => {
-      const instanceId = input.instanceId ?? "codex";
+      const providerId = input.providerId || "codex";
+      const instanceId = input.instanceId ?? providerId;
       try {
         await Effect.runPromise(
           rpcClient["server.updateSettings"]({
@@ -1241,7 +1242,7 @@ export async function startCompanionRuntime(
               operation: "upsert",
               instanceId: ProviderInstanceId.make(instanceId),
               instance: {
-                driver: "codex" as any,
+                driver: providerId as any,
                 enabled: true,
                 config: {
                   setupMode: input.setupMode,
@@ -1276,7 +1277,7 @@ export async function startCompanionRuntime(
     },
 
     authStart: async (input) => {
-      const instanceId = ProviderInstanceId.make(input.instanceId ?? "codex");
+      const instanceId = ProviderInstanceId.make(input.instanceId ?? input.providerId ?? "codex");
       try {
         const authState: any = await Effect.runPromise(
           rpcClient["provider.auth.start"]({ instanceId }),
@@ -1306,7 +1307,7 @@ export async function startCompanionRuntime(
     },
 
     authCancel: async (input) => {
-      const instanceId = ProviderInstanceId.make(input.instanceId ?? "codex");
+      const instanceId = ProviderInstanceId.make(input.instanceId ?? input.providerId ?? "codex");
       try {
         if (currentAuthFlowId) {
           await Effect.runPromise(
@@ -1328,7 +1329,7 @@ export async function startCompanionRuntime(
     },
 
     authLogout: async (input) => {
-      const instanceId = ProviderInstanceId.make(input.instanceId ?? "codex");
+      const instanceId = ProviderInstanceId.make(input.instanceId ?? input.providerId ?? "codex");
       try {
         await Effect.runPromise(
           rpcClient["provider.auth.logout"]({ instanceId }),

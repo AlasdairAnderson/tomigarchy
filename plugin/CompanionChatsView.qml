@@ -189,39 +189,13 @@ Item {
         }
 
         // Surface Detach / Dock Toggle
-        Rectangle {
+        CompanionSurfaceToggleButton {
           id: surfaceToggleBtn
           objectName: "surfaceToggleButton"
-          height: Commons.Style.space(22)
-          width: Math.min(parent.width, surfaceToggleText.implicitWidth + Commons.Style.space(12))
-          radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
-          color: root.detached
-            ? Commons.Util.alpha(Commons.Color.accent, 0.2)
-            : Commons.Util.alpha(Commons.Color.foreground, 0.08)
-          border.width: 1
-          border.color: root.detached
-            ? Commons.Color.accent
-            : Commons.Util.alpha(Commons.Color.foreground, 0.15)
-
-          Text {
-            id: surfaceToggleText
-            anchors.centerIn: parent
-            text: root.detached ? "Dock to Bar" : "Detach to Desktop"
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.caption
-            font.bold: true
-            color: root.detached ? Commons.Color.accent : Commons.Color.foreground
-          }
-
-          MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: {
-              if (root.controller && typeof root.controller.toggleDetached === "function") {
-                root.controller.toggleDetached()
-              }
-            }
-          }
+          width: Math.min(parent.width, implicitWidth)
+          controller: root.controller
+          detached: root.detached
+          uiFont: root.uiFont
         }
       }
     }

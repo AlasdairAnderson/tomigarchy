@@ -180,20 +180,31 @@ function statusSummary(snapshot) {
   return counts.total > 0 ? counts.total + " Watched (" + counts.idle + " Idle)" : "Idle";
 }
 
-function isProviderAlert(provider) {
-  if (!provider || typeof provider !== "object") return false;
+function providerAlertKind(provider) {
+  if (!provider || typeof provider !== "object") return "";
   var status = String(provider.status || "").toLowerCase();
-  if (status === "unauthenticated" || status === "error" || status === "rate_limited" || status === "rate-limited") {
-    return true;
-  }
-  if (provider.rateLimited === true) {
-    return true;
-  }
   var quota = String(provider.quotaStatus || "").toLowerCase();
-  if (quota === "rate_limited" || quota === "rate-limited" || quota === "exhausted" || quota === "error") {
-    return true;
+  if (
+    provider.rateLimited === true ||
+    status === "rate_limited" ||
+    status === "rate-limited" ||
+    quota === "rate_limited" ||
+    quota === "rate-limited" ||
+    quota === "exhausted"
+  ) {
+    return "rate_limited";
   }
-  return false;
+  if (status === "unauthenticated") {
+    return "unauthenticated";
+  }
+  if (status === "error" || quota === "error") {
+    return "error";
+  }
+  return "";
+}
+
+function isProviderAlert(provider) {
+  return providerAlertKind(provider) !== "";
 }
 
 function unhealthyProviders(providers) {
@@ -214,14 +225,13 @@ function providerAlertSummary(providers) {
     var p = list[0];
     var label = String(p.providerId || "Provider").toUpperCase();
     if (p.accountLabel) label += " (" + p.accountLabel + ")";
-    var status = String(p.status || "");
-    if (p.rateLimited === true || status === "rate_limited" || status === "rate-limited" || p.quotaStatus === "rate_limited" || p.quotaStatus === "exhausted") {
-      return label + " rate-limited — Open Settings";
-    }
-    if (status === "unauthenticated") {
-      return label + " unauthenticated — Open Settings";
-    }
-    return label + " error — Open Settings";
+    var kind = providerAlertKind(p);
+    var suffixByKind = {
+      rate_limited: " rate-limited — Open Settings",
+      unauthenticated: " unauthenticated — Open Settings",
+      error: " error — Open Settings"
+    };
+    return label + (suffixByKind[kind] || " error — Open Settings");
   }
   return list.length + " providers need attention — Open Settings";
 }

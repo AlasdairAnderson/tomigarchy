@@ -1465,22 +1465,124 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     });
     expect(resumeReq.prompt).toBe("continue task");
 
-    // 4. buildAuthSocketPayload forwards optional --instance-id across setup/login/logout
+    // 4. buildAuthSocketPayload forwards optional --instance-id and --provider-id across setup/login/logout
     expect(buildAuthSocketPayload(["status"])).toEqual({ command: "status" });
-    expect(buildAuthSocketPayload(["setup", "managed", "--instance-id=codex:work"])).toEqual({
+    expect(
+      buildAuthSocketPayload([
+        "setup",
+        "managed",
+        "--instance-id=claude:work",
+        "--provider-id=claudeAgent",
+      ]),
+    ).toEqual({
       command: "configureProvider",
       setupMode: "managed",
-      instanceId: "codex:work",
+      instanceId: "claude:work",
+      providerId: "claudeAgent",
     });
     expect(buildAuthSocketPayload(["login", "--instance-id=codex:work"])).toEqual({
       command: "authStart",
       instanceId: "codex:work",
     });
-    expect(buildAuthSocketPayload(["logout", "--instance-id=codex:work"])).toEqual({
+    expect(
+      buildAuthSocketPayload(["logout", "--instance-id=claude:work", "--provider-id=claudeAgent"]),
+    ).toEqual({
       command: "authLogout",
-      instanceId: "codex:work",
+      instanceId: "claude:work",
+      providerId: "claudeAgent",
     });
     expect(buildAuthSocketPayload(["login"])).toEqual({ command: "authStart" });
     expect(buildAuthSocketPayload(["unknown"])).toBeNull();
+  });
+
+  it("dispatches generalized ProviderAdminCommand payloads for non-codex providers per ADR-0006", async () => {
+    const companion = createCompanion();
+    companion.setEngineStatus({ connected: true, mode: "managed-headless" });
+
+    const seen: any[] = [];
+    companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
+      configureProvider: async (input) => {
+        seen.push({ type: "configureProvider", ...input });
+        return { setupMode: input.setupMode };
+      },
+      authStart: async (input) => {
+        seen.push({ type: "authStart", ...input });
+        return { authUrl: "https://example.test/oauth" };
+      },
+      authCancel: async (input) => {
+        seen.push({ type: "authCancel", ...input });
+      },
+      authLogout: async (input) => {
+        seen.push({ type: "authLogout", ...input });
+      },
+    });
+
+    await expect(
+      companion.dispatch({
+        type: "configureProvider",
+        providerId: "claudeAgent",
+        instanceId: "claude:work",
+        setupMode: "managed",
+      }),
+    ).resolves.toEqual({
+      type: "provider_configured",
+      providerId: "claudeAgent",
+      setupMode: "managed",
+    });
+    await expect(
+      companion.dispatch({
+        type: "authStart",
+        providerId: "claudeAgent",
+        instanceId: "claude:work",
+      }),
+    ).resolves.toEqual({
+      type: "auth_started",
+      providerId: "claudeAgent",
+      authUrl: "https://example.test/oauth",
+    });
+    await expect(
+      companion.dispatch({
+        type: "authCancel",
+        providerId: "claudeAgent",
+        instanceId: "claude:work",
+      }),
+    ).resolves.toEqual({
+      type: "auth_cancelled",
+      providerId: "claudeAgent",
+    });
+    await expect(
+      companion.dispatch({
+        type: "authLogout",
+        providerId: "claudeAgent",
+        instanceId: "claude:work",
+      }),
+    ).resolves.toEqual({
+      type: "auth_logged_out",
+      providerId: "claudeAgent",
+    });
+
+    expect(seen).toEqual([
+      {
+        type: "configureProvider",
+        providerId: "claudeAgent",
+        instanceId: "claude:work",
+        setupMode: "managed",
+      },
+      {
+        type: "authStart",
+        providerId: "claudeAgent",
+        instanceId: "claude:work",
+      },
+      {
+        type: "authCancel",
+        providerId: "claudeAgent",
+        instanceId: "claude:work",
+      },
+      {
+        type: "authLogout",
+        providerId: "claudeAgent",
+        instanceId: "claude:work",
+      },
+    ]);
   });
 });

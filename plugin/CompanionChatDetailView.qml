@@ -73,33 +73,11 @@ Item {
         spacing: Commons.Style.space(6)
         anchors.verticalCenter: parent.verticalCenter
 
-        Rectangle {
-          height: Commons.Style.space(22)
-          width: dockQuickText.implicitWidth + Commons.Style.space(12)
-          radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
-          color: Commons.Util.alpha(Commons.Color.accent, 0.2)
-          border.width: 1
-          border.color: Commons.Color.accent
-
-          Text {
-            id: dockQuickText
-            anchors.centerIn: parent
-            text: "Dock to Bar"
-            color: Commons.Color.accent
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.caption
-            font.bold: true
-          }
-
-          MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: {
-              if (root.controller && typeof root.controller.dock === "function") {
-                root.controller.dock()
-              }
-            }
-          }
+        CompanionSurfaceToggleButton {
+          controller: root.controller
+          detached: root.detached
+          dockOnly: true
+          uiFont: root.uiFont
         }
 
         CompanionCloseButton {

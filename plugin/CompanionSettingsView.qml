@@ -49,7 +49,8 @@ Item {
         Rectangle {
           id: provCard
           required property var modelData
-          readonly property bool isAlert: Loader.isProviderAlert(modelData)
+          readonly property string alertKind: Loader.providerAlertKind(modelData)
+          readonly property bool isAlert: provCard.alertKind !== ""
           width: parent.width
           implicitHeight: provCol.implicitHeight + Commons.Style.space(12)
           radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(6)
@@ -84,23 +85,25 @@ Item {
                 height: Commons.Style.space(18)
                 width: pStatusText.implicitWidth + Commons.Style.space(8)
                 radius: Commons.Style.space(4)
-                color: modelData.status === "ready"
-                  ? Commons.Util.alpha(Commons.Color.accent, 0.2)
-                  : (provCard.isAlert
-                    ? Commons.Util.alpha(Commons.Color.urgent, 0.2)
+                color: provCard.isAlert
+                  ? Commons.Util.alpha(Commons.Color.urgent, 0.2)
+                  : (modelData.status === "ready"
+                    ? Commons.Util.alpha(Commons.Color.accent, 0.2)
                     : Commons.Util.alpha(Commons.Color.foreground, 0.1))
                 border.width: 1
-                border.color: modelData.status === "ready"
-                  ? Commons.Color.accent
-                  : (provCard.isAlert ? Commons.Color.urgent : Commons.Color.muted)
+                border.color: provCard.isAlert
+                  ? Commons.Color.urgent
+                  : (modelData.status === "ready" ? Commons.Color.accent : Commons.Color.muted)
 
                 Text {
                   id: pStatusText
                   anchors.centerIn: parent
-                  text: modelData.status ? modelData.status.toUpperCase() : "UNKNOWN"
-                  color: modelData.status === "ready"
-                    ? Commons.Color.accent
-                    : (provCard.isAlert ? Commons.Color.urgent : Commons.Color.muted)
+                  text: provCard.alertKind === "rate_limited"
+                    ? "RATE LIMITED"
+                    : (modelData.status ? modelData.status.toUpperCase() : "UNKNOWN")
+                  color: provCard.isAlert
+                    ? Commons.Color.urgent
+                    : (modelData.status === "ready" ? Commons.Color.accent : Commons.Color.muted)
                   font.family: root.uiFont
                   font.pixelSize: Commons.Style.font.caption
                   font.bold: true
@@ -132,6 +135,7 @@ Item {
               spacing: Commons.Style.space(6)
               visible: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
               readonly property string targetInstanceId: modelData.instanceId || modelData.providerId || ""
+              readonly property string targetProviderId: modelData.providerId || "codex"
 
               Rectangle {
                 visible: modelData.status !== "ready"
@@ -155,7 +159,7 @@ Item {
                   cursorShape: Qt.PointingHandCursor
                   onClicked: {
                     if (root.controller && typeof root.controller.authLogin === "function") {
-                      root.controller.authLogin(providerActionsRow.targetInstanceId)
+                      root.controller.authLogin(providerActionsRow.targetInstanceId, providerActionsRow.targetProviderId)
                     }
                   }
                 }
@@ -183,7 +187,11 @@ Item {
                   cursorShape: Qt.PointingHandCursor
                   onClicked: {
                     if (root.controller && typeof root.controller.configureProvider === "function") {
-                      root.controller.configureProvider(modelData.setupMode === "managed" ? "existing" : "managed", providerActionsRow.targetInstanceId)
+                      root.controller.configureProvider(
+                        modelData.setupMode === "managed" ? "existing" : "managed",
+                        providerActionsRow.targetInstanceId,
+                        providerActionsRow.targetProviderId
+                      )
                     }
                   }
                 }
@@ -213,7 +221,7 @@ Item {
                   cursorShape: Qt.PointingHandCursor
                   onClicked: {
                     if (root.controller && typeof root.controller.authLogout === "function") {
-                      root.controller.authLogout(providerActionsRow.targetInstanceId)
+                      root.controller.authLogout(providerActionsRow.targetInstanceId, providerActionsRow.targetProviderId)
                     }
                   }
                 }

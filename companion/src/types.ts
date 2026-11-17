@@ -204,7 +204,7 @@ export type SubjectCommand =
 export type ProviderAdminCommand =
   | {
       readonly type: "configureProvider";
-      readonly providerId: "codex";
+      readonly providerId: string;
       readonly instanceId?: string;
       readonly setupMode: "existing" | "managed";
       readonly binaryPath?: string;
@@ -214,17 +214,17 @@ export type ProviderAdminCommand =
     }
   | {
       readonly type: "authStart";
-      readonly providerId: "codex";
+      readonly providerId: string;
       readonly instanceId?: string;
     }
   | {
       readonly type: "authCancel";
-      readonly providerId: "codex";
+      readonly providerId: string;
       readonly instanceId?: string;
     }
   | {
       readonly type: "authLogout";
-      readonly providerId: "codex";
+      readonly providerId: string;
       readonly instanceId?: string;
     };
 
@@ -269,7 +269,7 @@ export class CompanionCommandError extends Error {
 
 export interface ProviderAdminCommandHandlers {
   readonly configureProvider?: (input: {
-    readonly providerId: "codex";
+    readonly providerId: string;
     readonly instanceId?: string;
     readonly setupMode: "existing" | "managed";
     readonly binaryPath?: string;
@@ -278,15 +278,15 @@ export interface ProviderAdminCommandHandlers {
     readonly launchArgs?: string;
   }) => Promise<{ setupMode: "existing" | "managed" }>;
   readonly authStart?: (input: {
-    readonly providerId: "codex";
+    readonly providerId: string;
     readonly instanceId?: string;
   }) => Promise<{ authUrl?: string }>;
   readonly authCancel?: (input: {
-    readonly providerId: "codex";
+    readonly providerId: string;
     readonly instanceId?: string;
   }) => Promise<void>;
   readonly authLogout?: (input: {
-    readonly providerId: "codex";
+    readonly providerId: string;
     readonly instanceId?: string;
   }) => Promise<void>;
 }

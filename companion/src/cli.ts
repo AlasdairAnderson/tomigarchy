@@ -195,20 +195,33 @@ export function decodeResumeRequest(req: Record<string, unknown>): {
 export function buildAuthSocketPayload(authArgs: ReadonlyArray<string>): Record<string, unknown> | null {
   const subcommand = authArgs[0] || "status";
   let instanceId: string | undefined;
+  let providerId: string | undefined;
   for (let i = 1; i < authArgs.length; i++) {
     const arg = authArgs[i];
-    if (arg && arg.startsWith("--instance-id=")) {
+    if (!arg) continue;
+    if (arg.startsWith("--instance-id=")) {
       const val = arg.slice("--instance-id=".length).trim();
       if (val) {
         instanceId = val;
       }
+    } else if (arg.startsWith("--provider-id=")) {
+      const val = arg.slice("--provider-id=".length).trim();
+      if (val) {
+        providerId = val;
+      }
     }
   }
+  const identityExtras = {
+    ...(instanceId ? { instanceId } : {}),
+    ...(providerId ? { providerId } : {}),
+  };
   if (subcommand === "status") {
     return { command: "status" };
   }
   if (subcommand === "setup") {
-    const setupArg = (authArgs.slice(1).find((a) => !a.startsWith("--instance-id=")) || "").toLowerCase();
+    const setupArg = (
+      authArgs.slice(1).find((a) => !a.startsWith("--instance-id=") && !a.startsWith("--provider-id=")) || ""
+    ).toLowerCase();
     const setupMode =
       setupArg === "chatgpt" || setupArg === "managed" || setupArg === "--managed"
         ? "managed"
@@ -216,19 +229,19 @@ export function buildAuthSocketPayload(authArgs: ReadonlyArray<string>): Record<
     return {
       command: "configureProvider",
       setupMode,
-      ...(instanceId ? { instanceId } : {}),
+      ...identityExtras,
     };
   }
   if (subcommand === "login") {
     return {
       command: "authStart",
-      ...(instanceId ? { instanceId } : {}),
+      ...identityExtras,
     };
   }
   if (subcommand === "logout") {
     return {
       command: "authLogout",
-      ...(instanceId ? { instanceId } : {}),
+      ...identityExtras,
     };
   }
   return null;
@@ -406,7 +419,7 @@ export async function runDaemon(): Promise<void> {
         } else if (req.command === "configureProvider") {
           await handleDispatch(() => companion.dispatch({
             type: "configureProvider",
-            providerId: "codex",
+            providerId: req.providerId ? String(req.providerId) : "codex",
             instanceId: req.instanceId ? String(req.instanceId) : undefined,
             setupMode: req.setupMode === "managed" ? "managed" : "existing",
             binaryPath: req.binaryPath ? String(req.binaryPath) : undefined,
@@ -417,19 +430,19 @@ export async function runDaemon(): Promise<void> {
         } else if (req.command === "authStart") {
           await handleDispatch(() => companion.dispatch({
             type: "authStart",
-            providerId: "codex",
+            providerId: req.providerId ? String(req.providerId) : "codex",
             instanceId: req.instanceId ? String(req.instanceId) : undefined,
           }));
         } else if (req.command === "authCancel") {
           await handleDispatch(() => companion.dispatch({
             type: "authCancel",
-            providerId: "codex",
+            providerId: req.providerId ? String(req.providerId) : "codex",
             instanceId: req.instanceId ? String(req.instanceId) : undefined,
           }));
         } else if (req.command === "authLogout") {
           await handleDispatch(() => companion.dispatch({
             type: "authLogout",
-            providerId: "codex",
+            providerId: req.providerId ? String(req.providerId) : "codex",
             instanceId: req.instanceId ? String(req.instanceId) : undefined,
           }));
         } else if (req.command === "getSnapshot") {
@@ -638,7 +651,9 @@ export async function runCli(args: string[]): Promise<void> {
     case "auth": {
       const payload = buildAuthSocketPayload(args.slice(1));
       if (!payload) {
-        console.error("Usage: tomigarchy [companion] auth <status|setup|login|logout> [--instance-id=<id>]");
+        console.error(
+          "Usage: tomigarchy [companion] auth <status|setup|login|logout> [--instance-id=<id>] [--provider-id=<id>]",
+        );
         process.exit(1);
       }
       await executeSocketCommand(paths.socketPath, payload);

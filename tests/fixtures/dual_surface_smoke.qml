@@ -327,6 +327,9 @@ ShellRoot {
     if (instance1.detached !== false || tray.effectiveTab !== "settings" || !tray.settingsTabVisible) {
       fail("Clicking provider alert banner must navigate to Docked Settings tab");
     }
+    if (!hasVisibleText(tray, "RATE LIMITED") || hasVisibleText(tray, "READY")) {
+      fail("Rate-limited provider with status=ready must display RATE LIMITED pill instead of READY");
+    }
 
     // Clear back to healthy
     tray.selectTab("chats");

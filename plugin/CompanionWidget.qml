@@ -46,6 +46,7 @@ Panel {
   property var activeAvatarManifest: null
 
   // Dual surface & user settings state (Docked bar mode vs Detached desktop pet mode)
+  readonly property var externalToolKeys: ["terminalCommand", "editorCommand", "fileManagerCommand", "diffCommand"]
   property bool detached: false
   property bool soundEnabled: false
   property string terminalCommand: ""
@@ -100,9 +101,9 @@ Panel {
     function approve(subjectId: string, requestId: string, turnId: string, decision: string): void { root.approveSubject(subjectId, requestId, turnId, decision) }
     function answer(subjectId: string, requestId: string, turnId: string, text: string): void { root.answerSubject(subjectId, requestId, turnId, text) }
     function startThread(workspace: string, prompt: string): void { root.startThread(workspace, prompt) }
-    function configureProvider(setupMode: string): void { root.configureProvider(setupMode, "") }
-    function authLogin(): void { root.authLogin("") }
-    function authLogout(): void { root.authLogout("") }
+    function configureProvider(setupMode: string): void { root.configureProvider(setupMode, "", "") }
+    function authLogin(): void { root.authLogin("", "") }
+    function authLogout(): void { root.authLogout("", "") }
   }
 
   // ------------------------------------------------------- State Ingestion
@@ -222,9 +223,8 @@ Panel {
       if (conf && typeof conf.soundEnabled === "boolean") {
         root.soundEnabled = conf.soundEnabled
       }
-      var toolKeys = ["terminalCommand", "editorCommand", "fileManagerCommand", "diffCommand"]
-      for (var k = 0; k < toolKeys.length; k++) {
-        var keyName = toolKeys[k]
+      for (var k = 0; k < root.externalToolKeys.length; k++) {
+        var keyName = root.externalToolKeys[k]
         if (conf && typeof conf[keyName] === "string") {
           root[keyName] = conf[keyName]
         }
@@ -261,8 +261,7 @@ Panel {
   }
 
   function setToolOverride(key, value) {
-    var allowed = ["terminalCommand", "editorCommand", "fileManagerCommand", "diffCommand"]
-    if (allowed.indexOf(key) === -1) return
+    if (root.externalToolKeys.indexOf(key) === -1) return
     root[key] = String(value || "").trim()
     saveSettings()
   }
@@ -489,28 +488,27 @@ Panel {
     dispatchCli(args)
   }
 
-  function configureProvider(setupMode, instanceId) {
-    var args = ["auth", "setup", setupMode === "managed" ? "managed" : "existing"]
+  function dispatchProviderAuth(subArgs, instanceId, providerId) {
+    var args = ["auth"].concat(subArgs)
     if (instanceId && String(instanceId).trim() !== "") {
       args.push("--instance-id=" + String(instanceId).trim())
+    }
+    if (providerId && String(providerId).trim() !== "") {
+      args.push("--provider-id=" + String(providerId).trim())
     }
     dispatchCli(args)
   }
 
-  function authLogin(instanceId) {
-    var args = ["auth", "login"]
-    if (instanceId && String(instanceId).trim() !== "") {
-      args.push("--instance-id=" + String(instanceId).trim())
-    }
-    dispatchCli(args)
+  function configureProvider(setupMode, instanceId, providerId) {
+    dispatchProviderAuth(["setup", setupMode === "managed" ? "managed" : "existing"], instanceId, providerId)
   }
 
-  function authLogout(instanceId) {
-    var args = ["auth", "logout"]
-    if (instanceId && String(instanceId).trim() !== "") {
-      args.push("--instance-id=" + String(instanceId).trim())
-    }
-    dispatchCli(args)
+  function authLogin(instanceId, providerId) {
+    dispatchProviderAuth(["login"], instanceId, providerId)
+  }
+
+  function authLogout(instanceId, providerId) {
+    dispatchProviderAuth(["logout"], instanceId, providerId)
   }
 
   Component.onCompleted: {
