@@ -22,6 +22,8 @@ import {
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
   ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceEnvironmentVariableName,
   ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
@@ -49,7 +51,7 @@ import { resolveServerConfig } from "../../vendor/t3code/apps/server/src/cli/con
 import * as ServerConfig from "../../vendor/t3code/apps/server/src/config.ts";
 import { runServer } from "../../vendor/t3code/apps/server/src/server.ts";
 import { createCompanion, normalizeAnswerMap } from "./companion.ts";
-import { sanitizeDisplayLabel } from "./privacy.ts";
+import { redactSecrets, sanitizeDisplayLabel } from "./privacy.ts";
 import {
   type AttentionRequest,
   type Companion,
@@ -339,10 +341,15 @@ export function mapServerProviderToCompanionStatus(
     provider.displayName ??
     (setupMode === "managed" ? "Managed" : "CLI Login");
 
+  const label =
+    provider.displayName ??
+    provider.label ??
+    settingsInstance?.displayName;
+
   return {
     instanceId,
     providerId,
-    ...(provider.displayName || provider.label ? { label: provider.displayName ?? provider.label } : {}),
+    ...(label ? { label: sanitizeDisplayLabel(String(label)) } : {}),
     setupMode,
     status,
     ...(authMethod !== undefined ? { authMethod } : {}),
@@ -363,8 +370,16 @@ export function mapThreadShellToObservation(input: {
   readonly projectsById: ReadonlyMap<string, OrchestrationProjectShell>;
   readonly threadsById?: ReadonlyMap<string, OrchestrationV2ThreadShell>;
   readonly questionsByRequestId?: ReadonlyMap<string, ReadonlyArray<any>>;
+  readonly providerIdByInstanceId?: ReadonlyMap<string, string>;
 }): SourceSubjectObservation | null {
-  const { environmentId, thread, projectsById, threadsById, questionsByRequestId } = input;
+  const {
+    environmentId,
+    thread,
+    projectsById,
+    threadsById,
+    questionsByRequestId,
+    providerIdByInstanceId,
+  } = input;
   if (thread.deletedAt !== null || thread.archivedAt !== null) {
     return null;
   }
@@ -372,7 +387,9 @@ export function mapThreadShellToObservation(input: {
     return null;
   }
 
-  const providerId = inferProviderId(thread.providerInstanceId);
+  const providerId =
+    providerIdByInstanceId?.get(thread.providerInstanceId) ??
+    inferProviderId(thread.providerInstanceId);
   const key: SubjectKey = {
     environmentId,
     kind: "agent-thread",
@@ -388,7 +405,7 @@ export function mapThreadShellToObservation(input: {
     parent = {
       environmentId,
       kind: "agent-thread",
-      providerId: inferProviderId(parentInstanceId),
+      providerId: providerIdByInstanceId?.get(parentInstanceId) ?? inferProviderId(parentInstanceId),
       providerInstanceId: parentInstanceId,
       nativeId: thread.lineage.parentThreadId,
     };
@@ -642,14 +659,23 @@ export async function startCompanionRuntime(
   let origin: string;
   let bearerToken: string;
   let stateFile: string;
+  let settingsFile: string | undefined;
 
   if (engineCfg.mode === "external-local") {
     origin = normalizeHttpOrigin(engineCfg.endpoint);
+    const originHash = NodeCrypto.createHash("sha256").update(origin).digest("hex").slice(0, 16);
     stateFile = NodePath.join(
       process.env.XDG_STATE_HOME ?? NodePath.join(NodeOS.homedir(), ".local", "state"),
       "tomigarchy",
-      `companion-${NodeCrypto.createHash("sha256").update(origin).digest("hex").slice(0, 16)}.json`,
+      `companion-${originHash}.json`,
     );
+    if (!options.companionOptions?.stateFile && !options.companionOptions?.settingsFile) {
+      settingsFile = NodePath.join(
+        process.env.XDG_CONFIG_HOME ?? NodePath.join(NodeOS.homedir(), ".config"),
+        "tomigarchy",
+        `companion-settings-${originHash}.json`,
+      );
+    }
     if (engineCfg.bearerToken && engineCfg.bearerToken.trim().length > 0) {
       bearerToken = engineCfg.bearerToken.trim();
     } else if (engineCfg.bootstrapToken && engineCfg.bootstrapToken.trim().length > 0) {
@@ -723,6 +749,7 @@ export async function startCompanionRuntime(
     };
 
     stateFile = NodePath.join(serverConfig.stateDir, "companion.json");
+    settingsFile = NodePath.join(NodePath.dirname(serverConfig.settingsPath), "companion-settings.json");
     await NodeFS.rm(serverConfig.serverRuntimeStatePath, { force: true });
 
     managedServerFiber = Effect.runFork(
@@ -746,6 +773,7 @@ export async function startCompanionRuntime(
     options.companion ??
     createCompanion({
       stateFile,
+      ...(settingsFile !== undefined ? { settingsFile } : {}),
       ...options.companionOptions,
       engineMode: mode,
     });
@@ -817,6 +845,7 @@ export async function startCompanionRuntime(
   const threadsById = new Map<string, OrchestrationV2ThreadShell>();
   const questionsByRequestId = new Map<string, ReadonlyArray<any>>();
   const authFlowIdsByInstance = new Map<string, string>();
+  const providerIdByInstanceId = new Map<string, string>();
   let epoch = Date.now();
   let lastEngineSequence = 0;
   let adapterSequence = 0;
@@ -841,6 +870,7 @@ export async function startCompanionRuntime(
             projectsById,
             threadsById,
             questionsByRequestId,
+            providerIdByInstanceId,
           });
           if (mapped) {
             companion.ingestSourceEvent({
@@ -863,14 +893,23 @@ export async function startCompanionRuntime(
     try {
       const config: any = await Effect.runPromise(rpcClient["server.getConfig"]({}));
       const providerInstancesSettings = config.settings?.providerInstances ?? {};
+      for (const [instId, inst] of Object.entries<any>(providerInstancesSettings)) {
+        if (inst?.driver) {
+          providerIdByInstanceId.set(instId, String(inst.driver));
+        }
+      }
       if (Array.isArray(config.providers) && config.providers.length > 0) {
-        return config.providers.map((p: any) =>
+        const mapped = config.providers.map((p: any) =>
           mapServerProviderToCompanionStatus(p, providerInstancesSettings[p.instanceId]),
         );
+        for (const item of mapped) {
+          providerIdByInstanceId.set(item.instanceId, item.providerId);
+        }
+        return mapped;
       }
       const settingKeys = Object.keys(providerInstancesSettings);
       if (settingKeys.length > 0) {
-        return settingKeys.map((instId) => {
+        const mapped = settingKeys.map((instId) => {
           const inst = providerInstancesSettings[instId];
           return mapServerProviderToCompanionStatus(
             {
@@ -884,12 +923,18 @@ export async function startCompanionRuntime(
             inst,
           );
         });
+        for (const item of mapped) {
+          providerIdByInstanceId.set(item.instanceId, item.providerId);
+        }
+        return mapped;
       }
       return [];
     } catch {
       return [];
     }
   };
+
+  await fetchProviderStatus();
 
   const handleStreamItem = (item: OrchestrationV2ShellStreamItem) => {
     if (item.kind === "synchronized") {
@@ -929,6 +974,7 @@ export async function startCompanionRuntime(
           projectsById,
           threadsById,
           questionsByRequestId,
+          providerIdByInstanceId,
         });
         if (mapped) {
           observations.push(mapped);
@@ -987,7 +1033,7 @@ export async function startCompanionRuntime(
         subjectKey: {
           environmentId,
           kind: "agent-thread",
-          providerId: inferProviderId(instanceId),
+          providerId: providerIdByInstanceId.get(instanceId) ?? inferProviderId(instanceId),
           providerInstanceId: instanceId,
           nativeId: threadId,
         },
@@ -1023,6 +1069,7 @@ export async function startCompanionRuntime(
         projectsById,
         threadsById,
         questionsByRequestId,
+        providerIdByInstanceId,
       });
       if (!mapped) return;
 
@@ -1173,8 +1220,12 @@ export async function startCompanionRuntime(
           "Only Codex is enabled in this Tomigarchy increment.",
         );
       }
+      const { resolvedInstanceId, instanceId } = resolveTargetInstance({
+        providerId: input.providerId,
+        ...(input.providerInstanceId !== undefined ? { instanceId: input.providerInstanceId } : {}),
+      });
+      providerIdByInstanceId.set(resolvedInstanceId, input.providerId);
       const projectId = await ensureProjectForCwd(input.cwd);
-      const instanceId = ProviderInstanceId.make(input.providerInstanceId ?? input.providerId);
       const threadId = ThreadId.make(NodeCrypto.randomUUID());
       const title = sanitizeDisplayLabel(input.title ?? "Companion thread", "Companion thread");
 
@@ -1398,6 +1449,7 @@ export async function startCompanionRuntime(
             },
           }),
         );
+        providerIdByInstanceId.set(resolvedInstanceId, input.providerId);
         try {
           await Effect.runPromise(
             rpcClient["server.refreshProviders"]({
@@ -1411,12 +1463,144 @@ export async function startCompanionRuntime(
       } catch (err: any) {
         throw new CompanionCommandError(
           "capability_unavailable",
-          `Failed to configure provider ${input.providerId}: ${err?.message || String(err)}`,
+          `Failed to configure provider ${input.providerId}: ${redactSecrets(err?.message || String(err))}`,
         );
       }
       const providers = await fetchProviderStatus();
       companion.setEngineStatus({ providers });
       return { setupMode: input.setupMode, instanceId: resolvedInstanceId };
+    },
+
+    mutateProviderInstance: async (input) => {
+      const trimmedInstanceId = input.instanceId.trim();
+      let instanceId: ProviderInstanceId;
+      try {
+        instanceId = ProviderInstanceId.make(trimmedInstanceId);
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "identity_mismatch",
+          `Invalid provider instanceId "${trimmedInstanceId}": ${err?.message || String(err)}`,
+        );
+      }
+
+      if (input.operation === "remove") {
+        try {
+          await Effect.runPromise(
+            rpcClient["server.updateSettings"]({
+              patch: {},
+              providerInstanceMutation: {
+                operation: "remove",
+                instanceId,
+              },
+            }),
+          );
+          providerIdByInstanceId.delete(trimmedInstanceId);
+          authFlowIdsByInstance.delete(trimmedInstanceId);
+          try {
+            await Effect.runPromise(
+              rpcClient["server.refreshProviders"]({
+                reloadSecrets: true,
+              }),
+            );
+          } catch {
+            /* Refresh error is non-fatal */
+          }
+        } catch (err: any) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            `Failed to remove provider instance ${trimmedInstanceId}: ${redactSecrets(err?.message || String(err))}`,
+          );
+        }
+        const providers = await fetchProviderStatus();
+        companion.setEngineStatus({ providers });
+        return {
+          operation: "remove",
+          instanceId: trimmedInstanceId,
+        };
+      }
+
+      const trimmedProviderId = input.providerId.trim();
+      let driver: ProviderDriverKind;
+      try {
+        driver = ProviderDriverKind.make(trimmedProviderId);
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "identity_mismatch",
+          `Invalid provider driver "${trimmedProviderId}": ${err?.message || String(err)}`,
+        );
+      }
+
+      const environmentEntries = input.environment?.map((entry) => {
+        const trimmedName = entry.name.trim();
+        try {
+          return {
+            name: ProviderInstanceEnvironmentVariableName.make(trimmedName),
+            value: entry.value,
+            sensitive: entry.sensitive ?? true,
+          };
+        } catch (err: any) {
+          throw new CompanionCommandError(
+            "identity_mismatch",
+            `Invalid environment variable name "${trimmedName}": ${err?.message || String(err)}`,
+          );
+        }
+      });
+
+      const mergedConfig: Record<string, unknown> = {
+        ...(input.config ?? {}),
+        ...(input.setupMode !== undefined ? { setupMode: input.setupMode } : {}),
+        ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
+        ...(input.homePath ? { homePath: input.homePath } : {}),
+        ...(input.shadowHomePath ? { shadowHomePath: input.shadowHomePath } : {}),
+        ...(input.launchArgs ? { launchArgs: input.launchArgs } : {}),
+      };
+
+      const trimmedDisplayName = input.displayName?.trim();
+      const trimmedAccentColor = input.accentColor?.trim();
+
+      try {
+        await Effect.runPromise(
+          rpcClient["server.updateSettings"]({
+            patch: {},
+            providerInstanceMutation: {
+              operation: input.operation,
+              instanceId,
+              instance: {
+                driver,
+                ...(trimmedDisplayName ? { displayName: trimmedDisplayName } : {}),
+                ...(trimmedAccentColor ? { accentColor: trimmedAccentColor } : {}),
+                enabled: input.enabled ?? true,
+                ...(environmentEntries !== undefined ? { environment: environmentEntries } : {}),
+                ...(Object.keys(mergedConfig).length > 0 ? { config: mergedConfig } : {}),
+              },
+            },
+          }),
+        );
+        providerIdByInstanceId.set(trimmedInstanceId, driver);
+        try {
+          await Effect.runPromise(
+            rpcClient["server.refreshProviders"]({
+              instanceId,
+              fresh: true,
+              reloadSecrets: true,
+            }),
+          );
+        } catch {
+          /* Refresh error is non-fatal */
+        }
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Failed to ${input.operation} provider instance ${trimmedInstanceId}: ${redactSecrets(err?.message || String(err))}`,
+        );
+      }
+      const providers = await fetchProviderStatus();
+      companion.setEngineStatus({ providers });
+      return {
+        operation: input.operation,
+        providerId: driver,
+        instanceId: trimmedInstanceId,
+      };
     },
 
     authStart: async (input) => {
