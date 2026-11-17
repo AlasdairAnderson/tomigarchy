@@ -1,4 +1,5 @@
 import * as NodeFS from "node:fs/promises";
+import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
@@ -16,6 +17,7 @@ import {
   type SubjectKey,
 } from "../src/index.ts";
 import {
+  createDaemonSocketServer,
   decodeAnswerRequest,
   decodeApproveRequest,
   decodePromptRequest,
@@ -1457,11 +1459,81 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       text: "hello world",
     });
     expect(promptReq.text).toBe("hello world");
+    expect(promptReq.deliveryMode).toBeUndefined();
+
+    const promptSteerReq = decodePromptRequest({
+      subjectId: validSubjectId,
+      text: "steer prompt",
+      deliveryMode: "steer",
+    });
+    expect(promptSteerReq.deliveryMode).toBe("steer");
+
+    const promptQueueReq = decodePromptRequest({
+      subjectId: validSubjectId,
+      text: "queue prompt",
+      deliveryMode: "queue",
+    });
+    expect(promptQueueReq.deliveryMode).toBe("queue");
+
+    expect(() =>
+      decodePromptRequest({
+        subjectId: validSubjectId,
+        text: "invalid mode",
+        deliveryMode: "invalid" as any,
+      }),
+    ).toThrow("invalid_delivery_mode");
+
+    const ignoredModeAliasReq = decodePromptRequest({
+      subjectId: validSubjectId,
+      text: "no mode alias",
+      mode: "steer",
+    });
+    expect(ignoredModeAliasReq.deliveryMode).toBeUndefined();
 
     const resumeReq = decodeResumeRequest({
       subjectId: validSubjectId,
       prompt: "continue task",
     });
     expect(resumeReq.prompt).toBe("continue task");
+  });
+
+  it("writes only a single error frame when daemon socket stop receives an invalid subjectId", async () => {
+    const companion = createCompanion();
+    const server = createDaemonSocketServer(companion);
+
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const addr = server.address();
+    if (!addr || typeof addr === "string") {
+      throw new Error("Expected ephemeral TCP port address");
+    }
+    try {
+      const responseText = await new Promise<string>((resolve, reject) => {
+        const client = NodeNet.createConnection(addr.port, "127.0.0.1");
+        let collected = "";
+        client.on("connect", () => {
+          client.write(JSON.stringify({ command: "stop", subjectId: "invalid-subject" }) + "\n");
+        });
+        client.on("data", (chunk) => {
+          collected += chunk.toString("utf8");
+          setTimeout(() => {
+            client.destroy();
+            resolve(collected);
+          }, 50);
+        });
+        client.on("error", reject);
+      });
+
+      const lines = responseText
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+      expect(lines).toEqual([{ ok: false, error: "invalid_subject_id" }]);
+    } finally {
+      server.close();
+    }
   });
 });

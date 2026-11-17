@@ -196,7 +196,7 @@ PanelWindow {
         width: parent.width
 
         Text {
-          text: "Tomigarchy Desktop Companion"
+          text: "Detached Tomigarchy"
           color: Commons.Color.muted
           font.family: petWindow.uiFont
           font.pixelSize: Style.font.caption
