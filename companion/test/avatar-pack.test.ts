@@ -204,4 +204,328 @@ describe("Avatar pack manifest validation, animation resolution, and fallback sa
     expect(res.manifest?.animations.failed).toBeDefined();
     expect(res.manifest?.animations.stale).toBeDefined();
   });
+
+  it("validates extended animationDef properties (frameDurations, loopDelayMs, next, flipX)", () => {
+    const validExtended = {
+      ...validStarterManifest,
+      animations: {
+        idle: {
+          row: 0,
+          frameCount: 4,
+          fps: 4,
+          loop: true,
+          frameDurations: [200, 120, 120, 180],
+          loopDelayMs: 2500,
+          flipX: false,
+        },
+        "running:wake": {
+          row: 1,
+          frameCount: 3,
+          loop: false,
+          frameDurations: [80, 90, 110],
+          next: "running",
+          flipX: true,
+        },
+      },
+    };
+
+    const ok = validateAvatarManifest(validExtended);
+    expect(ok.valid).toBe(true);
+    expect(ok.manifest?.animations.idle?.frameDurations).toEqual([200, 120, 120, 180]);
+    expect(ok.manifest?.animations.idle?.loopDelayMs).toBe(2500);
+    expect(ok.manifest?.animations["running:wake"]?.next).toBe("running");
+    expect(ok.manifest?.animations["running:wake"]?.flipX).toBe(true);
+
+    // Mismatched frameDurations length
+    expect(
+      isValidAnimationDef({
+        row: 0,
+        frameCount: 4,
+        frameDurations: [100, 100],
+      }),
+    ).toBe(false);
+    expect(
+      validateAvatarManifest({
+        ...validStarterManifest,
+        animations: {
+          idle: validStarterManifest.animations.idle,
+          running: { row: 1, frameCount: 4, frameDurations: [100, 100] },
+        },
+      }).valid,
+    ).toBe(false);
+
+    // Non-positive frameDurations element
+    expect(
+      isValidAnimationDef({
+        row: 0,
+        frameCount: 2,
+        frameDurations: [100, 0],
+      }),
+    ).toBe(false);
+    expect(
+      isValidAnimationDef({
+        row: 0,
+        frameCount: 2,
+        frameDurations: [100, -50],
+      }),
+    ).toBe(false);
+
+    // Negative loopDelayMs
+    expect(
+      isValidAnimationDef({
+        row: 0,
+        frameCount: 2,
+        loopDelayMs: -1,
+      }),
+    ).toBe(false);
+    expect(
+      isValidAnimationDef({
+        row: 0,
+        frameCount: 2,
+        loopDelayMs: 0,
+      }),
+    ).toBe(true);
+
+    // Empty or non-string next
+    expect(
+      isValidAnimationDef({
+        row: 0,
+        frameCount: 2,
+        loop: false,
+        next: "",
+      }),
+    ).toBe(false);
+
+    // Non-boolean flipX
+    expect(
+      isValidAnimationDef({
+        row: 0,
+        frameCount: 2,
+        flipX: "yes",
+      }),
+    ).toBe(false);
+  });
+
+  it("validates scalingMode, smooth shorthand, and sandboxed sounds assets", () => {
+    const soundDir = Path.join(tempDir, "sfx");
+    FS.mkdirSync(soundDir, { recursive: true });
+    FS.writeFileSync(Path.join(tempDir, "sprites.png"), "fake-png");
+    const validOgg = Path.join(soundDir, "ping.ogg");
+    const validWav = Path.join(soundDir, "land.wav");
+    FS.writeFileSync(validOgg, Buffer.alloc(1024));
+    FS.writeFileSync(validWav, Buffer.alloc(524288)); // exact 512 KB limit
+
+    const resDefault = validateAvatarManifest(validStarterManifest, {
+      baseDir: tempDir,
+      checkFileExists: true,
+    });
+    expect(resDefault.valid).toBe(true);
+    expect(resDefault.manifest?.scalingMode).toBe("pixel");
+
+    const resSmoothMode = validateAvatarManifest({
+      ...validStarterManifest,
+      scalingMode: "smooth",
+      sounds: {
+        attention: "sfx/ping.ogg",
+        "pet:land": "sfx/land.wav",
+      },
+    }, {
+      baseDir: tempDir,
+      checkFileExists: true,
+    });
+    expect(resSmoothMode.valid).toBe(true);
+    expect(resSmoothMode.manifest?.scalingMode).toBe("smooth");
+    expect(resSmoothMode.manifest?.sounds).toEqual({
+      attention: "sfx/ping.ogg",
+      "pet:land": "sfx/land.wav",
+    });
+    expect(resSmoothMode.absoluteSoundPaths).toEqual({
+      attention: validOgg,
+      "pet:land": validWav,
+    });
+
+    const resSmoothFlag = validateAvatarManifest({
+      ...validStarterManifest,
+      smooth: true,
+    });
+    expect(resSmoothFlag.valid).toBe(true);
+    expect(resSmoothFlag.manifest?.smooth).toBe(true);
+    expect(resSmoothFlag.manifest?.scalingMode).toBe("smooth");
+
+    // Invalid scalingMode or smooth
+    expect(
+      validateAvatarManifest({
+        ...validStarterManifest,
+        scalingMode: "nearest",
+      }).valid,
+    ).toBe(false);
+    expect(
+      validateAvatarManifest({
+        ...validStarterManifest,
+        smooth: "true",
+      }).valid,
+    ).toBe(false);
+
+    // Reject path traversal & absolute paths in sounds (even without baseDir)
+    expect(
+      validateAvatarManifest({
+        ...validStarterManifest,
+        sounds: { attention: "../escape.ogg" },
+      }).valid,
+    ).toBe(false);
+    expect(
+      validateAvatarManifest({
+        ...validStarterManifest,
+        sounds: { attention: "/tmp/abs.wav" },
+      }).valid,
+    ).toBe(false);
+    expect(
+      validateAvatarManifest({
+        ...validStarterManifest,
+        sounds: { attention: "sfx/../../etc/passwd.ogg" },
+      }, { baseDir: tempDir }).valid,
+    ).toBe(false);
+
+    // Reject unsupported audio extensions
+    expect(
+      validateAvatarManifest({
+        ...validStarterManifest,
+        sounds: { attention: "sfx/ping.mp3" },
+      }).valid,
+    ).toBe(false);
+
+    // Reject missing sound file on disk
+    expect(
+      validateAvatarManifest({
+        ...validStarterManifest,
+        sounds: { attention: "sfx/missing.ogg" },
+      }, { baseDir: tempDir, checkFileExists: true }).valid,
+    ).toBe(false);
+
+    // Reject sound file > 524288 bytes (512 KB)
+    const oversizedWav = Path.join(soundDir, "oversized.wav");
+    FS.writeFileSync(oversizedWav, Buffer.alloc(524289));
+    const oversizedRes = validateAvatarManifest({
+      ...validStarterManifest,
+      sounds: { attention: "sfx/oversized.wav" },
+    }, { baseDir: tempDir, checkFileExists: true });
+    expect(oversizedRes.valid).toBe(false);
+    expect(oversizedRes.errors.some((e) => e.includes("524288"))).toBe(true);
+
+    // Reject symlink escaping pack directory
+    const outsideOgg = Path.join(OS.tmpdir(), `outside-${Date.now()}.ogg`);
+    FS.writeFileSync(outsideOgg, Buffer.alloc(64));
+    try {
+      const symlinkPath = Path.join(soundDir, "escape-link.ogg");
+      FS.symlinkSync(outsideOgg, symlinkPath);
+      const symlinkRes = validateAvatarManifest({
+        ...validStarterManifest,
+        sounds: { attention: "sfx/escape-link.ogg" },
+      }, { baseDir: tempDir, checkFileExists: true });
+      expect(symlinkRes.valid).toBe(false);
+    } finally {
+      FS.rmSync(outsideOgg, { force: true });
+    }
+  });
+
+  it("resolves <state>:<substate> hierarchically and auto-flips pet:walk_left from pet:walk", () => {
+    const richManifest: AvatarManifest = {
+      ...validStarterManifest,
+      animations: {
+        idle: { row: 0, frameCount: 4, fps: 3, loop: true, loopDelayMs: 2000 },
+        "idle:blink": {
+          row: 6,
+          frameCount: 3,
+          frameDurations: [80, 60, 80],
+          loop: false,
+          next: "idle",
+        },
+        running: { row: 1, frameCount: 4, fps: 6, loop: true },
+        "running:searching": { row: 7, frameCount: 4, fps: 8, loop: true },
+        unread: { row: 3, frameCount: 4, fps: 4, loop: true },
+        "pet:walk": { row: 8, frameCount: 4, fps: 8, loop: true, flipX: false },
+      },
+    };
+
+    // 1. Exact <state>:<substate> match preserves extended timing/chaining metadata
+    const blink = resolveAvatarAnimation(richManifest, "idle:blink");
+    expect(blink.effectiveState).toBe("idle:blink");
+    expect(blink.row).toBe(6);
+    expect(blink.frameDurations).toEqual([80, 60, 80]);
+    expect(blink.loop).toBe(false);
+    expect(blink.next).toBe("idle");
+    expect(blink.loopDelayMs).toBe(0);
+    expect(blink.flipX).toBe(false);
+
+    const searching = resolveAvatarAnimation(richManifest, "running:searching");
+    expect(searching.effectiveState).toBe("running:searching");
+    expect(searching.row).toBe(7);
+
+    // 2. Missing substate falls back to top-level <state>
+    const pondering = resolveAvatarAnimation(richManifest, "running:pondering");
+    expect(pondering.effectiveState).toBe("running");
+    expect(pondering.row).toBe(1);
+
+    // 3. Preserves unread_outcome <-> unread alias during <state>:<substate> fallback
+    const celebrate = resolveAvatarAnimation(richManifest, "unread_outcome:celebrate");
+    expect(celebrate.effectiveState).toBe("unread");
+    expect(celebrate.row).toBe(3);
+
+    // 4. Missing top-level state falls back to idle
+    const tapGlass = resolveAvatarAnimation(richManifest, "attention:tap_glass");
+    expect(tapGlass.effectiveState).toBe("idle");
+    expect(tapGlass.row).toBe(0);
+    expect(tapGlass.loopDelayMs).toBe(2000);
+
+    // 5. Directional walk fallback from pet:walk
+    const walkLeft = resolveAvatarAnimation(richManifest, "pet:walk_left");
+    expect(walkLeft.effectiveState).toBe("pet:walk");
+    expect(walkLeft.row).toBe(8);
+    expect(walkLeft.flipX).toBe(true);
+
+    const walkRight = resolveAvatarAnimation(richManifest, "pet:walk_right");
+    expect(walkRight.effectiveState).toBe("pet:walk");
+    expect(walkRight.row).toBe(8);
+    expect(walkRight.flipX).toBe(false);
+
+    // Inverted base pet:walk (e.g. sprite drawn facing left by default)
+    const leftFacingManifest: AvatarManifest = {
+      ...validStarterManifest,
+      animations: {
+        idle: { row: 0, frameCount: 4, fps: 3, loop: true },
+        "pet:walk": { row: 8, frameCount: 4, fps: 8, loop: true, flipX: true },
+      },
+    };
+    expect(resolveAvatarAnimation(leftFacingManifest, "pet:walk_left").flipX).toBe(false);
+    expect(resolveAvatarAnimation(leftFacingManifest, "pet:walk_right").flipX).toBe(true);
+
+    // Explicit pet:walk_left overrides directional fallback without inversion
+    const explicitWalkManifest: AvatarManifest = {
+      ...richManifest,
+      animations: {
+        ...richManifest.animations,
+        "pet:walk_left": { row: 9, frameCount: 4, fps: 8, loop: true, flipX: false },
+      },
+    };
+    const explicitLeft = resolveAvatarAnimation(explicitWalkManifest, "pet:walk_left");
+    expect(explicitLeft.effectiveState).toBe("pet:walk_left");
+    expect(explicitLeft.row).toBe(9);
+    expect(explicitLeft.flipX).toBe(false);
+  });
+
+  it("declares extended timing, chaining, scaling, and sound properties in avatars/schema.json", () => {
+    const schemaPath = Path.resolve(__dirname, "../../avatars/schema.json");
+    const schema = JSON.parse(FS.readFileSync(schemaPath, "utf8")) as {
+      properties: Record<string, unknown>;
+      $defs: { animationDef: { properties: Record<string, unknown> } };
+    };
+
+    expect(schema.properties.scalingMode).toBeDefined();
+    expect(schema.properties.smooth).toBeDefined();
+    expect(schema.properties.sounds).toBeDefined();
+    expect(schema.$defs.animationDef.properties.frameDurations).toBeDefined();
+    expect(schema.$defs.animationDef.properties.loopDelayMs).toBeDefined();
+    expect(schema.$defs.animationDef.properties.next).toBeDefined();
+    expect(schema.$defs.animationDef.properties.flipX).toBeDefined();
+  });
 });

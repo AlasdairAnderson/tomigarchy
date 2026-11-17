@@ -6,6 +6,10 @@ export interface AvatarAnimationDef {
   readonly frameCount: number;
   readonly fps?: number;
   readonly loop?: boolean;
+  readonly frameDurations?: ReadonlyArray<number>;
+  readonly loopDelayMs?: number;
+  readonly next?: string;
+  readonly flipX?: boolean;
 }
 
 export type AvatarState =
@@ -15,6 +19,10 @@ export type AvatarState =
   | "unread_outcome"
   | "failed"
   | "stale";
+
+export type AvatarScalingMode = "pixel" | "smooth";
+
+export const MAX_AVATAR_SOUND_BYTES = 524288;
 
 export interface AvatarManifest {
   readonly schemaVersion: 1;
@@ -28,6 +36,9 @@ export interface AvatarManifest {
   readonly frameWidth: number;
   readonly frameHeight: number;
   readonly fps?: number;
+  readonly scalingMode?: AvatarScalingMode;
+  readonly smooth?: boolean;
+  readonly sounds?: Readonly<Record<string, string>>;
   readonly animations: Readonly<Record<string, AvatarAnimationDef>>;
 }
 
@@ -35,6 +46,7 @@ export interface ValidatedAvatarPack {
   readonly manifest: AvatarManifest;
   readonly manifestPath?: string;
   readonly absoluteSpriteSheetPath?: string;
+  readonly absoluteSoundPaths?: Readonly<Record<string, string>>;
   readonly isBundled: boolean;
 }
 
@@ -42,12 +54,15 @@ export interface ValidationResult {
   readonly valid: boolean;
   readonly manifest?: AvatarManifest;
   readonly absoluteSpriteSheetPath?: string;
+  readonly absoluteSoundPaths?: Readonly<Record<string, string>>;
   readonly errors: ReadonlyArray<string>;
 }
 
 export interface ResolvedAnimation extends AvatarAnimationDef {
   readonly effectiveState: string;
   readonly effectiveFps: number;
+  readonly loopDelayMs: number;
+  readonly flipX: boolean;
 }
 
 const DEFAULT_IDLE_ANIMATION: AvatarAnimationDef = {
@@ -57,8 +72,23 @@ const DEFAULT_IDLE_ANIMATION: AvatarAnimationDef = {
   loop: true,
 };
 
+function isSafeRelativePath(candidate: string): boolean {
+  if (candidate.trim().length === 0) return false;
+  if (Path.isAbsolute(candidate) || candidate.startsWith("/") || candidate.startsWith("\\")) {
+    return false;
+  }
+  if (/^[a-zA-Z]:/.test(candidate) || candidate.includes("://")) {
+    return false;
+  }
+  const segments = candidate.split(/[\\/]/);
+  if (segments.includes("..")) {
+    return false;
+  }
+  return true;
+}
+
 export function isValidAnimationDef(val: unknown): val is AvatarAnimationDef {
-  if (!val || typeof val !== "object") return false;
+  if (!val || typeof val !== "object" || Array.isArray(val)) return false;
   const def = val as Record<string, unknown>;
   if (typeof def.row !== "number" || !Number.isInteger(def.row) || def.row < 0) {
     return false;
@@ -70,6 +100,28 @@ export function isValidAnimationDef(val: unknown): val is AvatarAnimationDef {
     return false;
   }
   if (def.loop !== undefined && typeof def.loop !== "boolean") {
+    return false;
+  }
+  if (def.frameDurations !== undefined) {
+    if (!Array.isArray(def.frameDurations) || def.frameDurations.length !== def.frameCount) {
+      return false;
+    }
+    for (const dur of def.frameDurations) {
+      if (typeof dur !== "number" || !Number.isFinite(dur) || dur <= 0) {
+        return false;
+      }
+    }
+  }
+  if (
+    def.loopDelayMs !== undefined &&
+    (typeof def.loopDelayMs !== "number" || !Number.isFinite(def.loopDelayMs) || def.loopDelayMs < 0)
+  ) {
+    return false;
+  }
+  if (def.next !== undefined && (typeof def.next !== "string" || def.next.trim().length === 0)) {
+    return false;
+  }
+  if (def.flipX !== undefined && typeof def.flipX !== "boolean") {
     return false;
   }
   return true;
@@ -123,7 +175,21 @@ export function validateAvatarManifest(
     errors.push(`invalid 'frameHeight': must be positive integer, got ${String(obj.frameHeight)}`);
   }
 
+  if (obj.scalingMode !== undefined && obj.scalingMode !== "pixel" && obj.scalingMode !== "smooth") {
+    errors.push(`invalid 'scalingMode': expected 'pixel' or 'smooth', got ${String(obj.scalingMode)}`);
+  }
+
+  if (obj.smooth !== undefined && typeof obj.smooth !== "boolean") {
+    errors.push(`invalid 'smooth': expected boolean, got ${String(obj.smooth)}`);
+  }
+
   const defaultFps = typeof obj.fps === "number" && Number.isFinite(obj.fps) && obj.fps > 0 ? obj.fps : 8;
+  const resolvedScalingMode: AvatarScalingMode =
+    obj.scalingMode === "smooth" || obj.scalingMode === "pixel"
+      ? obj.scalingMode
+      : obj.smooth === true
+        ? "smooth"
+        : "pixel";
 
   const animations: Record<string, AvatarAnimationDef> = {};
   if (!obj.animations || typeof obj.animations !== "object" || Array.isArray(obj.animations)) {
@@ -141,7 +207,89 @@ export function validateAvatarManifest(
           frameCount: val.frameCount,
           ...(val.fps !== undefined ? { fps: val.fps } : {}),
           ...(val.loop !== undefined ? { loop: val.loop } : {}),
+          ...(val.frameDurations !== undefined ? { frameDurations: [...val.frameDurations] } : {}),
+          ...(val.loopDelayMs !== undefined ? { loopDelayMs: val.loopDelayMs } : {}),
+          ...(val.next !== undefined ? { next: val.next } : {}),
+          ...(val.flipX !== undefined ? { flipX: val.flipX } : {}),
         };
+      } else if (key !== "idle") {
+        errors.push(`invalid animation definition for '${key}'`);
+      }
+    }
+  }
+
+  let validatedSounds: Record<string, string> | undefined;
+  let absoluteSoundPaths: Record<string, string> | undefined;
+  if (obj.sounds !== undefined) {
+    if (!obj.sounds || typeof obj.sounds !== "object" || Array.isArray(obj.sounds)) {
+      errors.push("invalid 'sounds': must be a JSON object mapping state keys to sound files");
+    } else {
+      validatedSounds = {};
+      if (options.baseDir) {
+        absoluteSoundPaths = {};
+      }
+      let realBaseDir: string | undefined;
+      if (options.baseDir && options.checkFileExists) {
+        try {
+          realBaseDir = FS.realpathSync(options.baseDir);
+        } catch {
+          realBaseDir = undefined;
+        }
+      }
+
+      for (const [soundKey, soundPath] of Object.entries(obj.sounds as Record<string, unknown>)) {
+        if (soundKey.trim().length === 0) {
+          errors.push("invalid empty key in 'sounds'");
+          continue;
+        }
+        if (typeof soundPath !== "string" || !isSafeRelativePath(soundPath)) {
+          errors.push(`sound '${soundKey}' path '${String(soundPath)}' must be a relative path inside avatar pack directory`);
+          continue;
+        }
+        if (!/\.(ogg|wav)$/i.test(soundPath)) {
+          errors.push(`sound '${soundKey}' path '${soundPath}' must use .ogg or .wav extension`);
+          continue;
+        }
+        validatedSounds[soundKey] = soundPath;
+
+        if (options.baseDir) {
+          const resolvedSound = Path.resolve(options.baseDir, soundPath);
+          const relSound = Path.relative(options.baseDir, resolvedSound);
+          if (relSound === "" || relSound.startsWith("..") || Path.isAbsolute(relSound)) {
+            errors.push(`sound '${soundKey}' path '${soundPath}' escapes avatar pack directory`);
+            continue;
+          }
+          absoluteSoundPaths![soundKey] = resolvedSound;
+
+          if (options.checkFileExists) {
+            try {
+              if (!FS.existsSync(resolvedSound)) {
+                errors.push(`sound file not found for '${soundKey}': ${resolvedSound}`);
+                continue;
+              }
+              const stat = FS.statSync(resolvedSound);
+              if (!stat.isFile()) {
+                errors.push(`sound path for '${soundKey}' is not a regular file: ${resolvedSound}`);
+                continue;
+              }
+              if (realBaseDir) {
+                const realSound = FS.realpathSync(resolvedSound);
+                const realRel = Path.relative(realBaseDir, realSound);
+                if (realRel === "" || realRel.startsWith("..") || Path.isAbsolute(realRel)) {
+                  errors.push(`sound '${soundKey}' symlink escapes avatar pack directory: ${resolvedSound}`);
+                  continue;
+                }
+              }
+              if (stat.size > MAX_AVATAR_SOUND_BYTES) {
+                errors.push(
+                  `sound file for '${soundKey}' exceeds maximum size of ${MAX_AVATAR_SOUND_BYTES} bytes (${stat.size} bytes)`,
+                );
+              }
+            } catch {
+              errors.push(`cannot access sound file for '${soundKey}' at: ${resolvedSound}`);
+            }
+          }
+        }
       }
     }
   }
@@ -183,6 +331,9 @@ export function validateAvatarManifest(
     frameWidth: obj.frameWidth as number,
     frameHeight: obj.frameHeight as number,
     fps: defaultFps,
+    scalingMode: resolvedScalingMode,
+    ...(typeof obj.smooth === "boolean" ? { smooth: obj.smooth } : {}),
+    ...(validatedSounds !== undefined ? { sounds: validatedSounds } : {}),
     animations,
   };
 
@@ -190,57 +341,115 @@ export function validateAvatarManifest(
     valid: true,
     manifest,
     ...(absoluteSpriteSheetPath !== undefined ? { absoluteSpriteSheetPath } : {}),
+    ...(absoluteSoundPaths !== undefined ? { absoluteSoundPaths } : {}),
     errors: [],
   };
+}
+
+function formatResolvedAnimation(
+  def: AvatarAnimationDef,
+  effectiveState: string,
+  packFps: number,
+  overrideFlipX?: boolean,
+): ResolvedAnimation {
+  const effectiveFps = def.fps ?? packFps;
+  return {
+    row: def.row,
+    frameCount: def.frameCount,
+    fps: effectiveFps,
+    loop: def.loop ?? true,
+    ...(def.frameDurations !== undefined ? { frameDurations: [...def.frameDurations] } : {}),
+    loopDelayMs: def.loopDelayMs ?? 0,
+    ...(def.next !== undefined ? { next: def.next } : {}),
+    flipX: overrideFlipX !== undefined ? overrideFlipX : (def.flipX ?? false),
+    effectiveState,
+    effectiveFps,
+  };
+}
+
+function findAnimationWithUnreadAlias(
+  animations: Readonly<Record<string, AvatarAnimationDef>>,
+  stateKey: string,
+): { readonly key: string; readonly def: AvatarAnimationDef } | undefined {
+  if (Object.prototype.hasOwnProperty.call(animations, stateKey)) {
+    const direct = animations[stateKey];
+    if (direct && isValidAnimationDef(direct)) {
+      return { key: stateKey, def: direct };
+    }
+  }
+  if (stateKey === "unread_outcome" && Object.prototype.hasOwnProperty.call(animations, "unread")) {
+    const unread = animations.unread;
+    if (unread && isValidAnimationDef(unread)) {
+      return { key: "unread", def: unread };
+    }
+  }
+  if (stateKey === "unread" && Object.prototype.hasOwnProperty.call(animations, "unread_outcome")) {
+    const unreadOutcome = animations.unread_outcome;
+    if (unreadOutcome && isValidAnimationDef(unreadOutcome)) {
+      return { key: "unread_outcome", def: unreadOutcome };
+    }
+  }
+  return undefined;
 }
 
 export function resolveAvatarAnimation(
   manifest: AvatarManifest | undefined,
   requestedState: string,
 ): ResolvedAnimation {
-  if (!manifest) {
+  if (!manifest || !manifest.animations) {
     return {
       ...DEFAULT_IDLE_ANIMATION,
+      loopDelayMs: 0,
+      flipX: false,
       effectiveState: "idle",
       effectiveFps: DEFAULT_IDLE_ANIMATION.fps ?? 2,
     };
   }
 
   const packFps = manifest.fps ?? 8;
-  let targetDef = manifest.animations[requestedState];
+  const animations = manifest.animations;
 
-  if (!targetDef && requestedState === "unread_outcome" && manifest.animations.unread) {
-    targetDef = manifest.animations.unread;
-  } else if (!targetDef && requestedState === "unread" && manifest.animations.unread_outcome) {
-    targetDef = manifest.animations.unread_outcome;
+  // 1. Exact match on manifest.animations[requestedState] (and top-level unread_outcome <-> unread alias)
+  const exact = findAnimationWithUnreadAlias(animations, requestedState);
+  if (exact) {
+    return formatResolvedAnimation(exact.def, exact.key, packFps);
   }
 
-  if (targetDef && isValidAnimationDef(targetDef)) {
-    return {
-      row: targetDef.row,
-      frameCount: targetDef.frameCount,
-      fps: targetDef.fps ?? packFps,
-      loop: targetDef.loop ?? true,
-      effectiveState: requestedState,
-      effectiveFps: targetDef.fps ?? packFps,
-    };
+  // 2. Directional walk fallback from pet:walk
+  if (
+    (requestedState === "pet:walk_left" || requestedState === "pet:walk_right") &&
+    Object.prototype.hasOwnProperty.call(animations, "pet:walk")
+  ) {
+    const petWalk = animations["pet:walk"];
+    if (petWalk && isValidAnimationDef(petWalk)) {
+      const flipX = requestedState === "pet:walk_left" ? !(petWalk.flipX ?? false) : (petWalk.flipX ?? false);
+      return formatResolvedAnimation(petWalk, "pet:walk", packFps, flipX);
+    }
   }
 
-  // Graceful fallback to idle
-  const idleDef = manifest.animations.idle;
-  if (idleDef && isValidAnimationDef(idleDef)) {
-    return {
-      row: idleDef.row,
-      frameCount: idleDef.frameCount,
-      fps: idleDef.fps ?? packFps,
-      loop: idleDef.loop ?? true,
-      effectiveState: "idle",
-      effectiveFps: idleDef.fps ?? packFps,
-    };
+  // 3. Hierarchical <state>:<substate> fallback to base state prefix
+  const colonIdx = requestedState.indexOf(":");
+  if (colonIdx > 0) {
+    const baseState = requestedState.split(":")[0]!;
+    const baseMatch = findAnimationWithUnreadAlias(animations, baseState);
+    if (baseMatch) {
+      return formatResolvedAnimation(baseMatch.def, baseMatch.key, packFps);
+    }
   }
 
+  // 4. Fall back to manifest.animations.idle
+  if (Object.prototype.hasOwnProperty.call(animations, "idle")) {
+    const idleDef = animations.idle;
+    if (idleDef && isValidAnimationDef(idleDef)) {
+      return formatResolvedAnimation(idleDef, "idle", packFps);
+    }
+  }
+
+  // 5. Safe default animation
   return {
     ...DEFAULT_IDLE_ANIMATION,
+    loopDelayMs: 0,
+    flipX: false,
     effectiveState: "idle",
     effectiveFps: packFps,
   };
@@ -276,6 +485,9 @@ export function discoverAvatarPacks(
               manifestPath: manifestFile,
               ...(result.absoluteSpriteSheetPath !== undefined
                 ? { absoluteSpriteSheetPath: result.absoluteSpriteSheetPath }
+                : {}),
+              ...(result.absoluteSoundPaths !== undefined
+                ? { absoluteSoundPaths: result.absoluteSoundPaths }
                 : {}),
               isBundled,
             });

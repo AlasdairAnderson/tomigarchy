@@ -12,7 +12,11 @@ Item {
   implicitWidth: targetSize
   implicitHeight: targetSize
 
-  readonly property var currentAnimation: Loader.resolveAnimation(root.manifest, root.stateName)
+  property string activeClipState: ""
+  readonly property string effectiveRequestedState: root.activeClipState !== "" ? root.activeClipState : root.stateName
+
+  readonly property var currentAnimation: Loader.resolveAnimation(root.manifest, root.effectiveRequestedState)
+  readonly property string effectiveState: currentAnimation.effectiveState || "idle"
   readonly property int frameWidth: root.manifest && root.manifest.frameWidth > 0 ? root.manifest.frameWidth : 32
   readonly property int frameHeight: root.manifest && root.manifest.frameHeight > 0 ? root.manifest.frameHeight : 32
   readonly property string spriteSource: root.manifest && root.manifest.spriteSheet ? root.manifest.spriteSheet : ""
@@ -21,35 +25,117 @@ Item {
   readonly property int animRow: currentAnimation.row >= 0 ? currentAnimation.row : 0
   readonly property real animFps: currentAnimation.fps > 0 ? currentAnimation.fps : 4
   readonly property bool animLoop: currentAnimation.loop !== false
+  readonly property int animLoopDelayMs: currentAnimation.loopDelayMs >= 0 ? currentAnimation.loopDelayMs : 0
+  readonly property bool animFlipX: currentAnimation.flipX === true
+  readonly property string animNext: typeof currentAnimation.next === "string" ? currentAnimation.next : ""
+
+  readonly property bool useSmoothScaling: {
+    if (!root.manifest) return false
+    if (root.manifest.scalingMode === "smooth") return true
+    if (root.manifest.scalingMode === "pixel") return false
+    return root.manifest.smooth === true
+  }
+
+  readonly property alias spriteSmooth: spriteImage.smooth
+  readonly property alias spriteMipmap: spriteImage.mipmap
+  readonly property alias viewportFlipScaleX: viewportFlipTransform.xScale
 
   property int currentFrame: 0
+  property bool loopSleeping: false
+  property bool clipCompleted: false
+
+  readonly property int currentFrameIntervalMs: {
+    var d = root.currentAnimation.frameDurations
+    var base = (d && root.currentFrame >= 0 && root.currentFrame < d.length && d[root.currentFrame] > 0)
+      ? d[root.currentFrame]
+      : Math.round(1000 / root.animFps)
+    var extra = root.loopSleeping ? root.animLoopDelayMs : 0
+    return Math.max(20, Math.round(base + extra))
+  }
+
+  readonly property bool shouldAnimate: root.visible && (root.animLoop
+    ? root.totalFrames > 1
+    : (!root.clipCompleted && (root.totalFrames > 1 || root.resolveChainTarget() !== "")))
+
+  function resolveChainTarget() {
+    if (root.animNext !== "") {
+      return root.animNext
+    }
+    var req = root.effectiveRequestedState
+    var colonIdx = req.indexOf(":")
+    if (colonIdx > 0) {
+      return req.split(":")[0]
+    }
+    return ""
+  }
+
+  function resetPlaybackState() {
+    root.currentFrame = 0
+    root.loopSleeping = false
+    root.clipCompleted = false
+    if (root.shouldAnimate) {
+      animTimer.restart()
+    } else {
+      animTimer.stop()
+    }
+  }
+
+  onManifestChanged: {
+    root.activeClipState = ""
+    resetPlaybackState()
+  }
 
   onStateNameChanged: {
+    root.activeClipState = ""
+    resetPlaybackState()
     stateTransitionAnim.restart()
   }
 
   onCurrentAnimationChanged: {
-    stateTransitionAnim.restart()
+    resetPlaybackState()
+  }
+
+  onVisibleChanged: {
+    if (root.shouldAnimate) {
+      animTimer.restart()
+    } else {
+      animTimer.stop()
+    }
+  }
+
+  Component.onCompleted: {
+    if (root.shouldAnimate) {
+      animTimer.restart()
+    }
   }
 
   SequentialAnimation {
     id: stateTransitionAnim
     NumberAnimation { target: viewport; property: "opacity"; to: 0.3; duration: 60; easing.type: Easing.InQuad }
-    ScriptAction { script: root.currentFrame = 0 }
     NumberAnimation { target: viewport; property: "opacity"; to: 1.0; duration: 120; easing.type: Easing.OutQuad }
   }
 
   Timer {
     id: animTimer
-    interval: Math.max(20, Math.round(1000 / root.animFps))
-    running: root.visible && root.totalFrames > 1 && (root.animLoop || root.currentFrame < root.totalFrames - 1)
-    repeat: true
+    interval: root.currentFrameIntervalMs
+    repeat: false
     onTriggered: {
-      if (root.totalFrames <= 1) return
+      if (!root.shouldAnimate) return
       if (root.currentFrame + 1 < root.totalFrames) {
+        root.loopSleeping = false
         root.currentFrame += 1
+        animTimer.restart()
       } else if (root.animLoop) {
+        root.loopSleeping = (root.animLoopDelayMs > 0)
         root.currentFrame = 0
+        animTimer.restart()
+      } else {
+        var target = root.resolveChainTarget()
+        if (target !== "" && target !== root.effectiveRequestedState) {
+          root.activeClipState = target
+        } else {
+          root.clipCompleted = true
+        }
       }
     }
   }
@@ -64,6 +150,13 @@ Item {
     visible: spriteImage.status === Image.Ready
     opacity: 1.0
 
+    transform: Scale {
+      id: viewportFlipTransform
+      origin.x: viewport.width / 2
+      origin.y: viewport.height / 2
+      xScale: root.animFlipX ? -1 : 1
+    }
+
     readonly property real scaleRatio: Math.min(
       root.targetSize / root.frameWidth,
       root.targetSize / root.frameHeight
@@ -73,7 +166,8 @@ Item {
       id: spriteImage
       source: root.spriteSource !== "" ? (root.spriteSource.indexOf(":") === -1 ? "file://" + root.spriteSource : root.spriteSource) : ""
       asynchronous: true
-      smooth: false // pixel art crispness
+      smooth: root.useSmoothScaling
+      mipmap: root.useSmoothScaling
 
       // Position the sprite sheet so the active frame aligns with the viewport
       width: sourceSize.width * viewport.scaleRatio

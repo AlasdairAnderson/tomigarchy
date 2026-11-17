@@ -202,6 +202,44 @@ Panel {
     loadManifestFromDir(starterDir, true)
   }
 
+  function verifyPackSoundsAndAdd(dirPath, validated, isBundled) {
+    if (!validated.sounds || Object.keys(validated.sounds).length === 0) {
+      addPack(validated, isBundled)
+      return
+    }
+    var keys = Object.keys(validated.sounds)
+    var paths = []
+    for (var i = 0; i < keys.length; i++) {
+      paths.push(validated.sounds[keys[i]])
+    }
+    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
+    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
+    proc.stdout = collector
+    var script = 'BASE=$(readlink -f -- "$1"); shift; for f in "$@"; do ' +
+      'if [[ -f "$f" ]]; then REAL=$(readlink -f -- "$f"); ' +
+      'case "$REAL" in "$BASE"/*) SZ=$(stat -c %s -- "$REAL" 2>/dev/null || echo 999999); ' +
+      'if [[ "$SZ" -le 524288 ]]; then echo "1"; else echo "0"; fi ;; ' +
+      '*) echo "0" ;; esac; else echo "0"; fi; done'
+    proc.command = ["bash", "-c", script, "verify", dirPath].concat(paths)
+    proc.onExited.connect(function(code) {
+      if (code === 0 && collector.text) {
+        var lines = String(collector.text).trim().split("\n")
+        var safeSounds = {}
+        for (var j = 0; j < keys.length; j++) {
+          if (lines[j] && lines[j].trim() === "1") {
+            safeSounds[keys[j]] = validated.sounds[keys[j]]
+          }
+        }
+        validated.sounds = safeSounds
+      } else {
+        validated.sounds = {}
+      }
+      addPack(validated, isBundled)
+      proc.destroy()
+    })
+    proc.running = true
+  }
+
   function loadManifestFromDir(dirPath, isBundled) {
     var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
     var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
@@ -212,7 +250,7 @@ Panel {
         var raw = Loader.safeJsonParse(collector.text, null)
         var validated = Loader.validateManifest(raw, dirPath)
         if (validated) {
-          addPack(validated, isBundled)
+          verifyPackSoundsAndAdd(dirPath, validated, isBundled)
         }
       }
       proc.destroy()

@@ -47,12 +47,14 @@ export {
   type WatchedSubjectKind,
 } from "./types.ts";
 export {
+  MAX_AVATAR_SOUND_BYTES,
   discoverAvatarPacks,
   isValidAnimationDef,
   resolveAvatarAnimation,
   validateAvatarManifest,
   type AvatarAnimationDef,
   type AvatarManifest,
+  type AvatarScalingMode,
   type AvatarState,
   type ResolvedAnimation,
   type ValidatedAvatarPack,
