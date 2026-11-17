@@ -85,27 +85,12 @@ Item {
         }
 
         // Compact Connection Badge when Detached (Docked displays it in Hero)
-        Rectangle {
+        CompanionConnectionBadge {
           id: detachedConnBadge
           visible: root.detached
           anchors.verticalCenter: parent.verticalCenter
-          height: Commons.Style.space(18)
-          width: detachedConnText.implicitWidth + Commons.Style.space(10)
-          radius: Commons.Style.space(9)
-          color: root.engineConnected
-            ? Commons.Util.alpha(Commons.Color.accent, 0.2)
-            : Commons.Util.alpha(Commons.Color.urgent, 0.2)
-          border.width: 1
-          border.color: root.engineConnected ? Commons.Color.accent : Commons.Color.urgent
-
-          Text {
-            id: detachedConnText
-            anchors.centerIn: parent
-            text: root.engineConnected ? "Connected" : "Offline"
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.caption
-            color: root.engineConnected ? Commons.Color.accent : Commons.Color.urgent
-          }
+          connected: root.engineConnected
+          uiFont: root.uiFont
         }
 
         Item {
@@ -121,28 +106,12 @@ Item {
         }
 
         // Close Overlay button (Detached only)
-        Rectangle {
+        CompanionCloseButton {
           id: detachedCloseBtn
           visible: root.detached
-          height: Commons.Style.space(22)
-          width: Commons.Style.space(22)
-          radius: width / 2
-          color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
           anchors.verticalCenter: parent.verticalCenter
-
-          Text {
-            anchors.centerIn: parent
-            text: "✕"
-            color: Commons.Color.foreground
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.caption
-          }
-
-          MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.closeRequested()
-          }
+          uiFont: root.uiFont
+          onCloseRequested: root.closeRequested()
         }
       }
 
@@ -178,6 +147,7 @@ Item {
           }
 
           MouseArea {
+            objectName: "newChatMouseArea"
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
             onClicked: root.newThreadDrawerOpen = !root.newThreadDrawerOpen
@@ -467,41 +437,11 @@ Item {
           spacing: Commons.Style.space(6)
 
           // Title + Action Buttons
-          Row {
+          CompanionSubjectHeader {
             width: parent.width
-            spacing: Commons.Style.space(8)
-
-            Column {
-              width: parent.width - actionButtons.width - (actionButtons.width > 0 ? Commons.Style.space(8) : 0)
-              spacing: Commons.Style.space(2)
-
-              Text {
-                text: subjectCard.modelData.title || subjectCard.modelData.id
-                color: Commons.Color.foreground
-                font.family: root.uiFont
-                font.pixelSize: Commons.Style.font.body
-                font.bold: true
-                elide: Text.ElideRight
-                width: parent.width
-              }
-
-              Text {
-                visible: subjectCard.modelData.workspaceLabel !== undefined && subjectCard.modelData.workspaceLabel !== ""
-                text: subjectCard.modelData.workspaceLabel || ""
-                color: Commons.Color.muted
-                font.family: root.uiFont
-                font.pixelSize: Commons.Style.font.caption
-                elide: Text.ElideRight
-                width: parent.width
-              }
-            }
-
-            CompanionSubjectActions {
-              id: actionButtons
-              controller: root.controller
-              subject: subjectCard.modelData
-              uiFont: root.uiFont
-            }
+            controller: root.controller
+            subject: subjectCard.modelData
+            uiFont: root.uiFont
           }
 
           // Badges Row (includes ADR-0006 provider/profile badge)

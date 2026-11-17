@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons as Commons
+import "AvatarLoader.js" as Loader
 
 Flow {
   id: root
@@ -9,9 +10,7 @@ Flow {
   property bool showCoverageBadge: true
   property string uiFont: Commons.Style.font.family
 
-  readonly property var liveAttn: root.subject && root.subject.attention
-    ? root.subject.attention.filter(function(a) { return !!(a && a.live) })
-    : []
+  readonly property var liveAttn: Loader.filterLiveAttention(root.subject ? root.subject.attention : null)
 
   spacing: Commons.Style.space(4)
 

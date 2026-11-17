@@ -205,6 +205,7 @@ export type ProviderAdminCommand =
   | {
       readonly type: "configureProvider";
       readonly providerId: "codex";
+      readonly instanceId?: string;
       readonly setupMode: "existing" | "managed";
       readonly binaryPath?: string;
       readonly homePath?: string;
@@ -269,6 +270,7 @@ export class CompanionCommandError extends Error {
 export interface ProviderAdminCommandHandlers {
   readonly configureProvider?: (input: {
     readonly providerId: "codex";
+    readonly instanceId?: string;
     readonly setupMode: "existing" | "managed";
     readonly binaryPath?: string;
     readonly homePath?: string;

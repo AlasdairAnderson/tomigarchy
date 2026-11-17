@@ -36,9 +36,10 @@ ShellRoot {
     return false;
   }
 
-  function makeSnapshot(providerStatus, extraFields) {
+  function makeSnapshot(providerStatus, extraFields, attentionRequestId) {
     var prov = {
       providerId: "codex",
+      instanceId: "codex:main",
       setupMode: "existing",
       status: providerStatus,
       accountLabel: "CLI Login"
@@ -83,7 +84,7 @@ ShellRoot {
           attention: [
             {
               kind: "approval",
-              requestId: "req-1",
+              requestId: attentionRequestId || "req-1",
               turnId: "turn-1",
               operation: "execute_command",
               resource: "npm test",
@@ -342,6 +343,51 @@ ShellRoot {
     if (instance1.detached !== true) fail("instance.detached should be true after first toggleDetached()");
     instance1.toggleDetached();
     if (instance1.detached !== false) fail("instance.detached should be false after second toggleDetached()");
+
+    // --- Test 7: + New Chat Drawer Toggle Round-Trip (No QML Binding Break) ---
+    console.log("Cycle 1: Testing + New Chat drawer toggle round-trips...");
+    var newChatMouse = findByObjectName(tray, "newChatMouseArea");
+    if (!newChatMouse) {
+      fail("missing newChatMouseArea");
+    } else {
+      if (tray.newThreadDrawerOpen !== false) fail("newThreadDrawerOpen must start false");
+      newChatMouse.clicked(null);
+      if (tray.newThreadDrawerOpen !== true || !hasVisibleText(tray, "Hide")) {
+        fail("First + New Chat click must open drawer and show Hide");
+      }
+      newChatMouse.clicked(null);
+      if (tray.newThreadDrawerOpen !== false || !hasVisibleText(tray, "+ New Chat")) {
+        fail("Second click must close drawer and restore + New Chat");
+      }
+      newChatMouse.clicked(null);
+      if (tray.newThreadDrawerOpen !== true) {
+        fail("Third click must reopen drawer without broken QML binding");
+      }
+      newChatMouse.clicked(null);
+      if (tray.newThreadDrawerOpen !== false) {
+        fail("Fourth click must close drawer again");
+      }
+    }
+
+    // --- Test 8: Opt-in Attention Sound Chime Gating & Deduplication ---
+    console.log("Cycle 1: Testing opt-in Attention Sound Chime gating & deduplication...");
+    if (instance1.chimeTriggerCount !== 0) {
+      fail("Repeated snapshots for initial requestId must not trigger chime: " + instance1.chimeTriggerCount);
+    }
+    instance1.snapshot = makeSnapshot("ready", null, "req-2");
+    if (instance1.chimeTriggerCount !== 1) {
+      fail("New live attention request with soundEnabled=true must trigger chime once, got " + instance1.chimeTriggerCount);
+    }
+    instance1.snapshot = makeSnapshot("ready", null, "req-2");
+    if (instance1.chimeTriggerCount !== 1) {
+      fail("Polling same live attention request must not re-trigger chime, got " + instance1.chimeTriggerCount);
+    }
+    instance1.setSoundEnabled(false);
+    instance1.snapshot = makeSnapshot("ready", null, "req-3");
+    if (instance1.chimeTriggerCount !== 1) {
+      fail("New live attention request with soundEnabled=false must stay silent, got " + instance1.chimeTriggerCount);
+    }
+    instance1.setSoundEnabled(true);
 
     // Flush settings synchronously before finishTimer shuts down
     instance1.performSaveSettings();

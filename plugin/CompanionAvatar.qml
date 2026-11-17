@@ -7,7 +7,7 @@ Item {
 
   property var manifest: null
   property string stateName: "idle"
-  property int targetSize: 28
+  property int targetSize: Commons.Style.space(28)
 
   implicitWidth: targetSize
   implicitHeight: targetSize
@@ -105,16 +105,16 @@ Item {
     // Eye dots
     Row {
       anchors.centerIn: parent
-      spacing: Math.max(2, Math.round(root.targetSize * 0.15))
+      spacing: Math.max(Commons.Style.space(2), Math.round(root.targetSize * 0.15))
       Rectangle {
-        width: Math.max(2, Math.round(root.targetSize * 0.15))
-        height: Math.max(2, Math.round(root.targetSize * 0.15))
+        width: Math.max(Commons.Style.space(2), Math.round(root.targetSize * 0.15))
+        height: Math.max(Commons.Style.space(2), Math.round(root.targetSize * 0.15))
         radius: width / 2
         color: Commons.Color.background
       }
       Rectangle {
-        width: Math.max(2, Math.round(root.targetSize * 0.15))
-        height: Math.max(2, Math.round(root.targetSize * 0.15))
+        width: Math.max(Commons.Style.space(2), Math.round(root.targetSize * 0.15))
+        height: Math.max(Commons.Style.space(2), Math.round(root.targetSize * 0.15))
         radius: width / 2
         color: Commons.Color.background
       }

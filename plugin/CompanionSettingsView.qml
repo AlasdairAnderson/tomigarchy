@@ -128,8 +128,10 @@ Item {
 
             // Provider interactive actions
             Row {
+              id: providerActionsRow
               spacing: Commons.Style.space(6)
               visible: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
+              readonly property string targetInstanceId: modelData.instanceId || modelData.providerId || ""
 
               Rectangle {
                 visible: modelData.status !== "ready"
@@ -153,7 +155,7 @@ Item {
                   cursorShape: Qt.PointingHandCursor
                   onClicked: {
                     if (root.controller && typeof root.controller.authLogin === "function") {
-                      root.controller.authLogin()
+                      root.controller.authLogin(providerActionsRow.targetInstanceId)
                     }
                   }
                 }
@@ -181,7 +183,7 @@ Item {
                   cursorShape: Qt.PointingHandCursor
                   onClicked: {
                     if (root.controller && typeof root.controller.configureProvider === "function") {
-                      root.controller.configureProvider(modelData.setupMode === "managed" ? "existing" : "managed")
+                      root.controller.configureProvider(modelData.setupMode === "managed" ? "existing" : "managed", providerActionsRow.targetInstanceId)
                     }
                   }
                 }
@@ -211,7 +213,7 @@ Item {
                   cursorShape: Qt.PointingHandCursor
                   onClicked: {
                     if (root.controller && typeof root.controller.authLogout === "function") {
-                      root.controller.authLogout()
+                      root.controller.authLogout(providerActionsRow.targetInstanceId)
                     }
                   }
                 }

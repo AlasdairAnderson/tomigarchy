@@ -1232,7 +1232,7 @@ export async function startCompanionRuntime(
     },
 
     configureProvider: async (input) => {
-      const instanceId = "codex";
+      const instanceId = input.instanceId ?? "codex";
       try {
         await Effect.runPromise(
           rpcClient["server.updateSettings"]({

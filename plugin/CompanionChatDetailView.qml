@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import qs.Commons as Commons
+import "AvatarLoader.js" as Loader
 
 Item {
   id: root
@@ -11,9 +12,7 @@ Item {
   property string uiFont: Commons.Style.font.family
 
   readonly property string backButtonText: "← Back to Chats"
-  readonly property var liveAttentionList: subject && subject.attention
-    ? subject.attention.filter(function(a) { return a && a.live })
-    : []
+  readonly property var liveAttentionList: Loader.filterLiveAttention(subject ? subject.attention : null)
 
   signal backRequested()
   signal closeRequested()
@@ -103,25 +102,9 @@ Item {
           }
         }
 
-        Rectangle {
-          height: Commons.Style.space(22)
-          width: Commons.Style.space(22)
-          radius: width / 2
-          color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
-
-          Text {
-            anchors.centerIn: parent
-            text: "✕"
-            color: Commons.Color.foreground
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.caption
-          }
-
-          MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.closeRequested()
-          }
+        CompanionCloseButton {
+          uiFont: root.uiFont
+          onCloseRequested: root.closeRequested()
         }
       }
     }
@@ -166,41 +149,11 @@ Item {
         anchors.margins: Commons.Style.space(8)
         spacing: Commons.Style.space(6)
 
-        Row {
+        CompanionSubjectHeader {
           width: parent.width
-          spacing: Commons.Style.space(8)
-
-          Column {
-            width: parent.width - detailActions.width - (detailActions.width > 0 ? Commons.Style.space(8) : 0)
-            spacing: Commons.Style.space(2)
-
-            Text {
-              text: root.subject ? (root.subject.title || root.subject.id) : ""
-              color: Commons.Color.foreground
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.body
-              font.bold: true
-              elide: Text.ElideRight
-              width: parent.width
-            }
-
-            Text {
-              visible: !!(root.subject && root.subject.workspaceLabel !== undefined && root.subject.workspaceLabel !== "")
-              text: root.subject && root.subject.workspaceLabel ? root.subject.workspaceLabel : ""
-              color: Commons.Color.muted
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-              elide: Text.ElideRight
-              width: parent.width
-            }
-          }
-
-          CompanionSubjectActions {
-            id: detailActions
-            controller: root.controller
-            subject: root.subject
-            uiFont: root.uiFont
-          }
+          controller: root.controller
+          subject: root.subject
+          uiFont: root.uiFont
         }
 
         // Status & Provider Badges

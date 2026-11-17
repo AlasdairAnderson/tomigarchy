@@ -11,7 +11,7 @@ Item {
 
   property string _localTab: "chats"
   property string _localSelectedSubjectId: ""
-  property bool newThreadDrawerOpen: false
+  readonly property bool newThreadDrawerOpen: chatsView.newThreadDrawerOpen
 
   readonly property var snapshot: controller ? controller.snapshot : null
   readonly property string companionState: controller ? controller.companionState : "stale"
@@ -128,29 +128,10 @@ Item {
               anchors.verticalCenter: parent.verticalCenter
             }
 
-            Rectangle {
+            CompanionConnectionBadge {
               anchors.verticalCenter: parent.verticalCenter
-              height: Commons.Style.space(18)
-              width: connText.implicitWidth + Commons.Style.space(10)
-              radius: Commons.Style.space(9)
-              color: root.snapshot && root.snapshot.engine && root.snapshot.engine.connected
-                ? Commons.Util.alpha(Commons.Color.accent, 0.2)
-                : Commons.Util.alpha(Commons.Color.urgent, 0.2)
-              border.width: 1
-              border.color: root.snapshot && root.snapshot.engine && root.snapshot.engine.connected
-                ? Commons.Color.accent
-                : Commons.Color.urgent
-
-              Text {
-                id: connText
-                anchors.centerIn: parent
-                text: root.snapshot && root.snapshot.engine && root.snapshot.engine.connected ? "Connected" : "Offline"
-                font.family: root.uiFont
-                font.pixelSize: Commons.Style.font.caption
-                color: root.snapshot && root.snapshot.engine && root.snapshot.engine.connected
-                  ? Commons.Color.accent
-                  : Commons.Color.urgent
-              }
+              connected: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
+              uiFont: root.uiFont
             }
           }
 
@@ -200,7 +181,9 @@ Item {
               readonly property bool isActive: root.effectiveTab === modelData.id
               width: Math.floor((dockedTabBar.width - Commons.Style.space(14)) / 3)
               height: dockedTabBar.height - Commons.Style.space(6)
-              radius: Commons.Style.cornerRadius > 0 ? Math.max(2, Commons.Style.cornerRadius - 2) : Commons.Style.space(4)
+              radius: Commons.Style.cornerRadius > 0
+                ? Math.max(Commons.Style.space(2), Commons.Style.cornerRadius - Commons.Style.space(2))
+                : Commons.Style.space(4)
               color: isActive
                 ? Commons.Util.alpha(Commons.Color.accent, 0.22)
                 : Commons.Util.alpha(Commons.Color.background, 0.0)
@@ -240,8 +223,6 @@ Item {
         detached: root.detached
         uiFont: root.uiFont
         selectedSubjectId: root.selectedSubjectId
-        newThreadDrawerOpen: root.newThreadDrawerOpen
-        onNewThreadDrawerOpenChanged: root.newThreadDrawerOpen = newThreadDrawerOpen
         onOpenSettingsRequested: root.openSettings()
         onSelectSubjectRequested: function(subjectId) { root.selectSubject(subjectId) }
         onClearSelectedSubjectRequested: root.clearSelectedSubject()

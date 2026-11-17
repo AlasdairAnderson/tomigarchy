@@ -154,6 +154,7 @@ env HOME="$TEST_DIR/home" XDG_CONFIG_HOME="$TEST_DIR/home/.config" \
   XDG_STATE_HOME="$TEST_DIR/home/.local/state" XDG_DATA_HOME="$TEST_DIR/home/.local/share" \
   XDG_CACHE_HOME="$TEST_DIR/cache" XDG_RUNTIME_DIR="$TEST_DIR/runtime" \
   WAYLAND_DISPLAY="$display" QT_QPA_PLATFORM=wayland QT_QPA_PLATFORMTHEME=none \
+  TOMIGARCHY_DISABLE_AUDIO=1 \
   timeout 15 quickshell -p "$TEST_DIR" --no-color >"$TEST_DIR/log" 2>&1 || status=$?
 
 cat "$TEST_DIR/log"
@@ -174,6 +175,7 @@ node - "$SETTINGS_FILE" <<'SETTINGS_CHECK'
 const fs = require('node:fs');
 const conf = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 if (conf.soundEnabled !== true) throw new Error('Expected soundEnabled=true, got ' + conf.soundEnabled);
+if ('petLocked' in conf) throw new Error('Unexpected out-of-scope petLocked key in settings.json');
 if (conf.terminalCommand !== 'ghostty') throw new Error('Expected terminalCommand=ghostty, got ' + conf.terminalCommand);
 if (conf.diffCommand !== 'meld') throw new Error('Expected diffCommand=meld, got ' + conf.diffCommand);
 if (conf.petX !== 220 || conf.petY !== 340) throw new Error('Expected petX=220, petY=340');

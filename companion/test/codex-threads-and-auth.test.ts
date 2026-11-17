@@ -16,6 +16,7 @@ import {
   type SubjectKey,
 } from "../src/index.ts";
 import {
+  buildAuthSocketPayload,
   decodeAnswerRequest,
   decodeApproveRequest,
   decodePromptRequest,
@@ -1463,5 +1464,23 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       prompt: "continue task",
     });
     expect(resumeReq.prompt).toBe("continue task");
+
+    // 4. buildAuthSocketPayload forwards optional --instance-id across setup/login/logout
+    expect(buildAuthSocketPayload(["status"])).toEqual({ command: "status" });
+    expect(buildAuthSocketPayload(["setup", "managed", "--instance-id=codex:work"])).toEqual({
+      command: "configureProvider",
+      setupMode: "managed",
+      instanceId: "codex:work",
+    });
+    expect(buildAuthSocketPayload(["login", "--instance-id=codex:work"])).toEqual({
+      command: "authStart",
+      instanceId: "codex:work",
+    });
+    expect(buildAuthSocketPayload(["logout", "--instance-id=codex:work"])).toEqual({
+      command: "authLogout",
+      instanceId: "codex:work",
+    });
+    expect(buildAuthSocketPayload(["login"])).toEqual({ command: "authStart" });
+    expect(buildAuthSocketPayload(["unknown"])).toBeNull();
   });
 });

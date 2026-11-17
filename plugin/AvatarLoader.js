@@ -244,3 +244,49 @@ function resolveEffectiveTab(detached, requestedTab) {
   return "chats";
 }
 
+function filterLiveAttention(attentionList) {
+  if (!Array.isArray(attentionList)) return [];
+  var out = [];
+  for (var i = 0; i < attentionList.length; i++) {
+    var item = attentionList[i];
+    if (item && item.live) {
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+function collectLiveAttentionIds(snapshot) {
+  var ids = [];
+  if (!snapshot || !Array.isArray(snapshot.subjects)) return ids;
+  for (var i = 0; i < snapshot.subjects.length; i++) {
+    var subj = snapshot.subjects[i];
+    if (!subj || !Array.isArray(subj.attention)) continue;
+    var live = filterLiveAttention(subj.attention);
+    for (var j = 0; j < live.length; j++) {
+      if (live[j].requestId) {
+        ids.push(String(live[j].requestId));
+      }
+    }
+  }
+  return ids;
+}
+
+function findNewLiveAttentionIds(prevIds, nextIds) {
+  if (!Array.isArray(nextIds) || nextIds.length === 0) return [];
+  var prevSet = {};
+  if (Array.isArray(prevIds)) {
+    for (var i = 0; i < prevIds.length; i++) {
+      prevSet[String(prevIds[i])] = true;
+    }
+  }
+  var added = [];
+  for (var j = 0; j < nextIds.length; j++) {
+    var id = String(nextIds[j]);
+    if (!prevSet[id]) {
+      added.push(id);
+    }
+  }
+  return added;
+}
+

@@ -32,7 +32,9 @@ Panel {
   property var snapshot: null
   property string companionState: "stale"
   property string companionSummary: "Offline · Stale"
-  property bool newThreadDrawerOpen: false
+  property var _knownLiveAttentionIds: []
+  property bool _hasSeenConnectedSnapshot: false
+  property int chimeTriggerCount: 0
 
   // Asymmetric navigation & drill-down state
   property string activeTab: "chats"
@@ -45,7 +47,6 @@ Panel {
 
   // Dual surface & user settings state (Docked bar mode vs Detached desktop pet mode)
   property bool detached: false
-  property bool petLocked: false
   property bool soundEnabled: false
   property string terminalCommand: ""
   property string editorCommand: ""
@@ -99,9 +100,9 @@ Panel {
     function approve(subjectId: string, requestId: string, turnId: string, decision: string): void { root.approveSubject(subjectId, requestId, turnId, decision) }
     function answer(subjectId: string, requestId: string, turnId: string, text: string): void { root.answerSubject(subjectId, requestId, turnId, text) }
     function startThread(workspace: string, prompt: string): void { root.startThread(workspace, prompt) }
-    function configureProvider(setupMode: string): void { root.configureProvider(setupMode) }
-    function authLogin(): void { root.authLogin() }
-    function authLogout(): void { root.authLogout() }
+    function configureProvider(setupMode: string): void { root.configureProvider(setupMode, "") }
+    function authLogin(): void { root.authLogin("") }
+    function authLogout(): void { root.authLogout("") }
   }
 
   // ------------------------------------------------------- State Ingestion
@@ -121,6 +122,42 @@ Panel {
     running: true
     repeat: true
     onTriggered: snapshotView.reload()
+  }
+
+  onSnapshotChanged: evaluateAttentionChime(root.snapshot)
+
+  function evaluateAttentionChime(data) {
+    if (!data || !data.engine || data.engine.connected === false) {
+      return
+    }
+    var nextIds = Loader.collectLiveAttentionIds(data)
+    if (!root._hasSeenConnectedSnapshot) {
+      root._hasSeenConnectedSnapshot = true
+      root._knownLiveAttentionIds = nextIds
+      return
+    }
+    var newIds = Loader.findNewLiveAttentionIds(root._knownLiveAttentionIds, nextIds)
+    root._knownLiveAttentionIds = nextIds
+    if (root.soundEnabled && newIds.length > 0) {
+      root.playAttentionChime()
+    }
+  }
+
+  function playAttentionChime() {
+    root.chimeTriggerCount += 1
+    if (Quickshell.env("TOMIGARCHY_DISABLE_AUDIO") === "1") {
+      return
+    }
+    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
+    var script = 'SOUND="/usr/share/sounds/freedesktop/stereo/bell.oga"; ' +
+      'if command -v canberra-gtk-play >/dev/null 2>&1; then canberra-gtk-play -i bell >/dev/null 2>&1; ' +
+      'elif [[ -r "$SOUND" ]] && command -v pw-play >/dev/null 2>&1; then pw-play "$SOUND" >/dev/null 2>&1; ' +
+      'elif [[ -r "$SOUND" ]] && command -v paplay >/dev/null 2>&1; then paplay "$SOUND" >/dev/null 2>&1; fi; true'
+    proc.command = ["bash", "-c", script]
+    proc.onExited.connect(function() {
+      proc.destroy()
+    })
+    proc.running = true
   }
 
   function handleSnapshotMissing() {
@@ -182,9 +219,6 @@ Panel {
           }
         }
       }
-      if (conf && typeof conf.petLocked === "boolean") {
-        root.petLocked = conf.petLocked
-      }
       if (conf && typeof conf.soundEnabled === "boolean") {
         root.soundEnabled = conf.soundEnabled
       }
@@ -215,14 +249,6 @@ Panel {
 
   function openSettingsTab() {
     root.activeTab = "settings"
-    if (root.detached) {
-      root.dock()
-    }
-    root.open()
-  }
-
-  function openAvatarsTab() {
-    root.activeTab = "avatars"
     if (root.detached) {
       root.dock()
     }
@@ -336,7 +362,6 @@ Panel {
     var payload = JSON.stringify({
       avatarPack: root.selectedAvatarId,
       detached: root.detached,
-      petLocked: root.petLocked,
       soundEnabled: root.soundEnabled,
       terminalCommand: root.terminalCommand,
       editorCommand: root.editorCommand,
@@ -464,16 +489,28 @@ Panel {
     dispatchCli(args)
   }
 
-  function configureProvider(setupMode) {
-    dispatchCli(["auth", "setup", setupMode === "managed" ? "managed" : "existing"])
+  function configureProvider(setupMode, instanceId) {
+    var args = ["auth", "setup", setupMode === "managed" ? "managed" : "existing"]
+    if (instanceId && String(instanceId).trim() !== "") {
+      args.push("--instance-id=" + String(instanceId).trim())
+    }
+    dispatchCli(args)
   }
 
-  function authLogin() {
-    dispatchCli(["auth", "login"])
+  function authLogin(instanceId) {
+    var args = ["auth", "login"]
+    if (instanceId && String(instanceId).trim() !== "") {
+      args.push("--instance-id=" + String(instanceId).trim())
+    }
+    dispatchCli(args)
   }
 
-  function authLogout() {
-    dispatchCli(["auth", "logout"])
+  function authLogout(instanceId) {
+    var args = ["auth", "logout"]
+    if (instanceId && String(instanceId).trim() !== "") {
+      args.push("--instance-id=" + String(instanceId).trim())
+    }
+    dispatchCli(args)
   }
 
   Component.onCompleted: {

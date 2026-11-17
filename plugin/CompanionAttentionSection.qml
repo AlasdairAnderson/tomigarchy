@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import qs.Commons as Commons
+import "AvatarLoader.js" as Loader
 
 Column {
   id: root
@@ -10,7 +11,7 @@ Column {
   property var attentionList: []
   property string uiFont: Commons.Style.font.family
 
-  readonly property var liveAttentionList: (root.attentionList || []).filter(function(a) { return !!(a && a.live) })
+  readonly property var liveAttentionList: Loader.filterLiveAttention(root.attentionList)
 
   visible: root.liveAttentionList.length > 0
   spacing: Commons.Style.space(6)
