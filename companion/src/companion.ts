@@ -26,11 +26,13 @@ import {
   type SourceSubjectObservation,
   type SubjectCapability,
   type SubjectCoverage,
+  type SubjectExecution,
   type SubjectFreshness,
   type SubjectKey,
   type SubjectSourceCommandHandlers,
   type UnreadOutcome,
   type WatchedSubject,
+  type PromptDeliveryMode,
 } from "./types.ts";
 
 export function formatSubjectKey(key: SubjectKey): string {
@@ -84,6 +86,7 @@ interface SourceTrackingState {
 
 const ENGINE_LIVE_CAPABILITIES: ReadonlySet<SubjectCapability> = new Set([
   "prompt",
+  "stop",
   "approve",
   "answer",
   "start",
@@ -96,6 +99,7 @@ function normalizeCapabilities(
   unreadOutcome: UnreadOutcome | undefined,
   attention: ReadonlyArray<AttentionRequest>,
   disconnected: boolean,
+  execution?: SubjectExecution,
 ): ReadonlyArray<SubjectCapability> {
   if (coverage === "observed") {
     return unreadOutcome?.unread === true ? ["acknowledge"] : [];
@@ -104,7 +108,7 @@ function normalizeCapabilities(
   for (const cap of baseCapabilities) {
     if (
       coverage === "historical" &&
-      (cap === "prompt" || cap === "approve" || cap === "answer" || cap === "start")
+      (cap === "prompt" || cap === "stop" || cap === "approve" || cap === "answer" || cap === "start")
     ) {
       continue;
     }
@@ -118,6 +122,11 @@ function normalizeCapabilities(
   }
   if (set.has("answer") && !attention.some((item) => item.live && item.kind === "answer")) {
     set.delete("answer");
+  }
+  if (coverage === "managed" && execution === "running" && !disconnected) {
+    set.add("stop");
+  } else {
+    set.delete("stop");
   }
   if (unreadOutcome?.unread === true) {
     set.add("acknowledge");
@@ -404,6 +413,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       unreadOutcome,
       sanitizedAttention,
       freshness === "stale",
+      execution,
     );
 
     const workspaceLabel = sanitizeOptionalLabel(obs.workspaceLabel);
@@ -448,6 +458,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         prev.unreadOutcome,
         nextAttention,
         true,
+        prev.execution,
       );
       records.set(id, {
         ...record,
@@ -475,6 +486,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         latestRecord.subject.unreadOutcome,
         updatedAttention,
         latestRecord.subject.freshness === "stale",
+        latestRecord.subject.execution,
       );
       records.set(subjectId, {
         ...latestRecord,
@@ -836,6 +848,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           nextUnreadOutcome,
           subject.attention,
           subject.freshness === "stale",
+          subject.execution,
         );
         records.set(subjectId, {
           ...record,
@@ -941,58 +954,64 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         };
       }
 
-      if (command.type === "prompt") {
+      const requireManagedHandler = <K extends "prompt" | "stop" | "resume">(
+        capability: K,
+        messages: { observed: string; missingCap: string; missingHandler: string },
+      ) => {
         if (subject.coverage === "observed") {
-          throw new CompanionCommandError(
-            "ownership_rejected",
-            "Cannot send prompts to an externally observed subject without lifecycle ownership.",
-          );
+          throw new CompanionCommandError("ownership_rejected", messages.observed);
         }
-        if (!subject.capabilities.includes("prompt")) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "Subject does not currently accept prompts.",
-          );
+        if (!subject.capabilities.includes(capability)) {
+          throw new CompanionCommandError("capability_unavailable", messages.missingCap);
         }
-        const handlers = handlersBySource.get(sourceId);
-        if (!handlers?.prompt) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "Source adapter does not support prompts.",
-          );
+        const handler = handlersBySource.get(sourceId)?.[capability];
+        if (!handler) {
+          throw new CompanionCommandError("capability_unavailable", messages.missingHandler);
         }
+        return handler;
+      };
+
+      if (command.type === "prompt") {
+        const promptHandler = requireManagedHandler("prompt", {
+          observed: "Cannot send prompts to an externally observed subject without lifecycle ownership.",
+          missingCap: "Subject does not currently accept prompts.",
+          missingHandler: "Source adapter does not support prompts.",
+        });
         emitLog("info", "Routing prompt to subject", {
           subjectId,
+          ...(command.deliveryMode ? { deliveryMode: command.deliveryMode } : {}),
         });
-        await handlers.prompt(command.subjectKey, command.text);
+        const promptOptions = command.deliveryMode !== undefined
+          ? { deliveryMode: command.deliveryMode }
+          : undefined;
+        await promptHandler(command.subjectKey, command.text, promptOptions);
         return { type: "prompted", subjectId };
       }
 
+      if (command.type === "stop") {
+        const stopHandler = requireManagedHandler("stop", {
+          observed: "Cannot stop an externally observed subject without lifecycle ownership.",
+          missingCap: "Subject does not currently support stop.",
+          missingHandler: "Source adapter does not support stopping threads.",
+        });
+        emitLog("info", "Routing stop to subject", {
+          subjectId,
+        });
+        await stopHandler(command.subjectKey);
+        return { type: "stopped", subjectId };
+      }
+
       if (command.type === "resume") {
-        if (subject.coverage === "observed") {
-          throw new CompanionCommandError(
-            "ownership_rejected",
-            "Cannot resume an externally observed subject without lifecycle ownership.",
-          );
-        }
-        if (!subject.capabilities.includes("resume")) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "Subject does not currently support resume.",
-          );
-        }
-        const handlers = handlersBySource.get(sourceId);
-        if (!handlers?.resume) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "Source adapter does not support resuming threads.",
-          );
-        }
+        const resumeHandler = requireManagedHandler("resume", {
+          observed: "Cannot resume an externally observed subject without lifecycle ownership.",
+          missingCap: "Subject does not currently support resume.",
+          missingHandler: "Source adapter does not support resuming threads.",
+        });
         emitLog("info", "Routing resume to subject", {
           subjectId,
           prompt: command.prompt,
         });
-        await handlers.resume(command);
+        await resumeHandler(command);
         return { type: "resumed", subjectId };
       }
 

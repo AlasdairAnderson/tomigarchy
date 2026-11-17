@@ -1,0 +1,477 @@
+
+> tomigarchy@0.1.0 test
+> pnpm --dir vendor/t3code --filter @tomigarchy/companion run test && python3 -m unittest discover -s tests -v && ./tests/test_omarchy_plugin.sh && ./tests/test_packaging_and_service.sh && ./tests/test_live_smoke.sh
+
+$ vp test run
+
+ RUN  v5.0.5 /home/kingbooty/.t3/worktrees/tomigarchy/t3-10b38940-abdf2e836273468e/companion
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > boots the managed headless Tomigarchy engine in isolated XDG directories, projects live threads without transcripts, and disposes cleanly
+[05:55:16.281] INFO (#97): Migrations ran successfully
+  migrations: [
+    '1_OrchestrationEvents',
+    '2_OrchestrationCommandReceipts',
+    '3_CheckpointDiffBlobs',
+    '4_ProviderSessionRuntime',
+    '5_Projections',
+    '6_ProjectionThreadSessionRuntimeModeColumns',
+    '7_ProjectionThreadMessageAttachments',
+    '8_ProjectionThreadActivitySequence',
+    '9_ProviderSessionRuntimeMode',
+    '10_ProjectionThreadsRuntimeMode',
+    '11_OrchestrationThreadCreatedRuntimeMode',
+    '12_ProjectionThreadsInteractionMode',
+    '13_ProjectionThreadProposedPlans',
+    '14_ProjectionThreadProposedPlanImplementation',
+    '15_ProjectionTurnsSourceProposedPlan',
+    '16_CanonicalizeModelSelections',
+    '17_ProjectionThreadsArchivedAt',
+    '18_ProjectionThreadsArchivedAtIndex',
+    '19_ProjectionSnapshotLookupIndexes',
+    '20_AuthAccessManagement',
+    '21_AuthSessionClientMetadata',
+    '22_AuthSessionLastConnectedAt',
+    '23_ProjectionThreadShellSummary',
+    '24_BackfillProjectionThreadShellSummary',
+    '25_CleanupInvalidProjectionPendingApprovals',
+    '26_CanonicalizeModelSelectionOptions',
+    '27_ProviderSessionRuntimeInstanceId',
+    '28_ProjectionThreadSessionInstanceId',
+    '29_ProjectionThreadDetailOrderingIndexes',
+    '30_ProjectionThreadShellArchiveIndexes',
+    '31_AuthAuthorizationScopes',
+    '32_AuthPairingProofKeyThumbprint',
+    '33_ProjectionThreadsSettled',
+    '34_ProjectionThreadsSnoozed',
+    '35_ProjectionThreadTitleRegeneration',
+    '36_ProjectionThreadsPinned',
+    '37_ProjectionTurnsKeysetIndex',
+    '38_ProjectionThreadsPinOrderKey',
+    '39_ProjectionProjectsDefaultThreadEnvMode',
+    '40_ProjectionProjectFaviconPath',
+    '41_AuthSessionClientConnection',
+    '42_ProjectionThreadLinkedPullRequest',
+    '43_ProjectionThreadsUnsettledAt',
+    '44_ClearAutomaticProjectModelDefaults',
+    '45_ProjectionProjectsAutoPull',
+    '46_RepairAutomaticSettlementTimestamps',
+    '47_ProjectionProjectIcon',
+    '48_ProjectionThreadBranchPullRequest',
+    '49_ProjectionThreadsActiveOrderKey',
+    '50_ProjectionThreadPullRequests',
+    '51_ProjectionThreadMessageContext',
+    '52_ProjectionThreadTitleState',
+    '53_PullRequestFilesViewed',
+    '54_ProjectionThreadsAutoSettleDisabledAt',
+    '55_OrchestrationV2',
+    '56_RemoveRedundantProjectionIndexes',
+    '57_ScheduledTaskWebhooks',
+    '58_WebhookRelayDeliveries',
+    '59_McpAppModelContext',
+    '60_ThreadSnapshotWindowIndexes',
+    '61_PullRequestReviewGuides',
+    '62_ThreadFailureLookupIndex',
+    '63_DropUnusedV1Projections',
+    '64_CanonicalizeThreadPullRequestLinks',
+    '65_CodexUsageNativeTurnIndex',
+    '66_RepairClientSettlementTimestamps',
+    '67_WebhookDedupe',
+    '68_ShellStopRequestIndex',
+    '69_ThreadMessageSearch',
+    '70_PeerLinks',
+    '71_PeerLinkFence',
+    '72_WaitingLinkRequestIndex',
+    '73_ActiveTurnItemIndexes',
+    '74_ExcludeAttachmentPlaceholdersFromSearch',
+    '75_SubagentDeliveryState',
+    '76_ProjectionProjectsPinArchive',
+    '77_RepairBooleanSettledOverride',
+    '78_DropOrchestrationEventCorrelationIndex',
+    '79_DelegatedRecoveryIndexes',
+    '80_ScheduledTaskThreadMode'
+  ]
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > boots the managed headless Tomigarchy engine in isolated XDG directories, projects live threads without transcripts, and disposes cleanly
+[05:55:16.800] INFO (#805): Listening on http://127.0.0.1:37779
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > boots the managed headless Tomigarchy engine in isolated XDG directories, projects live threads without transcripts, and disposes cleanly
+[05:55:16.809] INFO (#802): agent activity publishing standby; waiting for T3 Connect link reconciliation
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > boots the managed headless Tomigarchy engine in isolated XDG directories, projects live threads without transcripts, and disposes cleanly
+[05:55:16.809] INFO (#802): V2 orchestration recovery completed
+  {
+    terminalizedRuns: 0,
+    stoppedSessions: 0,
+    closedRequests: 0,
+    retiredEffects: 0,
+    requeuedEffects: 0
+  }
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > boots the managed headless Tomigarchy engine in isolated XDG directories, projects live threads without transcripts, and disposes cleanly
+[05:55:17.135] INFO (#55): V2 orchestration shutdown reconciliation completed
+  {
+    terminalizedRuns: 0,
+    stoppedSessions: 0,
+    closedRequests: 0,
+    retiredEffects: 1,
+    requeuedEffects: 0
+  }
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[05:55:18.117] INFO (#2097): Migrations ran successfully
+  migrations: [
+    '1_OrchestrationEvents',
+    '2_OrchestrationCommandReceipts',
+    '3_CheckpointDiffBlobs',
+    '4_ProviderSessionRuntime',
+    '5_Projections',
+    '6_ProjectionThreadSessionRuntimeModeColumns',
+    '7_ProjectionThreadMessageAttachments',
+    '8_ProjectionThreadActivitySequence',
+    '9_ProviderSessionRuntimeMode',
+    '10_ProjectionThreadsRuntimeMode',
+    '11_OrchestrationThreadCreatedRuntimeMode',
+    '12_ProjectionThreadsInteractionMode',
+    '13_ProjectionThreadProposedPlans',
+    '14_ProjectionThreadProposedPlanImplementation',
+    '15_ProjectionTurnsSourceProposedPlan',
+    '16_CanonicalizeModelSelections',
+    '17_ProjectionThreadsArchivedAt',
+    '18_ProjectionThreadsArchivedAtIndex',
+    '19_ProjectionSnapshotLookupIndexes',
+    '20_AuthAccessManagement',
+    '21_AuthSessionClientMetadata',
+    '22_AuthSessionLastConnectedAt',
+    '23_ProjectionThreadShellSummary',
+    '24_BackfillProjectionThreadShellSummary',
+    '25_CleanupInvalidProjectionPendingApprovals',
+    '26_CanonicalizeModelSelectionOptions',
+    '27_ProviderSessionRuntimeInstanceId',
+    '28_ProjectionThreadSessionInstanceId',
+    '29_ProjectionThreadDetailOrderingIndexes',
+    '30_ProjectionThreadShellArchiveIndexes',
+    '31_AuthAuthorizationScopes',
+    '32_AuthPairingProofKeyThumbprint',
+    '33_ProjectionThreadsSettled',
+    '34_ProjectionThreadsSnoozed',
+    '35_ProjectionThreadTitleRegeneration',
+    '36_ProjectionThreadsPinned',
+    '37_ProjectionTurnsKeysetIndex',
+    '38_ProjectionThreadsPinOrderKey',
+    '39_ProjectionProjectsDefaultThreadEnvMode',
+    '40_ProjectionProjectFaviconPath',
+    '41_AuthSessionClientConnection',
+    '42_ProjectionThreadLinkedPullRequest',
+    '43_ProjectionThreadsUnsettledAt',
+    '44_ClearAutomaticProjectModelDefaults',
+    '45_ProjectionProjectsAutoPull',
+    '46_RepairAutomaticSettlementTimestamps',
+    '47_ProjectionProjectIcon',
+    '48_ProjectionThreadBranchPullRequest',
+    '49_ProjectionThreadsActiveOrderKey',
+    '50_ProjectionThreadPullRequests',
+    '51_ProjectionThreadMessageContext',
+    '52_ProjectionThreadTitleState',
+    '53_PullRequestFilesViewed',
+    '54_ProjectionThreadsAutoSettleDisabledAt',
+    '55_OrchestrationV2',
+    '56_RemoveRedundantProjectionIndexes',
+    '57_ScheduledTaskWebhooks',
+    '58_WebhookRelayDeliveries',
+    '59_McpAppModelContext',
+    '60_ThreadSnapshotWindowIndexes',
+    '61_PullRequestReviewGuides',
+    '62_ThreadFailureLookupIndex',
+    '63_DropUnusedV1Projections',
+    '64_CanonicalizeThreadPullRequestLinks',
+    '65_CodexUsageNativeTurnIndex',
+    '66_RepairClientSettlementTimestamps',
+    '67_WebhookDedupe',
+    '68_ShellStopRequestIndex',
+    '69_ThreadMessageSearch',
+    '70_PeerLinks',
+    '71_PeerLinkFence',
+    '72_WaitingLinkRequestIndex',
+    '73_ActiveTurnItemIndexes',
+    '74_ExcludeAttachmentPlaceholdersFromSearch',
+    '75_SubagentDeliveryState',
+    '76_ProjectionProjectsPinArchive',
+    '77_RepairBooleanSettledOverride',
+    '78_DropOrchestrationEventCorrelationIndex',
+    '79_DelegatedRecoveryIndexes',
+    '80_ScheduledTaskThreadMode'
+  ]
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[05:55:18.378] INFO (#2803): Listening on http://127.0.0.1:42661
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[05:55:18.386] INFO (#2800): agent activity publishing standby; waiting for T3 Connect link reconciliation
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[05:55:18.387] INFO (#2800): V2 orchestration recovery completed
+  {
+    terminalizedRuns: 0,
+    stoppedSessions: 0,
+    closedRequests: 0,
+    retiredEffects: 0,
+    requeuedEffects: 0
+  }
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[05:55:18.502] INFO (#2055): V2 orchestration shutdown reconciliation completed
+  {
+    terminalizedRuns: 0,
+    stoppedSessions: 0,
+    closedRequests: 0,
+    retiredEffects: 0,
+    requeuedEffects: 0
+  }
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > handles mid-turn steer, queue, and stop -> interrupted outcome against the live headless T3 engine
+[05:55:19.402] INFO (#3938): Migrations ran successfully
+  migrations: [
+    '1_OrchestrationEvents',
+    '2_OrchestrationCommandReceipts',
+    '3_CheckpointDiffBlobs',
+    '4_ProviderSessionRuntime',
+    '5_Projections',
+    '6_ProjectionThreadSessionRuntimeModeColumns',
+    '7_ProjectionThreadMessageAttachments',
+    '8_ProjectionThreadActivitySequence',
+    '9_ProviderSessionRuntimeMode',
+    '10_ProjectionThreadsRuntimeMode',
+    '11_OrchestrationThreadCreatedRuntimeMode',
+    '12_ProjectionThreadsInteractionMode',
+    '13_ProjectionThreadProposedPlans',
+    '14_ProjectionThreadProposedPlanImplementation',
+    '15_ProjectionTurnsSourceProposedPlan',
+    '16_CanonicalizeModelSelections',
+    '17_ProjectionThreadsArchivedAt',
+    '18_ProjectionThreadsArchivedAtIndex',
+    '19_ProjectionSnapshotLookupIndexes',
+    '20_AuthAccessManagement',
+    '21_AuthSessionClientMetadata',
+    '22_AuthSessionLastConnectedAt',
+    '23_ProjectionThreadShellSummary',
+    '24_BackfillProjectionThreadShellSummary',
+    '25_CleanupInvalidProjectionPendingApprovals',
+    '26_CanonicalizeModelSelectionOptions',
+    '27_ProviderSessionRuntimeInstanceId',
+    '28_ProjectionThreadSessionInstanceId',
+    '29_ProjectionThreadDetailOrderingIndexes',
+    '30_ProjectionThreadShellArchiveIndexes',
+    '31_AuthAuthorizationScopes',
+    '32_AuthPairingProofKeyThumbprint',
+    '33_ProjectionThreadsSettled',
+    '34_ProjectionThreadsSnoozed',
+    '35_ProjectionThreadTitleRegeneration',
+    '36_ProjectionThreadsPinned',
+    '37_ProjectionTurnsKeysetIndex',
+    '38_ProjectionThreadsPinOrderKey',
+    '39_ProjectionProjectsDefaultThreadEnvMode',
+    '40_ProjectionProjectFaviconPath',
+    '41_AuthSessionClientConnection',
+    '42_ProjectionThreadLinkedPullRequest',
+    '43_ProjectionThreadsUnsettledAt',
+    '44_ClearAutomaticProjectModelDefaults',
+    '45_ProjectionProjectsAutoPull',
+    '46_RepairAutomaticSettlementTimestamps',
+    '47_ProjectionProjectIcon',
+    '48_ProjectionThreadBranchPullRequest',
+    '49_ProjectionThreadsActiveOrderKey',
+    '50_ProjectionThreadPullRequests',
+    '51_ProjectionThreadMessageContext',
+    '52_ProjectionThreadTitleState',
+    '53_PullRequestFilesViewed',
+    '54_ProjectionThreadsAutoSettleDisabledAt',
+    '55_OrchestrationV2',
+    '56_RemoveRedundantProjectionIndexes',
+    '57_ScheduledTaskWebhooks',
+    '58_WebhookRelayDeliveries',
+    '59_McpAppModelContext',
+    '60_ThreadSnapshotWindowIndexes',
+    '61_PullRequestReviewGuides',
+    '62_ThreadFailureLookupIndex',
+    '63_DropUnusedV1Projections',
+    '64_CanonicalizeThreadPullRequestLinks',
+    '65_CodexUsageNativeTurnIndex',
+    '66_RepairClientSettlementTimestamps',
+    '67_WebhookDedupe',
+    '68_ShellStopRequestIndex',
+    '69_ThreadMessageSearch',
+    '70_PeerLinks',
+    '71_PeerLinkFence',
+    '72_WaitingLinkRequestIndex',
+    '73_ActiveTurnItemIndexes',
+    '74_ExcludeAttachmentPlaceholdersFromSearch',
+    '75_SubagentDeliveryState',
+    '76_ProjectionProjectsPinArchive',
+    '77_RepairBooleanSettledOverride',
+    '78_DropOrchestrationEventCorrelationIndex',
+    '79_DelegatedRecoveryIndexes',
+    '80_ScheduledTaskThreadMode'
+  ]
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > handles mid-turn steer, queue, and stop -> interrupted outcome against the live headless T3 engine
+[05:55:19.736] INFO (#4644): Listening on http://127.0.0.1:41341
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > handles mid-turn steer, queue, and stop -> interrupted outcome against the live headless T3 engine
+[05:55:19.742] INFO (#4641): agent activity publishing standby; waiting for T3 Connect link reconciliation
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > handles mid-turn steer, queue, and stop -> interrupted outcome against the live headless T3 engine
+[05:55:19.742] INFO (#4641): V2 orchestration recovery completed
+  {
+    terminalizedRuns: 0,
+    stoppedSessions: 0,
+    closedRequests: 0,
+    retiredEffects: 0,
+    requeuedEffects: 0
+  }
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > handles mid-turn steer, queue, and stop -> interrupted outcome against the live headless T3 engine
+[05:55:20.126] INFO (#5635): Agent scopes are on
+  {
+    slice: 'app-t3code-agents.slice',
+    high: 26464366592,
+    max: 28611850240,
+    oomPolicy: true
+  }
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > handles mid-turn steer, queue, and stop -> interrupted outcome against the live headless T3 engine
+[05:55:20.584] INFO (#3896): V2 orchestration shutdown reconciliation completed
+  {
+    terminalizedRuns: 0,
+    stoppedSessions: 0,
+    closedRequests: 0,
+    retiredEffects: 0,
+    requeuedEffects: 1
+  }
+
+ ✓ test/t3-engine-integration.test.ts (3 tests) 5146ms
+   ✓ Live headless T3 engine and external-local companion integration (3)
+     ✓ boots the managed headless Tomigarchy engine in isolated XDG directories, projects live threads without transcripts, and disposes cleanly 2015ms
+     ✓ connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect 1159ms
+     ✓ handles mid-turn steer, queue, and stop -> interrupted outcome against the live headless T3 engine 1972ms
+ ✓ test/engine-identity-and-xdg.test.ts (3 tests) 91ms
+ ✓ test/codex-threads-and-auth.test.ts (22 tests) 78ms
+ ✓ test/companion-aggregator.test.ts (7 tests) 9ms
+ ✓ test/companion-resilience-and-privacy.test.ts (6 tests) 11ms
+ ✓ test/snapshot-persistence.test.ts (3 tests) 9ms
+ ✓ test/avatar-pack.test.ts (8 tests) 8ms
+
+ Test Files  7 passed (7)
+      Tests  52 passed (52)
+   Start at  05:55:12
+   Duration  19.25s (import 64%, tests 29%, transform 7%)
+
+test_fragmented_and_oversized_json_recovers_with_gap (test_integration.FramingTests.test_fragmented_and_oversized_json_recovers_with_gap) ... ok
+test_invalid_json_marks_gap (test_integration.FramingTests.test_invalid_json_marks_gap) ... ok
+test_large_simultaneous_writes_do_not_deadlock_or_change_bytes (test_integration.RelayTests.test_large_simultaneous_writes_do_not_deadlock_or_change_bytes) ... ok
+test_protocol_forwarding_and_shutdown_snapshot (test_integration.RelayTests.test_protocol_forwarding_and_shutdown_snapshot) ... ok
+test_signal_terminates_child_and_marks_stale (test_integration.RelayTests.test_signal_terminates_child_and_marks_stale) ... ok
+test_private_atomic_snapshot_and_expired_liveness (test_integration.SnapshotTests.test_private_atomic_snapshot_and_expired_liveness) ... ok
+test_disconnect_preserves_running_and_pending_approval (test_integration.StateTests.test_disconnect_preserves_running_and_pending_approval) ... ok
+test_duplicate_and_delayed_completion_cannot_finish_new_turn (test_integration.StateTests.test_duplicate_and_delayed_completion_cannot_finish_new_turn) ... ok
+test_failure_is_authoritative_only_at_turn_completion (test_integration.StateTests.test_failure_is_authoritative_only_at_turn_completion) ... ok
+test_provider_and_instance_ids_are_part_of_identity (test_integration.StateTests.test_provider_and_instance_ids_are_part_of_identity) ... ok
+test_turn_outcome_attention_and_next_turn_are_independent (test_integration.StateTests.test_turn_outcome_attention_and_next_turn_are_independent) ... ok
+test_unloaded_and_system_errors_do_not_claim_success (test_integration.StateTests.test_unloaded_and_system_errors_do_not_claim_success) ... ok
+test_unrelated_payloads_are_ignored_and_deleted_threads_removed (test_integration.StateTests.test_unrelated_payloads_are_ignored_and_deleted_threads_removed) ... ok
+test_waiting_flags_do_not_invent_request_ids (test_integration.StateTests.test_waiting_flags_do_not_invent_request_ids) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 0.213s
+
+OK
+=== 1. Validating plugin manifest ===
+Manifest valid: id = tomigarchy.companion , entryPoint = CompanionWidget.qml
+=== 2. Testing Quickshell dual-surface compilation, instantiation, and transitions ===
+Terminated                 env HOME="$TEST_DIR/home" XDG_CONFIG_HOME="$TEST_DIR/home/.config" XDG_STATE_HOME="$TEST_DIR/home/.local/state" XDG_DATA_HOME="$TEST_DIR/home/.local/share" XDG_CACHE_HOME="$TEST_DIR/cache" XDG_RUNTIME_DIR="$TEST_DIR/runtime" WAYLAND_DISPLAY="$display" QT_QPA_PLATFORM=wayland QT_QPA_PLATFORMTHEME=none timeout 15 quickshell -p "$TEST_DIR" --no-color > "$TEST_DIR/log" 2>&1
+  INFO: Launching config: "/home/kingbooty/.t3/userdata/antigravity-tmp/ac0a3dfd6ddd/run-SQFFJk/tmp.qnEGMQ8TDa/shell.qml"
+  INFO: Shell ID: "79292b687bb58e1f2f551246bc09b3dc" Path ID "79292b687bb58e1f2f551246bc09b3dc"
+  INFO: Saving logs to "/home/kingbooty/.t3/userdata/antigravity-tmp/ac0a3dfd6ddd/run-SQFFJk/tmp.qnEGMQ8TDa/runtime/quickshell/by-id/0o5p1kstmot/log.qslog"
+ ERROR quickshell.ipc: Failed to start IPC server on path "/home/kingbooty/.t3/userdata/antigravity-tmp/ac0a3dfd6ddd/run-SQFFJk/tmp.qnEGMQ8TDa/runtime/quickshell/by-id/0o5p1kstmot/ipc.sock"
+ DEBUG qml: Loading CompanionWidget component...
+ DEBUG qml: Cycle 1: Instantiating CompanionWidget in Docked mode...
+  WARN: Unable to find hyprland socket. Cannot connect to hyprland.
+ DEBUG qml: Cycle 1: Testing UI surface vocabulary in tooltipText: Docked Tomigarchy · Offline · Stale
+ DEBUG qml: Cycle 1: Testing detach to desktop mode...
+ DEBUG qml: Cycle 1: Testing pet position update...
+ DEBUG qml: Cycle 1: Testing dock back to bar...
+ DEBUG qml: Cycle 1: Testing toggleDetached()...
+ DEBUG qml: Cycle 1: Testing clean destruction while detached...
+ DEBUG qml: Cycle 2: Re-instantiating CompanionWidget (repeatable reload)...
+ DEBUG qml: Cycle 2: Destroying CompanionWidget...
+ DEBUG qml: Cycle 3: Testing CompanionTrayContent component...
+ DEBUG qml: Cycle 3: CompanionTrayContent instantiated successfully.
+ DEBUG qml: COMPANION PLUGIN DUAL-SURFACE SMOKE PASS (REPEATABLE LOAD/UNLOAD VERIFIED)
+=== Plugin Quickshell Smoke Test PASSED ===
+=== 1. Testing systemd unit validity with systemd-analyze ===
+  ✓ systemd-analyze verify passed directly for tomigarchy-companion.service
+=== 2. Testing plugin installer in isolated XDG environment ===
+Validating plugin manifest and files...
+  ✓ Validated with omarchy-plugin-validate
+Validating plugin manifest and files...
+  ✓ Validated with omarchy-plugin-validate
+Installing Tomigarchy companion...
+  ✓ Linked tomigarchy in /tmp/tg-box-k5Lke5/home/.local/bin
+  ✓ Installed starter avatar pack to /tmp/tg-box-k5Lke5/home/.local/share/tomigarchy/avatars/starter
+  ✓ Registered plugin at /tmp/tg-box-k5Lke5/home/.config/omarchy/plugins/tomigarchy (alias /tmp/tg-box-k5Lke5/home/.config/omarchy/plugins/tomigarchy.companion)
+  ✓ Installed systemd service to /tmp/tg-box-k5Lke5/home/.config/systemd/user/tomigarchy-companion.service
+  ✓ Triggered Omarchy shell plugin rescan
+Tomigarchy companion installation complete!
+  ✓ Plugin installer correctly sets up all artifacts
+  ✓ Unified CLI entrypoint responds to help and canonical commands
+Uninstalling Tomigarchy companion...
+  ✓ Removed /tmp/tg-box-k5Lke5/home/.config/systemd/user/tomigarchy-companion.service
+  ✓ Removed /tmp/tg-box-k5Lke5/home/.config/omarchy/plugins/tomigarchy
+  ✓ Removed /tmp/tg-box-k5Lke5/home/.config/omarchy/plugins/tomigarchy.companion
+  ✓ Removed /tmp/tg-box-k5Lke5/home/.local/share/tomigarchy/avatars/starter
+  ✓ Removed /tmp/tg-box-k5Lke5/home/.local/bin/tomigarchy
+Tomigarchy companion uninstalled successfully.
+  ✓ Plugin uninstaller cleanly removes all registered components including avatar assets
+=== 3. Testing systemctl --user service lifecycle CLI ===
+  ✓ tomigarchy service lifecycle command routes to systemctl --user
+=== 4. Testing companion daemon lifecycle, socket binding, and SIGTERM ===
+  ✓ Daemon started, bound socket (0600), and published valid presentation snapshot
+  ✓ Daemon handled SIGTERM gracefully and cleaned up socket
+=== 5. Testing companion survival during desktop restarts and theme switches ===
+  ✓ Companion daemon and plugin cleanly survive desktop restarts and theme switches
+=== All Packaging, Systemd, and Lifecycle Tests PASSED ===
+=== Live End-to-End Smoke Test: Headless Engine, Companion Daemon, Question Answering & Quickshell Dual-Surface ===
+--- 1. Testing headless engine startup and companion daemon snapshot generation ---
+  ✓ Headless engine started, daemon bound socket (0600), and published valid presentation snapshot
+--- 2. Testing live question answering, attention resolution, and command dispatch ---
+  ✓ Daemon engine status query verified (engine mode: managed-headless)
+  ✓ Started live managed thread via socket: e3991c61-3565-4139-8880-e7f0b5576c60:agent-thread:codex:codex:001d41a3-21cd-4609-857d-3ee9b9d30db9
+  ✓ Live snapshot verified with projected subject (coverage: managed, execution: idle)
+  ✓ Stop on idle thread rejected with capability_unavailable as expected
+  ✓ Prompt (steer mode) dispatched to live managed thread via engine socket
+  ✓ Prompt (queue mode) dispatched to live managed thread via engine socket
+  ✓ Daemon strictly rejects unissued/expired question answer requests
+  ✓ Question answering schema normalization and key-binding verified
+  ✓ Question answering and attention resolution verified
+--- 3. Testing Quickshell dual-surface rendering (docked bar widget & floating desktop pet) ---
+Terminated                 env HOME="$SANDBOX_DIR/home" XDG_CONFIG_HOME="$SANDBOX_DIR/home/.config" XDG_STATE_HOME="$SANDBOX_DIR/home/.local/state" XDG_DATA_HOME="$SANDBOX_DIR/home/.local/share" XDG_CACHE_HOME="$SANDBOX_DIR/cache" XDG_RUNTIME_DIR="$SANDBOX_DIR/runtime" WAYLAND_DISPLAY="$HOST_WAYLAND" QT_QPA_PLATFORM=wayland QT_QPA_PLATFORMTHEME=none timeout 15 quickshell -p "$PLUGIN_TEST_DIR" --no-color > "$SANDBOX_DIR/quickshell.log" 2>&1
+  INFO: Launching config: "/tmp/tg-smoke-eBwgeG/plugin-test/shell.qml"
+  INFO: Shell ID: "25cf6e600bf3b4810644b4c23de7dd84" Path ID "25cf6e600bf3b4810644b4c23de7dd84"
+  INFO: Saving logs to "/tmp/tg-smoke-eBwgeG/runtime/quickshell/by-id/4f6p1kttmot/log.qslog"
+ DEBUG qml: Loading CompanionWidget component...
+ DEBUG qml: Cycle 1: Instantiating CompanionWidget in Docked mode...
+  WARN: Unable to find hyprland socket. Cannot connect to hyprland.
+ DEBUG qml: Cycle 1: Testing UI surface vocabulary in tooltipText: Docked Tomigarchy · Offline · Stale
+ DEBUG qml: Cycle 1: Testing detach to desktop mode...
+ DEBUG qml: Cycle 1: Testing pet position update...
+ DEBUG qml: Cycle 1: Testing dock back to bar...
+ DEBUG qml: Cycle 1: Testing toggleDetached()...
+ DEBUG qml: Cycle 1: Testing clean destruction while detached...
+ DEBUG qml: Cycle 2: Re-instantiating CompanionWidget (repeatable reload)...
+ DEBUG qml: Cycle 2: Destroying CompanionWidget...
+ DEBUG qml: Cycle 3: Testing CompanionTrayContent component...
+ DEBUG qml: Cycle 3: CompanionTrayContent instantiated successfully.
+ DEBUG qml: COMPANION PLUGIN DUAL-SURFACE SMOKE PASS (REPEATABLE LOAD/UNLOAD VERIFIED)
+  ✓ Quickshell dual-surface rendering verified (docked bar widget & floating desktop pet)
+--- 4. Testing graceful daemon shutdown and socket cleanup ---
+  ✓ Daemon stopped cleanly and unlinked socket on SIGTERM
+=== All Live Smoke Tests PASSED ===

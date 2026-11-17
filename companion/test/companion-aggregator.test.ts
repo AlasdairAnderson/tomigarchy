@@ -341,4 +341,275 @@ describe("Companion WatchedSubject normalization and priority reduction", () => 
     });
     expect(companion.getSnapshot().aggregate.priority).toBe("idle");
   });
+
+  it("running threads dynamically expose stop capability while idle threads do not", () => {
+    const companion = createCompanion();
+    const subjectKey: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex",
+      nativeId: "thread-lifecycle-stop",
+    };
+
+    // 1. Thread ingested as idle: capabilities has prompt, but NOT stop
+    companion.ingestSourceSnapshot({
+      sourceId: "t3-engine",
+      epoch: 1,
+      sequence: 1,
+      subjects: [
+        {
+          key: subjectKey,
+          coverage: "managed",
+          freshness: "current",
+          execution: "idle",
+          attention: [],
+          capabilities: ["prompt"],
+          title: "Lifecycle thread",
+        },
+      ],
+    });
+
+    let snap = companion.getSnapshot();
+    expect(snap.subjects[0]!.capabilities).toContain("prompt");
+    expect(snap.subjects[0]!.capabilities).not.toContain("stop");
+
+    // 2. Thread transitions to running: stop capability dynamically added
+    companion.ingestSourceEvent({
+      sourceId: "t3-engine",
+      epoch: 1,
+      sequence: 2,
+      eventId: "evt-run-1",
+      kind: "subject.upsert",
+      subject: {
+        key: subjectKey,
+        coverage: "managed",
+        freshness: "current",
+        execution: "running",
+        currentTurnId: "turn-1",
+        attention: [],
+        capabilities: ["prompt"],
+        title: "Lifecycle thread",
+      },
+    });
+
+    snap = companion.getSnapshot();
+    expect(snap.subjects[0]!.execution).toBe("running");
+    expect(snap.subjects[0]!.capabilities).toContain("stop");
+    expect(snap.subjects[0]!.capabilities).toContain("prompt");
+
+    // 3. Thread settles back to idle: stop capability dropped
+    companion.ingestSourceEvent({
+      sourceId: "t3-engine",
+      epoch: 1,
+      sequence: 3,
+      eventId: "evt-idle-1",
+      kind: "subject.upsert",
+      subject: {
+        key: subjectKey,
+        coverage: "managed",
+        freshness: "current",
+        execution: "idle",
+        attention: [],
+        capabilities: ["prompt"],
+        title: "Lifecycle thread",
+      },
+    });
+
+    snap = companion.getSnapshot();
+    expect(snap.subjects[0]!.execution).toBe("idle");
+    expect(snap.subjects[0]!.capabilities).not.toContain("stop");
+  });
+
+  it("dispatches stop command to source handler and returns stopped result", async () => {
+    const companion = createCompanion();
+    const subjectKey: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex",
+      nativeId: "thread-stop-test",
+    };
+
+    let stoppedKey: SubjectKey | null = null;
+    companion.registerSourceHandlers("t3-engine", {
+      stop: async (key) => {
+        stoppedKey = key;
+      },
+    });
+
+    companion.ingestSourceSnapshot({
+      sourceId: "t3-engine",
+      epoch: 1,
+      sequence: 1,
+      subjects: [
+        {
+          key: subjectKey,
+          coverage: "managed",
+          freshness: "current",
+          execution: "running",
+          currentTurnId: "turn-stop-1",
+          attention: [],
+          capabilities: ["prompt"],
+          title: "Running thread to stop",
+        },
+      ],
+    });
+
+    const stopResult = await companion.dispatch({
+      type: "stop",
+      subjectKey,
+    });
+
+    expect(stopResult).toEqual({
+      type: "stopped",
+      subjectId: formatSubjectKey(subjectKey),
+    });
+    expect(stoppedKey).toEqual(subjectKey);
+  });
+
+  it("rejects stop command on idle thread or externally observed subject", async () => {
+    const companion = createCompanion();
+    const managedKey: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex",
+      nativeId: "thread-idle-reject",
+    };
+    const observedKey: SubjectKey = {
+      environmentId: "env-local",
+      kind: "application",
+      providerId: "systemd",
+      providerInstanceId: "default",
+      nativeId: "app.service",
+    };
+
+    companion.registerSourceHandlers("t3-engine", {
+      stop: async () => {},
+    });
+
+    companion.ingestSourceSnapshot({
+      sourceId: "t3-engine",
+      epoch: 1,
+      sequence: 1,
+      subjects: [
+        {
+          key: managedKey,
+          coverage: "managed",
+          freshness: "current",
+          execution: "idle",
+          attention: [],
+          capabilities: ["prompt"],
+          title: "Idle thread",
+        },
+        {
+          key: observedKey,
+          coverage: "observed",
+          freshness: "current",
+          execution: "running",
+          attention: [],
+          capabilities: [],
+          title: "Observed app",
+        },
+      ],
+    });
+
+    // Idle managed thread does not have stop capability
+    await expect(
+      companion.dispatch({
+        type: "stop",
+        subjectKey: managedKey,
+      }),
+    ).rejects.toMatchObject({
+      code: "capability_unavailable",
+    });
+
+    // Observed subject rejects with ownership_rejected
+    await expect(
+      companion.dispatch({
+        type: "stop",
+        subjectKey: observedKey,
+      }),
+    ).rejects.toMatchObject({
+      code: "ownership_rejected",
+    });
+  });
+
+  it("forwards deliveryMode (steer vs queue) on prompt command to registered handler", async () => {
+    const companion = createCompanion();
+    const subjectKey: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex",
+      nativeId: "thread-delivery-modes",
+    };
+
+    const promptCalls: Array<{ key: SubjectKey; text: string; options?: { deliveryMode?: string | undefined } | undefined }> = [];
+    companion.registerSourceHandlers("t3-engine", {
+      prompt: async (key, text, options) => {
+        promptCalls.push({ key, text, options });
+      },
+    });
+
+    companion.ingestSourceSnapshot({
+      sourceId: "t3-engine",
+      epoch: 1,
+      sequence: 1,
+      subjects: [
+        {
+          key: subjectKey,
+          coverage: "managed",
+          freshness: "current",
+          execution: "running",
+          currentTurnId: "turn-delivery-1",
+          attention: [],
+          capabilities: ["prompt"],
+          title: "Steering thread",
+        },
+      ],
+    });
+
+    // 1. Steer mode
+    const steerResult = await companion.dispatch({
+      type: "prompt",
+      subjectKey,
+      text: "Steer this active run",
+      deliveryMode: "steer",
+    });
+    expect(steerResult.type).toBe("prompted");
+    expect(promptCalls[0]).toEqual({
+      key: subjectKey,
+      text: "Steer this active run",
+      options: { deliveryMode: "steer" },
+    });
+
+    // 2. Queue mode
+    const queueResult = await companion.dispatch({
+      type: "prompt",
+      subjectKey,
+      text: "Queue for after active run",
+      deliveryMode: "queue",
+    });
+    expect(queueResult.type).toBe("prompted");
+    expect(promptCalls[1]).toEqual({
+      key: subjectKey,
+      text: "Queue for after active run",
+      options: { deliveryMode: "queue" },
+    });
+
+    // 3. Default (omitted) mode
+    const defaultResult = await companion.dispatch({
+      type: "prompt",
+      subjectKey,
+      text: "Default prompt",
+    });
+    expect(defaultResult.type).toBe("prompted");
+    expect(promptCalls[2]).toEqual({
+      key: subjectKey,
+      text: "Default prompt",
+      options: undefined,
+    });
+  });
 });

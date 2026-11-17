@@ -59,6 +59,7 @@ import {
   type CompanionProviderSetupMode,
   type CompanionProviderStatusKind,
   type CompanionAuthMethod,
+  type PromptDeliveryMode,
   type ProviderTarget,
   type SourceSubjectObservation,
   type SubjectCapability,
@@ -462,7 +463,7 @@ export function mapThreadShellToObservation(input: {
       prompt = `Approve ${thread.pendingRuntimeRequest.kind} operation for ${thread.title}?`;
       choices = [
         { id: "accept", label: "Approve" },
-        { id: "acceptForSession", label: "Approve for Session" },
+        { id: "acceptForSession", label: "Approve for Chat" },
         { id: "decline", label: "Deny" },
       ];
     }
@@ -507,6 +508,9 @@ export function mapThreadShellToObservation(input: {
   const capabilities: Array<Exclude<SubjectCapability, "acknowledge">> = [];
   if (coverage === "managed") {
     capabilities.push("prompt");
+    if (isRunning) {
+      capabilities.push("stop");
+    }
     if (attention.some((item) => item.live && item.kind === "approval")) {
       capabilities.push("approve");
     }
@@ -958,8 +962,9 @@ export async function startCompanionRuntime(
       return;
     }
 
-    const hasSequenceGap = lastEngineSequence > 0 && item.sequence > lastEngineSequence + 1;
-    lastEngineSequence = item.sequence;
+    if (item.sequence > lastEngineSequence) {
+      lastEngineSequence = item.sequence;
+    }
 
     if (item.kind === "project.updated" || item.kind === "project.removed") {
       if (item.kind === "project.updated") {
@@ -967,23 +972,17 @@ export async function startCompanionRuntime(
       } else {
         projectsById.delete(item.projectId);
       }
-      if (hasSequenceGap) {
-        companion.markSourceDisconnected(T3_ENGINE_SOURCE_ID, {
-          diagnostic: "Detected sequence gap on engine project stream",
-        });
-      }
       return;
     }
 
-    adapterSequence += hasSequenceGap ? 2 : 1;
-
     const dispatchSubjectRemove = (threadId: string, instanceId: string, sequence: number) => {
       threadsById.delete(threadId);
+      adapterSequence += 1;
       companion.ingestSourceEvent({
         sourceId: T3_ENGINE_SOURCE_ID,
         epoch,
         sequence: adapterSequence,
-        eventId: `engine-seq-${sequence}`,
+        eventId: `engine-seq-${sequence}-${adapterSequence}`,
         kind: "subject.remove",
         subjectKey: {
           environmentId,
@@ -1027,11 +1026,12 @@ export async function startCompanionRuntime(
       });
       if (!mapped) return;
 
+      adapterSequence += 1;
       companion.ingestSourceEvent({
         sourceId: T3_ENGINE_SOURCE_ID,
         epoch,
         sequence: adapterSequence,
-        eventId: `engine-seq-${item.sequence}`,
+        eventId: `engine-seq-${item.sequence}-${adapterSequence}`,
         kind: "subject.upsert",
         subject: mapped,
       });
@@ -1142,6 +1142,29 @@ export async function startCompanionRuntime(
     return thread;
   };
 
+  const requireManagedThread = (subjectKey: SubjectKey): OrchestrationV2ThreadShell => {
+    if (subjectKey.environmentId !== environmentId) {
+      throw new CompanionCommandError(
+        "identity_mismatch",
+        `Target environment ${subjectKey.environmentId} does not match connected engine ${environmentId}.`,
+      );
+    }
+    const thread = threadsById.get(subjectKey.nativeId);
+    if (!thread) {
+      throw new CompanionCommandError(
+        "subject_not_found",
+        `Thread ${subjectKey.nativeId} not found on connected engine.`,
+      );
+    }
+    if (thread.archivedAt !== null || thread.deletedAt !== null) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Thread ${subjectKey.nativeId} is archived or deleted.`,
+      );
+    }
+    return thread;
+  };
+
   const unregisterHandlers = companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
     start: async (input) => {
       if (input.providerId !== "codex") {
@@ -1208,29 +1231,13 @@ export async function startCompanionRuntime(
       };
     },
 
-    prompt: async (subjectKey, text) => {
-      if (subjectKey.environmentId !== environmentId) {
-        throw new CompanionCommandError(
-          "identity_mismatch",
-          `Target environment ${subjectKey.environmentId} does not match connected engine ${environmentId}.`,
-        );
-      }
-      const thread = threadsById.get(subjectKey.nativeId);
-      if (!thread) {
-        throw new CompanionCommandError(
-          "subject_not_found",
-          `Thread ${subjectKey.nativeId} not found on connected engine.`,
-        );
-      }
-      if (thread.archivedAt !== null || thread.deletedAt !== null) {
-        throw new CompanionCommandError(
-          "capability_unavailable",
-          `Thread ${subjectKey.nativeId} is archived or deleted.`,
-        );
-      }
+    prompt: async (subjectKey, text, options) => {
+      const thread = requireManagedThread(subjectKey);
       const dispatchMode =
-        thread?.activeRunId != null
-          ? ({ type: "steer_active", targetRunId: thread.activeRunId } as const)
+        thread.activeRunId != null
+          ? options?.deliveryMode === "queue"
+            ? ({ type: "queue_after_active" } as const)
+            : ({ type: "steer_active", targetRunId: thread.activeRunId } as const)
           : ({ type: "start_immediately" } as const);
 
       try {
@@ -1251,6 +1258,25 @@ export async function startCompanionRuntime(
         throw new CompanionCommandError(
           "capability_unavailable",
           `Failed to dispatch prompt: ${err?.message || String(err)}`,
+        );
+      }
+    },
+
+    stop: async (subjectKey) => {
+      requireManagedThread(subjectKey);
+      try {
+        await Effect.runPromise(
+          rpcClient["orchestration.dispatchCommand"]({
+            type: "thread.stop",
+            commandId: CommandId.make(NodeCrypto.randomUUID()),
+            threadId: ThreadId.make(subjectKey.nativeId),
+            stopDelegatedTasks: true,
+          }),
+        );
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Failed to stop thread: ${err?.message || String(err)}`,
         );
       }
     },

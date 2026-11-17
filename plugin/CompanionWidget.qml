@@ -46,6 +46,7 @@ Panel {
   property var petScreen: root.screen || (root.bar ? root.bar.screen : null) || (Quickshell.screens && Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
 
   readonly property string uiFont: bar ? bar.fontFamily : Style.font.family
+  readonly property alias tooltipText: button.tooltipText
 
   readonly property int unreadCount: {
     if (!root.snapshot || !root.snapshot.aggregate || !root.snapshot.aggregate.counts) return 0
@@ -85,6 +86,8 @@ Panel {
     function selectAvatar(id: string): void { root.selectAvatarPack(id) }
     function acknowledge(subjectId: string): void { root.acknowledgeSubject(subjectId) }
     function prompt(subjectId: string, text: string): void { root.promptSubject(subjectId, text) }
+    function promptWithMode(subjectId: string, text: string, deliveryMode: string): void { root.promptSubject(subjectId, text, deliveryMode) }
+    function stop(subjectId: string): void { root.stopSubject(subjectId) }
     function resume(subjectId: string, prompt: string): void { root.resumeSubject(subjectId, prompt) }
     function approve(subjectId: string, requestId: string, turnId: string, decision: string): void { root.approveSubject(subjectId, requestId, turnId, decision) }
     function answer(subjectId: string, requestId: string, turnId: string, text: string): void { root.answerSubject(subjectId, requestId, turnId, text) }
@@ -118,7 +121,7 @@ Panel {
       schemaVersion: 1,
       revision: 0,
       generatedAt: new Date().toISOString(),
-      engine: { mode: "managed-headless", connected: false, diagnostic: "Companion daemon offline" },
+      engine: { mode: "managed-headless", connected: false, diagnostic: "Tomigarchy daemon offline" },
       aggregate: {
         priority: "idle",
         freshness: "stale",
@@ -348,9 +351,20 @@ Panel {
     dispatchCli(["acknowledge", subjectId])
   }
 
-  function promptSubject(subjectId, text) {
+  function promptSubject(subjectId, text, deliveryMode) {
     if (!subjectId || !text) return
-    dispatchCli(["prompt", subjectId, text])
+    var args = ["prompt", subjectId, text]
+    if (deliveryMode === "queue") {
+      args.push("--queue")
+    } else if (deliveryMode === "steer") {
+      args.push("--steer")
+    }
+    dispatchCli(args)
+  }
+
+  function stopSubject(subjectId) {
+    if (!subjectId) return
+    dispatchCli(["stop", subjectId])
   }
 
   function resumeSubject(subjectId, prompt) {
@@ -414,8 +428,8 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     tooltipText: root.detached
-      ? ("Tomigarchy Companion (Detached) · Click to dock to bar")
-      : ("Tomigarchy Companion · " + root.companionSummary)
+      ? ("Detached Tomigarchy · Click to dock to bar")
+      : ("Docked Tomigarchy · " + root.companionSummary)
     hasVisualContent: true
 
     onPressed: function(b) {

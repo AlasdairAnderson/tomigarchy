@@ -16,10 +16,13 @@ export type AttentionKind = "approval" | "answer";
 export type SubjectCapability =
   | "acknowledge"
   | "prompt"
+  | "stop"
   | "approve"
   | "answer"
   | "start"
   | "resume";
+
+export type PromptDeliveryMode = "steer" | "queue";
 
 export interface AttentionChoice {
   readonly id: string;
@@ -181,6 +184,11 @@ export type SubjectCommand =
       readonly type: "prompt";
       readonly subjectKey: SubjectKey;
       readonly text: string;
+      readonly deliveryMode?: PromptDeliveryMode;
+    }
+  | {
+      readonly type: "stop";
+      readonly subjectKey: SubjectKey;
     }
   | {
       readonly type: "approve";
@@ -242,6 +250,7 @@ export type CompanionCommand = SubjectCommand | ProviderAdminCommand;
 export type CompanionCommandResult =
   | { readonly type: "acknowledged"; readonly subjectId: string }
   | { readonly type: "prompted"; readonly subjectId: string }
+  | { readonly type: "stopped"; readonly subjectId: string }
   | { readonly type: "approved"; readonly subjectId: string; readonly requestId: string }
   | {
       readonly type: "answered";
@@ -304,7 +313,12 @@ export interface ProviderAdminCommandHandlers {
 }
 
 export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandlers {
-  readonly prompt?: (subjectKey: SubjectKey, text: string) => Promise<void>;
+  readonly prompt?: (
+    subjectKey: SubjectKey,
+    text: string,
+    options?: { readonly deliveryMode?: PromptDeliveryMode | undefined },
+  ) => Promise<void>;
+  readonly stop?: (subjectKey: SubjectKey) => Promise<void>;
   readonly approve?: (input: {
     readonly subjectKey: SubjectKey;
     readonly turnId: string;
