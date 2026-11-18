@@ -225,6 +225,18 @@ export function decodeResumeRequest(req: Record<string, unknown>): {
   };
 }
 
+export function decodeGetHistoryRequest(req: Record<string, unknown>): {
+  subjectKey: SubjectKey;
+  cursor?: string;
+} {
+  const subjectKey = parseSubjectKeyFromRequest(req);
+  const rawCursor = typeof req.cursor === "string" ? req.cursor.trim() : "";
+  return {
+    subjectKey,
+    ...(rawCursor.length > 0 ? { cursor: rawCursor } : {}),
+  };
+}
+
 function readTrimmedString(value: unknown): string {
   return value == null ? "" : String(value).trim();
 }
@@ -781,6 +793,10 @@ export function createDaemonSocketServer(companion: ReturnType<typeof createComp
           socket.write(JSON.stringify({ ok: true, settings: companion.getSettings() }) + "\n");
         } else if (req.command === "getSnapshot") {
           socket.write(JSON.stringify({ ok: true, snapshot: companion.getSnapshot() }) + "\n");
+        } else if (req.command === "getHistory") {
+          const decoded = decodeGetHistoryRequest(req);
+          const history = await companion.getHistory(decoded);
+          socket.write(JSON.stringify({ ok: true, history }) + "\n");
         } else if (req.command === "status") {
           socket.write(JSON.stringify({ ok: true, engine: companion.getSnapshot().engine }) + "\n");
         } else {
@@ -1066,6 +1082,28 @@ export async function runCli(args: string[]): Promise<void> {
       break;
     }
 
+    case "history": {
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy [companion] history <subjectId> [--cursor=CURSOR]",
+      );
+      let cursor: string | undefined;
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (!arg) continue;
+        if (arg.startsWith("--cursor=")) {
+          const val = arg.slice("--cursor=".length).trim();
+          if (val) cursor = val;
+        }
+      }
+      await executeSocketCommand(paths.socketPath, {
+        command: "getHistory",
+        subjectId,
+        ...(cursor !== undefined ? { cursor } : {}),
+      });
+      break;
+    }
+
     case "auth": {
       const parsed = parseAuthCliArgs(args[1] || "status", args.slice(2));
       if (!parsed.ok) {
@@ -1109,6 +1147,7 @@ Commands:
   provider create|upsert <id> --provider=DRIVER [--label=NAME] [--env=K=V] Create or update a provider instance
   provider remove <id>                    Remove a provider instance
   provider default [<id>|--clear]         Get, set, or clear preferred default provider instance
+  history <subjectId> [--cursor=C]        Query bounded thread conversation history
   auth status                             Show provider and authentication status
   auth setup <cli|chatgpt|--managed|--existing> [--provider=ID] [--instance=ID] Configure provider auth mode
   auth login [--provider=ID] [--instance=ID]  Start provider OAuth sign-in flow

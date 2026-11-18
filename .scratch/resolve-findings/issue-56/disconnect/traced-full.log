@@ -1,0 +1,176 @@
+
+> tomigarchy@0.1.0 test
+> pnpm --dir vendor/t3code --filter @tomigarchy/companion run test && python3 -m unittest discover -s tests -v && ./tests/test_omarchy_plugin.sh && ./tests/test_packaging_and_service.sh && ./tests/test_live_smoke.sh
+
+$ vp test run
+
+ RUN  v5.0.5 /home/kingbooty/.t3/worktrees/tomigarchy/t3-2db01e8a-72db74e7b115a7a8/companion
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[19:37:19.624] INFO (#2215): Migrations ran successfully
+  migrations: [
+    '1_OrchestrationEvents',
+    '2_OrchestrationCommandReceipts',
+    '3_CheckpointDiffBlobs',
+    '4_ProviderSessionRuntime',
+    '5_Projections',
+    '6_ProjectionThreadSessionRuntimeModeColumns',
+    '7_ProjectionThreadMessageAttachments',
+    '8_ProjectionThreadActivitySequence',
+    '9_ProviderSessionRuntimeMode',
+    '10_ProjectionThreadsRuntimeMode',
+    '11_OrchestrationThreadCreatedRuntimeMode',
+    '12_ProjectionThreadsInteractionMode',
+    '13_ProjectionThreadProposedPlans',
+    '14_ProjectionThreadProposedPlanImplementation',
+    '15_ProjectionTurnsSourceProposedPlan',
+    '16_CanonicalizeModelSelections',
+    '17_ProjectionThreadsArchivedAt',
+    '18_ProjectionThreadsArchivedAtIndex',
+    '19_ProjectionSnapshotLookupIndexes',
+    '20_AuthAccessManagement',
+    '21_AuthSessionClientMetadata',
+    '22_AuthSessionLastConnectedAt',
+    '23_ProjectionThreadShellSummary',
+    '24_BackfillProjectionThreadShellSummary',
+    '25_CleanupInvalidProjectionPendingApprovals',
+    '26_CanonicalizeModelSelectionOptions',
+    '27_ProviderSessionRuntimeInstanceId',
+    '28_ProjectionThreadSessionInstanceId',
+    '29_ProjectionThreadDetailOrderingIndexes',
+    '30_ProjectionThreadShellArchiveIndexes',
+    '31_AuthAuthorizationScopes',
+    '32_AuthPairingProofKeyThumbprint',
+    '33_ProjectionThreadsSettled',
+    '34_ProjectionThreadsSnoozed',
+    '35_ProjectionThreadTitleRegeneration',
+    '36_ProjectionThreadsPinned',
+    '37_ProjectionTurnsKeysetIndex',
+    '38_ProjectionThreadsPinOrderKey',
+    '39_ProjectionProjectsDefaultThreadEnvMode',
+    '40_ProjectionProjectFaviconPath',
+    '41_AuthSessionClientConnection',
+    '42_ProjectionThreadLinkedPullRequest',
+    '43_ProjectionThreadsUnsettledAt',
+    '44_ClearAutomaticProjectModelDefaults',
+    '45_ProjectionProjectsAutoPull',
+    '46_RepairAutomaticSettlementTimestamps',
+    '47_ProjectionProjectIcon',
+    '48_ProjectionThreadBranchPullRequest',
+    '49_ProjectionThreadsActiveOrderKey',
+    '50_ProjectionThreadPullRequests',
+    '51_ProjectionThreadMessageContext',
+    '52_ProjectionThreadTitleState',
+    '53_PullRequestFilesViewed',
+    '54_ProjectionThreadsAutoSettleDisabledAt',
+    '55_OrchestrationV2',
+    '56_RemoveRedundantProjectionIndexes',
+    '57_ScheduledTaskWebhooks',
+    '58_WebhookRelayDeliveries',
+    '59_McpAppModelContext',
+    '60_ThreadSnapshotWindowIndexes',
+    '61_PullRequestReviewGuides',
+    '62_ThreadFailureLookupIndex',
+    '63_DropUnusedV1Projections',
+    '64_CanonicalizeThreadPullRequestLinks',
+    '65_CodexUsageNativeTurnIndex',
+    '66_RepairClientSettlementTimestamps',
+    '67_WebhookDedupe',
+    '68_ShellStopRequestIndex',
+    '69_ThreadMessageSearch',
+    '70_PeerLinks',
+    '71_PeerLinkFence',
+    '72_WaitingLinkRequestIndex',
+    '73_ActiveTurnItemIndexes',
+    '74_ExcludeAttachmentPlaceholdersFromSearch',
+    '75_SubagentDeliveryState',
+    '76_ProjectionProjectsPinArchive',
+    '77_RepairBooleanSettledOverride',
+    '78_DropOrchestrationEventCorrelationIndex',
+    '79_DelegatedRecoveryIndexes',
+    '80_ScheduledTaskThreadMode'
+  ]
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[19:37:19.834] INFO (#2919): Listening on http://127.0.0.1:33537
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[19:37:19.842] INFO (#2916): agent activity publishing standby; waiting for T3 Connect link reconciliation
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[19:37:19.843] INFO (#2916): V2 orchestration recovery completed
+  {
+    terminalizedRuns: 0,
+    stoppedSessions: 0,
+    closedRequests: 0,
+    retiredEffects: 0,
+    requeuedEffects: 0
+  }
+
+stderr | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[DEBUG-56] shell snapshot external-local fe08057e-78e2-4850-8a71-788eb8abfb57 0
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[19:37:19.976] INFO (#2173): V2 orchestration shutdown reconciliation completed
+  {
+    terminalizedRuns: 0,
+    stoppedSessions: 0,
+    closedRequests: 0,
+    retiredEffects: 0,
+    requeuedEffects: 0
+  }
+
+stderr | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[DEBUG-56] shell snapshot external-local fe08057e-78e2-4850-8a71-788eb8abfb57 0
+
+stderr | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[DEBUG-56] disconnected external-local fe08057e-78e2-4850-8a71-788eb8abfb57 0
+
+stderr | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[DEBUG-56] disconnected external-local fe08057e-78e2-4850-8a71-788eb8abfb57 0
+
+stderr | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[DEBUG-56] disconnected external-local fe08057e-78e2-4850-8a71-788eb8abfb57 0
+
+stderr | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[DEBUG-56] disconnected external-local fe08057e-78e2-4850-8a71-788eb8abfb57 0
+
+stderr | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[DEBUG-56] disconnected external-local fe08057e-78e2-4850-8a71-788eb8abfb57 0
+
+stderr | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[DEBUG-56] disconnected external-local fe08057e-78e2-4850-8a71-788eb8abfb57 0
+
+stderr | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[DEBUG-56] disconnected external-local fe08057e-78e2-4850-8a71-788eb8abfb57 0
+
+ ❯ test/t3-engine-integration.test.ts (3 tests | 1 failed) 15946ms
+   ❯ Live headless T3 engine and external-local companion integration (3)
+     × connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect 10999ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+Error: Timed out waiting for companion snapshot condition; latest={"schemaVersion":1,"revision":15,"generatedAt":"2026-11-17T19:37:30.401Z","engine":{"mode":"external-local","connected":false,"endpoint":"http://127.0.0.1:33537/","environmentId":"fe08057e-78e2-4850-8a71-788eb8abfb57","diagnostic":"Engine WebSocket connection closed","providers":[]},"aggregate":{"priority":"idle","freshness":"stale","hasStaleSubjects":true,"hasUnknownSubjects":false,"counts":{"total":0,"attention":0,"failed":0,"unreadOutcome":0,"running":0,"idle":0,"stale":0,"unknown":0}},"subjects":[]}
+ ❯ Timeout._onTimeout test/t3-engine-integration.test.ts:55:9
+     53|       unsubscribe();
+     54|       reject(
+     55|         new Error(
+       |         ^
+     56|           `Timed out waiting for companion snapshot condition; latest=…
+     57|         ),
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 7 passed (8)
+      Tests  1 failed | 65 passed (66)
+   Start at  19:37:14
+   Duration  37.14s (tests 56%, import 40%, transform 3%)
+
+[ELIFECYCLE] Test failed. See above for more details.
+Error: ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL
+
+  × "pnpm recursive run" failed in /home/kingbooty/.t3/worktrees/tomigarchy/
+  │ t3-2db01e8a-72db74e7b115a7a8/companion
+

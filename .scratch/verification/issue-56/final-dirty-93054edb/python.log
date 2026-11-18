@@ -1,0 +1,23 @@
+
+> tomigarchy@0.1.0 test:python
+> python3 -m unittest discover -s tests -v
+
+test_fragmented_and_oversized_json_recovers_with_gap (test_integration.FramingTests.test_fragmented_and_oversized_json_recovers_with_gap) ... ok
+test_invalid_json_marks_gap (test_integration.FramingTests.test_invalid_json_marks_gap) ... ok
+test_large_simultaneous_writes_do_not_deadlock_or_change_bytes (test_integration.RelayTests.test_large_simultaneous_writes_do_not_deadlock_or_change_bytes) ... ok
+test_protocol_forwarding_and_shutdown_snapshot (test_integration.RelayTests.test_protocol_forwarding_and_shutdown_snapshot) ... ok
+test_signal_terminates_child_and_marks_stale (test_integration.RelayTests.test_signal_terminates_child_and_marks_stale) ... ok
+test_private_atomic_snapshot_and_expired_liveness (test_integration.SnapshotTests.test_private_atomic_snapshot_and_expired_liveness) ... ok
+test_disconnect_preserves_running_and_pending_approval (test_integration.StateTests.test_disconnect_preserves_running_and_pending_approval) ... ok
+test_duplicate_and_delayed_completion_cannot_finish_new_turn (test_integration.StateTests.test_duplicate_and_delayed_completion_cannot_finish_new_turn) ... ok
+test_failure_is_authoritative_only_at_turn_completion (test_integration.StateTests.test_failure_is_authoritative_only_at_turn_completion) ... ok
+test_provider_and_instance_ids_are_part_of_identity (test_integration.StateTests.test_provider_and_instance_ids_are_part_of_identity) ... ok
+test_turn_outcome_attention_and_next_turn_are_independent (test_integration.StateTests.test_turn_outcome_attention_and_next_turn_are_independent) ... ok
+test_unloaded_and_system_errors_do_not_claim_success (test_integration.StateTests.test_unloaded_and_system_errors_do_not_claim_success) ... ok
+test_unrelated_payloads_are_ignored_and_deleted_threads_removed (test_integration.StateTests.test_unrelated_payloads_are_ignored_and_deleted_threads_removed) ... ok
+test_waiting_flags_do_not_invent_request_ids (test_integration.StateTests.test_waiting_flags_do_not_invent_request_ids) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 0.248s
+
+OK

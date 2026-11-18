@@ -1,0 +1,9 @@
+  INFO: Launching config: "/home/kingbooty/.t3/userdata/antigravity-tmp/ac0a3dfd6ddd/run-Fq1zt1/tmp.R9n1ZfAtu6/shell.qml"
+  INFO: Shell ID: "4b440ef3fb9da58d2316c1a2fcd68922" Path ID "4b440ef3fb9da58d2316c1a2fcd68922"
+  INFO: Saving logs to "/home/kingbooty/.t3/userdata/antigravity-tmp/ac0a3dfd6ddd/run-Fq1zt1/tmp.R9n1ZfAtu6/runtime/quickshell/by-id/1qwv1i6qnot/log.qslog"
+ ERROR quickshell.ipc: Failed to start IPC server on path "/home/kingbooty/.t3/userdata/antigravity-tmp/ac0a3dfd6ddd/run-Fq1zt1/tmp.R9n1ZfAtu6/runtime/quickshell/by-id/1qwv1i6qnot/ipc.sock"
+  WARN scene: QML FloatingWindow (parent or ancestor of ProxyFloatingWindow) at @shell.qml[13:3]: Setting `height` is deprecated. Set `implicitHeight` instead.
+  WARN scene: QML FloatingWindow (parent or ancestor of ProxyFloatingWindow) at @shell.qml[13:3]: Setting `width` is deprecated. Set `implicitWidth` instead.
+  WARN: Unable to find hyprland socket. Cannot connect to hyprland.
+  INFO: Configuration Loaded
+ DEBUG qml: ISSUE_56_PROBE_PASS

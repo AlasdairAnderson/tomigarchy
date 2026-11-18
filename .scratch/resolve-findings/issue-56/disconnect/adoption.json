@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "decision": "adopt",
+  "approvedAt": "2026-11-17T19:43:08.293754+00:00",
+  "authority": "Explicit user response in current conversation",
+  "response": "Adopt the draft profile",
+  "scope": "Adopt the proposed requirements baseline (profile, governance and environment) for the next verification pass, without exceptions or invalidations.",
+  "files": {
+    "profile": {
+      "path": "/home/kingbooty/.t3/worktrees/tomigarchy/t3-2db01e8a-72db74e7b115a7a8/.scratch/resolve-findings/issue-56/disconnect/profile.json",
+      "sha256": "3611fc902334a3c95654ac45fb0e32e8cf949f73470c40e4c9ab70e883084247"
+    },
+    "governance": {
+      "path": "/home/kingbooty/.t3/worktrees/tomigarchy/t3-2db01e8a-72db74e7b115a7a8/.scratch/resolve-findings/issue-56/disconnect/governance.json",
+      "sha256": "4569db7e1926226c7e183b23d00a825f20fa9737d24a423ba29aa36b04fc940d"
+    },
+    "environment": {
+      "path": "/home/kingbooty/.t3/worktrees/tomigarchy/t3-2db01e8a-72db74e7b115a7a8/.scratch/resolve-findings/issue-56/disconnect/environment.json",
+      "sha256": "fa0a76b1c436a789aa264e54ec54df2a61d79642ac939ccd3f192b15181b0bd0"
+    }
+  },
+  "doesNotAuthorize": [
+    "committing",
+    "pushing",
+    "publishing",
+    "closing the issue"
+  ],
+  "remainingPrerequisites": [
+    "Review the adapter snapshot fix",
+    "Prepare and review a clean candidate when separately authorized",
+    "Validate the actual immutable execution dependency/input recipe and collect fresh evidence"
+  ]
+}
