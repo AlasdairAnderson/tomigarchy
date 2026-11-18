@@ -1,0 +1,177 @@
+[
+  {
+    "name": "Live daemon and engine start",
+    "status": "PASS",
+    "observed": {
+      "socketMode": "0o600",
+      "engineMode": "managed-headless"
+    }
+  },
+  {
+    "name": "Create multiple isolated profiles",
+    "status": "PASS",
+    "observed": [
+      [
+        "codex",
+        "codex",
+        "unconfigured"
+      ],
+      [
+        "codex-personal",
+        "codex",
+        "ready"
+      ],
+      [
+        "codex-work",
+        "codex",
+        "ready"
+      ],
+      [
+        "claude-work",
+        "claudeAgent",
+        "unconfigured"
+      ],
+      [
+        "claudeAgent",
+        "claudeAgent",
+        "unconfigured"
+      ],
+      [
+        "cursor",
+        "cursor",
+        "unconfigured"
+      ],
+      [
+        "grok",
+        "grok",
+        "unconfigured"
+      ],
+      [
+        "opencode",
+        "opencode",
+        "unconfigured"
+      ],
+      [
+        "antigravity",
+        "antigravity",
+        "unconfigured"
+      ],
+      [
+        "fx",
+        "fx",
+        "unconfigured"
+      ],
+      [
+        "kiro",
+        "kiro",
+        "unconfigured"
+      ],
+      [
+        "muse",
+        "muse",
+        "unconfigured"
+      ],
+      [
+        "pi",
+        "pi",
+        "unconfigured"
+      ]
+    ]
+  },
+  {
+    "name": "Duplicate create is rejected",
+    "status": "PASS",
+    "observed": {
+      "ok": false
+    }
+  },
+  {
+    "name": "Metadata update and auth configuration preserve credentials/home",
+    "status": "PASS",
+    "observed": {
+      "label": "Work Renamed",
+      "credentialReachedProvider": true,
+      "homeRetained": true
+    }
+  },
+  {
+    "name": "Preferred default persists across daemon/engine restart",
+    "status": "PASS",
+    "observed": {
+      "default": "codex-work"
+    }
+  },
+  {
+    "name": "Default Work thread creation",
+    "status": "PASS",
+    "observed": {
+      "environmentId": "70fd977e-e134-4307-83a9-9f93f15635d6",
+      "kind": "agent-thread",
+      "providerId": "codex",
+      "providerInstanceId": "codex-work",
+      "nativeId": "fb4180d4-6c42-4c52-afd9-e73b2aa35799"
+    }
+  },
+  {
+    "name": "Explicit Personal thread creation",
+    "status": "PASS",
+    "observed": {
+      "environmentId": "70fd977e-e134-4307-83a9-9f93f15635d6",
+      "kind": "agent-thread",
+      "providerId": "codex",
+      "providerInstanceId": "codex-personal",
+      "nativeId": "beb00a78-ee65-4a7a-bbc4-6bfd4bc9fe30"
+    }
+  },
+  {
+    "name": "Unhealthy preferred default falls back to healthy profile",
+    "status": "PASS",
+    "observed": {
+      "environmentId": "70fd977e-e134-4307-83a9-9f93f15635d6",
+      "kind": "agent-thread",
+      "providerId": "codex",
+      "providerInstanceId": "codex-personal",
+      "nativeId": "59e994bf-0598-4359-96b3-56673f193e12"
+    }
+  },
+  {
+    "name": "Removing default clears preference and removes profile",
+    "status": "PASS",
+    "observed": {
+      "settings": {},
+      "workAbsent": true
+    }
+  },
+  {
+    "name": "Removed default falls back to remaining healthy profile",
+    "status": "PASS",
+    "observed": {
+      "environmentId": "70fd977e-e134-4307-83a9-9f93f15635d6",
+      "kind": "agent-thread",
+      "providerId": "codex",
+      "providerInstanceId": "codex-personal",
+      "nativeId": "4369f763-a723-42f1-9b37-a2cc61c5cc70"
+    }
+  },
+  {
+    "name": "Secrets excluded from settings, snapshots, state and daemon logs",
+    "status": "PASS",
+    "observed": {
+      "plaintextFound": false
+    }
+  },
+  {
+    "name": "Graceful shutdown cleans socket",
+    "status": "PASS",
+    "observed": {
+      "socketAbsent": true
+    }
+  },
+  {
+    "name": "Implementation source unchanged",
+    "status": "PASS",
+    "observed": {
+      "head": "89fc8679d7c98196ea244c8fa274726576cef7c5"
+    }
+  }
+]

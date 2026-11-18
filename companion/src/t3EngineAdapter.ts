@@ -51,6 +51,7 @@ import { resolveServerConfig } from "../../vendor/t3code/apps/server/src/cli/con
 import * as ServerConfig from "../../vendor/t3code/apps/server/src/config.ts";
 import { runServer } from "../../vendor/t3code/apps/server/src/server.ts";
 import { createCompanion, normalizeAnswerMap } from "./companion.ts";
+import { inferProviderId } from "./providerIdentity.ts";
 import { redactSecrets, sanitizeDisplayLabel } from "./privacy.ts";
 import {
   type AttentionRequest,
@@ -217,13 +218,6 @@ export function launchDesktopBrowser(url: string): void {
   } catch {
     spawnDetachedFallback("xdg-open", [url]);
   }
-}
-
-function inferProviderId(providerInstanceId?: string): string {
-  if (!providerInstanceId) return "unknown";
-  const separatorIdx = providerInstanceId.indexOf(":");
-  const base = separatorIdx >= 0 ? providerInstanceId.slice(0, separatorIdx) : providerInstanceId;
-  return base.trim() || "unknown";
 }
 
 function resolveTargetInstance(input: ProviderTarget): {
@@ -848,7 +842,6 @@ export async function startCompanionRuntime(
   const questionsByRequestId = new Map<string, ReadonlyArray<any>>();
   const authFlowIdsByInstance = new Map<string, string>();
   const providerIdByInstanceId = new Map<string, string>();
-  const providerEnabledByInstanceId = new Map<string, boolean | undefined>();
   let epoch = Date.now();
   let lastEngineSequence = 0;
   let adapterSequence = 0;
@@ -896,15 +889,10 @@ export async function startCompanionRuntime(
     try {
       const config: any = await Effect.runPromise(rpcClient["server.getConfig"]({}));
       const providerInstancesSettings = config.settings?.providerInstances ?? {};
-      providerEnabledByInstanceId.clear();
       for (const [instId, inst] of Object.entries<any>(providerInstancesSettings)) {
         if (inst?.driver) {
           providerIdByInstanceId.set(instId, String(inst.driver));
         }
-        providerEnabledByInstanceId.set(
-          instId,
-          typeof inst?.enabled === "boolean" ? inst.enabled : undefined,
-        );
       }
       if (Array.isArray(config.providers) && config.providers.length > 0) {
         const mapped = config.providers.map((p: any) =>
@@ -1261,7 +1249,6 @@ export async function startCompanionRuntime(
           }),
         );
         providerIdByInstanceId.delete(trimmedInstanceId);
-        providerEnabledByInstanceId.delete(trimmedInstanceId);
         authFlowIdsByInstance.delete(trimmedInstanceId);
         try {
           await Effect.runPromise(
@@ -1316,14 +1303,21 @@ export async function startCompanionRuntime(
     const mergedConfig = buildProviderConfigObject(input);
     const trimmedDisplayName = input.displayName?.trim();
     const trimmedAccentColor = input.accentColor?.trim();
-    const resolvedEnabled =
-      input.enabled !== undefined
-        ? input.enabled
-        : input.operation === "upsert"
-          ? providerEnabledByInstanceId.get(trimmedInstanceId)
-          : undefined;
-
     try {
+      // Native upsert replaces the whole envelope. Read current settings at mutation time
+      // and echo redacted secret markers/references so the engine retains their values.
+      const current = input.operation === "upsert"
+        ? (await Effect.runPromise(rpcClient["server.getConfig"]({}))).settings.providerInstances[instanceId]
+        : undefined;
+      const currentConfig = current?.config;
+      const config = Object.keys(mergedConfig).length > 0
+        ? {
+            ...(currentConfig && typeof currentConfig === "object" && !Array.isArray(currentConfig)
+              ? currentConfig
+              : {}),
+            ...mergedConfig,
+          }
+        : currentConfig;
       await Effect.runPromise(
         rpcClient["server.updateSettings"]({
           patch: {},
@@ -1331,20 +1325,18 @@ export async function startCompanionRuntime(
             operation: input.operation,
             instanceId,
             instance: {
+              ...current,
               driver,
               ...(trimmedDisplayName ? { displayName: trimmedDisplayName } : {}),
               ...(trimmedAccentColor ? { accentColor: trimmedAccentColor } : {}),
-              ...(resolvedEnabled !== undefined ? { enabled: resolvedEnabled } : {}),
+              ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
               ...(environmentEntries !== undefined ? { environment: environmentEntries } : {}),
-              ...(Object.keys(mergedConfig).length > 0 ? { config: mergedConfig } : {}),
+              ...(config !== undefined ? { config } : {}),
             },
           },
         }),
       );
       providerIdByInstanceId.set(trimmedInstanceId, driver);
-      if (resolvedEnabled !== undefined) {
-        providerEnabledByInstanceId.set(trimmedInstanceId, resolvedEnabled);
-      }
       try {
         await Effect.runPromise(
           rpcClient["server.refreshProviders"]({

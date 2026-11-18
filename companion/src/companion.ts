@@ -2,6 +2,7 @@ import * as FS from "node:fs";
 import * as Path from "node:path";
 import { randomUUID } from "node:crypto";
 
+import { inferProviderId } from "./providerIdentity.ts";
 import {
   sanitizeDisplayLabel,
   sanitizeEndpointUrl,
@@ -807,21 +808,6 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         };
       }
 
-      const inferDriverFromInstanceId = (instanceId: string): string => {
-        if (instanceId.includes(":")) {
-          const prefix = instanceId.split(":")[0]!.trim();
-          if (prefix) return prefix;
-        }
-        if (
-          instanceId === "claudeAgent" ||
-          instanceId.startsWith("claude-") ||
-          instanceId.startsWith("claude_")
-        ) {
-          return "claudeAgent";
-        }
-        return "codex";
-      };
-
       const selectPreferredOrHealthyInstance = (
         candidates: ReadonlyArray<{ readonly instanceId: string; readonly providerId: string; readonly status: string }>,
         defaultId: string | undefined,
@@ -860,7 +846,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
             providerId:
               requestedProviderId ||
               matched?.providerId ||
-              inferDriverFromInstanceId(requestedInstanceId),
+              inferProviderId(requestedInstanceId),
             providerInstanceId: requestedInstanceId,
           };
         }
@@ -886,7 +872,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
 
         if (defaultId && providers.length === 0) {
           return {
-            providerId: inferDriverFromInstanceId(defaultId),
+            providerId: inferProviderId(defaultId),
             providerInstanceId: defaultId,
           };
         }

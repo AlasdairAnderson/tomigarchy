@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "candidate": {
+    "commit": "89fc8679d7c98196ea244c8fa274726576cef7c5",
+    "tree": "e214d62ee2bef8db0da2d92b162eefd6d953df08",
+    "sourceFingerprint": "492389b994fc6bf969295eef1db67e7a43d042c519cfde0754918c0e6497dfcb",
+    "clean": false
+  },
+  "base": "96de2b2d8069d3e5a6b394a3e6a799f577b9d51a",
+  "reviewer": "independent standards_v4 and spec_v4 agents; aggregated by root",
+  "recordedAt": "2026-11-17T19:29:59.006806+00:00",
+  "reviewStatus": "approved",
+  "resolution": "resolved",
+  "completionReady": false,
+  "missing": [
+    "owner planHash",
+    "clean committed candidate"
+  ],
+  "references": [
+    "/tmp/tomigarchy-verify55-WT5kwlSk/review-evidence.md",
+    "/home/kingbooty/.t3/worktrees/tomigarchy/t3-5f98335d-c53020fce379d910/.scratch/resolve-findings/issue-55/report.md"
+  ]
+}

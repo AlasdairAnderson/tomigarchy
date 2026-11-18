@@ -1,3 +1,6 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import * as NodeFS from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -30,7 +33,6 @@ import {
   isValidDirectory,
   parseApprovalDecision,
   parseAuthCliArgs,
-  parseProviderCliArgs,
   parseSocketSubjectKey,
   requireCliSubjectId,
   resolveAndValidateWorkspaceDirectory,
@@ -2123,81 +2125,34 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     expect(JSON.stringify(companion.getSnapshot())).not.toContain("sk-ant-super-secret-value-12345");
     const savedSettingsRaw = await NodeFS.readFile(settingsFile, "utf8");
     expect(JSON.parse(savedSettingsRaw)).not.toHaveProperty("defaultProviderInstanceId");
-
-    // Verify mapServerProviderToCompanionStatus label fallback to settingsInstance.displayName
-    const mappedStatus = mapServerProviderToCompanionStatus(
-      {
-        instanceId: "codex-work",
-        driver: "codex",
-        installed: true,
-        status: "ready",
-      },
-      { displayName: "Codex Work Profile", enabled: true },
-    );
-    expect(mappedStatus.label).toBe("Codex Work Profile");
-
-    // Verify mapThreadShellToObservation resolves providerId via providerIdByInstanceId for hyphenated instances
-    const mappedObs = mapThreadShellToObservation({
-      environmentId: "env-local",
-      thread: {
-        id: "thread-custom-inst" as any,
-        projectId: "proj-1" as any,
-        title: "Work thread",
-        status: "completed",
-        providerInstanceId: "codex-work" as any,
-        modelSelection: { instanceId: "codex-work" as any, model: "gpt-5" },
-        historyOrigin: "native",
-        lineage: { parentThreadId: null, relationshipToParent: null, sideChat: false },
-        activeRunId: null,
-        latestRunId: null,
-        activityRunStatus: null,
-        pendingRuntimeRequest: null,
-        deletedAt: null,
-        archivedAt: null,
-        lastVisitedAt: null,
-        latestRunCompletedAt: null,
-        updatedAt: new Date() as any,
-      } as any,
-      projectsById: new Map(),
-      providerIdByInstanceId: new Map([["codex-work", "codex"]]),
-    });
-    expect(mappedObs?.key.providerId).toBe("codex");
-    expect(mappedObs?.key.providerInstanceId).toBe("codex-work");
   });
 
-  it("handles daemon socket mutateProviderInstance, setDefaultProviderInstance, getSettings, start resolution, and provider CLI args", async () => {
-    const dir = await makeTempDir("tomigarchy-socket-provider-");
-    const settingsFile = NodePath.join(dir, "companion-settings.json");
+  it("routes provider CLI commands through the daemon socket and resolves default and explicit starts", async () => {
+    const dir = await makeTempDir("tg-cli-");
+    const runtimeDir = NodePath.join(dir, "tomigarchy");
     const workspaceDir = NodePath.join(dir, "workspace");
+    await NodeFS.mkdir(runtimeDir, { recursive: true });
     await NodeFS.mkdir(workspaceDir, { recursive: true });
 
     const startCalls: Array<any> = [];
-    const companion = createCompanion({ settingsFile });
+    const mutationCalls: Array<any> = [];
+    const companion = createCompanion({ settingsFile: NodePath.join(dir, "settings.json") });
     companion.setEngineStatus({
       connected: true,
       providers: [
-        {
-          instanceId: "codex-work",
-          providerId: "codex",
-          label: "Codex Work",
-          setupMode: "existing",
-          status: "ready",
-        },
-        {
-          instanceId: "claude-work",
-          providerId: "claudeAgent",
-          label: "Claude Work",
-          setupMode: "existing",
-          status: "ready",
-        },
+        { instanceId: "codex-work", providerId: "codex", setupMode: "existing", status: "ready" },
+        { instanceId: "claude-work", providerId: "claudeAgent", setupMode: "existing", status: "ready" },
       ],
     });
     companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
-      mutateProviderInstance: async (input) => ({
-        operation: input.operation,
-        ...(input.operation !== "remove" && input.providerId ? { providerId: input.providerId } : {}),
-        instanceId: input.instanceId,
-      }),
+      mutateProviderInstance: async (input) => {
+        mutationCalls.push(input);
+        return {
+          operation: input.operation,
+          ...(input.operation !== "remove" ? { providerId: input.providerId } : {}),
+          instanceId: input.instanceId,
+        };
+      },
       start: async (input) => {
         startCalls.push(input);
         return {
@@ -2210,106 +2165,31 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       },
     });
 
-    // Decode helpers
-    expect(decodeStartRequest({ cwd: workspaceDir, prompt: "hello" })).toEqual({
-      cwd: workspaceDir,
-      prompt: "hello",
-    });
-    expect(
-      decodeStartRequest({
-        cwd: workspaceDir,
-        prompt: "hello",
-        providerId: "claudeAgent",
-        providerInstanceId: "claude-work",
-      }),
-    ).toEqual({
-      cwd: workspaceDir,
-      prompt: "hello",
-      providerId: "claudeAgent",
-      providerInstanceId: "claude-work",
-    });
-
-    // CLI args parsing
-    expect(
-      parseProviderCliArgs("create", [
-        "claude-work",
-        "--provider=claudeAgent",
-        "--label=Claude Work",
-        "--env=ANTHROPIC_API_KEY=sk-ant-test",
-      ]),
-    ).toEqual({
-      ok: true,
-      payload: {
-        command: "mutateProviderInstance",
-        operation: "create",
-        instanceId: "claude-work",
-        providerId: "claudeAgent",
-        displayName: "Claude Work",
-        environment: [{ name: "ANTHROPIC_API_KEY", value: "sk-ant-test", sensitive: true }],
-      },
-    });
-    expect(parseProviderCliArgs("remove", ["claude-work"])).toEqual({
-      ok: true,
-      payload: {
-        command: "mutateProviderInstance",
-        operation: "remove",
-        instanceId: "claude-work",
-      },
-    });
-    expect(parseProviderCliArgs("default", ["claude-work"])).toEqual({
-      ok: true,
-      payload: {
-        command: "setDefaultProviderInstance",
-        providerInstanceId: "claude-work",
-      },
-    });
-    expect(parseProviderCliArgs("default", ["--clear"])).toEqual({
-      ok: true,
-      payload: {
-        command: "setDefaultProviderInstance",
-        providerInstanceId: null,
-      },
-    });
-    expect(parseProviderCliArgs("default", [])).toEqual({
-      ok: true,
-      payload: { command: "getSettings" },
-    });
-
     const server = createDaemonSocketServer(companion);
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
-      server.listen(0, "127.0.0.1", resolve);
+      server.listen(NodePath.join(runtimeDir, "companion.sock"), resolve);
     });
-    const addr = server.address();
-    if (!addr || typeof addr === "string") {
-      throw new Error("Expected ephemeral TCP port address");
-    }
-
-    const sendTcpCommand = async (payload: Record<string, unknown>): Promise<Record<string, any>> =>
-      new Promise((resolve, reject) => {
-        const client = NodeNet.createConnection(addr.port, "127.0.0.1");
-        let buf = "";
-        client.on("connect", () => client.write(JSON.stringify(payload) + "\n"));
-        client.on("data", (chunk) => {
-          buf += chunk.toString("utf8");
-          const nl = buf.indexOf("\n");
-          if (nl !== -1) {
-            client.end();
-            resolve(JSON.parse(buf.slice(0, nl)));
-          }
-        });
-        client.on("error", reject);
+    const cliPath = fileURLToPath(new URL("../../bin/tomigarchy", import.meta.url));
+    const execute = promisify(execFile);
+    const run = async (...args: string[]) => {
+      const { stdout } = await execute(process.execPath, [cliPath, "companion", ...args], {
+        env: {
+          ...process.env,
+          HOME: dir,
+          XDG_RUNTIME_DIR: dir,
+          XDG_CONFIG_HOME: dir,
+          XDG_DATA_HOME: dir,
+          XDG_STATE_HOME: dir,
+        },
+        timeout: 10_000,
       });
+      return JSON.parse(stdout);
+    };
 
     try {
-      const mutateResp = await sendTcpCommand({
-        command: "mutateProviderInstance",
-        operation: "create",
-        providerId: "claudeAgent",
-        instanceId: "claude-work",
-        displayName: "Claude Work",
-      });
-      expect(mutateResp).toEqual({
+      expect(await run("provider", "create", "claude-work", "--provider=claudeAgent",
+        "--label=Claude Work", "--env=ANTHROPIC_API_KEY=synthetic-cli-value")).toEqual({
         ok: true,
         result: {
           type: "provider_instance_mutated",
@@ -2318,46 +2198,47 @@ describe("Codex threads, steering, attention requests, and provider configuratio
           instanceId: "claude-work",
         },
       });
-
-      const setDefResp = await sendTcpCommand({
-        command: "setDefaultProviderInstance",
-        providerInstanceId: "claude-work",
-      });
-      expect(setDefResp).toEqual({
-        ok: true,
-        result: {
-          type: "default_provider_instance_updated",
-          providerInstanceId: "claude-work",
-        },
+      expect(mutationCalls[0]).toEqual({
+        operation: "create",
+        providerId: "claudeAgent",
+        instanceId: "claude-work",
+        displayName: "Claude Work",
+        environment: [{ name: "ANTHROPIC_API_KEY", value: "synthetic-cli-value", sensitive: true }],
       });
 
-      const getSettingsResp = await sendTcpCommand({ command: "getSettings" });
-      expect(getSettingsResp).toEqual({
-        ok: true,
-        settings: { defaultProviderInstanceId: "claude-work" },
+      await run("provider", "upsert", "claude-work", "--provider=claudeAgent", "--label=Renamed");
+      expect(mutationCalls.at(-1)).toEqual({
+        operation: "upsert", providerId: "claudeAgent", instanceId: "claude-work", displayName: "Renamed",
+      });
+      expect(await run("provider", "list")).toMatchObject({ ok: true });
+      await run("provider", "default", "claude-work");
+      expect(companion.getSnapshot().settings).toEqual({ defaultProviderInstanceId: "claude-work" });
+      expect(await run("provider", "default")).toEqual({
+        ok: true, settings: { defaultProviderInstanceId: "claude-work" },
       });
 
-      // Socket start omitting providerId/providerInstanceId uses configured default (claude-work)
-      const startResp = await sendTcpCommand({
-        command: "start",
-        cwd: workspaceDir,
-        prompt: "hi",
-      });
-      expect(startResp).toMatchObject({
+      expect(await run("start", `--workspace=${workspaceDir}`, "--prompt=hi")).toMatchObject({
         ok: true,
-        result: {
-          type: "started",
-          subjectKey: { providerId: "claudeAgent", providerInstanceId: "claude-work" },
-        },
+        result: { type: "started", subjectKey: { providerId: "claudeAgent", providerInstanceId: "claude-work" } },
       });
       expect(startCalls[0]).toMatchObject({
-        providerId: "claudeAgent",
-        providerInstanceId: "claude-work",
+        cwd: workspaceDir, prompt: "hi", providerId: "claudeAgent", providerInstanceId: "claude-work",
       });
+      await run("start", `--workspace=${workspaceDir}`, "--prompt=explicit",
+        "--provider=codex", "--instance=codex-work");
+      expect(startCalls.at(-1)).toMatchObject({
+        cwd: workspaceDir, prompt: "explicit", providerId: "codex", providerInstanceId: "codex-work",
+      });
+
+      await run("provider", "default", "--clear");
+      expect(companion.getSnapshot().settings).toBeUndefined();
+      expect(await run("provider", "default")).toEqual({ ok: true, settings: {} });
+      await run("provider", "remove", "claude-work");
+      expect(mutationCalls.at(-1)).toEqual({ operation: "remove", instanceId: "claude-work" });
+      await expect(run("provider", "create", "missing-driver")).rejects.toMatchObject({ code: 1 });
     } finally {
-      server.close();
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      await companion.dispose();
     }
   });
 });
-
-

@@ -703,9 +703,14 @@ rl.on("line", (line) => {
       NodeFS.mkdir(codexPersonalHome, { recursive: true }),
     ]);
 
+    const probeLog = NodePath.join(root, "provider-probes.jsonl");
     const mockCodexPath = NodePath.join(customBinDir, "codex");
     const mockCodexScript = `#!${process.execPath}
 const readline = require("node:readline");
+require("node:fs").appendFileSync(${JSON.stringify(probeLog)}, JSON.stringify({
+  home: process.env.CODEX_HOME,
+  hasWorkCredential: process.env.WORK_ACCOUNT_TOKEN === "sk-ant-live-secret-987654321",
+}) + "\\n");
 const args = process.argv.slice(2);
 if (args[0] === "--version") {
   process.stdout.write("codex-cli 0.166.0\\n");
@@ -793,6 +798,7 @@ rl.on("line", (line) => {
         engine: {
           mode: "managed-headless",
           homeDir,
+          baseDir: NodePath.join(root, "engine"),
           cwd: workspaceDir,
           env: {
             PATH: emptyPathDir,
@@ -813,6 +819,8 @@ rl.on("line", (line) => {
       providerId: "codex",
       instanceId: "codex-work",
       displayName: "Codex Work Initial",
+      accentColor: "#123456",
+      environment: [{ name: "WORK_ACCOUNT_TOKEN", value: secretApiKey, sensitive: true }],
       setupMode: "existing",
       binaryPath: mockCodexPath,
       homePath: codexWorkHome,
@@ -823,6 +831,11 @@ rl.on("line", (line) => {
       providerId: "codex",
       instanceId: "codex-work",
     });
+
+    const engineSettingsPath = NodePath.join(root, "engine", "config", "settings.json");
+    const readWorkProfile = async () =>
+      JSON.parse(await NodeFS.readFile(engineSettingsPath, "utf8")).providerInstances["codex-work"];
+    const originalWorkProfile = await readWorkProfile();
 
     // Duplicate create is rejected
     await expect(
@@ -835,17 +848,27 @@ rl.on("line", (line) => {
       }),
     ).rejects.toThrow();
 
-    // Upsert updates codex-work displayName cleanly
+    await NodeFS.writeFile(probeLog, "");
+    // Metadata-only updates retain engine-owned credentials and launch settings.
     await runtime1.companion.dispatch({
       type: "mutateProviderInstance",
       operation: "upsert",
       providerId: "codex",
       instanceId: "codex-work",
       displayName: "Codex Work",
-      setupMode: "existing",
-      binaryPath: mockCodexPath,
-      homePath: codexWorkHome,
     });
+
+    expect(await readWorkProfile()).toEqual({ ...originalWorkProfile, displayName: "Codex Work" });
+
+    await runtime1.companion.dispatch({
+      type: "configureProvider",
+      providerId: "codex",
+      instanceId: "codex-work",
+      setupMode: "existing",
+    });
+    expect(await readWorkProfile()).toEqual({ ...originalWorkProfile, displayName: "Codex Work", enabled: true });
+    const probes = (await NodeFS.readFile(probeLog, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+    expect(probes).toContainEqual({ home: codexWorkHome, hasWorkCredential: true });
 
     await runtime1.companion.dispatch({
       type: "mutateProviderInstance",
@@ -900,9 +923,7 @@ rl.on("line", (line) => {
     });
 
     // Verify no plaintext secret leaked in companion files, T3 settings.json, snapshot, or logs
-    const t3SettingsRaw = await NodeFS.readFile(NodePath.join(homeDir, ".t3", "userdata", "settings.json"), "utf8").catch(
-      async () => await NodeFS.readFile(NodePath.join(homeDir, ".config", "t3code", "settings.json"), "utf8").catch(() => ""),
-    );
+    const t3SettingsRaw = await NodeFS.readFile(engineSettingsPath, "utf8");
     expect(t3SettingsRaw).not.toContain(secretApiKey);
     expect(await NodeFS.readFile(snapshotFile, "utf8")).not.toContain(secretApiKey);
     expect(logs.join("\n")).not.toContain(secretApiKey);

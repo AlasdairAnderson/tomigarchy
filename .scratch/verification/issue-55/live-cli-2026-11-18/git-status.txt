@@ -1,0 +1,9 @@
+## t3/implement-issue-55
+ M companion/src/companion.ts
+ M companion/src/t3EngineAdapter.ts
+ M companion/test/codex-threads-and-auth.test.ts
+ M companion/test/t3-engine-integration.test.ts
+?? .scratch/resolve-findings/issue-55/
+?? .scratch/review-55/
+?? .scratch/verification/issue-55/
+?? companion/src/providerIdentity.ts

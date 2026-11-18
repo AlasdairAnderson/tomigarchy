@@ -1,0 +1,21 @@
+[06:11:14.297] INFO (#545): Listening on http://127.0.0.1:42997
+[06:11:14.315] INFO (#542): agent activity publishing standby; waiting for T3 Connect link reconciliation
+[06:11:14.315] INFO (#542): V2 orchestration recovery completed
+  {
+    terminalizedRuns: 0,
+    stoppedSessions: 0,
+    closedRequests: 0,
+    retiredEffects: 0,
+    requeuedEffects: 0
+  }
+[tomigarchy-companion] Daemon listening on /tmp/tg55-live-s34s5ldb/xdg_runtime_dir/tomigarchy/companion.sock
+[tomigarchy-companion] Presentation snapshot: /tmp/tg55-live-s34s5ldb/xdg_state_home/tomigarchy/snapshot.json
+[tomigarchy-companion] Shutting down...
+[06:11:36.094] INFO (#56): V2 orchestration shutdown reconciliation completed
+  {
+    terminalizedRuns: 0,
+    stoppedSessions: 0,
+    closedRequests: 0,
+    retiredEffects: 0,
+    requeuedEffects: 0
+  }
