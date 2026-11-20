@@ -1,0 +1,10 @@
+note: You are running `vp test` as a Vite+ built-in command. If you meant to run the test npm script, use `vpr test` instead.
+
+ RUN  v5.0.5 /home/kingbooty/.t3/worktrees/tomigarchy/t3-8969fb9f-3ef242e7c408ce97/companion
+
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  07:17:19
+   Duration  5.21s (tests 51%, import 35%, transform 14%)
+

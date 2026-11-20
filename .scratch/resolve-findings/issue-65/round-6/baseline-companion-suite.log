@@ -1,0 +1,169 @@
+[WARN] The store at /home/kingbooty/.local/share/pnpm/store/v11 is not used because packages cannot be hard linked from it into this project. Using the store at /tmp/.pnpm-store/v11 instead. Set storeDir to choose the store.
+Error: ERR_PNPM_CATALOG_ENTRY_NOT_FOUND_FOR_SPEC
+
+  × installing dependencies
+  ╰─▶ Failed to resolve dependency tree: No catalog entry '@effect/vitest' was
+      found for catalog 'default'.
+
+[WARN] The install that runs before scripts failed, so your node_modules may be out of sync with your lockfile. Set "verifyDepsBeforeRun: false" to skip this install.
+note: You are running `vp test` as a Vite+ built-in command. If you meant to run the test npm script, use `vpr test` instead.
+
+ RUN  v5.0.5 /tmp/tomigarchy-round6-baseline-6d53246p/companion
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[19:31:32.282] INFO (#2055): Migrations ran successfully
+  migrations: [
+    '1_OrchestrationEvents',
+    '2_OrchestrationCommandReceipts',
+    '3_CheckpointDiffBlobs',
+    '4_ProviderSessionRuntime',
+    '5_Projections',
+    '6_ProjectionThreadSessionRuntimeModeColumns',
+    '7_ProjectionThreadMessageAttachments',
+    '8_ProjectionThreadActivitySequence',
+    '9_ProviderSessionRuntimeMode',
+    '10_ProjectionThreadsRuntimeMode',
+    '11_OrchestrationThreadCreatedRuntimeMode',
+    '12_ProjectionThreadsInteractionMode',
+    '13_ProjectionThreadProposedPlans',
+    '14_ProjectionThreadProposedPlanImplementation',
+    '15_ProjectionTurnsSourceProposedPlan',
+    '16_CanonicalizeModelSelections',
+    '17_ProjectionThreadsArchivedAt',
+    '18_ProjectionThreadsArchivedAtIndex',
+    '19_ProjectionSnapshotLookupIndexes',
+    '20_AuthAccessManagement',
+    '21_AuthSessionClientMetadata',
+    '22_AuthSessionLastConnectedAt',
+    '23_ProjectionThreadShellSummary',
+    '24_BackfillProjectionThreadShellSummary',
+    '25_CleanupInvalidProjectionPendingApprovals',
+    '26_CanonicalizeModelSelectionOptions',
+    '27_ProviderSessionRuntimeInstanceId',
+    '28_ProjectionThreadSessionInstanceId',
+    '29_ProjectionThreadDetailOrderingIndexes',
+    '30_ProjectionThreadShellArchiveIndexes',
+    '31_AuthAuthorizationScopes',
+    '32_AuthPairingProofKeyThumbprint',
+    '33_ProjectionThreadsSettled',
+    '34_ProjectionThreadsSnoozed',
+    '35_ProjectionThreadTitleRegeneration',
+    '36_ProjectionThreadsPinned',
+    '37_ProjectionTurnsKeysetIndex',
+    '38_ProjectionThreadsPinOrderKey',
+    '39_ProjectionProjectsDefaultThreadEnvMode',
+    '40_ProjectionProjectFaviconPath',
+    '41_AuthSessionClientConnection',
+    '42_ProjectionThreadLinkedPullRequest',
+    '43_ProjectionThreadsUnsettledAt',
+    '44_ClearAutomaticProjectModelDefaults',
+    '45_ProjectionProjectsAutoPull',
+    '46_RepairAutomaticSettlementTimestamps',
+    '47_ProjectionProjectIcon',
+    '48_ProjectionThreadBranchPullRequest',
+    '49_ProjectionThreadsActiveOrderKey',
+    '50_ProjectionThreadPullRequests',
+    '51_ProjectionThreadMessageContext',
+    '52_ProjectionThreadTitleState',
+    '53_PullRequestFilesViewed',
+    '54_ProjectionThreadsAutoSettleDisabledAt',
+    '55_OrchestrationV2',
+    '56_RemoveRedundantProjectionIndexes',
+    '57_ScheduledTaskWebhooks',
+    '58_WebhookRelayDeliveries',
+    '59_McpAppModelContext',
+    '60_ThreadSnapshotWindowIndexes',
+    '61_PullRequestReviewGuides',
+    '62_ThreadFailureLookupIndex',
+    '63_DropUnusedV1Projections',
+    '64_CanonicalizeThreadPullRequestLinks',
+    '65_CodexUsageNativeTurnIndex',
+    '66_RepairClientSettlementTimestamps',
+    '67_WebhookDedupe',
+    '68_ShellStopRequestIndex',
+    '69_ThreadMessageSearch',
+    '70_PeerLinks',
+    '71_PeerLinkFence',
+    '72_WaitingLinkRequestIndex',
+    '73_ActiveTurnItemIndexes',
+    '74_ExcludeAttachmentPlaceholdersFromSearch',
+    '75_SubagentDeliveryState',
+    '76_ProjectionProjectsPinArchive',
+    '77_RepairBooleanSettledOverride',
+    '78_DropOrchestrationEventCorrelationIndex',
+    '79_DelegatedRecoveryIndexes',
+    '80_ScheduledTaskThreadMode'
+  ]
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[19:31:32.498] INFO (#2759): Listening on http://127.0.0.1:34299
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[19:31:32.511] INFO (#2756): agent activity publishing standby; waiting for T3 Connect link reconciliation
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[19:31:32.511] INFO (#2756): V2 orchestration recovery completed
+  {
+    terminalizedRuns: 0,
+    stoppedSessions: 0,
+    closedRequests: 0,
+    retiredEffects: 0,
+    requeuedEffects: 0
+  }
+
+stdout | test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+[19:31:32.654] INFO (#2013): V2 orchestration shutdown reconciliation completed
+  {
+    terminalizedRuns: 0,
+    stoppedSessions: 0,
+    closedRequests: 0,
+    retiredEffects: 0,
+    requeuedEffects: 0
+  }
+
+ ❯ test/t3-engine-integration.test.ts (2 tests | 1 failed) 13391ms
+   ❯ Live headless T3 engine and external-local companion integration (2)
+     × connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect 11475ms
+ ❯ test/avatar-pack.test.ts (8 tests | 1 failed) 15ms
+   ❯ Avatar pack manifest validation, animation resolution, and fallback safety (8)
+     × verifies bundled starter avatar in repository 7ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/avatar-pack.test.ts > Avatar pack manifest validation, animation resolution, and fallback safety > verifies bundled starter avatar in repository
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ test/avatar-pack.test.ts:190:44
+    188|   it("verifies bundled starter avatar in repository", () => {
+    189|     const repoStarterPath = Path.resolve(__dirname, "../../avatars/sta…
+    190|     expect(FS.existsSync(repoStarterPath)).toBe(true);
+       |                                            ^
+    191|
+    192|     const raw = JSON.parse(FS.readFileSync(repoStarterPath, "utf8"));
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  test/t3-engine-integration.test.ts > Live headless T3 engine and external-local companion integration > connects to an explicitly configured external-local T3 server without reading ~/.t3 and marks retained subjects stale on disconnect
+Error: Timed out waiting for companion snapshot condition; latest={"schemaVersion":1,"revision":15,"generatedAt":"2026-11-17T19:31:43.076Z","engine":{"mode":"external-local","connected":false,"endpoint":"http://127.0.0.1:34299/","environmentId":"2dbe3dcb-5e57-4450-98e8-6abcc616f70c","diagnostic":"Engine WebSocket connection closed","providers":[{"instanceId":"codex","providerId":"codex","setupMode":"existing","status":"ready","authMethod":"cli","accountLabel":"CLI Login"}]},"aggregate":{"priority":"idle","freshness":"stale","hasStaleSubjects":true,"hasUnknownSubjects":false,"counts":{"total":0,"attention":0,"failed":0,"unreadOutcome":0,"running":0,"idle":0,"stale":0,"unknown":0}},"subjects":[]}
+ ❯ Timeout._onTimeout test/t3-engine-integration.test.ts:55:9
+     53|       unsubscribe();
+     54|       reject(
+     55|         new Error(
+       |         ^
+     56|           `Timed out waiting for companion snapshot condition; latest=…
+     57|         ),
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  2 failed | 5 passed (7)
+      Tests  2 failed | 48 passed (50)
+   Start at  19:31:21
+   Duration  33.34s (tests 42%, import 37%, transform 21%)
+

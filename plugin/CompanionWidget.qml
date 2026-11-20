@@ -5,7 +5,7 @@ import Quickshell.Io
 import qs.Ui
 import qs.Commons as Commons
 import qs.Commons
-import "AvatarLoader.js" as Loader
+import "AvatarLoader.js" as Helpers
 
 Panel {
   id: root
@@ -32,27 +32,39 @@ Panel {
   property var snapshot: null
   property string companionState: "stale"
   property string companionSummary: "Offline · Stale"
-  property bool newThreadDrawerOpen: false
+  property var _knownLiveAttentionIds: []
+  property bool _hasSeenConnectedSnapshot: false
+  property int chimeTriggerCount: 0
+
+  // Asymmetric navigation & drill-down state
+  property string activeTab: "chats"
+  property string selectedSubjectId: ""
 
   // Issue #56: Strictly in-memory active chat navigation, per-chat drafts, and paginated history
   property string selectedChatId: ""
   property var draftsBySubjectId: ({})
   property var historyBySubjectId: ({})
   property var pendingHistoryRefreshBySubject: ({})
-  readonly property var activeChats: Loader.getActiveChats(root.snapshot)
+  readonly property var activeChats: Helpers.getActiveChats(root.snapshot)
 
   // Avatar pack inventory
   property var availablePacks: []
   property string selectedAvatarId: "starter-sentinel"
   property var activeAvatarManifest: null
 
-  // Dual surface state (Docked bar mode vs Detached desktop pet mode)
+  // Dual surface & user settings state (Docked bar mode vs Detached desktop pet mode)
+  readonly property var externalToolKeys: ["terminalCommand", "editorCommand", "fileManagerCommand", "diffCommand"]
   property bool detached: false
+  property bool soundEnabled: false
+  property string terminalCommand: ""
+  property string editorCommand: ""
+  property string fileManagerCommand: ""
+  property string diffCommand: ""
   property int petX: -1
   property int petY: -1
   property var petScreen: root.screen || (root.bar ? root.bar.screen : null) || (Quickshell.screens && Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
 
-  readonly property string uiFont: bar ? bar.fontFamily : Style.font.family
+  readonly property string uiFont: bar ? bar.fontFamily : Commons.Style.font.family
   readonly property alias tooltipText: button.tooltipText
 
   readonly property int unreadCount: {
@@ -99,9 +111,13 @@ Panel {
     function approve(subjectId: string, requestId: string, turnId: string, decision: string): void { root.approveSubject(subjectId, requestId, turnId, decision) }
     function answer(subjectId: string, requestId: string, turnId: string, text: string): void { root.answerSubject(subjectId, requestId, turnId, text) }
     function startThread(workspace: string, prompt: string): void { root.startThread(workspace, prompt) }
-    function configureProvider(setupMode: string): void { root.configureProvider(setupMode) }
-    function authLogin(): void { root.authLogin() }
-    function authLogout(): void { root.authLogout() }
+    // Preserve the original IPC arities; instance-aware calls have explicit names.
+    function configureProvider(setupMode: string): void { root.configureProvider(setupMode, "", "") }
+    function authLogin(): void { root.authLogin("", "") }
+    function authLogout(): void { root.authLogout("", "") }
+    function configureProviderInstance(setupMode: string, instanceId: string, providerId: string): void { root.configureProvider(setupMode, instanceId, providerId) }
+    function authLoginInstance(instanceId: string, providerId: string): void { root.authLogin(instanceId, providerId) }
+    function authLogoutInstance(instanceId: string, providerId: string): void { root.authLogout(instanceId, providerId) }
   }
 
   // ------------------------------------------------------- State Ingestion
@@ -121,6 +137,42 @@ Panel {
     running: true
     repeat: true
     onTriggered: snapshotView.reload()
+  }
+
+  onSnapshotChanged: evaluateAttentionChime(root.snapshot)
+
+  function evaluateAttentionChime(data) {
+    if (!data || !data.engine || data.engine.connected === false) {
+      return
+    }
+    var nextIds = Helpers.collectLiveAttentionIds(data)
+    if (!root._hasSeenConnectedSnapshot) {
+      root._hasSeenConnectedSnapshot = true
+      root._knownLiveAttentionIds = nextIds
+      return
+    }
+    var newIds = Helpers.findNewLiveAttentionIds(root._knownLiveAttentionIds, nextIds)
+    root._knownLiveAttentionIds = nextIds
+    if (root.soundEnabled && newIds.length > 0) {
+      root.playAttentionChime()
+    }
+  }
+
+  function playAttentionChime() {
+    root.chimeTriggerCount += 1
+    if (Quickshell.env("TOMIGARCHY_DISABLE_AUDIO") === "1") {
+      return
+    }
+    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
+    var script = 'SOUND="/usr/share/sounds/freedesktop/stereo/bell.oga"; ' +
+      'if command -v canberra-gtk-play >/dev/null 2>&1; then canberra-gtk-play -i bell >/dev/null 2>&1; ' +
+      'elif [[ -r "$SOUND" ]] && command -v pw-play >/dev/null 2>&1; then pw-play "$SOUND" >/dev/null 2>&1; ' +
+      'elif [[ -r "$SOUND" ]] && command -v paplay >/dev/null 2>&1; then paplay "$SOUND" >/dev/null 2>&1; fi; true'
+    proc.command = ["bash", "-c", script]
+    proc.onExited.connect(function() {
+      proc.destroy()
+    })
+    proc.running = true
   }
 
   function handleSnapshotMissing() {
@@ -143,15 +195,15 @@ Panel {
   }
 
   function parseSnapshot(rawText) {
-    var data = Loader.safeJsonParse(rawText, null)
+    var data = Helpers.safeJsonParse(rawText, null)
     if (!data || typeof data !== "object" || data.schemaVersion !== 1) {
       handleSnapshotMissing()
       return
     }
     var prevRevision = root.snapshot && typeof root.snapshot.revision === "number" ? root.snapshot.revision : -1
     root.snapshot = data
-    root.companionState = Loader.resolveCompanionState(data)
-    root.companionSummary = Loader.statusSummary(data)
+    root.companionState = Helpers.resolveCompanionState(data)
+    root.companionSummary = Helpers.statusSummary(data)
     if (root.selectedChatId !== "" && data.revision !== prevRevision) {
       refreshOpenChatHistory()
     }
@@ -164,7 +216,7 @@ Panel {
     watchChanges: true
     printErrors: false
     onLoaded: {
-      var conf = Loader.safeJsonParse(text(), {})
+      var conf = Helpers.safeJsonParse(text(), {})
       if (conf && conf.avatarPack && conf.avatarPack !== root.selectedAvatarId) {
         root.selectedAvatarId = conf.avatarPack
         root.refreshActiveAvatar()
@@ -186,7 +238,52 @@ Panel {
           }
         }
       }
+      if (conf && typeof conf.soundEnabled === "boolean") {
+        root.soundEnabled = conf.soundEnabled
+      }
+      for (var k = 0; k < root.externalToolKeys.length; k++) {
+        var keyName = root.externalToolKeys[k]
+        if (conf && typeof conf[keyName] === "string") {
+          root[keyName] = conf[keyName]
+        }
+      }
     }
+  }
+
+  function selectTab(tabName) {
+    root.activeTab = Helpers.resolveEffectiveTab(root.detached, tabName)
+  }
+
+  function selectSubject(subjectId) {
+    root.selectedSubjectId = subjectId || ""
+    root.openChat(root.selectedSubjectId)
+    if (root.selectedSubjectId !== "") {
+      root.activeTab = "chats"
+    }
+  }
+
+  function clearSelectedSubject() {
+    root.selectedSubjectId = ""
+    root.goBackToMenu()
+  }
+
+  function openSettingsTab() {
+    root.activeTab = "settings"
+    if (root.detached) {
+      root.dock()
+    }
+    root.open()
+  }
+
+  function setSoundEnabled(enabled) {
+    root.soundEnabled = !!enabled
+    saveSettings()
+  }
+
+  function setToolOverride(key, value) {
+    if (root.externalToolKeys.indexOf(key) === -1) return
+    root[key] = String(value || "").trim()
+    saveSettings()
   }
 
   function selectAvatarPack(packId) {
@@ -229,7 +326,7 @@ Panel {
     var script = 'BASE=$(readlink -f -- "$1" 2>/dev/null || true); shift; for f in "$@"; do ' +
       'if [[ -n "$BASE" && -f "$f" ]]; then REAL=$(readlink -f -- "$f" 2>/dev/null || true); ' +
       'case "$REAL" in "$BASE"/*) SZ=$(stat -c %s -- "$REAL" 2>/dev/null || echo 999999); ' +
-      'if [[ "$SZ" -le ' + Loader.MAX_AVATAR_SOUND_BYTES + ' ]]; then echo "1"; else echo "0"; fi ;; ' +
+      'if [[ "$SZ" -le ' + Helpers.MAX_AVATAR_SOUND_BYTES + ' ]]; then echo "1"; else echo "0"; fi ;; ' +
       '*) echo "0" ;; esac; else echo "0"; fi; done'
     proc.command = ["bash", "-c", script, "verify", dirPath].concat(paths)
     proc.onExited.connect(function(code) {
@@ -261,8 +358,8 @@ Panel {
     proc.command = ["cat", dirPath + "/avatar.json"]
     proc.onExited.connect(function(code) {
       if (code === 0 && collector.text) {
-        var raw = Loader.safeJsonParse(collector.text, null)
-        var validated = Loader.validateManifest(raw, dirPath)
+        var raw = Helpers.safeJsonParse(collector.text, null)
+        var validated = Helpers.validateManifest(raw, dirPath)
         if (validated) {
           verifyPackSoundsAndAdd(dirPath, validated, isBundled)
         }
@@ -325,6 +422,11 @@ Panel {
     var payload = JSON.stringify({
       avatarPack: root.selectedAvatarId,
       detached: root.detached,
+      soundEnabled: root.soundEnabled,
+      terminalCommand: root.terminalCommand,
+      editorCommand: root.editorCommand,
+      fileManagerCommand: root.fileManagerCommand,
+      diffCommand: root.diffCommand,
       petX: root.petX,
       petY: root.petY,
       petScreenName: root.petScreen && root.petScreen.name ? root.petScreen.name : ""
@@ -360,6 +462,7 @@ Panel {
 
   function detach() {
     root.detached = true
+    root.activeTab = "chats"
     if (root.opened) root.close()
     saveSettings()
   }
@@ -408,7 +511,7 @@ Panel {
 
   function setDraft(subjectId, text) {
     if (!subjectId) return
-    root.draftsBySubjectId = Loader.withUpdatedDraft(root.draftsBySubjectId, subjectId, text)
+    root.draftsBySubjectId = Helpers.withUpdatedDraft(root.draftsBySubjectId, subjectId, text)
   }
 
   function clearDraft(subjectId) {
@@ -425,6 +528,7 @@ Panel {
   function openChat(subjectId) {
     var id = subjectId ? String(subjectId) : ""
     root.selectedChatId = id
+    root.selectedSubjectId = id
     if (id !== "") {
       fetchChatHistory(id, "", false)
     }
@@ -432,10 +536,11 @@ Panel {
 
   function goBackToMenu() {
     root.selectedChatId = ""
+    root.selectedSubjectId = ""
   }
 
   function cycleActiveChat(delta) {
-    var nextId = Loader.nextWrappedChatId(root.activeChats || [], root.selectedChatId, delta)
+    var nextId = Helpers.nextWrappedChatId(root.activeChats || [], root.selectedChatId, delta)
     if (!nextId) return ""
     openChat(nextId)
     return nextId
@@ -475,13 +580,13 @@ Panel {
     proc.stdout = collector
     proc.command = ["bash", "-c", root.cliRunnerScript, "history", root.pluginSourceDir].concat(args)
     proc.onExited.connect(function(code) {
-      var parsed = code === 0 && collector.text ? Loader.safeJsonParse(collector.text, null) : null
+      var parsed = code === 0 && collector.text ? Helpers.safeJsonParse(collector.text, null) : null
       var nextMap = cloneObj(root.historyBySubjectId)
       var prevState = nextMap[subjectId] || { entries: [], nextCursor: null, hasMore: false, olderLoaded: false, loading: false, loadingOlder: false, error: "" }
       if (parsed && parsed.ok === true && parsed.history && Array.isArray(parsed.history.entries)) {
         var prevEntries = prevState.entries || []
         var olderWasLoaded = Boolean(appendOlder || prevState.olderLoaded)
-        var merged = Loader.mergeHistoryEntries(
+        var merged = Helpers.mergeHistoryEntries(
           prevEntries,
           parsed.history.entries,
           Boolean(appendOlder),
@@ -607,16 +712,27 @@ Panel {
     dispatchCli(args)
   }
 
-  function configureProvider(setupMode) {
-    dispatchCli(["auth", "setup", setupMode === "managed" ? "managed" : "existing"])
+  function dispatchProviderAuth(subArgs, instanceId, providerId) {
+    var args = ["auth"].concat(subArgs)
+    if (instanceId && String(instanceId).trim() !== "") {
+      args.push("--instance-id=" + String(instanceId).trim())
+    }
+    if (providerId && String(providerId).trim() !== "") {
+      args.push("--provider-id=" + String(providerId).trim())
+    }
+    dispatchCli(args)
   }
 
-  function authLogin() {
-    dispatchCli(["auth", "login"])
+  function configureProvider(setupMode, instanceId, providerId) {
+    dispatchProviderAuth(["setup", setupMode === "managed" ? "managed" : "existing"], instanceId, providerId)
   }
 
-  function authLogout() {
-    dispatchCli(["auth", "logout"])
+  function authLogin(instanceId, providerId) {
+    dispatchProviderAuth(["login"], instanceId, providerId)
+  }
+
+  function authLogout(instanceId, providerId) {
+    dispatchProviderAuth(["logout"], instanceId, providerId)
   }
 
   Component.onCompleted: {
@@ -646,7 +762,7 @@ Panel {
       anchors.centerIn: parent
       manifest: root.activeAvatarManifest
       stateName: root.companionState
-      targetSize: root.bar && root.bar.vertical ? 24 : 26
+      targetSize: root.bar && root.bar.vertical ? Commons.Style.space(24) : Commons.Style.space(26)
       opacity: root.detached ? 0.35 : 1.0
     }
 
@@ -654,8 +770,8 @@ Panel {
     CompanionBadge {
       anchors.top: parent.top
       anchors.right: parent.right
-      anchors.topMargin: 2
-      anchors.rightMargin: 2
+      anchors.topMargin: Commons.Style.space(2)
+      anchors.rightMargin: Commons.Style.space(2)
       count: root.unreadCount
       stateName: root.companionState
       fontFamily: root.uiFont
@@ -671,8 +787,8 @@ Panel {
     bar: root.bar
     open: root.opened && !root.detached
     focusTarget: panel.loadedContent
-    contentWidth: panel.fittedContentWidth(Style.space(440))
-    contentHeight: panel.fittedContentHeight(Math.min(Style.space(560), panel.loadedContentHeight > 0 ? panel.loadedContentHeight : Style.space(320)))
+    contentWidth: panel.fittedContentWidth(Commons.Style.space(440))
+    contentHeight: panel.fittedContentHeight(Math.min(Commons.Style.space(560), panel.loadedContentHeight > 0 ? panel.loadedContentHeight : Commons.Style.space(320)))
 
     content: Rectangle {
       id: traySurface
@@ -680,8 +796,8 @@ Panel {
       color: Commons.Color.popups ? Commons.Color.popups.background : Commons.Color.background
       radius: Commons.Style.cornerRadius
       border.width: 1
-      border.color: Commons.Color.popups ? Commons.Color.popups.border : Qt.rgba(1, 1, 1, 0.12)
-      implicitHeight: trayContent.implicitHeight + Style.space(24)
+      border.color: Commons.Color.popups ? Commons.Color.popups.border : Commons.Util.alpha(Commons.Color.foreground, 0.12)
+      implicitHeight: trayContent.implicitHeight + Commons.Style.space(24)
 
       onActiveFocusChanged: {
         if (activeFocus) trayContent.forceActiveFocus()
@@ -694,7 +810,7 @@ Panel {
       CompanionTrayContent {
         id: trayContent
         anchors.fill: parent
-        anchors.margins: Style.space(12)
+        anchors.margins: Commons.Style.space(12)
         focus: true
         controller: root
         onCloseRequested: root.close()

@@ -108,8 +108,8 @@ export interface CompanionProviderStatus {
   readonly authMethod?: CompanionAuthMethod;
   readonly accountLabel?: string;
   readonly message?: string;
-  readonly subscriptionSharing?: boolean;
   readonly rateLimitResetAt?: string;
+  readonly subscriptionSharing?: boolean;
 }
 
 export interface CompanionEngineStatus {

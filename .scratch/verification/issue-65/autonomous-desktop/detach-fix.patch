@@ -1,0 +1,25 @@
+--- a/plugin/CompanionSurfaceToggleButton.qml
++++ b/plugin/CompanionSurfaceToggleButton.qml
+@@ -12,7 +12,7 @@
+   readonly property bool isDockState: root.dockOnly || root.detached
+ 
+   height: Commons.Style.space(22)
+-  width: toggleText.implicitWidth + Commons.Style.space(12)
++  implicitWidth: toggleText.implicitWidth + Commons.Style.space(12)
+   radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
+   color: root.isDockState
+     ? Commons.Util.alpha(Commons.Color.accent, 0.2)
+--- a/tests/fixtures/dual_surface_smoke.qml
++++ b/tests/fixtures/dual_surface_smoke.qml
+@@ -248,6 +248,11 @@
+       fail("Active chats list cards must display provider/profile badge in ADR-0006 format");
+     }
+ 
++    var visibleSurfaceToggle = findByObjectName(tray, "surfaceToggleButton");
++    if (!visibleSurfaceToggle || !visibleSurfaceToggle.visible || visibleSurfaceToggle.width <= 0 || visibleSurfaceToggle.height <= 0) {
++      fail("Surface detach/dock control must have a visible, non-zero pointer target");
++    }
++
+     // Switch to Avatars tab via click
+     var avatarsTabMouse = findByObjectName(tray, "tabMouseArea_avatars");
+     if (!avatarsTabMouse) fail("missing tabMouseArea_avatars");

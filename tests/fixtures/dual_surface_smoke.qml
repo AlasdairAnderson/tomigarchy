@@ -496,7 +496,9 @@ ShellRoot {
       finishSmoke();
       return;
     }
-    var w = widgetComp.createObject(scene, { moduleName: "tomigarchy.companion" });
+    var historyComponent = Quickshell.env("TOMIGARCHY_PLUGIN_SMOKE_FIXTURE") === "1"
+      ? widgetComp : fallbackWidgetComponent;
+    var w = historyComponent.createObject(scene, { moduleName: "tomigarchy.companion" });
     if (!w) {
       console.error("SMOKE FAIL: could not create Issue #56 CompanionWidget");
       harness.passed = false;
@@ -508,6 +510,16 @@ ShellRoot {
     harness.issue56Retries = 0;
     issue56Timer.interval = 60;
     issue56Timer.restart();
+  }
+
+  Component {
+    id: fallbackWidgetComponent
+    CompanionWidget {
+      // Seeded presentation checks must not ingest or dispatch live daemon data.
+      function parseSnapshot(rawText) {}
+      function fetchChatHistory(subjectId, cursor, appendOlder) {}
+      function dispatchCli(actionArgs) {}
+    }
   }
 
   function seedFallbackIssue56State(w) {
@@ -557,6 +569,9 @@ ShellRoot {
 
       if (harness.issue56Phase === 1) {
         if (!hasFixtureEnv) {
+          // This fallback checks seeded presentation state, not the daemon's live subjects.
+          // Keep live FileView/CLI callbacks from replacing it mid keyboard journey.
+          // The fixture-backed path above still exercises real CLI history and reloads.
           harness.seedFallbackIssue56State(w);
           harness.issue56Phase = 3;
           issue56Timer.interval = 20;

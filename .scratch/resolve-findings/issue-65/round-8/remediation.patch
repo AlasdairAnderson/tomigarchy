@@ -1,0 +1,258 @@
+--- a/companion/src/t3EngineAdapter.ts
++++ b/companion/src/t3EngineAdapter.ts
+@@ -831,21 +831,46 @@
+     }
+   };
+ 
+-  const fetchProviderStatus = async (): Promise<ReadonlyArray<CompanionProviderStatus>> => {
++  let providerConfig: Pick<EngineServerConfig, "providers" | "settings"> | undefined;
++  let providerConfigVersion = 0;
++  let quotaResetTimer: ReturnType<typeof setTimeout> | undefined;
++
++  const publishProviderStatus = (): void => {
++    if (quotaResetTimer) clearTimeout(quotaResetTimer);
++    quotaResetTimer = undefined;
++    if (disposed || !providerConfig) return;
++    const providers = mapServerProvidersToCompanionStatuses(providerConfig);
++    companion.setEngineStatus({ providers });
++    // Re-evaluate cached windows at their reset boundary even if the engine emits no event.
++    const resets = providers.flatMap((provider) => {
++      const at = provider.rateLimitResetAt ? Date.parse(provider.rateLimitResetAt) : NaN;
++      return Number.isFinite(at) ? [at] : [];
++    });
++    if (resets.length > 0) {
++      const delay = Math.max(1, Math.min(Math.min(...resets) - Date.now(), 2_147_483_647));
++      quotaResetTimer = setTimeout(publishProviderStatus, delay);
++      quotaResetTimer.unref();
++    }
++  };
++
++  const updateProviderConfig = (config: NonNullable<typeof providerConfig>): void => {
++    providerConfig = config;
++    providerConfigVersion += 1;
++    publishProviderStatus();
++  };
++
++  const resolveProviderInstanceId = (input: { providerId?: string; instanceId?: string }) =>
++    ProviderInstanceId.make(input.instanceId ?? input.providerId ?? "codex");
++
++  const refreshProviderStatus = async (): Promise<void> => {
++    const version = providerConfigVersion;
+     try {
+       const config = await Effect.runPromise(rpcClient["server.getConfig"]({}));
+-      return mapServerProvidersToCompanionStatuses(config);
++      // An in-flight admin refresh must not replace a newer stream update or revive disposal.
++      if (!disposed && version === providerConfigVersion) updateProviderConfig(config);
+     } catch {
+-      return mapServerProvidersToCompanionStatuses(undefined);
+-    }
+-  };
+-
+-  const resolveProviderInstanceId = (input: { providerId?: string; instanceId?: string }) =>
+-    ProviderInstanceId.make(input.instanceId ?? input.providerId ?? "codex");
+-
+-  const refreshProviderStatus = async (): Promise<void> => {
+-    const providers = await fetchProviderStatus();
+-    companion.setEngineStatus({ providers });
++      // Keep the last observed providers; the engine streams own connection state.
++    }
+   };
+ 
+   const handleStreamItem = (item: OrchestrationV2ShellStreamItem) => {
+@@ -899,16 +924,6 @@
+         environmentId,
+         diagnostic: "Connected",
+       });
+-      fetchProviderStatus().then((providers) => {
+-        companion.setEngineStatus({
+-          mode,
+-          connected: true,
+-          endpoint: origin,
+-          environmentId,
+-          diagnostic: "Connected",
+-          providers,
+-        });
+-      });
+       companion.ingestSourceSnapshot({
+         sourceId: T3_ENGINE_SOURCE_ID,
+         epoch,
+@@ -1012,6 +1027,24 @@
+           }
+         }),
+       ),
++    ),
++  );
++
++  const providerStreamFiber = Effect.runFork(
++    rpcClient["subscribeServerConfig"]({}).pipe(
++      Stream.runForEach((event) => Effect.sync(() => {
++        if (disposed) return;
++        if (event.type === "snapshot") {
++          updateProviderConfig(event.config);
++        } else if (providerConfig && event.type === "providerStatuses") {
++          updateProviderConfig({ ...providerConfig, providers: event.payload.providers });
++        } else if (providerConfig && event.type === "settingsUpdated") {
++          updateProviderConfig({ ...providerConfig, settings: event.payload.settings });
++        }
++      })),
++      Effect.catchCause(() => Effect.sync(() => {
++        if (!disposed) companion.setEngineStatus({ diagnostic: "Provider status stream ended" });
++      })),
+     ),
+   );
+ 
+@@ -1438,6 +1471,8 @@
+   } catch (error) {
+     disposed = true;
+     unregisterHandlers();
++    if (quotaResetTimer) clearTimeout(quotaResetTimer);
++    await Effect.runPromise(Fiber.interrupt(providerStreamFiber));
+     await Effect.runPromise(Fiber.interrupt(streamFiber));
+     await Effect.runPromise(Scope.close(clientScope, Exit.void));
+     await cleanupManagedServer();
+@@ -1452,6 +1487,8 @@
+       if (disposed) return;
+       disposed = true;
+       unregisterHandlers();
++      if (quotaResetTimer) clearTimeout(quotaResetTimer);
++      await Effect.runPromise(Fiber.interrupt(providerStreamFiber));
+       await Effect.runPromise(Fiber.interrupt(streamFiber));
+       await Effect.runPromise(Scope.close(clientScope, Exit.void));
+       await cleanupManagedServer();
+--- a/companion/test/provider-admin-runtime.test.ts
++++ b/companion/test/provider-admin-runtime.test.ts
+@@ -120,6 +120,19 @@
+     expect(JSON.stringify(projected)).not.toContain("work/api-key");
+     expect(JSON.stringify(projected)).not.toContain("work-isolation");
+ 
++    // An external engine update must arrive without any companion admin request.
++    const externalSettings = JSON.parse(await NodeFS.readFile(settingsPath, "utf8"));
++    externalSettings.providerInstances["opaque-work-profile"].displayName = "Updated Work Profile";
++    externalSettings.providerInstances["opaque-work-profile"].config.setupMode = "existing";
++    await NodeFS.writeFile(settingsPath, JSON.stringify(externalSettings));
++    const streamed = await eventually(snapshot, (value) => (value.engine.providers ?? []).some(
++      (provider) => provider.instanceId === "opaque-work-profile"
++        && provider.label === "Updated Work Profile" && provider.setupMode === "existing",
++    ));
++    expect(streamed.engine.providers).toEqual(expect.arrayContaining([
++      expect.objectContaining({ instanceId: "opaque-work-profile", label: "Updated Work Profile", setupMode: "existing" }),
++    ]));
++
+     const beforeRejected = await NodeFS.readFile(settingsPath, "utf8");
+     for (const target of [
+       { instanceId: "unknown-profile" },
+--- a/companion/test/quota-projection-runtime.test.ts
++++ b/companion/test/quota-projection-runtime.test.ts
+@@ -2,23 +2,35 @@
+ import * as NodeOS from "node:os";
+ import * as NodePath from "node:path";
+ 
+-import { ProviderDriverKind, ProviderInstanceId, type ServerConfig, type ServerProvider } from "@t3tools/contracts";
++import { ProviderDriverKind, ProviderInstanceId, type ServerConfig, type ServerConfigStreamEvent, type ServerProvider } from "@t3tools/contracts";
+ import { expect, it, vi } from "vite-plus/test";
+ 
+ import { startCompanionRuntime } from "../src/index.ts";
+ import type { CompanionSnapshot } from "../src/types.ts";
+ 
+-// Keep the real engine, transport and runtime. Substitute only the getConfig response
+-// at the RPC boundary so quota states do not require a live, exhausted account.
++// Keep the real engine, transport and runtime. Substitute provider quota data in
++// RPC responses/events so transitions do not require a live, exhausted account.
+ vi.mock("effect/rpc/RpcClient", async (importOriginal) => {
+   const original = await importOriginal<typeof import("effect/rpc/RpcClient")>();
+   const Effect = await import("effect/Effect");
++  const Stream = await import("effect/Stream");
+   return {
+     ...original,
+     make: (...args: Parameters<typeof original.make>) => Effect.map(original.make(...args), (client) =>
+       new Proxy(client, {
+         get(target, key, receiver) {
+           const method = Reflect.get(target, key, receiver);
++          if (key === "subscribeServerConfig") {
++            return (input: unknown) => Stream.map(method(input), (event: ServerConfigStreamEvent) => {
++              if (event.type === "snapshot") return {
++                ...event, config: { ...event.config, providers: quotaProviders(event.config) },
++              };
++              if (event.type === "providerStatuses") return {
++                ...event, payload: { providers: quotaProviders(event.payload) },
++              };
++              return event;
++            });
++          }
+           if (key !== "server.getConfig") return method;
+           return (input: unknown) => Effect.map(method(input), (config: ServerConfig) => ({
+             ...config, providers: quotaProviders(config),
+@@ -28,14 +40,16 @@
+   };
+ });
+ 
++let currentPercent = 100;
++let currentReset = "2100-01-01T00:00:00.000Z";
+ const futureReset = "2100-01-01T00:00:00.000Z";
+ const pastReset = "2000-01-01T00:00:00.000Z";
+ 
+-function quotaProviders(config: ServerConfig): ServerProvider[] {
++function quotaProviders(config: Pick<ServerConfig, "providers">): ServerProvider[] {
+   const template = config.providers[0];
+   if (!template) throw new Error("Expected the fixture engine to expose its disabled Codex profile");
+   return [
+-    { id: "limited", percent: 100, reset: futureReset, auth: "authenticated" as const },
++    { id: "limited", percent: currentPercent, reset: currentReset, auth: "authenticated" as const },
+     { id: "available", percent: 99, reset: futureReset, auth: "authenticated" as const },
+     { id: "expired", percent: 100, reset: pastReset, auth: "authenticated" as const },
+     { id: "unknown-reset", percent: 100, auth: "authenticated" as const },
+@@ -58,7 +72,7 @@
+   }));
+ }
+ 
+-it("publishes real usage-window exhaustion and reset timestamps in runtime snapshots", async () => {
++it("publishes quota stream transitions and clears elapsed windows without another engine event", async () => {
+   const homeDir = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "tomigarchy-quota-"));
+   await NodeFS.mkdir(NodePath.join(homeDir, ".config/tomigarchy"), { recursive: true });
+   await NodeFS.writeFile(NodePath.join(homeDir, ".config/tomigarchy/settings.json"), JSON.stringify({
+@@ -66,15 +80,15 @@
+   }));
+   const runtime = await startCompanionRuntime({ engine: { homeDir, cwd: homeDir } });
+   try {
+-    const snapshot = await new Promise<CompanionSnapshot>((resolve, reject) => {
++    const waitFor = (ready: (value: CompanionSnapshot) => boolean) => new Promise<CompanionSnapshot>((resolve, reject) => {
+       const timeout = setTimeout(() => { unsubscribe(); reject(new Error("Quota projection timed out")); }, 10_000);
+-      const ready = (value: CompanionSnapshot) => value.engine.providers?.length === 5;
+       const unsubscribe = runtime.companion.subscribe((value) => {
+         if (ready(value)) { clearTimeout(timeout); unsubscribe(); resolve(value); }
+       });
+       const current = runtime.companion.getSnapshot();
+       if (ready(current)) { clearTimeout(timeout); unsubscribe(); resolve(current); }
+     });
++    const snapshot = await waitFor((value) => value.engine.providers?.length === 5);
+     expect(snapshot.engine.providers).toEqual(expect.arrayContaining([
+       expect.objectContaining({ instanceId: "limited", status: "rate_limited", rateLimitResetAt: futureReset }),
+       expect.objectContaining({ instanceId: "available", status: "ready" }),
+@@ -85,6 +99,27 @@
+     for (const id of ["available", "expired", "unknown-reset", "signed-out"]) {
+       expect(snapshot.engine.providers?.find((provider) => provider.instanceId === id)).not.toHaveProperty("rateLimitResetAt");
+     }
++    const provider = (value: CompanionSnapshot) => value.engine.providers?.find((item) => item.instanceId === "limited");
++    const emitRealSettingsUpdate = async (label: string) => {
++      await NodeFS.writeFile(NodePath.join(homeDir, ".config/tomigarchy/settings.json"), JSON.stringify({
++        providerInstances: { codex: { driver: "codex", displayName: label, enabled: false, config: { binaryPath: "/bin/false" } } },
++      }));
++    };
++    currentPercent = 25;
++    await emitRealSettingsUpdate("Quota recovered");
++    const recovered = await waitFor((value) => provider(value)?.status === "ready");
++    expect(provider(recovered)).not.toHaveProperty("rateLimitResetAt");
++
++    currentPercent = 100;
++    currentReset = new Date(Date.now() + 5_000).toISOString();
++    await emitRealSettingsUpdate("Quota exhausted again");
++    const exhausted = await waitFor((value) => provider(value)?.status === "rate_limited"
++      && provider(value)?.rateLimitResetAt === currentReset);
++    expect(provider(exhausted)?.rateLimitResetAt).toBe(currentReset);
++    // No further settings update: the runtime must clear the expired cached window itself.
++    const expired = await waitFor((value) => provider(value)?.status === "ready");
++    expect(provider(expired)).not.toHaveProperty("rateLimitResetAt");
++
+   } finally {
+     await runtime.dispose();
+     await NodeFS.rm(homeDir, { recursive: true, force: true });

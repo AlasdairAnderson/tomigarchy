@@ -11,8 +11,8 @@ PanelWindow {
 
   property var controller: null
   property bool overlayOpen: false
-  readonly property int petSize: 56
-  readonly property string uiFont: controller ? controller.uiFont : Style.font.family
+  readonly property int petSize: Commons.Style.space(56)
+  readonly property string uiFont: controller ? controller.uiFont : Commons.Style.font.family
 
   onOverlayOpenChanged: {
     if (overlayOpen) {
@@ -67,12 +67,12 @@ PanelWindow {
       if (controller && typeof controller.petX === "number" && controller.petX >= 0) {
         petItem.x = controller.petX
       } else {
-        petItem.x = Math.max(20, petWindow.width > 0 ? (petWindow.width - petWindow.petSize - 48) : 800)
+        petItem.x = Math.max(Commons.Style.space(20), petWindow.width > 0 ? (petWindow.width - petWindow.petSize - Commons.Style.space(48)) : Commons.Style.space(800))
       }
       if (controller && typeof controller.petY === "number" && controller.petY >= 0) {
         petItem.y = controller.petY
       } else {
-        petItem.y = Math.max(20, petWindow.height > 0 ? (petWindow.height - petWindow.petSize - 96) : 500)
+        petItem.y = Math.max(Commons.Style.space(20), petWindow.height > 0 ? (petWindow.height - petWindow.petSize - Commons.Style.space(96)) : Commons.Style.space(500))
       }
     }
 
@@ -89,8 +89,8 @@ PanelWindow {
     CompanionBadge {
       anchors.top: parent.top
       anchors.right: parent.right
-      anchors.topMargin: -2
-      anchors.rightMargin: -2
+      anchors.topMargin: -Commons.Style.space(2)
+      anchors.rightMargin: -Commons.Style.space(2)
       count: petWindow.controller ? petWindow.controller.unreadCount : 0
       stateName: petWindow.controller ? petWindow.controller.companionState : "idle"
       fontFamily: petWindow.uiFont
@@ -106,10 +106,10 @@ PanelWindow {
 
       drag.target: petItem
       drag.axis: Drag.XAndYAxis
-      drag.minimumX: 8
-      drag.maximumX: Math.max(8, petWindow.width - petItem.width - 8)
-      drag.minimumY: 8
-      drag.maximumY: Math.max(8, petWindow.height - petItem.height - 8)
+      drag.minimumX: Commons.Style.space(8)
+      drag.maximumX: Math.max(Commons.Style.space(8), petWindow.width - petItem.width - Commons.Style.space(8))
+      drag.minimumY: Commons.Style.space(8)
+      drag.maximumY: Math.max(Commons.Style.space(8), petWindow.height - petItem.height - Commons.Style.space(8))
 
       property real startX: 0
       property real startY: 0
@@ -140,12 +140,12 @@ PanelWindow {
       onReleased: function(mouse) {
         if (wasDragged) {
           if (Quickshell.screens && Quickshell.screens.length > 1 && petWindow.controller && typeof petWindow.controller.cyclePetScreen === "function") {
-            if (petItem.x >= petWindow.width - petItem.width - 12) {
+            if (petItem.x >= petWindow.width - petItem.width - Commons.Style.space(12)) {
               petWindow.controller.cyclePetScreen()
-              petItem.x = 20
-            } else if (petItem.x <= 12) {
+              petItem.x = Commons.Style.space(20)
+            } else if (petItem.x <= Commons.Style.space(12)) {
               petWindow.controller.cyclePetScreen()
-              petItem.x = Math.max(20, petWindow.width - petItem.width - 24)
+              petItem.x = Math.max(Commons.Style.space(20), petWindow.width - petItem.width - Commons.Style.space(24))
             }
           }
           if (petWindow.controller && typeof petWindow.controller.updatePetPosition === "function") {
@@ -176,19 +176,19 @@ PanelWindow {
     visible: petWindow.overlayOpen
     z: 20
 
-    width: Math.min(petWindow.width - Style.space(32), Style.space(440))
-    height: Math.min(petWindow.height - Style.space(64), Style.space(560))
+    width: Math.min(petWindow.width - Commons.Style.space(32), Commons.Style.space(440))
+    height: Math.min(petWindow.height - Commons.Style.space(64), Commons.Style.space(560))
 
     // Position adjacent to the pet avatar while keeping fully on screen
-    x: Math.max(Style.space(16), Math.min(petWindow.width - width - Style.space(16), petItem.x))
-    y: (petItem.y + petItem.height + Style.space(12) + height <= petWindow.height - Style.space(16))
-      ? (petItem.y + petItem.height + Style.space(12))
-      : Math.max(Style.space(16), petItem.y - height - Style.space(12))
+    x: Math.max(Commons.Style.space(16), Math.min(petWindow.width - width - Commons.Style.space(16), petItem.x))
+    y: (petItem.y + petItem.height + Commons.Style.space(12) + height <= petWindow.height - Commons.Style.space(16))
+      ? (petItem.y + petItem.height + Commons.Style.space(12))
+      : Math.max(Commons.Style.space(16), petItem.y - height - Commons.Style.space(12))
 
     color: Commons.Color.popups ? Commons.Color.popups.background : Commons.Color.background
     radius: Commons.Style.cornerRadius
     border.width: 1
-    border.color: Commons.Color.popups ? Commons.Color.popups.border : Qt.rgba(1, 1, 1, 0.12)
+    border.color: Commons.Color.popups ? Commons.Color.popups.border : Commons.Util.alpha(Commons.Color.foreground, 0.12)
 
     // Absorb clicks inside card so they don't trigger outside dismissArea
     MouseArea {
@@ -196,125 +196,12 @@ PanelWindow {
       onClicked: function(mouse) { /* absorb */ }
     }
 
-    Column {
+    CompanionTrayContent {
+      id: trayContent
       anchors.fill: parent
-      anchors.margins: Style.space(12)
-      spacing: Style.space(8)
-
-      // Top control bar
-      Row {
-        width: parent.width
-
-        Text {
-          text: "Detached Tomigarchy"
-          color: Commons.Color.muted
-          font.family: petWindow.uiFont
-          font.pixelSize: Style.font.caption
-          font.bold: true
-          anchors.verticalCenter: parent.verticalCenter
-        }
-
-        Item {
-          width: Math.max(0, parent.width - Style.space(320))
-          height: 1
-        }
-
-        Row {
-          spacing: Style.space(6)
-          anchors.verticalCenter: parent.verticalCenter
-
-          // Cycle Screen button (if multi-monitor)
-          Rectangle {
-            visible: Quickshell.screens && Quickshell.screens.length > 1
-            height: Style.space(20)
-            width: screenText.implicitWidth + Style.space(12)
-            radius: Style.space(4)
-            color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.08)
-            border.width: 1
-            border.color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.2)
-
-            Text {
-              id: screenText
-              anchors.centerIn: parent
-              text: "Screen: " + (petWindow.screen && petWindow.screen.name ? petWindow.screen.name : "Display")
-              color: Commons.Color.foreground
-              font.family: petWindow.uiFont
-              font.pixelSize: Style.font.caption
-            }
-
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
-              onClicked: {
-                if (petWindow.controller && typeof petWindow.controller.cyclePetScreen === "function") {
-                  petWindow.controller.cyclePetScreen()
-                }
-              }
-            }
-          }
-
-          // Dock to Bar quick button
-          Rectangle {
-            height: Style.space(20)
-            width: dockText.implicitWidth + Style.space(12)
-            radius: Style.space(4)
-            color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.2)
-            border.width: 1
-            border.color: Commons.Color.accent
-
-            Text {
-              id: dockText
-              anchors.centerIn: parent
-              text: "Dock to Bar"
-              color: Commons.Color.accent
-              font.family: petWindow.uiFont
-              font.pixelSize: Style.font.caption
-              font.bold: true
-            }
-
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
-              onClicked: {
-                if (petWindow.controller && typeof petWindow.controller.dock === "function") {
-                  petWindow.controller.dock()
-                }
-              }
-            }
-          }
-
-          // Close overlay button
-          Rectangle {
-            height: Style.space(20)
-            width: Style.space(20)
-            radius: Style.space(10)
-            color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.1)
-
-            Text {
-              anchors.centerIn: parent
-              text: "✕"
-              color: Commons.Color.foreground
-              font.pixelSize: Style.font.caption
-            }
-
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
-              onClicked: petWindow.overlayOpen = false
-            }
-          }
-        }
-      }
-
-      // Shared Unified Tray Content
-      CompanionTrayContent {
-        id: trayContent
-        focus: true
-        width: parent.width
-        height: parent.height - Style.space(28)
-        controller: petWindow.controller
-        onCloseRequested: petWindow.overlayOpen = false
-      }
+      anchors.margins: Commons.Style.space(12)
+      controller: petWindow.controller
+      onCloseRequested: petWindow.overlayOpen = false
     }
   }
 }

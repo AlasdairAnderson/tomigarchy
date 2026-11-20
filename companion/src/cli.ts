@@ -10,6 +10,7 @@ import {
   isValidDirectory,
   resolveAndValidateWorkspaceDirectory,
   resolveWorkspacePath,
+  resolveProviderAdminTarget,
   startCompanionRuntime,
   validateWorkspaceDirectory,
 } from "./t3EngineAdapter.ts";
@@ -542,24 +543,24 @@ export function parseAuthCliArgs(
     return { ok: true, payload: { command: "status" } };
   }
 
-  let providerId = "codex";
+  let providerId: string | undefined;
   let instanceId: string | undefined;
   const positionalArgs: string[] = [];
 
   for (const arg of restArgs) {
-    if (arg.startsWith("--provider=")) {
-      const value = arg.slice("--provider=".length).trim();
+    if (arg.startsWith("--provider=") || arg.startsWith("--provider-id=")) {
+      const value = arg.slice(arg.indexOf("=") + 1).trim();
       if (value) providerId = value;
-    } else if (arg.startsWith("--instance=")) {
-      const value = arg.slice("--instance=".length).trim();
+    } else if (arg.startsWith("--instance=") || arg.startsWith("--instance-id=")) {
+      const value = arg.slice(arg.indexOf("=") + 1).trim();
       if (value) instanceId = value;
     } else if (arg) {
       positionalArgs.push(arg);
     }
   }
 
-  const target: ProviderTarget = {
-    providerId,
+  const target = {
+    ...(providerId ? { providerId } : {}),
     ...(instanceId ? { instanceId } : {}),
   };
 
@@ -750,7 +751,10 @@ export function createDaemonSocketServer(companion: ReturnType<typeof createComp
         } else if (req.command === "configureProvider") {
           await handleDispatch(() => companion.dispatch({
             type: "configureProvider",
-            ...decodeProviderTarget(req),
+            ...resolveProviderAdminTarget({
+              ...(req.providerId ? { providerId: String(req.providerId) } : {}),
+              ...(req.instanceId ? { instanceId: String(req.instanceId) } : {}),
+            }, companion.getSnapshot().engine.providers ?? []),
             setupMode: req.setupMode === "managed" ? "managed" : "existing",
             ...(req.binaryPath ? { binaryPath: String(req.binaryPath) } : {}),
             ...(req.homePath ? { homePath: String(req.homePath) } : {}),
@@ -778,7 +782,10 @@ export function createDaemonSocketServer(companion: ReturnType<typeof createComp
           req.command === "authCancel" ||
           req.command === "authLogout"
         ) {
-          const target = decodeProviderTarget(req);
+          const target = resolveProviderAdminTarget({
+              ...(req.providerId ? { providerId: String(req.providerId) } : {}),
+              ...(req.instanceId ? { instanceId: String(req.instanceId) } : {}),
+            }, companion.getSnapshot().engine.providers ?? []);
           const commandType = req.command;
           await handleDispatch(() =>
             companion.dispatch(

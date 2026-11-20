@@ -1,0 +1,12 @@
+{
+  "avatarPack": "starter-sentinel",
+  "detached": false,
+  "soundEnabled": true,
+  "terminalCommand": "native-final-check",
+  "editorCommand": "",
+  "fileManagerCommand": "",
+  "diffCommand": "",
+  "petX": -1,
+  "petY": -1,
+  "petScreenName": "VERIFY-1"
+}

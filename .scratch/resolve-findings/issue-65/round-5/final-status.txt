@@ -1,0 +1,19 @@
+ M companion/src/cli.ts
+ M companion/src/index.ts
+ M companion/src/t3EngineAdapter.ts
+ M companion/src/types.ts
+ M companion/test/codex-threads-and-auth.test.ts
+ M plugin/AvatarLoader.js
+ M plugin/CompanionAttentionSection.qml
+ M plugin/CompanionAvatar.qml
+ M plugin/CompanionChatDetailView.qml
+ M plugin/CompanionChatsView.qml
+ M plugin/CompanionPromptComposer.qml
+ M plugin/CompanionSettingsView.qml
+ M plugin/CompanionSubjectBadges.qml
+ M plugin/CompanionTrayContent.qml
+ M plugin/CompanionWidget.qml
+ M tests/fixtures/dual_surface_smoke.qml
+?? .scratch/resolve-findings/issue-65/
+?? .scratch/verification/issue-65/
+?? plugin/CompanionTextInput.qml

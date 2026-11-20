@@ -1,0 +1,1577 @@
+diff --git i/companion/src/cli.ts w/companion/src/cli.ts
+index 7d23c74..84a5b36 100644
+--- i/companion/src/cli.ts
++++ w/companion/src/cli.ts
+@@ -10,6 +10,7 @@ import {
+   isValidDirectory,
+   resolveAndValidateWorkspaceDirectory,
+   resolveWorkspacePath,
++  resolveProviderAdminTarget,
+   startCompanionRuntime,
+   validateWorkspaceDirectory,
+ } from "./t3EngineAdapter.ts";
+@@ -17,6 +18,7 @@ import type {
+   ApprovalDecision,
+   CompanionCommandResult,
+   CompanionSnapshot,
++  CompanionProviderStatus,
+   SubjectKey,
+ } from "./types.ts";
+ 
+@@ -192,7 +194,20 @@ export function decodeResumeRequest(req: Record<string, unknown>): {
+   };
+ }
+ 
+-export function buildAuthSocketPayload(authArgs: ReadonlyArray<string>): Record<string, unknown> | null {
++function decodeProviderAdminTarget(
++  req: Record<string, unknown>,
++  providers: ReadonlyArray<CompanionProviderStatus> = [],
++): {
++  providerId: string;
++  instanceId?: string;
++} {
++  return resolveProviderAdminTarget({
++    ...(req.providerId ? { providerId: String(req.providerId) } : {}),
++    ...(req.instanceId ? { instanceId: String(req.instanceId) } : {}),
++  }, providers);
++}
++
++function buildAuthSocketPayload(authArgs: ReadonlyArray<string>): Record<string, unknown> | null {
+   const subcommand = authArgs[0] || "status";
+   let instanceId: string | undefined;
+   let providerId: string | undefined;
+@@ -416,35 +431,30 @@ export async function runDaemon(): Promise<void> {
+               prompt: decoded.prompt,
+             });
+           });
+-        } else if (req.command === "configureProvider") {
+-          await handleDispatch(() => companion.dispatch({
+-            type: "configureProvider",
+-            providerId: req.providerId ? String(req.providerId) : "codex",
+-            instanceId: req.instanceId ? String(req.instanceId) : undefined,
+-            setupMode: req.setupMode === "managed" ? "managed" : "existing",
+-            binaryPath: req.binaryPath ? String(req.binaryPath) : undefined,
+-            homePath: req.homePath ? String(req.homePath) : undefined,
+-            shadowHomePath: req.shadowHomePath ? String(req.shadowHomePath) : undefined,
+-            launchArgs: req.launchArgs ? String(req.launchArgs) : undefined,
+-          }));
+-        } else if (req.command === "authStart") {
+-          await handleDispatch(() => companion.dispatch({
+-            type: "authStart",
+-            providerId: req.providerId ? String(req.providerId) : "codex",
+-            instanceId: req.instanceId ? String(req.instanceId) : undefined,
+-          }));
+-        } else if (req.command === "authCancel") {
+-          await handleDispatch(() => companion.dispatch({
+-            type: "authCancel",
+-            providerId: req.providerId ? String(req.providerId) : "codex",
+-            instanceId: req.instanceId ? String(req.instanceId) : undefined,
+-          }));
+-        } else if (req.command === "authLogout") {
+-          await handleDispatch(() => companion.dispatch({
+-            type: "authLogout",
+-            providerId: req.providerId ? String(req.providerId) : "codex",
+-            instanceId: req.instanceId ? String(req.instanceId) : undefined,
+-          }));
++        } else if (
++          req.command === "configureProvider" ||
++          req.command === "authStart" ||
++          req.command === "authCancel" ||
++          req.command === "authLogout"
++        ) {
++          const target = decodeProviderAdminTarget(req, companion.getSnapshot().engine.providers ?? []);
++          if (req.command === "configureProvider") {
++            await handleDispatch(() => companion.dispatch({
++              type: "configureProvider",
++              ...target,
++              setupMode: req.setupMode === "managed" ? "managed" : "existing",
++              binaryPath: req.binaryPath ? String(req.binaryPath) : undefined,
++              homePath: req.homePath ? String(req.homePath) : undefined,
++              shadowHomePath: req.shadowHomePath ? String(req.shadowHomePath) : undefined,
++              launchArgs: req.launchArgs ? String(req.launchArgs) : undefined,
++            }));
++          } else {
++            const authType = req.command;
++            await handleDispatch(() => companion.dispatch({
++              type: authType,
++              ...target,
++            }));
++          }
+         } else if (req.command === "getSnapshot") {
+           socket.write(JSON.stringify({ ok: true, snapshot: companion.getSnapshot() }) + "\n");
+         } else if (req.command === "status") {
+diff --git i/companion/src/index.ts w/companion/src/index.ts
+index d5d3bd8..c0ae74b 100644
+--- i/companion/src/index.ts
++++ w/companion/src/index.ts
+@@ -31,6 +31,7 @@ export {
+   type CompanionLogEntry,
+   type CompanionOptions,
+   type CompanionPriorityState,
++  type CompanionProviderStatus,
+   type CompanionSnapshot,
+   type SourceEventInput,
+   type SourceSnapshotInput,
+diff --git i/companion/src/t3EngineAdapter.ts w/companion/src/t3EngineAdapter.ts
+index 16cd347..59a92c9 100644
+--- i/companion/src/t3EngineAdapter.ts
++++ w/companion/src/t3EngineAdapter.ts
+@@ -18,6 +18,7 @@ import {
+   MessageId,
+   ORCHESTRATION_PROTOCOL_HEADER,
+   ORCHESTRATION_PROTOCOL_VERSION,
++  type ServerConfig as EngineServerConfig,
+   type OrchestrationProjectShell,
+   type OrchestrationV2ShellStreamItem,
+   type OrchestrationV2ThreadShell,
+@@ -30,6 +31,7 @@ import {
+ import type { WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+ import * as NetService from "@t3tools/shared/Net";
++import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
+ import * as ConfigProvider from "effect/ConfigProvider";
+ import * as DateTime from "effect/DateTime";
+ import * as Deferred from "effect/Deferred";
+@@ -399,6 +401,119 @@ export function mapThreadShellToObservation(input: {
+   };
+ }
+ 
++function normalizeProviderAuthMethod(
++  rawType: unknown,
++  providerId: string,
++  setupMode: "existing" | "managed",
++): NonNullable<CompanionProviderStatus["authMethod"]> {
++  const normalized = typeof rawType === "string" ? rawType.trim().toLowerCase() : "";
++  if (normalized === "api_key" || normalized === "apikey") return "api_key";
++  if (normalized === "oauth") return "oauth";
++  if (normalized === "chatgpt") return "chatgpt";
++  if (normalized === "cli") return "cli";
++  if (setupMode === "managed") {
++    return providerId === "codex" ? "chatgpt" : "oauth";
++  }
++  return "cli";
++}
++
++// Instance IDs are opaque; resolve their driver from engine records, never from a prefix.
++export function resolveProviderAdminTarget(
++  input: { readonly providerId?: string; readonly instanceId?: string },
++  providers: ReadonlyArray<Pick<CompanionProviderStatus, "instanceId" | "providerId">>,
++): { providerId: string; instanceId?: string } {
++  const existing = input.instanceId
++    ? providers.find((provider) => provider.instanceId === input.instanceId)
++    : undefined;
++  if (existing && input.providerId && input.providerId !== existing.providerId) {
++    throw new CompanionCommandError(
++      "identity_mismatch",
++      `Provider ${input.providerId} does not match instance ${input.instanceId}.`,
++    );
++  }
++  const providerId = input.providerId || existing?.providerId;
++  if (input.instanceId && !providerId) {
++    throw new CompanionCommandError(
++      "identity_mismatch",
++      `Unknown provider instance ${input.instanceId}; specify providerId explicitly.`,
++    );
++  }
++  return {
++    providerId: providerId || "codex",
++    ...(input.instanceId ? { instanceId: input.instanceId } : {}),
++  };
++}
++
++function mapServerProvidersToCompanionStatuses(
++  config: Pick<EngineServerConfig, "providers" | "settings"> | undefined,
++): ReadonlyArray<CompanionProviderStatus> {
++  const providerInstances = config?.settings?.providerInstances;
++  const setupModeFor = (instanceConfig: unknown): "managed" | "existing" =>
++    typeof instanceConfig === "object" && instanceConfig !== null
++      && "setupMode" in instanceConfig && instanceConfig.setupMode === "managed"
++      ? "managed" : "existing";
++  const rawProviders = config?.providers;
++  if (!Array.isArray(rawProviders) || rawProviders.length === 0) {
++    const codexSetupMode = setupModeFor(providerInstances?.[ProviderInstanceId.make("codex")]?.config);
++    return [
++      {
++        instanceId: "codex",
++        providerId: "codex",
++        setupMode: codexSetupMode,
++        status: "ready",
++        authMethod: normalizeProviderAuthMethod(undefined, "codex", codexSetupMode),
++        accountLabel: codexSetupMode === "managed" ? "ChatGPT" : "CLI Login",
++      },
++    ];
++  }
++
++  return rawProviders.map((provider) => {
++    const providerId = String(provider?.driver || provider?.instanceId || "codex");
++    const instanceId = String(provider?.instanceId ?? providerId);
++    const instanceConfig =
++      providerInstances?.[provider.instanceId]?.config
++      ?? providerInstances?.[ProviderInstanceId.make(provider.driver)]?.config;
++    const setupMode = setupModeFor(instanceConfig);
++
++    const exhaustedWindow = exhaustedUsageWindow(provider, Date.now());
++    let status: CompanionProviderStatus["status"] = "ready";
++    if (!provider?.installed) {
++      status = "unconfigured";
++    } else if (provider?.auth?.status === "unauthenticated") {
++      status = "unauthenticated";
++    } else if (
++      exhaustedWindow !== undefined ||
++      (provider?.status === "warning" &&
++        typeof provider?.message === "string" &&
++        /rate.?limit|quota/i.test(provider.message))
++    ) {
++      status = "rate_limited";
++    } else if (provider?.status === "error") {
++      status = "error";
++    }
++
++    const defaultAccountLabel =
++      setupMode === "managed" ? (providerId === "codex" ? "ChatGPT" : "OAuth") : "CLI Login";
++
++    return {
++      instanceId,
++      providerId,
++      ...(provider?.displayName ? { label: String(provider.displayName) } : {}),
++      setupMode,
++      status,
++      authMethod: normalizeProviderAuthMethod(provider?.auth?.type, providerId, setupMode),
++      accountLabel: provider?.auth?.email ?? provider?.auth?.label ?? defaultAccountLabel,
++      ...(provider?.message ? { message: String(provider.message) } : {}),
++      ...(status === "rate_limited" && exhaustedWindow?.resetsAt
++        ? { rateLimitResetAt: exhaustedWindow.resetsAt }
++        : {}),
++      ...(provider?.auth?.subscriptionSharing !== undefined
++        ? { subscriptionSharing: Boolean(provider.auth.subscriptionSharing) }
++        : {}),
++    };
++  });
++}
++
+ async function waitForRuntimeOrigin(
+   runtimeStatePath: string,
+   timeoutMs = 15_000,
+@@ -718,58 +833,21 @@ export async function startCompanionRuntime(
+ 
+   const fetchProviderStatus = async (): Promise<ReadonlyArray<CompanionProviderStatus>> => {
+     try {
+-      const config: any = await Effect.runPromise(rpcClient["server.getConfig"]({}));
+-      const codexProvider = config.providers?.find((p: any) => p.driver === "codex");
+-      const codexInstance = config.settings?.providerInstances?.codex;
+-      const setupMode = codexInstance?.config?.setupMode === "managed" ? "managed" : "existing";
+-      if (!codexProvider) {
+-        return [
+-          {
+-            providerId: "codex",
+-            setupMode,
+-            status: "ready",
+-            authMethod: setupMode === "managed" ? "chatgpt" : "cli",
+-            accountLabel: setupMode === "managed" ? "ChatGPT" : "CLI Login",
+-          },
+-        ];
+-      }
+-      let status: CompanionProviderStatus["status"] = "ready";
+-      if (!codexProvider.installed) {
+-        status = "unconfigured";
+-      } else if (codexProvider.auth?.status === "unauthenticated") {
+-        status = "unauthenticated";
+-      } else if (codexProvider.status === "error") {
+-        status = "error";
+-      }
+-      return [
+-        {
+-          providerId: "codex",
+-          setupMode,
+-          status,
+-          authMethod: setupMode === "managed" ? "chatgpt" : "cli",
+-          accountLabel:
+-            codexProvider.auth?.email ??
+-            codexProvider.auth?.label ??
+-            (setupMode === "managed" ? "ChatGPT" : "CLI Login"),
+-          ...(codexProvider.message ? { message: codexProvider.message } : {}),
+-          ...(codexProvider.auth?.subscriptionSharing !== undefined
+-            ? { subscriptionSharing: codexProvider.auth.subscriptionSharing }
+-            : {}),
+-        },
+-      ];
++      const config = await Effect.runPromise(rpcClient["server.getConfig"]({}));
++      return mapServerProvidersToCompanionStatuses(config);
+     } catch {
+-      return [
+-        {
+-          providerId: "codex",
+-          setupMode: "existing",
+-          status: "ready",
+-          authMethod: "cli",
+-          accountLabel: "CLI Login",
+-        },
+-      ];
++      return mapServerProvidersToCompanionStatuses(undefined);
+     }
+   };
+ 
++  const resolveProviderInstanceId = (input: { providerId?: string; instanceId?: string }) =>
++    ProviderInstanceId.make(input.instanceId ?? input.providerId ?? "codex");
++
++  const refreshProviderStatus = async (): Promise<void> => {
++    const providers = await fetchProviderStatus();
++    companion.setEngineStatus({ providers });
++  };
++
+   const handleStreamItem = (item: OrchestrationV2ShellStreamItem) => {
+     if (item.kind === "synchronized") {
+       return;
+@@ -1232,19 +1310,33 @@ export async function startCompanionRuntime(
+     },
+ 
+     configureProvider: async (input) => {
+-      const providerId = input.providerId || "codex";
+-      const instanceId = input.instanceId ?? providerId;
++      const instanceId = resolveProviderInstanceId(input);
+       try {
++        const config = await Effect.runPromise(rpcClient["server.getConfig"]({}));
++        const { providerId } = resolveProviderAdminTarget(input, [
++          ...Object.entries(config.settings.providerInstances).map(([id, instance]) => ({
++            instanceId: id,
++            providerId: instance.driver,
++          })),
++          ...config.providers.map((provider) => ({
++            instanceId: String(provider.instanceId),
++            providerId: provider.driver,
++          })),
++        ]);
++        const existing = config.settings.providerInstances[instanceId];
++        const existingConfig = existing?.config;
+         await Effect.runPromise(
+           rpcClient["server.updateSettings"]({
+             patch: {},
+             providerInstanceMutation: {
+               operation: "upsert",
+-              instanceId: ProviderInstanceId.make(instanceId),
++              instanceId,
+               instance: {
++                ...(existing ?? { enabled: true }),
+                 driver: providerId as any,
+-                enabled: true,
+                 config: {
++                  ...(typeof existingConfig === "object" && existingConfig !== null
++                    && !Array.isArray(existingConfig) ? existingConfig : {}),
+                   setupMode: input.setupMode,
+                   ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
+                   ...(input.homePath ? { homePath: input.homePath } : {}),
+@@ -1258,7 +1350,7 @@ export async function startCompanionRuntime(
+         try {
+           await Effect.runPromise(
+             rpcClient["server.refreshProviders"]({
+-              instanceId: ProviderInstanceId.make(instanceId),
++              instanceId,
+               fresh: true,
+             }),
+           );
+@@ -1271,13 +1363,12 @@ export async function startCompanionRuntime(
+           `Failed to configure provider ${input.providerId}: ${err?.message || String(err)}`,
+         );
+       }
+-      const providers = await fetchProviderStatus();
+-      companion.setEngineStatus({ providers });
++      await refreshProviderStatus();
+       return { setupMode: input.setupMode };
+     },
+ 
+     authStart: async (input) => {
+-      const instanceId = ProviderInstanceId.make(input.instanceId ?? input.providerId ?? "codex");
++      const instanceId = resolveProviderInstanceId(input);
+       try {
+         const authState: any = await Effect.runPromise(
+           rpcClient["provider.auth.start"]({ instanceId }),
+@@ -1295,8 +1386,7 @@ export async function startCompanionRuntime(
+             launchDesktopBrowser(resolvedUrl);
+           }
+         }
+-        const providers = await fetchProviderStatus();
+-        companion.setEngineStatus({ providers });
++        await refreshProviderStatus();
+         return authUrl !== undefined ? { authUrl } : {};
+       } catch (err: any) {
+         throw new CompanionCommandError(
+@@ -1307,7 +1397,7 @@ export async function startCompanionRuntime(
+     },
+ 
+     authCancel: async (input) => {
+-      const instanceId = ProviderInstanceId.make(input.instanceId ?? input.providerId ?? "codex");
++      const instanceId = resolveProviderInstanceId(input);
+       try {
+         if (currentAuthFlowId) {
+           await Effect.runPromise(
+@@ -1318,8 +1408,7 @@ export async function startCompanionRuntime(
+           );
+           currentAuthFlowId = undefined;
+         }
+-        const providers = await fetchProviderStatus();
+-        companion.setEngineStatus({ providers });
++        await refreshProviderStatus();
+       } catch (err: any) {
+         throw new CompanionCommandError(
+           "capability_unavailable",
+@@ -1329,13 +1418,12 @@ export async function startCompanionRuntime(
+     },
+ 
+     authLogout: async (input) => {
+-      const instanceId = ProviderInstanceId.make(input.instanceId ?? input.providerId ?? "codex");
++      const instanceId = resolveProviderInstanceId(input);
+       try {
+         await Effect.runPromise(
+           rpcClient["provider.auth.logout"]({ instanceId }),
+         );
+-        const providers = await fetchProviderStatus();
+-        companion.setEngineStatus({ providers });
++        await refreshProviderStatus();
+       } catch (err: any) {
+         throw new CompanionCommandError(
+           "capability_unavailable",
+diff --git i/companion/src/types.ts w/companion/src/types.ts
+index b122061..7557668 100644
+--- i/companion/src/types.ts
++++ w/companion/src/types.ts
+@@ -88,12 +88,15 @@ export interface CompanionAggregateStatus {
+ export type CompanionEngineMode = "managed-headless" | "external-local" | "custom";
+ 
+ export interface CompanionProviderStatus {
++  readonly instanceId: string;
+   readonly providerId: string;
++  readonly label?: string;
+   readonly setupMode: "existing" | "managed";
+-  readonly status: "ready" | "unconfigured" | "unauthenticated" | "error";
+-  readonly authMethod?: "cli" | "chatgpt";
++  readonly status: "ready" | "unconfigured" | "unauthenticated" | "rate_limited" | "error";
++  readonly authMethod?: "cli" | "oauth" | "api_key" | "chatgpt";
+   readonly accountLabel?: string;
+   readonly message?: string;
++  readonly rateLimitResetAt?: string;
+   readonly subscriptionSharing?: boolean;
+ }
+ 
+diff --git i/companion/test/codex-threads-and-auth.test.ts w/companion/test/codex-threads-and-auth.test.ts
+index 039f30d..32d660b 100644
+--- i/companion/test/codex-threads-and-auth.test.ts
++++ w/companion/test/codex-threads-and-auth.test.ts
+@@ -16,7 +16,6 @@ import {
+   type SubjectKey,
+ } from "../src/index.ts";
+ import {
+-  buildAuthSocketPayload,
+   decodeAnswerRequest,
+   decodeApproveRequest,
+   decodePromptRequest,
+@@ -55,6 +54,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
+       diagnostic: "Connected",
+       providers: [
+         {
++          instanceId: "codex",
+           providerId: "codex",
+           setupMode: "existing",
+           status: "ready",
+@@ -75,6 +75,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
+     companion.setEngineStatus({
+       providers: [
+         {
++          instanceId: "codex",
+           providerId: "codex",
+           setupMode: "managed",
+           status: "ready",
+@@ -791,6 +792,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
+       environmentId: "env-isolated",
+       providers: [
+         {
++          instanceId: "codex",
+           providerId: "codex",
+           setupMode: "managed",
+           status: "ready",
+@@ -1465,34 +1467,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
+     });
+     expect(resumeReq.prompt).toBe("continue task");
+ 
+-    // 4. buildAuthSocketPayload forwards optional --instance-id and --provider-id across setup/login/logout
+-    expect(buildAuthSocketPayload(["status"])).toEqual({ command: "status" });
+-    expect(
+-      buildAuthSocketPayload([
+-        "setup",
+-        "managed",
+-        "--instance-id=claude:work",
+-        "--provider-id=claudeAgent",
+-      ]),
+-    ).toEqual({
+-      command: "configureProvider",
+-      setupMode: "managed",
+-      instanceId: "claude:work",
+-      providerId: "claudeAgent",
+-    });
+-    expect(buildAuthSocketPayload(["login", "--instance-id=codex:work"])).toEqual({
+-      command: "authStart",
+-      instanceId: "codex:work",
+-    });
+-    expect(
+-      buildAuthSocketPayload(["logout", "--instance-id=claude:work", "--provider-id=claudeAgent"]),
+-    ).toEqual({
+-      command: "authLogout",
+-      instanceId: "claude:work",
+-      providerId: "claudeAgent",
+-    });
+-    expect(buildAuthSocketPayload(["login"])).toEqual({ command: "authStart" });
+-    expect(buildAuthSocketPayload(["unknown"])).toBeNull();
++
+   });
+ 
+   it("dispatches generalized ProviderAdminCommand payloads for non-codex providers per ADR-0006", async () => {
+@@ -1585,4 +1560,43 @@ describe("Codex threads, steering, attention requests, and provider configuratio
+       },
+     ]);
+   });
++
++  it("preserves ADR-0006 §4 CompanionProviderStatus multi-instance and rate-limit fields in snapshots", () => {
++    const companion = createCompanion();
++    companion.setEngineStatus({
++      connected: true,
++      mode: "managed-headless",
++      providers: [
++        {
++          instanceId: "claude:work",
++          providerId: "claudeAgent",
++          label: "Claude (Work)",
++          setupMode: "managed",
++          status: "rate_limited",
++          authMethod: "oauth",
++          accountLabel: "work@example.com",
++          message: "Usage limit reached",
++          rateLimitResetAt: "2026-11-17T14:00:00Z",
++          subscriptionSharing: true,
++        },
++      ],
++    });
++
++    const snapshot = companion.getSnapshot();
++    expect(snapshot.engine.providers).toEqual([
++      {
++        instanceId: "claude:work",
++        providerId: "claudeAgent",
++        label: "Claude (Work)",
++        setupMode: "managed",
++        status: "rate_limited",
++        authMethod: "oauth",
++        accountLabel: "work@example.com",
++        message: "Usage limit reached",
++        rateLimitResetAt: "2026-11-17T14:00:00Z",
++        subscriptionSharing: true,
++      },
++    ]);
++  });
++
+ });
+diff --git i/plugin/AvatarLoader.js w/plugin/AvatarLoader.js
+index 8ec98eb..a2476aa 100644
+--- i/plugin/AvatarLoader.js
++++ w/plugin/AvatarLoader.js
+@@ -183,21 +183,13 @@ function statusSummary(snapshot) {
+ function providerAlertKind(provider) {
+   if (!provider || typeof provider !== "object") return "";
+   var status = String(provider.status || "").toLowerCase();
+-  var quota = String(provider.quotaStatus || "").toLowerCase();
+-  if (
+-    provider.rateLimited === true ||
+-    status === "rate_limited" ||
+-    status === "rate-limited" ||
+-    quota === "rate_limited" ||
+-    quota === "rate-limited" ||
+-    quota === "exhausted"
+-  ) {
++  if (status === "rate_limited") {
+     return "rate_limited";
+   }
+   if (status === "unauthenticated") {
+     return "unauthenticated";
+   }
+-  if (status === "error" || quota === "error") {
++  if (status === "error") {
+     return "error";
+   }
+   return "";
+@@ -223,8 +215,8 @@ function providerAlertSummary(providers) {
+   if (list.length === 0) return "";
+   if (list.length === 1) {
+     var p = list[0];
+-    var label = String(p.providerId || "Provider").toUpperCase();
+-    if (p.accountLabel) label += " (" + p.accountLabel + ")";
++    var label = p.label ? String(p.label) : formatProviderName(p.providerId || "Provider");
++    if (!p.label && p.accountLabel) label += " (" + p.accountLabel + ")";
+     var kind = providerAlertKind(p);
+     var suffixByKind = {
+       rate_limited: " rate-limited — Open Settings",
+@@ -236,6 +228,47 @@ function providerAlertSummary(providers) {
+   return list.length + " providers need attention — Open Settings";
+ }
+ 
++function capitalizeWord(word) {
++  var s = String(word || "").trim();
++  if (!s) return "";
++  return s.charAt(0).toUpperCase() + s.slice(1);
++}
++
++function formatProviderName(providerId) {
++  var raw = String(providerId || "").trim();
++  var lower = raw.toLowerCase();
++  if (lower === "claudeagent" || lower === "claude") return "Claude";
++  if (lower === "codex") return "Codex";
++  return capitalizeWord(raw);
++}
++
++function formatProviderBadge(providerId, providerInstanceId) {
++  var pName = formatProviderName(providerId);
++  var iid = String(providerInstanceId || "").trim();
++  if (!pName && !iid) return "";
++  if (!iid) return pName;
++  var profile = iid;
++  var colonIdx = iid.indexOf(":");
++  if (colonIdx !== -1) {
++    var prefix = iid.slice(0, colonIdx).trim();
++    if (!pName && prefix) {
++      pName = formatProviderName(prefix);
++    }
++    profile = iid.slice(colonIdx + 1).trim();
++  }
++  if (!profile || profile.toLowerCase() === String(providerId || "").trim().toLowerCase() || profile.toLowerCase() === pName.toLowerCase()) {
++    return pName;
++  }
++  var parts = profile.split(/[-_]+/);
++  var formattedParts = [];
++  for (var i = 0; i < parts.length; i++) {
++    var part = capitalizeWord(parts[i]);
++    if (part) formattedParts.push(part);
++  }
++  var profileLabel = formattedParts.join(" ") || capitalizeWord(profile);
++  return pName ? (pName + " (" + profileLabel + ")") : profileLabel;
++}
++
+ function findSubjectById(subjects, subjectId) {
+   if (!Array.isArray(subjects) || !subjectId) return null;
+   for (var i = 0; i < subjects.length; i++) {
+diff --git i/plugin/CompanionAttentionSection.qml w/plugin/CompanionAttentionSection.qml
+index f29052c..e0a2dc8 100644
+--- i/plugin/CompanionAttentionSection.qml
++++ w/plugin/CompanionAttentionSection.qml
+@@ -1,7 +1,7 @@
+ import QtQuick
+ import QtQuick.Controls
+ import qs.Commons as Commons
+-import "AvatarLoader.js" as Loader
++import "AvatarLoader.js" as Helpers
+ 
+ Column {
+   id: root
+@@ -11,7 +11,7 @@ Column {
+   property var attentionList: []
+   property string uiFont: Commons.Style.font.family
+ 
+-  readonly property var liveAttentionList: Loader.filterLiveAttention(root.attentionList)
++  readonly property var liveAttentionList: Helpers.filterLiveAttention(root.attentionList)
+ 
+   visible: root.liveAttentionList.length > 0
+   spacing: Commons.Style.space(6)
+@@ -22,6 +22,18 @@ Column {
+     Rectangle {
+       id: attnCard
+       required property var modelData
++
++      function submitAnswer(value) {
++        if (!root.subjectId || !root.controller || typeof root.controller.answerSubject !== "function") return
++        root.controller.answerSubject(
++          root.subjectId,
++          attnCard.modelData.requestId,
++          attnCard.modelData.turnId || "",
++          value,
++          attnCard.modelData.questionId || ""
++        )
++      }
++
+       width: parent.width
+       implicitHeight: attnCardCol.implicitHeight + Commons.Style.space(12)
+       radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(6)
+@@ -115,15 +127,7 @@ Column {
+                 onClicked: {
+                   if (!root.subjectId || !root.controller) return
+                   if (attnCard.modelData.kind === "answer") {
+-                    if (typeof root.controller.answerSubject === "function") {
+-                      root.controller.answerSubject(
+-                        root.subjectId,
+-                        attnCard.modelData.requestId,
+-                        attnCard.modelData.turnId || "",
+-                        choiceBtn.modelData.id,
+-                        attnCard.modelData.questionId || ""
+-                      )
+-                    }
++                    attnCard.submitAnswer(choiceBtn.modelData.id)
+                   } else if (typeof root.controller.approveSubject === "function") {
+                     root.controller.approveSubject(
+                       root.subjectId,
+@@ -144,39 +148,16 @@ Column {
+           width: parent.width
+           spacing: Commons.Style.space(6)
+ 
+-          Rectangle {
++          CompanionTextInput {
++            id: answerInput
+             width: parent.width - submitBtn.width - Commons.Style.space(6)
+-            height: Commons.Style.space(26)
+-            radius: Commons.Style.space(4)
+-            color: Commons.Util.alpha(Commons.Color.background, 0.6)
+-            border.width: 1
+-            border.color: Commons.Util.alpha(Commons.Color.foreground, 0.2)
+-
+-            TextInput {
+-              id: answerInput
+-              anchors.fill: parent
+-              anchors.margins: Commons.Style.space(4)
+-              verticalAlignment: TextInput.AlignVCenter
+-              color: Commons.Color.foreground
+-              font.family: root.uiFont
+-              font.pixelSize: Commons.Style.font.caption
+-              clip: true
+-              focus: false
+-
+-              function triggerAnswer() {
+-                if (answerInput.text.trim() !== "" && root.subjectId && root.controller && typeof root.controller.answerSubject === "function") {
+-                  root.controller.answerSubject(
+-                    root.subjectId,
+-                    attnCard.modelData.requestId,
+-                    attnCard.modelData.turnId || "",
+-                    answerInput.text.trim(),
+-                    attnCard.modelData.questionId || ""
+-                  )
+-                  answerInput.text = ""
+-                }
++            uiFont: root.uiFont
++            onSubmitted: function(value) {
++              var trimmed = String(value || "").trim()
++              if (trimmed !== "") {
++                attnCard.submitAnswer(trimmed)
++                answerInput.clear()
+               }
+-
+-              onAccepted: triggerAnswer()
+             }
+           }
+ 
+@@ -200,7 +181,7 @@ Column {
+             MouseArea {
+               anchors.fill: parent
+               cursorShape: Qt.PointingHandCursor
+-              onClicked: answerInput.triggerAnswer()
++              onClicked: answerInput.triggerSubmit()
+             }
+           }
+         }
+diff --git i/plugin/CompanionAvatar.qml w/plugin/CompanionAvatar.qml
+index 9c60016..5565107 100644
+--- i/plugin/CompanionAvatar.qml
++++ w/plugin/CompanionAvatar.qml
+@@ -1,6 +1,6 @@
+ import QtQuick
+ import qs.Commons as Commons
+-import "AvatarLoader.js" as Loader
++import "AvatarLoader.js" as Helpers
+ 
+ Item {
+   id: root
+@@ -12,7 +12,7 @@ Item {
+   implicitWidth: targetSize
+   implicitHeight: targetSize
+ 
+-  readonly property var currentAnimation: Loader.resolveAnimation(root.manifest, root.stateName)
++  readonly property var currentAnimation: Helpers.resolveAnimation(root.manifest, root.stateName)
+   readonly property int frameWidth: root.manifest && root.manifest.frameWidth > 0 ? root.manifest.frameWidth : 32
+   readonly property int frameHeight: root.manifest && root.manifest.frameHeight > 0 ? root.manifest.frameHeight : 32
+   readonly property string spriteSource: root.manifest && root.manifest.spriteSheet ? root.manifest.spriteSheet : ""
+diff --git i/plugin/CompanionChatDetailView.qml w/plugin/CompanionChatDetailView.qml
+index 500061b..4dce0e8 100644
+--- i/plugin/CompanionChatDetailView.qml
++++ w/plugin/CompanionChatDetailView.qml
+@@ -1,7 +1,7 @@
+ import QtQuick
+ import QtQuick.Controls
+ import qs.Commons as Commons
+-import "AvatarLoader.js" as Loader
++import "AvatarLoader.js" as Helpers
+ 
+ Item {
+   id: root
+@@ -12,7 +12,7 @@ Item {
+   property string uiFont: Commons.Style.font.family
+ 
+   readonly property string backButtonText: "← Back to Chats"
+-  readonly property var liveAttentionList: Loader.filterLiveAttention(subject ? subject.attention : null)
++  readonly property var liveAttentionList: Helpers.filterLiveAttention(subject ? subject.attention : null)
+ 
+   signal backRequested()
+   signal closeRequested()
+@@ -63,7 +63,13 @@ Item {
+       }
+ 
+       Item {
+-        width: Math.max(0, parent.width - backBtn.width - detachedRightActions.width - Commons.Style.space(16))
++        width: Math.max(
++          0,
++          parent.width
++            - backBtn.width
++            - (root.detached ? (detachedRightActions.width + Commons.Style.space(8)) : 0)
++            - Commons.Style.space(8)
++        )
+         height: 1
+       }
+ 
+diff --git i/plugin/CompanionChatsView.qml w/plugin/CompanionChatsView.qml
+index 403692d..014a9a7 100644
+--- i/plugin/CompanionChatsView.qml
++++ w/plugin/CompanionChatsView.qml
+@@ -2,7 +2,7 @@ import QtQuick
+ import QtQuick.Controls
+ import Quickshell
+ import qs.Commons as Commons
+-import "AvatarLoader.js" as Loader
++import "AvatarLoader.js" as Helpers
+ 
+ Item {
+   id: root
+@@ -15,13 +15,13 @@ Item {
+   property bool newThreadDrawerOpen: false
+ 
+   readonly property var subjectsList: root.snapshot && root.snapshot.subjects ? root.snapshot.subjects : []
+-  readonly property var selectedSubject: Loader.findSubjectById(root.subjectsList, root.selectedSubjectId)
++  readonly property var selectedSubject: Helpers.findSubjectById(root.subjectsList, root.selectedSubjectId)
+   readonly property bool inConversationView: root.selectedSubjectId !== ""
+   readonly property var providersList: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers
+     ? root.snapshot.engine.providers
+     : []
+-  readonly property var unhealthyProvidersList: Loader.unhealthyProviders(root.providersList)
+-  readonly property string providerAlertText: Loader.providerAlertSummary(root.providersList)
++  readonly property var unhealthyProvidersList: Helpers.unhealthyProviders(root.providersList)
++  readonly property string providerAlertText: Helpers.providerAlertSummary(root.providersList)
+   readonly property bool providerAlertVisible: root.unhealthyProvidersList.length > 0
+   readonly property bool engineConnected: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
+ 
+@@ -268,78 +268,28 @@ Item {
+         anchors.margins: Commons.Style.space(8)
+         spacing: Commons.Style.space(6)
+ 
+-        Rectangle {
++        CompanionTextInput {
++          id: workspaceInput
+           width: parent.width
+-          height: Commons.Style.space(26)
+-          radius: Commons.Style.space(4)
+-          color: Commons.Util.alpha(Commons.Color.background, 0.6)
+-          border.width: 1
+-          border.color: Commons.Util.alpha(Commons.Color.foreground, 0.2)
+-
+-          TextInput {
+-            id: workspaceInput
+-            anchors.fill: parent
+-            anchors.margins: Commons.Style.space(4)
+-            verticalAlignment: TextInput.AlignVCenter
+-            color: Commons.Color.foreground
+-            font.family: root.uiFont
+-            font.pixelSize: Commons.Style.font.caption
+-            clip: true
+-            focus: false
+-            text: ""
+-
+-            Text {
+-              text: "Workspace directory (e.g. ~/projects/my-app)"
+-              color: Commons.Color.muted
+-              visible: !workspaceInput.text && !workspaceInput.activeFocus
+-              font.family: root.uiFont
+-              font.pixelSize: Commons.Style.font.caption
+-              anchors.verticalCenter: parent.verticalCenter
+-            }
+-          }
++          uiFont: root.uiFont
++          placeholder: "Workspace directory (e.g. ~/projects/my-app)"
++          onSubmitted: newChatPromptInput.triggerSubmit()
+         }
+ 
+         Row {
+           width: parent.width
+           spacing: Commons.Style.space(6)
+ 
+-          Rectangle {
++          CompanionTextInput {
++            id: newChatPromptInput
+             width: parent.width - launchBtn.width - Commons.Style.space(6)
+-            height: Commons.Style.space(26)
+-            radius: Commons.Style.space(4)
+-            color: Commons.Util.alpha(Commons.Color.background, 0.6)
+-            border.width: 1
+-            border.color: Commons.Util.alpha(Commons.Color.foreground, 0.2)
+-
+-            TextInput {
+-              id: newChatPromptInput
+-              anchors.fill: parent
+-              anchors.margins: Commons.Style.space(4)
+-              verticalAlignment: TextInput.AlignVCenter
+-              color: Commons.Color.foreground
+-              font.family: root.uiFont
+-              font.pixelSize: Commons.Style.font.caption
+-              clip: true
+-              focus: false
+-              text: ""
+-
+-              Text {
+-                text: "Prompt (optional)"
+-                color: Commons.Color.muted
+-                visible: !newChatPromptInput.text && !newChatPromptInput.activeFocus
+-                font.family: root.uiFont
+-                font.pixelSize: Commons.Style.font.caption
+-                anchors.verticalCenter: parent.verticalCenter
+-              }
+-
+-              function triggerLaunch() {
+-                root.submitThread(workspaceInput.text.trim(), newChatPromptInput.text.trim())
+-                workspaceInput.text = ""
+-                newChatPromptInput.text = ""
+-                root.newThreadDrawerOpen = false
+-              }
+-
+-              onAccepted: triggerLaunch()
++            uiFont: root.uiFont
++            placeholder: "Prompt (optional)"
++            onSubmitted: {
++              root.submitThread(workspaceInput.text.trim(), newChatPromptInput.text.trim())
++              workspaceInput.clear()
++              newChatPromptInput.clear()
++              root.newThreadDrawerOpen = false
+             }
+           }
+ 
+@@ -363,7 +313,7 @@ Item {
+             MouseArea {
+               anchors.fill: parent
+               cursorShape: Qt.PointingHandCursor
+-              onClicked: newChatPromptInput.triggerLaunch()
++              onClicked: newChatPromptInput.triggerSubmit()
+             }
+           }
+         }
+diff --git i/plugin/CompanionPromptComposer.qml w/plugin/CompanionPromptComposer.qml
+index 3a35593..ca9eac5 100644
+--- i/plugin/CompanionPromptComposer.qml
++++ w/plugin/CompanionPromptComposer.qml
+@@ -12,41 +12,19 @@ Row {
+   visible: !!(root.subject && root.subject.capabilities !== undefined && root.subject.capabilities.indexOf("prompt") !== -1)
+   spacing: Commons.Style.space(6)
+ 
+-  Rectangle {
++  CompanionTextInput {
++    id: promptInput
+     width: parent.width - sendBtn.width - Commons.Style.space(6)
+-    height: Commons.Style.space(26)
+-    radius: Commons.Style.space(4)
+-    color: Commons.Util.alpha(Commons.Color.background, 0.5)
+-    border.width: 1
+-    border.color: Commons.Util.alpha(Commons.Color.foreground, 0.18)
+-
+-    TextInput {
+-      id: promptInput
+-      anchors.fill: parent
+-      anchors.margins: Commons.Style.space(4)
+-      verticalAlignment: TextInput.AlignVCenter
+-      color: Commons.Color.foreground
+-      font.family: root.uiFont
+-      font.pixelSize: Commons.Style.font.caption
+-      clip: true
+-
+-      Text {
+-        text: root.subject && root.subject.execution === "running" ? "Steer active turn..." : "Send a message..."
+-        color: Commons.Color.muted
+-        visible: root.showPlaceholder && !promptInput.text && !promptInput.activeFocus
+-        font.family: root.uiFont
+-        font.pixelSize: Commons.Style.font.caption
+-        anchors.verticalCenter: parent.verticalCenter
++    uiFont: root.uiFont
++    backgroundAlpha: 0.5
++    showPlaceholder: root.showPlaceholder
++    placeholder: root.subject && root.subject.execution === "running" ? "Steer active turn..." : "Send a message..."
++    onSubmitted: function(value) {
++      var trimmed = String(value || "").trim()
++      if (trimmed !== "" && root.subject && root.controller && typeof root.controller.promptSubject === "function") {
++        root.controller.promptSubject(root.subject.id, trimmed)
++        promptInput.clear()
+       }
+-
+-      function triggerPrompt() {
+-        if (promptInput.text.trim() !== "" && root.subject && root.controller && typeof root.controller.promptSubject === "function") {
+-          root.controller.promptSubject(root.subject.id, promptInput.text.trim())
+-          promptInput.text = ""
+-        }
+-      }
+-
+-      onAccepted: triggerPrompt()
+     }
+   }
+ 
+@@ -72,7 +50,7 @@ Row {
+     MouseArea {
+       anchors.fill: parent
+       cursorShape: Qt.PointingHandCursor
+-      onClicked: promptInput.triggerPrompt()
++      onClicked: promptInput.triggerSubmit()
+     }
+   }
+ }
+diff --git i/plugin/CompanionSettingsView.qml w/plugin/CompanionSettingsView.qml
+index 3783785..587d8da 100644
+--- i/plugin/CompanionSettingsView.qml
++++ w/plugin/CompanionSettingsView.qml
+@@ -1,7 +1,7 @@
+ import QtQuick
+ import QtQuick.Controls
+ import qs.Commons as Commons
+-import "AvatarLoader.js" as Loader
++import "AvatarLoader.js" as Helpers
+ 
+ Item {
+   id: root
+@@ -49,8 +49,14 @@ Item {
+         Rectangle {
+           id: provCard
+           required property var modelData
+-          readonly property string alertKind: Loader.providerAlertKind(modelData)
++          readonly property string alertKind: Helpers.providerAlertKind(modelData)
+           readonly property bool isAlert: provCard.alertKind !== ""
++          readonly property bool isReady: !provCard.isAlert && modelData.status === "ready"
++          readonly property bool canSignIn: modelData.status !== "ready" && modelData.status !== "rate_limited"
++          readonly property bool canSignOut: modelData.status === "ready" || modelData.status === "rate_limited" || modelData.status === "error"
++          readonly property color statusToneColor: provCard.isAlert
++            ? Commons.Color.urgent
++            : (provCard.isReady ? Commons.Color.accent : Commons.Color.muted)
+           width: parent.width
+           implicitHeight: provCol.implicitHeight + Commons.Style.space(12)
+           radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(6)
+@@ -69,11 +75,16 @@ Item {
+             spacing: Commons.Style.space(4)
+ 
+             Row {
++              id: providerHeader
++              objectName: "providerHeader_" + modelData.instanceId
+               width: parent.width
+               spacing: Commons.Style.space(8)
+ 
+               Text {
+-                text: (modelData.label || (modelData.providerId || "Provider").toUpperCase()) + " (" + (modelData.setupMode === "managed" ? "Managed Auth" : "Existing CLI") + ")"
++                objectName: "providerTitle_" + modelData.instanceId
++                width: Math.max(0, providerHeader.width - providerStatus.width - providerHeader.spacing)
++                elide: Text.ElideRight
++                text: (modelData.label || Helpers.formatProviderName(modelData.providerId || "Provider")) + " (" + (modelData.setupMode === "managed" ? "Managed Auth" : "Existing CLI") + ")"
+                 color: Commons.Color.foreground
+                 font.family: root.uiFont
+                 font.pixelSize: Commons.Style.font.body
+@@ -81,19 +92,17 @@ Item {
+               }
+ 
+               Rectangle {
++                id: providerStatus
++                objectName: "providerStatus_" + modelData.instanceId
+                 anchors.verticalCenter: parent.verticalCenter
+                 height: Commons.Style.space(18)
+                 width: pStatusText.implicitWidth + Commons.Style.space(8)
+                 radius: Commons.Style.space(4)
+-                color: provCard.isAlert
+-                  ? Commons.Util.alpha(Commons.Color.urgent, 0.2)
+-                  : (modelData.status === "ready"
+-                    ? Commons.Util.alpha(Commons.Color.accent, 0.2)
+-                    : Commons.Util.alpha(Commons.Color.foreground, 0.1))
++                color: (provCard.isAlert || provCard.isReady)
++                  ? Commons.Util.alpha(provCard.statusToneColor, 0.2)
++                  : Commons.Util.alpha(Commons.Color.foreground, 0.1)
+                 border.width: 1
+-                border.color: provCard.isAlert
+-                  ? Commons.Color.urgent
+-                  : (modelData.status === "ready" ? Commons.Color.accent : Commons.Color.muted)
++                border.color: provCard.statusToneColor
+ 
+                 Text {
+                   id: pStatusText
+@@ -101,9 +110,7 @@ Item {
+                   text: provCard.alertKind === "rate_limited"
+                     ? "RATE LIMITED"
+                     : (modelData.status ? modelData.status.toUpperCase() : "UNKNOWN")
+-                  color: provCard.isAlert
+-                    ? Commons.Color.urgent
+-                    : (modelData.status === "ready" ? Commons.Color.accent : Commons.Color.muted)
++                  color: provCard.statusToneColor
+                   font.family: root.uiFont
+                   font.pixelSize: Commons.Style.font.caption
+                   font.bold: true
+@@ -130,15 +137,16 @@ Item {
+             }
+ 
+             // Provider interactive actions
+-            Row {
++            Flow {
+               id: providerActionsRow
++              width: parent.width
+               spacing: Commons.Style.space(6)
+               visible: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
+               readonly property string targetInstanceId: modelData.instanceId || modelData.providerId || ""
+               readonly property string targetProviderId: modelData.providerId || "codex"
+ 
+               Rectangle {
+-                visible: modelData.status !== "ready"
++                visible: provCard.canSignIn
+                 height: Commons.Style.space(22)
+                 width: signInText.implicitWidth + Commons.Style.space(12)
+                 radius: Commons.Style.space(4)
+@@ -198,7 +206,7 @@ Item {
+               }
+ 
+               Rectangle {
+-                visible: modelData.status === "ready"
++                visible: provCard.canSignOut
+                 height: Commons.Style.space(22)
+                 width: logoutText.implicitWidth + Commons.Style.space(12)
+                 radius: Commons.Style.space(4)
+@@ -372,46 +380,18 @@ Item {
+             font.bold: true
+           }
+ 
+-          Rectangle {
++          CompanionTextInput {
++            objectName: "toolOverrideInput_" + modelData.key
+             width: parent.width
+-            height: Commons.Style.space(26)
+-            radius: Commons.Style.space(4)
+-            color: Commons.Util.alpha(Commons.Color.background, 0.6)
+-            border.width: 1
+-            border.color: toolInput.activeFocus
+-              ? Commons.Color.accent
+-              : Commons.Util.alpha(Commons.Color.foreground, 0.2)
+-
+-            TextInput {
+-              id: toolInput
+-              anchors.fill: parent
+-              anchors.margins: Commons.Style.space(4)
+-              verticalAlignment: TextInput.AlignVCenter
+-              color: Commons.Color.foreground
+-              font.family: root.uiFont
+-              font.pixelSize: Commons.Style.font.caption
+-              clip: true
+-              text: root.controller && root.controller[modelData.key] ? root.controller[modelData.key] : ""
+-
+-              Text {
+-                text: modelData.placeholder
+-                color: Commons.Color.muted
+-                visible: !toolInput.text && !toolInput.activeFocus
+-                font.family: root.uiFont
+-                font.pixelSize: Commons.Style.font.caption
+-                anchors.verticalCenter: parent.verticalCenter
+-                elide: Text.ElideRight
+-                width: parent.width
++            uiFont: root.uiFont
++            placeholder: modelData.placeholder
++            highlightOnFocus: true
++            syncExternalText: true
++            externalText: root.controller && root.controller[modelData.key] ? root.controller[modelData.key] : ""
++            onSubmitted: function(val) {
++              if (root.controller && typeof root.controller.setToolOverride === "function") {
++                root.controller.setToolOverride(modelData.key, val)
+               }
+-
+-              function commitOverride() {
+-                if (root.controller && typeof root.controller.setToolOverride === "function") {
+-                  root.controller.setToolOverride(modelData.key, toolInput.text)
+-                }
+-              }
+-
+-              onAccepted: commitOverride()
+-              onEditingFinished: commitOverride()
+             }
+           }
+         }
+diff --git i/plugin/CompanionSubjectBadges.qml w/plugin/CompanionSubjectBadges.qml
+index 2f37871..6e2969a 100644
+--- i/plugin/CompanionSubjectBadges.qml
++++ w/plugin/CompanionSubjectBadges.qml
+@@ -1,6 +1,6 @@
+ import QtQuick
+ import qs.Commons as Commons
+-import "AvatarLoader.js" as Loader
++import "AvatarLoader.js" as Helpers
+ 
+ Flow {
+   id: root
+@@ -10,7 +10,7 @@ Flow {
+   property bool showCoverageBadge: true
+   property string uiFont: Commons.Style.font.family
+ 
+-  readonly property var liveAttn: Loader.filterLiveAttention(root.subject ? root.subject.attention : null)
++  readonly property var liveAttn: Helpers.filterLiveAttention(root.subject ? root.subject.attention : null)
+ 
+   spacing: Commons.Style.space(4)
+ 
+@@ -25,13 +25,9 @@ Flow {
+     Text {
+       id: provBadgeText
+       anchors.centerIn: parent
+-      text: {
+-        if (!root.subject || !root.subject.key) return ""
+-        var pid = String(root.subject.key.providerId || "").toUpperCase()
+-        var iid = String(root.subject.key.providerInstanceId || "")
+-        if (!iid) return pid
+-        return iid.indexOf(":") !== -1 ? iid.toUpperCase() : (pid + ":" + iid)
+-      }
++      text: root.subject && root.subject.key
++        ? Helpers.formatProviderBadge(root.subject.key.providerId, root.subject.key.providerInstanceId)
++        : ""
+       color: Commons.Color.foreground
+       font.family: root.uiFont
+       font.pixelSize: Commons.Style.font.caption
+diff --git i/plugin/CompanionTrayContent.qml w/plugin/CompanionTrayContent.qml
+index e78bddc..ee1f9ad 100644
+--- i/plugin/CompanionTrayContent.qml
++++ w/plugin/CompanionTrayContent.qml
+@@ -1,7 +1,7 @@
+ import QtQuick
+ import QtQuick.Controls
+ import qs.Commons as Commons
+-import "AvatarLoader.js" as Loader
++import "AvatarLoader.js" as Helpers
+ 
+ Item {
+   id: root
+@@ -23,7 +23,7 @@ Item {
+   readonly property string uiFont: controller && controller.bar ? controller.bar.fontFamily : Commons.Style.font.family
+ 
+   readonly property string requestedTab: controller && typeof controller.activeTab === "string" ? controller.activeTab : _localTab
+-  readonly property string effectiveTab: Loader.resolveEffectiveTab(root.detached, root.requestedTab)
++  readonly property string effectiveTab: Helpers.resolveEffectiveTab(root.detached, root.requestedTab)
+   readonly property string selectedSubjectId: controller && typeof controller.selectedSubjectId === "string"
+     ? controller.selectedSubjectId
+     : _localSelectedSubjectId
+@@ -38,18 +38,10 @@ Item {
+   readonly property string providerAlertText: chatsView.providerAlertText
+ 
+   function selectTab(tabName) {
+-    if (root.detached) {
+-      _localTab = "chats"
+-      if (controller && typeof controller.selectTab === "function") {
+-        controller.selectTab("chats")
+-      }
+-      return
+-    }
+-    if (tabName === "chats" || tabName === "avatars" || tabName === "settings") {
+-      _localTab = tabName
+-      if (controller && typeof controller.selectTab === "function") {
+-        controller.selectTab(tabName)
+-      }
++    var nextTab = Helpers.resolveEffectiveTab(root.detached, tabName)
++    _localTab = nextTab
++    if (controller && typeof controller.selectTab === "function") {
++      controller.selectTab(nextTab)
+     }
+   }
+ 
+@@ -115,10 +107,12 @@ Item {
+           spacing: Commons.Style.space(2)
+ 
+           Row {
++            id: heroTitleRow
+             width: parent.width
+             spacing: Commons.Style.space(8)
+ 
+             Text {
++              width: Math.min(implicitWidth, Math.max(0, heroTitleRow.width - heroConnBadge.width - heroTitleRow.spacing))
+               text: root.activeAvatarManifest ? root.activeAvatarManifest.name : "Tomigarchy Sentinel"
+               color: Commons.Color.foreground
+               font.family: root.uiFont
+@@ -129,6 +123,7 @@ Item {
+             }
+ 
+             CompanionConnectionBadge {
++              id: heroConnBadge
+               anchors.verticalCenter: parent.verticalCenter
+               connected: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
+               uiFont: root.uiFont
+diff --git i/plugin/CompanionWidget.qml w/plugin/CompanionWidget.qml
+index 7037dd4..dfd0ec7 100644
+--- i/plugin/CompanionWidget.qml
++++ w/plugin/CompanionWidget.qml
+@@ -5,7 +5,7 @@ import Quickshell.Io
+ import qs.Ui
+ import qs.Commons as Commons
+ import qs.Commons
+-import "AvatarLoader.js" as Loader
++import "AvatarLoader.js" as Helpers
+ 
+ Panel {
+   id: root
+@@ -101,9 +101,13 @@ Panel {
+     function approve(subjectId: string, requestId: string, turnId: string, decision: string): void { root.approveSubject(subjectId, requestId, turnId, decision) }
+     function answer(subjectId: string, requestId: string, turnId: string, text: string): void { root.answerSubject(subjectId, requestId, turnId, text) }
+     function startThread(workspace: string, prompt: string): void { root.startThread(workspace, prompt) }
++    // Preserve the original IPC arities; instance-aware calls have explicit names.
+     function configureProvider(setupMode: string): void { root.configureProvider(setupMode, "", "") }
+     function authLogin(): void { root.authLogin("", "") }
+     function authLogout(): void { root.authLogout("", "") }
++    function configureProviderInstance(setupMode: string, instanceId: string, providerId: string): void { root.configureProvider(setupMode, instanceId, providerId) }
++    function authLoginInstance(instanceId: string, providerId: string): void { root.authLogin(instanceId, providerId) }
++    function authLogoutInstance(instanceId: string, providerId: string): void { root.authLogout(instanceId, providerId) }
+   }
+ 
+   // ------------------------------------------------------- State Ingestion
+@@ -131,13 +135,13 @@ Panel {
+     if (!data || !data.engine || data.engine.connected === false) {
+       return
+     }
+-    var nextIds = Loader.collectLiveAttentionIds(data)
++    var nextIds = Helpers.collectLiveAttentionIds(data)
+     if (!root._hasSeenConnectedSnapshot) {
+       root._hasSeenConnectedSnapshot = true
+       root._knownLiveAttentionIds = nextIds
+       return
+     }
+-    var newIds = Loader.findNewLiveAttentionIds(root._knownLiveAttentionIds, nextIds)
++    var newIds = Helpers.findNewLiveAttentionIds(root._knownLiveAttentionIds, nextIds)
+     root._knownLiveAttentionIds = nextIds
+     if (root.soundEnabled && newIds.length > 0) {
+       root.playAttentionChime()
+@@ -181,14 +185,14 @@ Panel {
+   }
+ 
+   function parseSnapshot(rawText) {
+-    var data = Loader.safeJsonParse(rawText, null)
++    var data = Helpers.safeJsonParse(rawText, null)
+     if (!data || typeof data !== "object" || data.schemaVersion !== 1) {
+       handleSnapshotMissing()
+       return
+     }
+     root.snapshot = data
+-    root.companionState = Loader.resolveCompanionState(data)
+-    root.companionSummary = Loader.statusSummary(data)
++    root.companionState = Helpers.resolveCompanionState(data)
++    root.companionSummary = Helpers.statusSummary(data)
+   }
+ 
+   // ---------------------------------------------------- Avatar Pack Loader
+@@ -198,7 +202,7 @@ Panel {
+     watchChanges: true
+     printErrors: false
+     onLoaded: {
+-      var conf = Loader.safeJsonParse(text(), {})
++      var conf = Helpers.safeJsonParse(text(), {})
+       if (conf && conf.avatarPack && conf.avatarPack !== root.selectedAvatarId) {
+         root.selectedAvatarId = conf.avatarPack
+         root.refreshActiveAvatar()
+@@ -233,7 +237,7 @@ Panel {
+   }
+ 
+   function selectTab(tabName) {
+-    root.activeTab = Loader.resolveEffectiveTab(root.detached, tabName)
++    root.activeTab = Helpers.resolveEffectiveTab(root.detached, tabName)
+   }
+ 
+   function selectSubject(subjectId) {
+@@ -297,8 +301,8 @@ Panel {
+     proc.command = ["cat", dirPath + "/avatar.json"]
+     proc.onExited.connect(function(code) {
+       if (code === 0 && collector.text) {
+-        var raw = Loader.safeJsonParse(collector.text, null)
+-        var validated = Loader.validateManifest(raw, dirPath)
++        var raw = Helpers.safeJsonParse(collector.text, null)
++        var validated = Helpers.validateManifest(raw, dirPath)
+         if (validated) {
+           addPack(validated, isBundled)
+         }
+diff --git i/tests/fixtures/dual_surface_smoke.qml w/tests/fixtures/dual_surface_smoke.qml
+index 3296355..548d61c 100644
+--- i/tests/fixtures/dual_surface_smoke.qml
++++ w/tests/fixtures/dual_surface_smoke.qml
+@@ -8,6 +8,16 @@ ShellRoot {
+   Item { id: scene; visible: true; width: 480; height: 600 }
+   property bool passed: true
+ 
++  Component {
++    id: ipcWidgetComponent
++    CompanionWidget {
++      property var dispatchedCommands: []
++      function dispatchCli(args) {
++        dispatchedCommands = dispatchedCommands.concat([args]);
++      }
++    }
++  }
++
+   function fail(msg) {
+     console.error("SMOKE FAIL: " + msg);
+     harness.passed = false;
+@@ -159,7 +169,7 @@ ShellRoot {
+ 
+     // --- Cycle 1: Instantiation in Docked Mode ---
+     console.log("Cycle 1: Instantiating CompanionWidget in Docked mode...");
+-    var instance1 = component.createObject(scene, {
++    var instance1 = ipcWidgetComponent.createObject(scene, {
+       moduleName: "tomigarchy.companion"
+     });
+     if (!instance1) {
+@@ -176,6 +186,26 @@ ShellRoot {
+       fail("initial mode must be docked (detached === false)");
+     }
+ 
++    // Exercise the same strict-arity IPC router used by omarchy-shell.
++    var ipcCalls = [
++      ["configureProvider", ["managed"], ["auth", "setup", "managed"]],
++      ["authLogin", [], ["auth", "login"]],
++      ["authLogout", [], ["auth", "logout"]],
++      ["configureProviderInstance", ["existing", "claude:work", "claudeAgent"],
++        ["auth", "setup", "existing", "--instance-id=claude:work", "--provider-id=claudeAgent"]],
++      ["authLoginInstance", ["claude:work", "claudeAgent"],
++        ["auth", "login", "--instance-id=claude:work", "--provider-id=claudeAgent"]],
++      ["authLogoutInstance", ["claude:work", "claudeAgent"],
++        ["auth", "logout", "--instance-id=claude:work", "--provider-id=claudeAgent"]]
++    ];
++    for (var ipcIndex = 0; ipcIndex < ipcCalls.length; ipcIndex++) {
++      var ipcCase = ipcCalls[ipcIndex];
++      var ipcResult = Commons.IpcRegistry.call("tomigarchy.companion", ipcCase[0], ipcCase[1]);
++      if (!ipcResult.ran || JSON.stringify(instance1.dispatchedCommands[ipcIndex]) !== JSON.stringify(ipcCase[2])) {
++        fail("IPC compatibility or instance routing failed for " + ipcCase[0]);
++      }
++    }
++
+     // Seed snapshot with healthy provider and active subject
+     instance1.snapshot = makeSnapshot("ready", null);
+     instance1.companionState = "attention";
+@@ -214,8 +244,8 @@ ShellRoot {
+     if (tray.providerAlertVisible) {
+       fail("Healthy provider must not trigger providerAlertBanner");
+     }
+-    if (!hasVisibleText(tray, "CODEX:main")) {
+-      fail("Active chats list cards must display provider/profile badge");
++    if (!hasVisibleText(tray, "Codex (Main)")) {
++      fail("Active chats list cards must display provider/profile badge in ADR-0006 format");
+     }
+ 
+     // Switch to Avatars tab via click
+@@ -234,14 +264,81 @@ ShellRoot {
+       fail("Clicking Settings tab must show Providers, Sound Chime, and Developer Tool Overrides");
+     }
+ 
+-    // Toggle sound chime & set tool overrides
++    // Toggle sound chime & set tool overrides (verify external reload does not break binding after edit)
+     var soundMouse = findByObjectName(tray, "soundToggleMouseArea");
+     if (!soundMouse) fail("missing soundToggleMouseArea");
+     else soundMouse.clicked(null);
+     if (!instance1.soundEnabled) {
+       fail("Clicking Attention Sound Chime toggle must enable soundEnabled");
+     }
+-    instance1.setToolOverride("terminalCommand", "ghostty");
++    var termInput = findByObjectName(tray, "toolOverrideInput_terminalCommand");
++    if (!termInput) {
++      fail("missing toolOverrideInput_terminalCommand");
++    } else {
++      var submitCount = 0;
++      termInput.submitted.connect(function() { submitCount += 1; });
++      termInput.text = "alacritty";
++      termInput.triggerSubmit();
++      // Simulate Qt TextInput emitting accepted + editingFinished on Return
++      var innerTextInput = termInput.children[0];
++      if (innerTextInput) {
++        innerTextInput.accepted();
++        innerTextInput.editingFinished();
++      }
++      if (submitCount !== 2) {
++        fail("toolOverrideInput_terminalCommand must suppress duplicate editingFinished after accepted, got count=" + submitCount);
++      }
++      instance1.setToolOverride("terminalCommand", "ghostty");
++      if (termInput.text !== "ghostty") {
++        fail("toolOverrideInput_terminalCommand must re-sync on external update after user edit, got: " + termInput.text);
++      }
++    }
++    // Keep externalText stale to test signal ordering independently of the controller.
++    var inputComponent = Qt.createComponent(Qt.resolvedUrl("CompanionTextInput.qml"));
++    var inputProbe = inputComponent.createObject(scene, {syncExternalText: true, externalText: "saved"});
++    if (!inputProbe) {
++      fail("could not create input signal-order probe");
++    } else {
++      var submittedValues = [];
++      inputProbe.submitted.connect(function(value) { submittedValues.push(value); });
++      var editor = inputProbe.children[0];
++      inputProbe.text = "first";
++      editor.accepted();
++      editor.editingFinished();
++      editor.editingFinished();
++      if (JSON.stringify(submittedValues) !== JSON.stringify(["first"])) {
++        fail("Return followed by editingFinished must submit once even before externalText updates");
++      }
++      inputProbe.text = "second";
++      editor.accepted();
++      // Deliberately omit editingFinished after Return, then change text and leave.
++      inputProbe.text = "third";
++      editor.textEdited();
++      editor.editingFinished();
++      if (JSON.stringify(submittedValues) !== JSON.stringify(["first", "second", "third"])) {
++        fail("A later focus-out edit must not be swallowed by an earlier Return");
++      }
++      inputProbe.text = "saved";
++      editor.textEdited();
++      editor.editingFinished();
++      if (submittedValues.length !== 3) fail("Unchanged external value must not be saved again");
++      inputProbe.destroy();
++    }
++
++    instance1.snapshot = makeSnapshot("rate_limited", {label: "An extremely long provider profile name that must never displace the status pill"});
++    var header = findByObjectName(tray, "providerHeader_codex:main");
++    var title = findByObjectName(tray, "providerTitle_codex:main");
++    var statusPill = findByObjectName(tray, "providerStatus_codex:main");
++    if (!header || !title || !statusPill) {
++      fail("missing provider header geometry probe");
++    } else {
++      // Force layout before measuring within this synchronous test turn.
++      header.forceLayout();
++      if (title.width >= title.implicitWidth || statusPill.x + statusPill.width > header.width + 1) {
++        fail("Long provider label must elide and keep the status pill inside the card");
++      }
++    }
++    instance1.snapshot = makeSnapshot("ready", null);
+     instance1.setToolOverride("diffCommand", "meld");
+ 
+     // Switch back to Chats tab
+@@ -317,8 +414,16 @@ ShellRoot {
+     if (!tray.providerAlertVisible) fail("Unauthenticated provider must show alert banner");
+     instance1.snapshot = makeSnapshot("error", null);
+     if (!tray.providerAlertVisible) fail("Errored provider must show alert banner");
+-    instance1.snapshot = makeSnapshot("ready", { rateLimited: true });
++    instance1.snapshot = makeSnapshot("rate_limited", null);
+     if (!tray.providerAlertVisible) fail("Rate-limited provider must show alert banner");
++    if (tray.providerAlertText.indexOf("Codex") !== 0) {
++      fail("providerAlertText must format Codex nicely per ADR-0006, got: " + tray.providerAlertText);
++    }
++    instance1.snapshot = makeSnapshot("rate_limited", { providerId: "claudeAgent", label: "", accountLabel: "" });
++    if (tray.providerAlertText.indexOf("Claude ") !== 0) {
++      fail("providerAlertText must format claudeAgent as Claude, got: " + tray.providerAlertText);
++    }
++    instance1.snapshot = makeSnapshot("rate_limited", null);
+ 
+     // Clicking alert banner navigates to Settings (docking & opening if detached)
+     var alertMouse = findByObjectName(tray, "providerAlertMouseArea");
+@@ -328,7 +433,14 @@ ShellRoot {
+       fail("Clicking provider alert banner must navigate to Docked Settings tab");
+     }
+     if (!hasVisibleText(tray, "RATE LIMITED") || hasVisibleText(tray, "READY")) {
+-      fail("Rate-limited provider with status=ready must display RATE LIMITED pill instead of READY");
++      fail("Rate-limited provider must display RATE LIMITED pill instead of READY");
++    }
++    if (!hasVisibleText(tray, "Sign Out") || hasVisibleText(tray, "Sign In")) {
++      fail("Rate-limited provider must keep Sign Out visible and hide Sign In");
++    }
++    instance1.snapshot = makeSnapshot("error", null);
++    if (!hasVisibleText(tray, "Sign In") || !hasVisibleText(tray, "Sign Out")) {
++      fail("Errored provider must keep both Sign In and Sign Out accessible");
+     }
+ 
+     // Clear back to healthy

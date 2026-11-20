@@ -1,0 +1,967 @@
+import QtQuick
+import QtQuick.Controls
+import qs.Ui
+import qs.Commons as Commons
+import "AvatarLoader.js" as Helpers
+
+FocusScope {
+  id: root
+  focus: true
+  Keys.priority: Keys.BeforeItem
+  property var controller: null
+  property var subject: null
+  property string subjectId: ""
+  property bool detached: false
+  property string uiFont: Commons.Style.font.family
+  readonly property var snapshot: controller ? controller.snapshot : null
+  readonly property string backButtonText: "← Back to Chats"
+  signal backRequested()
+  signal closeRequested()
+  function triggerBack() { root.backRequested() }
+  implicitHeight: Commons.Style.space(500)
+  property string localSelectedChatId: ""
+  property var localDraftsBySubjectId: ({})
+  property var focusedTextInputs: []
+  readonly property bool anyTextInputFocused: root.focusedTextInputs.length > 0
+
+  function setInputFocused(inputItem, active) {
+    if (!inputItem) return
+    var next = []
+    for (var i = 0; i < root.focusedTextInputs.length; i++) {
+      var candidate = root.focusedTextInputs[i]
+      if (candidate && candidate !== inputItem && candidate.visible && candidate.activeFocus) {
+        next.push(candidate)
+      }
+    }
+    if (active && inputItem.visible && inputItem.activeFocus) {
+      next.push(inputItem)
+    }
+    root.focusedTextInputs = next
+  }
+
+  component InlineAttentionCard: Rectangle {
+    id: attnCard
+    property var attnData: null
+    property string fallbackSummary: ""
+    property bool showPromptWhenFallbackOnly: true
+    readonly property bool isLive: Boolean(attnData && attnData.live === true)
+
+    width: parent ? parent.width : 0
+    implicitHeight: visible ? (attnCol.implicitHeight + Commons.Style.space(12)) : 0
+    radius: Commons.Style.space(6)
+    color: isLive
+      ? Commons.Util.alpha(Commons.Color.urgent, 0.08)
+      : Commons.Util.alpha(Commons.Color.foreground, 0.04)
+    border.width: 1
+    border.color: isLive
+      ? Commons.Util.alpha(Commons.Color.urgent, 0.35)
+      : Commons.Util.alpha(Commons.Color.foreground, 0.1)
+
+    function dispatchChoice(choiceId) {
+      if (!attnCard.attnData || !root.controller) return
+      if (attnCard.attnData.kind === "answer") {
+        if (typeof root.controller.answerSubject === "function") {
+          root.controller.answerSubject(
+            root.effectiveSelectedChatId,
+            attnCard.attnData.requestId,
+            attnCard.attnData.turnId || "",
+            choiceId,
+            attnCard.attnData.questionId || ""
+          )
+        }
+      } else if (typeof root.controller.approveSubject === "function") {
+        root.controller.approveSubject(
+          root.effectiveSelectedChatId,
+          attnCard.attnData.requestId,
+          attnCard.attnData.turnId || "",
+          choiceId
+        )
+      }
+    }
+
+    Column {
+      id: attnCol
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.top: parent.top
+      anchors.margins: Commons.Style.space(6)
+      spacing: Commons.Style.space(6)
+
+      Row {
+        width: parent.width
+        spacing: Commons.Style.space(6)
+
+        Text {
+          text: {
+            var isAnswer = attnCard.attnData && attnCard.attnData.kind === "answer"
+            if (!attnCard.isLive) {
+              return isAnswer ? "RESOLVED QUESTION" : "RESOLVED APPROVAL"
+            }
+            return isAnswer ? "QUESTION" : "APPROVAL REQUIRED"
+          }
+          color: attnCard.isLive ? Commons.Color.urgent : Commons.Color.muted
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.caption
+          font.bold: true
+        }
+
+        Text {
+          visible: Boolean(attnCard.attnData && attnCard.attnData.operation)
+          text: attnCard.attnData && attnCard.attnData.operation
+            ? ("• " + attnCard.attnData.operation + (attnCard.attnData.resource ? (" on " + attnCard.attnData.resource) : ""))
+            : ""
+          color: Commons.Color.foreground
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.caption
+          elide: Text.ElideRight
+          width: Math.max(0, parent.width - Commons.Style.space(130))
+        }
+      }
+
+      Text {
+        visible: attnCard.showPromptWhenFallbackOnly
+          ? Boolean((attnCard.attnData && attnCard.attnData.prompt) || attnCard.fallbackSummary)
+          : Boolean(attnCard.attnData && attnCard.attnData.prompt)
+        width: parent.width
+        text: (attnCard.attnData && attnCard.attnData.prompt) || attnCard.fallbackSummary || ""
+        color: Commons.Color.foreground
+        font.family: root.uiFont
+        font.pixelSize: Commons.Style.font.caption
+        wrapMode: Text.Wrap
+      }
+
+      Flow {
+        visible: Boolean(attnCard.isLive && attnCard.attnData && attnCard.attnData.choices && attnCard.attnData.choices.length > 0)
+        width: parent.width
+        spacing: Commons.Style.space(6)
+
+        Repeater {
+          model: attnCard.attnData && attnCard.attnData.choices ? attnCard.attnData.choices : []
+
+          Rectangle {
+            id: attnChoiceBtn
+            required property var modelData
+            height: Commons.Style.space(24)
+            width: attnChoiceTxt.implicitWidth + Commons.Style.space(14)
+            radius: Commons.Style.space(4)
+            color: attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "urgent"
+              ? Commons.Util.alpha(Commons.Color.urgent, 0.25)
+              : (attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "accent"
+                ? Commons.Color.accent
+                : Commons.Util.alpha(Commons.Color.foreground, 0.15))
+            border.width: 1
+            border.color: attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "urgent"
+              ? Commons.Color.urgent
+              : (attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "accent" ? Commons.Color.accent : Commons.Util.alpha(Commons.Color.foreground, 0.1))
+
+            Text {
+              id: attnChoiceTxt
+              anchors.centerIn: parent
+              text: attnChoiceBtn.modelData ? attnChoiceBtn.modelData.label : ""
+              color: attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "accent"
+                ? Commons.Color.background
+                : (attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "urgent" ? Commons.Color.urgent : Commons.Color.foreground)
+              font.family: root.uiFont
+              font.pixelSize: Commons.Style.font.caption
+              font.bold: true
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: attnCard.dispatchChoice(attnChoiceBtn.modelData.id)
+            }
+          }
+        }
+      }
+
+      Row {
+        visible: Boolean(attnCard.isLive && attnCard.attnData && attnCard.attnData.kind === "answer")
+        width: parent.width
+        spacing: Commons.Style.space(6)
+
+        Rectangle {
+          width: parent.width - attnSubmitBtn.width - Commons.Style.space(6)
+          height: Commons.Style.space(26)
+          radius: Commons.Style.space(4)
+          color: Commons.Util.alpha(Commons.Color.background, 0.6)
+          border.width: 1
+          border.color: Commons.Util.alpha(Commons.Color.foreground, 0.2)
+
+          TextInput {
+            id: attnAnswerInput
+            anchors.fill: parent
+            anchors.margins: Commons.Style.space(4)
+            verticalAlignment: TextInput.AlignVCenter
+            color: Commons.Color.foreground
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.caption
+            clip: true
+            focus: false
+            onActiveFocusChanged: root.setInputFocused(attnAnswerInput, activeFocus)
+            onVisibleChanged: if (!visible) root.setInputFocused(attnAnswerInput, false)
+            Component.onDestruction: root.setInputFocused(attnAnswerInput, false)
+
+            function triggerAnswer() {
+              if (attnAnswerInput.text.trim() !== "") {
+                attnCard.dispatchChoice(attnAnswerInput.text.trim())
+                attnAnswerInput.text = ""
+              }
+            }
+
+            onAccepted: triggerAnswer()
+          }
+        }
+
+        Rectangle {
+          id: attnSubmitBtn
+          height: Commons.Style.space(26)
+          width: attnSubmitTxt.implicitWidth + Commons.Style.space(12)
+          radius: Commons.Style.space(4)
+          color: Commons.Color.accent
+
+          Text {
+            id: attnSubmitTxt
+            anchors.centerIn: parent
+            text: "Submit"
+            color: Commons.Color.background
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.caption
+            font.bold: true
+          }
+
+          MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: attnAnswerInput.triggerAnswer()
+          }
+        }
+      }
+    }
+  }
+
+  readonly property var activeChats: Helpers.getActiveChats(root.snapshot)
+  readonly property string effectiveSelectedChatId: root.subjectId || (root.subject ? root.subject.id : "")
+  readonly property var selectedSubject: root.subject
+
+  readonly property int activeChatIndex: {
+    if (!root.effectiveSelectedChatId || !Array.isArray(root.activeChats)) return -1
+    for (var i = 0; i < root.activeChats.length; i++) {
+      if (root.activeChats[i] && root.activeChats[i].id === root.effectiveSelectedChatId) {
+        return i
+      }
+    }
+    return -1
+  }
+
+  readonly property var selectedHistoryState: {
+    if (!root.effectiveSelectedChatId) {
+      return { entries: [], nextCursor: null, hasMore: false, loading: false, loadingOlder: false, error: "" }
+    }
+    if (root.controller && root.controller.historyBySubjectId && root.controller.historyBySubjectId[root.effectiveSelectedChatId]) {
+      return root.controller.historyBySubjectId[root.effectiveSelectedChatId]
+    }
+    return { entries: [], nextCursor: null, hasMore: false, loading: false, loadingOlder: false, error: "" }
+  }
+
+  readonly property var unrenderedLiveAttention: {
+    if (!root.selectedSubject || !Array.isArray(root.selectedSubject.attention)) return []
+    var renderedLiveIds = {}
+    var entries = root.selectedHistoryState && Array.isArray(root.selectedHistoryState.entries)
+      ? root.selectedHistoryState.entries
+      : []
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i]
+      if (e && e.kind === "attention_request" && e.attention && e.attention.live === true && e.attention.requestId) {
+        renderedLiveIds[e.attention.requestId] = true
+      }
+    }
+    var out = []
+    for (var j = 0; j < root.selectedSubject.attention.length; j++) {
+      var att = root.selectedSubject.attention[j]
+      if (att && att.live === true && (!att.requestId || !renderedLiveIds[att.requestId])) {
+        out.push(att)
+      }
+    }
+    return out
+  }
+
+  function openChat(subjectId) {
+    if (root.controller && typeof root.controller.openChat === "function") {
+      root.controller.openChat(subjectId)
+    } else {
+      root.localSelectedChatId = subjectId ? String(subjectId) : ""
+    }
+  }
+
+  function goBack() { root.backRequested() }
+
+  function cycleChat(delta) {
+    if (root.controller && typeof root.controller.cycleActiveChat === "function") {
+      return root.controller.cycleActiveChat(delta)
+    }
+    var nextId = Helpers.nextWrappedChatId(root.activeChats || [], root.effectiveSelectedChatId, delta)
+    if (!nextId) return ""
+    root.localSelectedChatId = nextId
+    return nextId
+  }
+
+  function loadOlder() {
+    if (root.controller && typeof root.controller.loadOlderTurns === "function" && root.effectiveSelectedChatId) {
+      root.controller.loadOlderTurns(root.effectiveSelectedChatId)
+    }
+  }
+
+  function getDraft(subjectId) {
+    if (!subjectId) return ""
+    if (root.controller && typeof root.controller.getDraft === "function") {
+      return root.controller.getDraft(subjectId)
+    }
+    return typeof root.localDraftsBySubjectId[subjectId] === "string" ? root.localDraftsBySubjectId[subjectId] : ""
+  }
+
+  function setDraft(subjectId, text) {
+    if (!subjectId) return
+    if (root.controller && typeof root.controller.setDraft === "function") {
+      root.controller.setDraft(subjectId, text)
+      return
+    }
+    root.localDraftsBySubjectId = Helpers.withUpdatedDraft(root.localDraftsBySubjectId, subjectId, text)
+  }
+
+  function submitThread(workspace, prompt) {
+    if (controller && typeof controller.startThread === "function") {
+      controller.startThread(workspace, prompt)
+    }
+  }
+
+  function submitPrompt(subjectId, text, deliveryMode) {
+    if (controller && typeof controller.promptSubject === "function") {
+      controller.promptSubject(subjectId, text, deliveryMode)
+    } else {
+      setDraft(subjectId, "")
+    }
+  }
+
+  function submitStop(subjectId) {
+    if (controller && typeof controller.stopSubject === "function") {
+      controller.stopSubject(subjectId)
+    }
+  }
+
+  function submitAcknowledge(subjectId) {
+    if (controller && typeof controller.acknowledgeSubject === "function") {
+      controller.acknowledgeSubject(subjectId)
+    }
+  }
+
+  function handleCardKey(key, modifiers) {
+    if (!root.activeFocus) return false
+    var typing = root.anyTextInputFocused
+    var hasAlt = (modifiers & Qt.AltModifier) !== 0
+    var hasCtrl = (modifiers & Qt.ControlModifier) !== 0
+    var hasShift = (modifiers & Qt.ShiftModifier) !== 0
+
+    // Card-scoped modifier shortcuts cycle active chats even when focus is inside a composer
+    if ((hasAlt && key === Qt.Key_Right) || (hasCtrl && !hasShift && key === Qt.Key_Tab)) {
+      return root.cycleChat(1) !== ""
+    }
+    if ((hasAlt && key === Qt.Key_Left) || (hasCtrl && (key === Qt.Key_Backtab || (hasShift && key === Qt.Key_Tab)))) {
+      return root.cycleChat(-1) !== ""
+    }
+
+    // Plain keys must never hijack cursor movement or character entry inside a TextInput
+    if (!typing) {
+      if (key === Qt.Key_BracketRight || key === Qt.Key_PageDown) {
+        return root.cycleChat(1) !== ""
+      }
+      if (key === Qt.Key_BracketLeft || key === Qt.Key_PageUp) {
+        return root.cycleChat(-1) !== ""
+      }
+      if (key === Qt.Key_Escape && root.effectiveSelectedChatId !== "") {
+        root.goBack()
+        return true
+      }
+    }
+    return false
+  }
+
+  Keys.onPressed: function(event) {
+    if (root.handleCardKey(event.key, event.modifiers)) {
+      event.accepted = true
+    }
+  }
+
+  // ========================================================= SINGLE-CHAT VIEW
+  Item {
+    id: singleChatView
+    anchors.fill: parent
+    visible: root.effectiveSelectedChatId !== ""
+
+    property bool hasStop: Boolean(root.selectedSubject && root.selectedSubject.capabilities && root.selectedSubject.capabilities.indexOf("stop") !== -1)
+    property bool hasAck: Boolean(root.selectedSubject && root.selectedSubject.unreadOutcome && root.selectedSubject.unreadOutcome.unread === true)
+    property bool hasPrompt: Boolean(root.selectedSubject && root.selectedSubject.capabilities && root.selectedSubject.capabilities.indexOf("prompt") !== -1)
+    property bool isRunning: Boolean(root.selectedSubject && root.selectedSubject.execution === "running")
+
+    Row {
+      id: surfaceActions
+      anchors.top: parent.top
+      anchors.right: parent.right
+      visible: root.detached
+      height: visible ? implicitHeight : 0
+      spacing: Commons.Style.space(6)
+      CompanionSurfaceToggleButton { controller: root.controller; detached: root.detached; dockOnly: true; uiFont: root.uiFont }
+      CompanionCloseButton { uiFont: root.uiFont; onCloseRequested: root.closeRequested() }
+    }
+
+    // Top Navigation & Actions Bar
+    Column {
+      id: chatHeader
+      anchors.top: surfaceActions.bottom
+      anchors.topMargin: surfaceActions.visible ? Commons.Style.space(6) : 0
+      anchors.left: parent.left
+      anchors.right: parent.right
+      spacing: Commons.Style.space(6)
+
+      Row {
+        width: parent.width
+        spacing: Commons.Style.space(6)
+
+        // Back button
+        Rectangle {
+          id: backBtn
+          objectName: "backToChatsButton"
+          height: Commons.Style.space(24)
+          width: backText.implicitWidth + Commons.Style.space(12)
+          radius: Commons.Style.space(4)
+          color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
+          border.width: 1
+          border.color: Commons.Util.alpha(Commons.Color.foreground, 0.18)
+
+          Text {
+            id: backText
+            anchors.centerIn: parent
+            text: root.backButtonText
+            color: Commons.Color.foreground
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.caption
+            font.bold: true
+          }
+
+          MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            objectName: "backToChatsMouseArea"
+            onClicked: root.goBack()
+          }
+        }
+
+        // Preserve the shared subject header and external-tool actions.
+        CompanionSubjectHeader {
+          width: Math.max(Commons.Style.space(80), parent.width - backBtn.width - cycleGroup.width - chatHeaderActions.width - Commons.Style.space(18))
+          anchors.verticalCenter: parent.verticalCenter
+          controller: root.controller
+          subject: root.selectedSubject
+          uiFont: root.uiFont
+        }
+
+        // Prev / Next active chat cycle controls
+        Row {
+          id: cycleGroup
+          visible: root.activeChats.length > 0
+          spacing: Commons.Style.space(4)
+          anchors.verticalCenter: parent.verticalCenter
+
+          Rectangle {
+            height: Commons.Style.space(22)
+            width: Commons.Style.space(22)
+            radius: Commons.Style.space(4)
+            color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
+            border.width: 1
+            border.color: Commons.Util.alpha(Commons.Color.foreground, 0.15)
+
+            Text {
+              anchors.centerIn: parent
+              text: "‹"
+              color: Commons.Color.foreground
+              font.family: root.uiFont
+              font.pixelSize: Commons.Style.font.body
+              font.bold: true
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.cycleChat(-1)
+            }
+          }
+
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: (root.activeChatIndex >= 0 ? (root.activeChatIndex + 1) : "-") + "/" + root.activeChats.length
+            color: Commons.Color.muted
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.caption
+          }
+
+          Rectangle {
+            height: Commons.Style.space(22)
+            width: Commons.Style.space(22)
+            radius: Commons.Style.space(4)
+            color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
+            border.width: 1
+            border.color: Commons.Util.alpha(Commons.Color.foreground, 0.15)
+
+            Text {
+              anchors.centerIn: parent
+              text: "›"
+              color: Commons.Color.foreground
+              font.family: root.uiFont
+              font.pixelSize: Commons.Style.font.body
+              font.bold: true
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.cycleChat(1)
+            }
+          }
+        }
+
+        // Stop / Acknowledge quick controls
+        Row {
+          id: chatHeaderActions
+          spacing: Commons.Style.space(4)
+          anchors.verticalCenter: parent.verticalCenter
+
+          Rectangle {
+            visible: singleChatView.hasStop
+            height: Commons.Style.space(22)
+            width: chatStopText.implicitWidth + Commons.Style.space(10)
+            radius: Commons.Style.space(4)
+            color: Commons.Util.alpha(Commons.Color.urgent, 0.2)
+            border.width: 1
+            border.color: Commons.Color.urgent
+
+            Text {
+              id: chatStopText
+              anchors.centerIn: parent
+              text: "Stop"
+              color: Commons.Color.urgent
+              font.family: root.uiFont
+              font.pixelSize: Commons.Style.font.caption
+              font.bold: true
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.submitStop(root.effectiveSelectedChatId)
+            }
+          }
+
+          Rectangle {
+            visible: singleChatView.hasAck
+            height: Commons.Style.space(22)
+            width: chatAckText.implicitWidth + Commons.Style.space(10)
+            radius: Commons.Style.space(4)
+            color: Commons.Color.accent
+
+            Text {
+              id: chatAckText
+              anchors.centerIn: parent
+              text: "Acknowledge"
+              color: Commons.Color.background
+              font.family: root.uiFont
+              font.pixelSize: Commons.Style.font.caption
+              font.bold: true
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.submitAcknowledge(root.effectiveSelectedChatId)
+            }
+          }
+        }
+      }
+
+      CompanionSubjectBadges {
+        width: parent.width
+        subject: root.selectedSubject
+        showAttentionBadge: false
+        showCoverageBadge: false
+        uiFont: root.uiFont
+      }
+
+      Rectangle {
+        width: parent.width
+        height: 1
+        color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
+      }
+    }
+
+    // Scrollable History + Inline Attention Area
+    Flickable {
+      id: historyFlickable
+      anchors.top: chatHeader.bottom
+      anchors.topMargin: Commons.Style.space(8)
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.bottom: composerArea.visible ? composerArea.top : parent.bottom
+      anchors.bottomMargin: composerArea.visible ? Commons.Style.space(8) : 0
+      contentHeight: historyColumn.implicitHeight
+      clip: true
+      boundsBehavior: Flickable.StopAtBounds
+
+      Column {
+        id: historyColumn
+        width: parent.width
+        spacing: Commons.Style.space(8)
+
+        // Load older turns button
+        Rectangle {
+          id: loadOlderBtn
+          visible: Boolean(root.selectedHistoryState && root.selectedHistoryState.hasMore === true)
+          width: parent.width
+          height: Commons.Style.space(26)
+          radius: Commons.Style.space(4)
+          color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
+          border.width: 1
+          border.color: Commons.Util.alpha(Commons.Color.foreground, 0.16)
+
+          Text {
+            anchors.centerIn: parent
+            text: root.selectedHistoryState && root.selectedHistoryState.loadingOlder
+              ? "Loading older..."
+              : "Load older turns"
+            color: Commons.Color.accent
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.caption
+            font.bold: true
+          }
+
+          MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            enabled: !(root.selectedHistoryState && root.selectedHistoryState.loadingOlder)
+            onClicked: root.loadOlder()
+          }
+        }
+
+        // Loading / error / empty notices
+        Text {
+          visible: {
+            var entries = root.selectedHistoryState && Array.isArray(root.selectedHistoryState.entries)
+              ? root.selectedHistoryState.entries
+              : []
+            return entries.length === 0
+          }
+          width: parent.width
+          wrapMode: Text.Wrap
+          color: root.selectedHistoryState && root.selectedHistoryState.error
+            ? Commons.Color.urgent
+            : Commons.Color.muted
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.caption
+          text: {
+            if (root.selectedHistoryState && root.selectedHistoryState.loading) return "Loading chat history..."
+            if (root.selectedHistoryState && root.selectedHistoryState.error) return root.selectedHistoryState.error
+            return "No messages yet."
+          }
+        }
+
+        // History Entries
+        Repeater {
+          model: root.selectedHistoryState && Array.isArray(root.selectedHistoryState.entries)
+            ? root.selectedHistoryState.entries
+            : []
+
+          Item {
+            id: entryItem
+            required property var modelData
+            width: parent.width
+            implicitHeight: {
+              if (modelData.kind === "tool_activity") return toolRow.implicitHeight
+              if (modelData.kind === "attention_request") return attnHistoryBox.implicitHeight
+              if (modelData.kind === "system_notice") return noticeBox.implicitHeight
+              return msgBox.implicitHeight
+            }
+
+            // User / Assistant Markdown Message
+            Rectangle {
+              id: msgBox
+              visible: entryItem.modelData.kind === "user_message" || entryItem.modelData.kind === "assistant_message"
+              width: parent.width
+              implicitHeight: visible ? (msgCol.implicitHeight + Commons.Style.space(12)) : 0
+              radius: Commons.Style.space(6)
+              color: entryItem.modelData.kind === "user_message"
+                ? Commons.Util.alpha(Commons.Color.accent, 0.12)
+                : Commons.Util.alpha(Commons.Color.foreground, 0.05)
+              border.width: 1
+              border.color: entryItem.modelData.kind === "user_message"
+                ? Commons.Util.alpha(Commons.Color.accent, 0.28)
+                : Commons.Util.alpha(Commons.Color.foreground, 0.1)
+
+              Column {
+                id: msgCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Commons.Style.space(6)
+                spacing: Commons.Style.space(3)
+
+                Text {
+                  text: entryItem.modelData.kind === "user_message" ? "You" : "Tomigarchy"
+                  color: entryItem.modelData.kind === "user_message" ? Commons.Color.accent : Commons.Color.muted
+                  font.family: root.uiFont
+                  font.pixelSize: Commons.Style.font.caption
+                  font.bold: true
+                }
+
+                Text {
+                  width: parent.width
+                  textFormat: Text.MarkdownText
+                  text: entryItem.modelData.markdown || entryItem.modelData.summary || ""
+                  color: Commons.Color.foreground
+                  font.family: root.uiFont
+                  font.pixelSize: Commons.Style.font.body
+                  wrapMode: Text.Wrap
+                }
+              }
+            }
+
+            // Collapsed 1-line Tool Activity Row
+            Rectangle {
+              id: toolRow
+              visible: entryItem.modelData.kind === "tool_activity"
+              width: parent.width
+              implicitHeight: visible ? Commons.Style.space(22) : 0
+              radius: Commons.Style.space(4)
+              color: Commons.Util.alpha(Commons.Color.foreground, 0.04)
+
+              Row {
+                anchors.fill: parent
+                anchors.leftMargin: Commons.Style.space(6)
+                anchors.rightMargin: Commons.Style.space(6)
+                spacing: Commons.Style.space(6)
+
+                Rectangle {
+                  id: toolKindPill
+                  anchors.verticalCenter: parent.verticalCenter
+                  height: Commons.Style.space(16)
+                  width: toolKindTxt.implicitWidth + Commons.Style.space(8)
+                  radius: Commons.Style.space(3)
+                  color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
+
+                  Text {
+                    id: toolKindTxt
+                    anchors.centerIn: parent
+                    text: entryItem.modelData.toolType === "command"
+                      ? "CMD"
+                      : (entryItem.modelData.toolType === "file_change" ? "FILE" : "TOOL")
+                    color: Commons.Color.muted
+                    font.family: root.uiFont
+                    font.pixelSize: Commons.Style.font.caption
+                    font.bold: true
+                  }
+                }
+
+                Text {
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: Math.max(0, parent.width - toolKindPill.width - Commons.Style.space(6))
+                  text: entryItem.modelData.summary || ""
+                  color: Commons.Color.muted
+                  font.family: root.uiFont
+                  font.pixelSize: Commons.Style.font.caption
+                  maximumLineCount: 1
+                  elide: Text.ElideRight
+                  wrapMode: Text.NoWrap
+                }
+              }
+            }
+
+            // Inline Attention Request (Live or Resolved)
+            InlineAttentionCard {
+              id: attnHistoryBox
+              visible: entryItem.modelData.kind === "attention_request"
+              width: parent.width
+              attnData: entryItem.modelData.attention || null
+              fallbackSummary: entryItem.modelData.summary || ""
+              showPromptWhenFallbackOnly: true
+            }
+
+            // System Notice
+            Rectangle {
+              id: noticeBox
+              visible: entryItem.modelData.kind === "system_notice"
+              width: parent.width
+              implicitHeight: visible ? (noticeTxt.implicitHeight + Commons.Style.space(8)) : 0
+              radius: Commons.Style.space(4)
+              color: Commons.Util.alpha(Commons.Color.foreground, 0.04)
+
+              Text {
+                id: noticeTxt
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Commons.Style.space(4)
+                text: entryItem.modelData.markdown || entryItem.modelData.summary || ""
+                color: Commons.Color.muted
+                font.family: root.uiFont
+                font.pixelSize: Commons.Style.font.caption
+                wrapMode: Text.Wrap
+              }
+            }
+          }
+        }
+
+        // Live attention items from snapshot not already in history entries
+        Repeater {
+          model: root.unrenderedLiveAttention
+
+          InlineAttentionCard {
+            id: liveAttnCard
+            required property var modelData
+            width: parent.width
+            attnData: liveAttnCard.modelData
+            fallbackSummary: ""
+            showPromptWhenFallbackOnly: false
+          }
+        }
+      }
+    }
+
+    // Composer Footer (draft preserved in-memory across navigation & surfaces)
+    Row {
+      id: composerArea
+      visible: singleChatView.hasPrompt
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.bottom: parent.bottom
+      spacing: Commons.Style.space(6)
+
+      Rectangle {
+        id: composerContainer
+        width: parent.width - composerButtonsRow.width - Commons.Style.space(6)
+        height: Commons.Style.space(28)
+        radius: Commons.Style.space(4)
+        color: Commons.Util.alpha(Commons.Color.background, 0.45)
+        border.width: 1
+        border.color: Commons.Util.alpha(Commons.Color.foreground, 0.18)
+
+        TextInput {
+          id: chatPromptInput
+          anchors.fill: parent
+          anchors.margins: Commons.Style.space(4)
+          verticalAlignment: TextInput.AlignVCenter
+          color: Commons.Color.foreground
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.caption
+          clip: true
+
+          property bool syncingDraft: false
+          readonly property string savedDraft: root.getDraft(root.effectiveSelectedChatId)
+
+          function syncFromController() {
+            if (text === savedDraft) return
+            syncingDraft = true
+            text = savedDraft
+            syncingDraft = false
+          }
+
+          onSavedDraftChanged: syncFromController()
+          Component.onCompleted: syncFromController()
+          onActiveFocusChanged: root.setInputFocused(chatPromptInput, activeFocus)
+          onVisibleChanged: if (!visible) root.setInputFocused(chatPromptInput, false)
+          Component.onDestruction: root.setInputFocused(chatPromptInput, false)
+
+          onTextChanged: {
+            if (!syncingDraft && root.effectiveSelectedChatId !== "") {
+              root.setDraft(root.effectiveSelectedChatId, text)
+            }
+          }
+
+          Text {
+            text: singleChatView.isRunning ? "Steer (Enter) or Queue (Shift+Enter)..." : "Prompt..."
+            color: Commons.Color.muted
+            visible: !chatPromptInput.text && !chatPromptInput.activeFocus
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.caption
+            anchors.verticalCenter: parent.verticalCenter
+          }
+
+          function submitMode(deliveryMode) {
+            var trimmed = chatPromptInput.text.trim()
+            if (trimmed !== "" && root.effectiveSelectedChatId !== "") {
+              root.submitPrompt(root.effectiveSelectedChatId, trimmed, deliveryMode)
+              syncingDraft = true
+              chatPromptInput.text = ""
+              syncingDraft = false
+            }
+          }
+
+          Keys.onPressed: function(event) {
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+              var mode = singleChatView.isRunning ? ((event.modifiers & Qt.ShiftModifier) ? "queue" : "steer") : undefined
+              chatPromptInput.submitMode(mode)
+              event.accepted = true
+            }
+          }
+
+          onAccepted: {
+            chatPromptInput.submitMode(singleChatView.isRunning ? "steer" : undefined)
+          }
+        }
+      }
+
+      Row {
+        id: composerButtonsRow
+        spacing: Commons.Style.space(4)
+
+        Repeater {
+          model: singleChatView.isRunning
+            ? [
+                { label: "Steer ↵", mode: "steer", accent: true },
+                { label: "Queue ⇧↵", mode: "queue", accent: false }
+              ]
+            : [
+                { label: "Send", mode: "", accent: true }
+              ]
+
+          delegate: Rectangle {
+            id: composerActionBtn
+            required property var modelData
+            height: Commons.Style.space(28)
+            width: composerActionTxt.implicitWidth + Commons.Style.space(12)
+            radius: Commons.Style.space(4)
+            color: composerActionBtn.modelData.accent
+              ? Commons.Util.alpha(Commons.Color.accent, 0.25)
+              : Commons.Util.alpha(Commons.Color.foreground, 0.1)
+            border.width: 1
+            border.color: composerActionBtn.modelData.accent
+              ? Commons.Color.accent
+              : Commons.Util.alpha(Commons.Color.foreground, 0.25)
+
+            Text {
+              id: composerActionTxt
+              anchors.centerIn: parent
+              text: composerActionBtn.modelData.label
+              color: composerActionBtn.modelData.accent ? Commons.Color.accent : Commons.Color.foreground
+              font.family: root.uiFont
+              font.pixelSize: Commons.Style.font.caption
+              font.bold: true
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: chatPromptInput.submitMode(composerActionBtn.modelData.mode || undefined)
+            }
+          }
+        }
+      }
+    }
+  }
+}

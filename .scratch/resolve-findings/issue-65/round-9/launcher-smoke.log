@@ -1,0 +1,10 @@
+Candidate 7c018858864ecd458db523e88f5290654218ef8d1614913d93d0aa7bee388022; load-smoke fixture. Close with Quit fixture or Ctrl-C.
+Settings and commands are captured before cleanup; no live daemon is used.
+  INFO: Launching config: "/tmp/tg-manual-65-uem5vgi0/qml/shell.qml"
+  INFO: Shell ID: "4306672a5816ab6f03d51ef2632f14de" Path ID "4306672a5816ab6f03d51ef2632f14de"
+  INFO: Saving logs to "/tmp/tg-manual-65-uem5vgi0/runtime/quickshell/by-id/a6u72evbtot/log.qslog"
+  WARN: Unable to find hyprland socket. Cannot connect to hyprland.
+ DEBUG qml: MANUAL FIXTURE READY; screens=1
+  INFO: Configuration Loaded
+ DEBUG qml: MANUAL FIXTURE LOAD SMOKE COMPLETE
+

@@ -1,0 +1,7 @@
+  INFO: Launching config: "/tmp/tg-manual-65-uem5vgi0/qml/shell.qml"
+  INFO: Shell ID: "4306672a5816ab6f03d51ef2632f14de" Path ID "4306672a5816ab6f03d51ef2632f14de"
+  INFO: Saving logs to "/tmp/tg-manual-65-uem5vgi0/runtime/quickshell/by-id/a6u72evbtot/log.qslog"
+  WARN: Unable to find hyprland socket. Cannot connect to hyprland.
+ DEBUG qml: MANUAL FIXTURE READY; screens=1
+  INFO: Configuration Loaded
+ DEBUG qml: MANUAL FIXTURE LOAD SMOKE COMPLETE

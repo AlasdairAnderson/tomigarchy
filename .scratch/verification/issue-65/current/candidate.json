@@ -1,0 +1,8 @@
+{
+  "verified_at_utc": "2026-11-17T19:53:42.820827+00:00",
+  "head": "3b031c9abb55855fff648f802d1140d749c9d757",
+  "branch": "t3/8969fb9f",
+  "base": "452e77861513434197c0d8592217a3bb874e83b5",
+  "candidate_patch_sha256": "9b29e5740a0369fef9baa09a8aec18153c4911a5aeeaa025c1b47513eea69a04",
+  "matches_round7": true
+}
