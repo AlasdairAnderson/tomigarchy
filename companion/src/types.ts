@@ -88,12 +88,15 @@ export interface CompanionAggregateStatus {
 export type CompanionEngineMode = "managed-headless" | "external-local" | "custom";
 
 export interface CompanionProviderStatus {
+  readonly instanceId: string;
   readonly providerId: string;
+  readonly label?: string;
   readonly setupMode: "existing" | "managed";
-  readonly status: "ready" | "unconfigured" | "unauthenticated" | "error";
-  readonly authMethod?: "cli" | "chatgpt";
+  readonly status: "ready" | "unconfigured" | "unauthenticated" | "rate_limited" | "error";
+  readonly authMethod?: "cli" | "oauth" | "api_key" | "chatgpt";
   readonly accountLabel?: string;
   readonly message?: string;
+  readonly rateLimitResetAt?: string;
   readonly subscriptionSharing?: boolean;
 }
 

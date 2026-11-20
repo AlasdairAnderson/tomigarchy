@@ -1,0 +1,7 @@
+{
+  "revalidated_at_utc": "2026-11-20T21:22:41.973116+00:00",
+  "candidate_sha256": "64d2d971ed6a884d21e4fa2dd7616386e324ec5a09dcb7742207acd3fb29e71a",
+  "matches_native_tested_candidate": true,
+  "verification_method": "Reused same-candidate native journeys and full checks; source identity and artifacts rechecked",
+  "no_implementation_edits": true
+}

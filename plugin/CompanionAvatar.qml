@@ -1,6 +1,6 @@
 import QtQuick
 import qs.Commons as Commons
-import "AvatarLoader.js" as Loader
+import "AvatarLoader.js" as Helpers
 
 Item {
   id: root
@@ -12,7 +12,7 @@ Item {
   implicitWidth: targetSize
   implicitHeight: targetSize
 
-  readonly property var currentAnimation: Loader.resolveAnimation(root.manifest, root.stateName)
+  readonly property var currentAnimation: Helpers.resolveAnimation(root.manifest, root.stateName)
   readonly property int frameWidth: root.manifest && root.manifest.frameWidth > 0 ? root.manifest.frameWidth : 32
   readonly property int frameHeight: root.manifest && root.manifest.frameHeight > 0 ? root.manifest.frameHeight : 32
   readonly property string spriteSource: root.manifest && root.manifest.spriteSheet ? root.manifest.spriteSheet : ""

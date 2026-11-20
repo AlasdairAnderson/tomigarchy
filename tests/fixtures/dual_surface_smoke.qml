@@ -8,6 +8,16 @@ ShellRoot {
   Item { id: scene; visible: true; width: 480; height: 600 }
   property bool passed: true
 
+  Component {
+    id: ipcWidgetComponent
+    CompanionWidget {
+      property var dispatchedCommands: []
+      function dispatchCli(args) {
+        dispatchedCommands = dispatchedCommands.concat([args]);
+      }
+    }
+  }
+
   function fail(msg) {
     console.error("SMOKE FAIL: " + msg);
     harness.passed = false;
@@ -159,7 +169,7 @@ ShellRoot {
 
     // --- Cycle 1: Instantiation in Docked Mode ---
     console.log("Cycle 1: Instantiating CompanionWidget in Docked mode...");
-    var instance1 = component.createObject(scene, {
+    var instance1 = ipcWidgetComponent.createObject(scene, {
       moduleName: "tomigarchy.companion"
     });
     if (!instance1) {
@@ -174,6 +184,26 @@ ShellRoot {
     }
     if (instance1.detached !== false) {
       fail("initial mode must be docked (detached === false)");
+    }
+
+    // Exercise the same strict-arity IPC router used by omarchy-shell.
+    var ipcCalls = [
+      ["configureProvider", ["managed"], ["auth", "setup", "managed"]],
+      ["authLogin", [], ["auth", "login"]],
+      ["authLogout", [], ["auth", "logout"]],
+      ["configureProviderInstance", ["existing", "claude:work", "claudeAgent"],
+        ["auth", "setup", "existing", "--instance-id=claude:work", "--provider-id=claudeAgent"]],
+      ["authLoginInstance", ["claude:work", "claudeAgent"],
+        ["auth", "login", "--instance-id=claude:work", "--provider-id=claudeAgent"]],
+      ["authLogoutInstance", ["claude:work", "claudeAgent"],
+        ["auth", "logout", "--instance-id=claude:work", "--provider-id=claudeAgent"]]
+    ];
+    for (var ipcIndex = 0; ipcIndex < ipcCalls.length; ipcIndex++) {
+      var ipcCase = ipcCalls[ipcIndex];
+      var ipcResult = Commons.IpcRegistry.call("tomigarchy.companion", ipcCase[0], ipcCase[1]);
+      if (!ipcResult.ran || JSON.stringify(instance1.dispatchedCommands[ipcIndex]) !== JSON.stringify(ipcCase[2])) {
+        fail("IPC compatibility or instance routing failed for " + ipcCase[0]);
+      }
     }
 
     // Seed snapshot with healthy provider and active subject
@@ -214,8 +244,13 @@ ShellRoot {
     if (tray.providerAlertVisible) {
       fail("Healthy provider must not trigger providerAlertBanner");
     }
-    if (!hasVisibleText(tray, "CODEX:main")) {
-      fail("Active chats list cards must display provider/profile badge");
+    if (!hasVisibleText(tray, "Codex (Main)")) {
+      fail("Active chats list cards must display provider/profile badge in ADR-0006 format");
+    }
+
+    var visibleSurfaceToggle = findByObjectName(tray, "surfaceToggleButton");
+    if (!visibleSurfaceToggle || !visibleSurfaceToggle.visible || visibleSurfaceToggle.width <= 0 || visibleSurfaceToggle.height <= 0) {
+      fail("Surface detach/dock control must have a visible, non-zero pointer target");
     }
 
     // Switch to Avatars tab via click
@@ -234,14 +269,81 @@ ShellRoot {
       fail("Clicking Settings tab must show Providers, Sound Chime, and Developer Tool Overrides");
     }
 
-    // Toggle sound chime & set tool overrides
+    // Toggle sound chime & set tool overrides (verify external reload does not break binding after edit)
     var soundMouse = findByObjectName(tray, "soundToggleMouseArea");
     if (!soundMouse) fail("missing soundToggleMouseArea");
     else soundMouse.clicked(null);
     if (!instance1.soundEnabled) {
       fail("Clicking Attention Sound Chime toggle must enable soundEnabled");
     }
-    instance1.setToolOverride("terminalCommand", "ghostty");
+    var termInput = findByObjectName(tray, "toolOverrideInput_terminalCommand");
+    if (!termInput) {
+      fail("missing toolOverrideInput_terminalCommand");
+    } else {
+      var submitCount = 0;
+      termInput.submitted.connect(function() { submitCount += 1; });
+      termInput.text = "alacritty";
+      termInput.triggerSubmit();
+      // Simulate Qt TextInput emitting accepted + editingFinished on Return
+      var innerTextInput = termInput.children[0];
+      if (innerTextInput) {
+        innerTextInput.accepted();
+        innerTextInput.editingFinished();
+      }
+      if (submitCount !== 2) {
+        fail("toolOverrideInput_terminalCommand must suppress duplicate editingFinished after accepted, got count=" + submitCount);
+      }
+      instance1.setToolOverride("terminalCommand", "ghostty");
+      if (termInput.text !== "ghostty") {
+        fail("toolOverrideInput_terminalCommand must re-sync on external update after user edit, got: " + termInput.text);
+      }
+    }
+    // Keep externalText stale to test signal ordering independently of the controller.
+    var inputComponent = Qt.createComponent(Qt.resolvedUrl("CompanionTextInput.qml"));
+    var inputProbe = inputComponent.createObject(scene, {syncExternalText: true, externalText: "saved"});
+    if (!inputProbe) {
+      fail("could not create input signal-order probe");
+    } else {
+      var submittedValues = [];
+      inputProbe.submitted.connect(function(value) { submittedValues.push(value); });
+      var editor = inputProbe.children[0];
+      inputProbe.text = "first";
+      editor.accepted();
+      editor.editingFinished();
+      editor.editingFinished();
+      if (JSON.stringify(submittedValues) !== JSON.stringify(["first"])) {
+        fail("Return followed by editingFinished must submit once even before externalText updates");
+      }
+      inputProbe.text = "second";
+      editor.accepted();
+      // Deliberately omit editingFinished after Return, then change text and leave.
+      inputProbe.text = "third";
+      editor.textEdited();
+      editor.editingFinished();
+      if (JSON.stringify(submittedValues) !== JSON.stringify(["first", "second", "third"])) {
+        fail("A later focus-out edit must not be swallowed by an earlier Return");
+      }
+      inputProbe.text = "saved";
+      editor.textEdited();
+      editor.editingFinished();
+      if (submittedValues.length !== 3) fail("Unchanged external value must not be saved again");
+      inputProbe.destroy();
+    }
+
+    instance1.snapshot = makeSnapshot("rate_limited", {label: "An extremely long provider profile name that must never displace the status pill"});
+    var header = findByObjectName(tray, "providerHeader_codex:main");
+    var title = findByObjectName(tray, "providerTitle_codex:main");
+    var statusPill = findByObjectName(tray, "providerStatus_codex:main");
+    if (!header || !title || !statusPill) {
+      fail("missing provider header geometry probe");
+    } else {
+      // Force layout before measuring within this synchronous test turn.
+      header.forceLayout();
+      if (title.width >= title.implicitWidth || statusPill.x + statusPill.width > header.width + 1) {
+        fail("Long provider label must elide and keep the status pill inside the card");
+      }
+    }
+    instance1.snapshot = makeSnapshot("ready", null);
     instance1.setToolOverride("diffCommand", "meld");
 
     // Switch back to Chats tab
@@ -317,8 +419,16 @@ ShellRoot {
     if (!tray.providerAlertVisible) fail("Unauthenticated provider must show alert banner");
     instance1.snapshot = makeSnapshot("error", null);
     if (!tray.providerAlertVisible) fail("Errored provider must show alert banner");
-    instance1.snapshot = makeSnapshot("ready", { rateLimited: true });
+    instance1.snapshot = makeSnapshot("rate_limited", null);
     if (!tray.providerAlertVisible) fail("Rate-limited provider must show alert banner");
+    if (tray.providerAlertText.indexOf("Codex") !== 0) {
+      fail("providerAlertText must format Codex nicely per ADR-0006, got: " + tray.providerAlertText);
+    }
+    instance1.snapshot = makeSnapshot("rate_limited", { providerId: "claudeAgent", label: "", accountLabel: "" });
+    if (tray.providerAlertText.indexOf("Claude ") !== 0) {
+      fail("providerAlertText must format claudeAgent as Claude, got: " + tray.providerAlertText);
+    }
+    instance1.snapshot = makeSnapshot("rate_limited", null);
 
     // Clicking alert banner navigates to Settings (docking & opening if detached)
     var alertMouse = findByObjectName(tray, "providerAlertMouseArea");
@@ -328,7 +438,14 @@ ShellRoot {
       fail("Clicking provider alert banner must navigate to Docked Settings tab");
     }
     if (!hasVisibleText(tray, "RATE LIMITED") || hasVisibleText(tray, "READY")) {
-      fail("Rate-limited provider with status=ready must display RATE LIMITED pill instead of READY");
+      fail("Rate-limited provider must display RATE LIMITED pill instead of READY");
+    }
+    if (!hasVisibleText(tray, "Sign Out") || hasVisibleText(tray, "Sign In")) {
+      fail("Rate-limited provider must keep Sign Out visible and hide Sign In");
+    }
+    instance1.snapshot = makeSnapshot("error", null);
+    if (!hasVisibleText(tray, "Sign In") || !hasVisibleText(tray, "Sign Out")) {
+      fail("Errored provider must keep both Sign In and Sign Out accessible");
     }
 
     // Clear back to healthy

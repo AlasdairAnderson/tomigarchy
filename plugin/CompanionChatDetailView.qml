@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import qs.Commons as Commons
-import "AvatarLoader.js" as Loader
+import "AvatarLoader.js" as Helpers
 
 Item {
   id: root
@@ -12,7 +12,7 @@ Item {
   property string uiFont: Commons.Style.font.family
 
   readonly property string backButtonText: "← Back to Chats"
-  readonly property var liveAttentionList: Loader.filterLiveAttention(subject ? subject.attention : null)
+  readonly property var liveAttentionList: Helpers.filterLiveAttention(subject ? subject.attention : null)
 
   signal backRequested()
   signal closeRequested()
@@ -63,7 +63,13 @@ Item {
       }
 
       Item {
-        width: Math.max(0, parent.width - backBtn.width - detachedRightActions.width - Commons.Style.space(16))
+        width: Math.max(
+          0,
+          parent.width
+            - backBtn.width
+            - (root.detached ? (detachedRightActions.width + Commons.Style.space(8)) : 0)
+            - Commons.Style.space(8)
+        )
         height: 1
       }
 

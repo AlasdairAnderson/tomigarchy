@@ -1,6 +1,6 @@
 import QtQuick
 import qs.Commons as Commons
-import "AvatarLoader.js" as Loader
+import "AvatarLoader.js" as Helpers
 
 Flow {
   id: root
@@ -10,7 +10,7 @@ Flow {
   property bool showCoverageBadge: true
   property string uiFont: Commons.Style.font.family
 
-  readonly property var liveAttn: Loader.filterLiveAttention(root.subject ? root.subject.attention : null)
+  readonly property var liveAttn: Helpers.filterLiveAttention(root.subject ? root.subject.attention : null)
 
   spacing: Commons.Style.space(4)
 
@@ -25,13 +25,9 @@ Flow {
     Text {
       id: provBadgeText
       anchors.centerIn: parent
-      text: {
-        if (!root.subject || !root.subject.key) return ""
-        var pid = String(root.subject.key.providerId || "").toUpperCase()
-        var iid = String(root.subject.key.providerInstanceId || "")
-        if (!iid) return pid
-        return iid.indexOf(":") !== -1 ? iid.toUpperCase() : (pid + ":" + iid)
-      }
+      text: root.subject && root.subject.key
+        ? Helpers.formatProviderBadge(root.subject.key.providerId, root.subject.key.providerInstanceId)
+        : ""
       color: Commons.Color.foreground
       font.family: root.uiFont
       font.pixelSize: Commons.Style.font.caption

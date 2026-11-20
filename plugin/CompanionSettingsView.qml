@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import qs.Commons as Commons
-import "AvatarLoader.js" as Loader
+import "AvatarLoader.js" as Helpers
 
 Item {
   id: root
@@ -49,8 +49,14 @@ Item {
         Rectangle {
           id: provCard
           required property var modelData
-          readonly property string alertKind: Loader.providerAlertKind(modelData)
+          readonly property string alertKind: Helpers.providerAlertKind(modelData)
           readonly property bool isAlert: provCard.alertKind !== ""
+          readonly property bool isReady: !provCard.isAlert && modelData.status === "ready"
+          readonly property bool canSignIn: modelData.status !== "ready" && modelData.status !== "rate_limited"
+          readonly property bool canSignOut: modelData.status === "ready" || modelData.status === "rate_limited" || modelData.status === "error"
+          readonly property color statusToneColor: provCard.isAlert
+            ? Commons.Color.urgent
+            : (provCard.isReady ? Commons.Color.accent : Commons.Color.muted)
           width: parent.width
           implicitHeight: provCol.implicitHeight + Commons.Style.space(12)
           radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(6)
@@ -69,11 +75,16 @@ Item {
             spacing: Commons.Style.space(4)
 
             Row {
+              id: providerHeader
+              objectName: "providerHeader_" + modelData.instanceId
               width: parent.width
               spacing: Commons.Style.space(8)
 
               Text {
-                text: (modelData.label || (modelData.providerId || "Provider").toUpperCase()) + " (" + (modelData.setupMode === "managed" ? "Managed Auth" : "Existing CLI") + ")"
+                objectName: "providerTitle_" + modelData.instanceId
+                width: Math.max(0, providerHeader.width - providerStatus.width - providerHeader.spacing)
+                elide: Text.ElideRight
+                text: (modelData.label || Helpers.formatProviderName(modelData.providerId || "Provider")) + " (" + (modelData.setupMode === "managed" ? "Managed Auth" : "Existing CLI") + ")"
                 color: Commons.Color.foreground
                 font.family: root.uiFont
                 font.pixelSize: Commons.Style.font.body
@@ -81,19 +92,17 @@ Item {
               }
 
               Rectangle {
+                id: providerStatus
+                objectName: "providerStatus_" + modelData.instanceId
                 anchors.verticalCenter: parent.verticalCenter
                 height: Commons.Style.space(18)
                 width: pStatusText.implicitWidth + Commons.Style.space(8)
                 radius: Commons.Style.space(4)
-                color: provCard.isAlert
-                  ? Commons.Util.alpha(Commons.Color.urgent, 0.2)
-                  : (modelData.status === "ready"
-                    ? Commons.Util.alpha(Commons.Color.accent, 0.2)
-                    : Commons.Util.alpha(Commons.Color.foreground, 0.1))
+                color: (provCard.isAlert || provCard.isReady)
+                  ? Commons.Util.alpha(provCard.statusToneColor, 0.2)
+                  : Commons.Util.alpha(Commons.Color.foreground, 0.1)
                 border.width: 1
-                border.color: provCard.isAlert
-                  ? Commons.Color.urgent
-                  : (modelData.status === "ready" ? Commons.Color.accent : Commons.Color.muted)
+                border.color: provCard.statusToneColor
 
                 Text {
                   id: pStatusText
@@ -101,9 +110,7 @@ Item {
                   text: provCard.alertKind === "rate_limited"
                     ? "RATE LIMITED"
                     : (modelData.status ? modelData.status.toUpperCase() : "UNKNOWN")
-                  color: provCard.isAlert
-                    ? Commons.Color.urgent
-                    : (modelData.status === "ready" ? Commons.Color.accent : Commons.Color.muted)
+                  color: provCard.statusToneColor
                   font.family: root.uiFont
                   font.pixelSize: Commons.Style.font.caption
                   font.bold: true
@@ -130,15 +137,16 @@ Item {
             }
 
             // Provider interactive actions
-            Row {
+            Flow {
               id: providerActionsRow
+              width: parent.width
               spacing: Commons.Style.space(6)
               visible: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
               readonly property string targetInstanceId: modelData.instanceId || modelData.providerId || ""
               readonly property string targetProviderId: modelData.providerId || "codex"
 
               Rectangle {
-                visible: modelData.status !== "ready"
+                visible: provCard.canSignIn
                 height: Commons.Style.space(22)
                 width: signInText.implicitWidth + Commons.Style.space(12)
                 radius: Commons.Style.space(4)
@@ -198,7 +206,7 @@ Item {
               }
 
               Rectangle {
-                visible: modelData.status === "ready"
+                visible: provCard.canSignOut
                 height: Commons.Style.space(22)
                 width: logoutText.implicitWidth + Commons.Style.space(12)
                 radius: Commons.Style.space(4)
@@ -372,46 +380,18 @@ Item {
             font.bold: true
           }
 
-          Rectangle {
+          CompanionTextInput {
+            objectName: "toolOverrideInput_" + modelData.key
             width: parent.width
-            height: Commons.Style.space(26)
-            radius: Commons.Style.space(4)
-            color: Commons.Util.alpha(Commons.Color.background, 0.6)
-            border.width: 1
-            border.color: toolInput.activeFocus
-              ? Commons.Color.accent
-              : Commons.Util.alpha(Commons.Color.foreground, 0.2)
-
-            TextInput {
-              id: toolInput
-              anchors.fill: parent
-              anchors.margins: Commons.Style.space(4)
-              verticalAlignment: TextInput.AlignVCenter
-              color: Commons.Color.foreground
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-              clip: true
-              text: root.controller && root.controller[modelData.key] ? root.controller[modelData.key] : ""
-
-              Text {
-                text: modelData.placeholder
-                color: Commons.Color.muted
-                visible: !toolInput.text && !toolInput.activeFocus
-                font.family: root.uiFont
-                font.pixelSize: Commons.Style.font.caption
-                anchors.verticalCenter: parent.verticalCenter
-                elide: Text.ElideRight
-                width: parent.width
+            uiFont: root.uiFont
+            placeholder: modelData.placeholder
+            highlightOnFocus: true
+            syncExternalText: true
+            externalText: root.controller && root.controller[modelData.key] ? root.controller[modelData.key] : ""
+            onSubmitted: function(val) {
+              if (root.controller && typeof root.controller.setToolOverride === "function") {
+                root.controller.setToolOverride(modelData.key, val)
               }
-
-              function commitOverride() {
-                if (root.controller && typeof root.controller.setToolOverride === "function") {
-                  root.controller.setToolOverride(modelData.key, toolInput.text)
-                }
-              }
-
-              onAccepted: commitOverride()
-              onEditingFinished: commitOverride()
             }
           }
         }

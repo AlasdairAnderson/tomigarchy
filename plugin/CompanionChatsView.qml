@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Quickshell
 import qs.Commons as Commons
-import "AvatarLoader.js" as Loader
+import "AvatarLoader.js" as Helpers
 
 Item {
   id: root
@@ -15,13 +15,13 @@ Item {
   property bool newThreadDrawerOpen: false
 
   readonly property var subjectsList: root.snapshot && root.snapshot.subjects ? root.snapshot.subjects : []
-  readonly property var selectedSubject: Loader.findSubjectById(root.subjectsList, root.selectedSubjectId)
+  readonly property var selectedSubject: Helpers.findSubjectById(root.subjectsList, root.selectedSubjectId)
   readonly property bool inConversationView: root.selectedSubjectId !== ""
   readonly property var providersList: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers
     ? root.snapshot.engine.providers
     : []
-  readonly property var unhealthyProvidersList: Loader.unhealthyProviders(root.providersList)
-  readonly property string providerAlertText: Loader.providerAlertSummary(root.providersList)
+  readonly property var unhealthyProvidersList: Helpers.unhealthyProviders(root.providersList)
+  readonly property string providerAlertText: Helpers.providerAlertSummary(root.providersList)
   readonly property bool providerAlertVisible: root.unhealthyProvidersList.length > 0
   readonly property bool engineConnected: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
 
@@ -268,78 +268,28 @@ Item {
         anchors.margins: Commons.Style.space(8)
         spacing: Commons.Style.space(6)
 
-        Rectangle {
+        CompanionTextInput {
+          id: workspaceInput
           width: parent.width
-          height: Commons.Style.space(26)
-          radius: Commons.Style.space(4)
-          color: Commons.Util.alpha(Commons.Color.background, 0.6)
-          border.width: 1
-          border.color: Commons.Util.alpha(Commons.Color.foreground, 0.2)
-
-          TextInput {
-            id: workspaceInput
-            anchors.fill: parent
-            anchors.margins: Commons.Style.space(4)
-            verticalAlignment: TextInput.AlignVCenter
-            color: Commons.Color.foreground
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.caption
-            clip: true
-            focus: false
-            text: ""
-
-            Text {
-              text: "Workspace directory (e.g. ~/projects/my-app)"
-              color: Commons.Color.muted
-              visible: !workspaceInput.text && !workspaceInput.activeFocus
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-              anchors.verticalCenter: parent.verticalCenter
-            }
-          }
+          uiFont: root.uiFont
+          placeholder: "Workspace directory (e.g. ~/projects/my-app)"
+          onSubmitted: newChatPromptInput.triggerSubmit()
         }
 
         Row {
           width: parent.width
           spacing: Commons.Style.space(6)
 
-          Rectangle {
+          CompanionTextInput {
+            id: newChatPromptInput
             width: parent.width - launchBtn.width - Commons.Style.space(6)
-            height: Commons.Style.space(26)
-            radius: Commons.Style.space(4)
-            color: Commons.Util.alpha(Commons.Color.background, 0.6)
-            border.width: 1
-            border.color: Commons.Util.alpha(Commons.Color.foreground, 0.2)
-
-            TextInput {
-              id: newChatPromptInput
-              anchors.fill: parent
-              anchors.margins: Commons.Style.space(4)
-              verticalAlignment: TextInput.AlignVCenter
-              color: Commons.Color.foreground
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-              clip: true
-              focus: false
-              text: ""
-
-              Text {
-                text: "Prompt (optional)"
-                color: Commons.Color.muted
-                visible: !newChatPromptInput.text && !newChatPromptInput.activeFocus
-                font.family: root.uiFont
-                font.pixelSize: Commons.Style.font.caption
-                anchors.verticalCenter: parent.verticalCenter
-              }
-
-              function triggerLaunch() {
-                root.submitThread(workspaceInput.text.trim(), newChatPromptInput.text.trim())
-                workspaceInput.text = ""
-                newChatPromptInput.text = ""
-                root.newThreadDrawerOpen = false
-              }
-
-              onAccepted: triggerLaunch()
+            uiFont: root.uiFont
+            placeholder: "Prompt (optional)"
+            onSubmitted: {
+              root.submitThread(workspaceInput.text.trim(), newChatPromptInput.text.trim())
+              workspaceInput.clear()
+              newChatPromptInput.clear()
+              root.newThreadDrawerOpen = false
             }
           }
 
@@ -363,7 +313,7 @@ Item {
             MouseArea {
               anchors.fill: parent
               cursorShape: Qt.PointingHandCursor
-              onClicked: newChatPromptInput.triggerLaunch()
+              onClicked: newChatPromptInput.triggerSubmit()
             }
           }
         }

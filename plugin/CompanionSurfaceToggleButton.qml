@@ -12,7 +12,7 @@ Rectangle {
   readonly property bool isDockState: root.dockOnly || root.detached
 
   height: Commons.Style.space(22)
-  width: toggleText.implicitWidth + Commons.Style.space(12)
+  implicitWidth: toggleText.implicitWidth + Commons.Style.space(12)
   radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
   color: root.isDockState
     ? Commons.Util.alpha(Commons.Color.accent, 0.2)

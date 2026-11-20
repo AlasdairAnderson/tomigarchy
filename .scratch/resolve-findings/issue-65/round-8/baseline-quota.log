@@ -1,0 +1,150 @@
+note: You are running `vp test` as a Vite+ built-in command. If you meant to run the test npm script, use `vpr test` instead.
+
+ RUN  v5.0.5 /home/kingbooty/.t3/worktrees/tomigarchy/t3-8969fb9f-3ef242e7c408ce97/companion
+
+stdout | test/verify-issue65-live-quota.test.ts > acceptance probe: publishes a new quota exhaustion after startup without an admin action
+[19:55:26.548] INFO (#98): Migrations ran successfully
+  migrations: [
+    '1_OrchestrationEvents',
+    '2_OrchestrationCommandReceipts',
+    '3_CheckpointDiffBlobs',
+    '4_ProviderSessionRuntime',
+    '5_Projections',
+    '6_ProjectionThreadSessionRuntimeModeColumns',
+    '7_ProjectionThreadMessageAttachments',
+    '8_ProjectionThreadActivitySequence',
+    '9_ProviderSessionRuntimeMode',
+    '10_ProjectionThreadsRuntimeMode',
+    '11_OrchestrationThreadCreatedRuntimeMode',
+    '12_ProjectionThreadsInteractionMode',
+    '13_ProjectionThreadProposedPlans',
+    '14_ProjectionThreadProposedPlanImplementation',
+    '15_ProjectionTurnsSourceProposedPlan',
+    '16_CanonicalizeModelSelections',
+    '17_ProjectionThreadsArchivedAt',
+    '18_ProjectionThreadsArchivedAtIndex',
+    '19_ProjectionSnapshotLookupIndexes',
+    '20_AuthAccessManagement',
+    '21_AuthSessionClientMetadata',
+    '22_AuthSessionLastConnectedAt',
+    '23_ProjectionThreadShellSummary',
+    '24_BackfillProjectionThreadShellSummary',
+    '25_CleanupInvalidProjectionPendingApprovals',
+    '26_CanonicalizeModelSelectionOptions',
+    '27_ProviderSessionRuntimeInstanceId',
+    '28_ProjectionThreadSessionInstanceId',
+    '29_ProjectionThreadDetailOrderingIndexes',
+    '30_ProjectionThreadShellArchiveIndexes',
+    '31_AuthAuthorizationScopes',
+    '32_AuthPairingProofKeyThumbprint',
+    '33_ProjectionThreadsSettled',
+    '34_ProjectionThreadsSnoozed',
+    '35_ProjectionThreadTitleRegeneration',
+    '36_ProjectionThreadsPinned',
+    '37_ProjectionTurnsKeysetIndex',
+    '38_ProjectionThreadsPinOrderKey',
+    '39_ProjectionProjectsDefaultThreadEnvMode',
+    '40_ProjectionProjectFaviconPath',
+    '41_AuthSessionClientConnection',
+    '42_ProjectionThreadLinkedPullRequest',
+    '43_ProjectionThreadsUnsettledAt',
+    '44_ClearAutomaticProjectModelDefaults',
+    '45_ProjectionProjectsAutoPull',
+    '46_RepairAutomaticSettlementTimestamps',
+    '47_ProjectionProjectIcon',
+    '48_ProjectionThreadBranchPullRequest',
+    '49_ProjectionThreadsActiveOrderKey',
+    '50_ProjectionThreadPullRequests',
+    '51_ProjectionThreadMessageContext',
+    '52_ProjectionThreadTitleState',
+    '53_PullRequestFilesViewed',
+    '54_ProjectionThreadsAutoSettleDisabledAt',
+    '55_OrchestrationV2',
+    '56_RemoveRedundantProjectionIndexes',
+    '57_ScheduledTaskWebhooks',
+    '58_WebhookRelayDeliveries',
+    '59_McpAppModelContext',
+    '60_ThreadSnapshotWindowIndexes',
+    '61_PullRequestReviewGuides',
+    '62_ThreadFailureLookupIndex',
+    '63_DropUnusedV1Projections',
+    '64_CanonicalizeThreadPullRequestLinks',
+    '65_CodexUsageNativeTurnIndex',
+    '66_RepairClientSettlementTimestamps',
+    '67_WebhookDedupe',
+    '68_ShellStopRequestIndex',
+    '69_ThreadMessageSearch',
+    '70_PeerLinks',
+    '71_PeerLinkFence',
+    '72_WaitingLinkRequestIndex',
+    '73_ActiveTurnItemIndexes',
+    '74_ExcludeAttachmentPlaceholdersFromSearch',
+    '75_SubagentDeliveryState',
+    '76_ProjectionProjectsPinArchive',
+    '77_RepairBooleanSettledOverride',
+    '78_DropOrchestrationEventCorrelationIndex',
+    '79_DelegatedRecoveryIndexes',
+    '80_ScheduledTaskThreadMode'
+  ]
+
+stdout | test/verify-issue65-live-quota.test.ts > acceptance probe: publishes a new quota exhaustion after startup without an admin action
+[19:55:26.929] INFO (#800): Listening on http://127.0.0.1:42857
+
+stdout | test/verify-issue65-live-quota.test.ts > acceptance probe: publishes a new quota exhaustion after startup without an admin action
+[19:55:26.940] INFO (#797): agent activity publishing standby; waiting for T3 Connect link reconciliation
+
+stdout | test/verify-issue65-live-quota.test.ts > acceptance probe: publishes a new quota exhaustion after startup without an admin action
+[19:55:26.940] INFO (#797): V2 orchestration recovery completed
+  {
+    terminalizedRuns: 0,
+    stoppedSessions: 0,
+    closedRequests: 0,
+    retiredEffects: 0,
+    requeuedEffects: 0
+  }
+
+stdout | test/verify-issue65-live-quota.test.ts > acceptance probe: publishes a new quota exhaustion after startup without an admin action
+LIVE_QUOTA_PROBE {"before":{"instanceId":"limited","providerId":"claudeAgent","label":"Codex","setupMode":"existing","status":"ready","authMethod":"oauth","accountLabel":"CLI Login","message":"Codex is disabled in T3 Code settings."},"after":{"instanceId":"limited","providerId":"claudeAgent","label":"Codex","setupMode":"existing","status":"ready","authMethod":"oauth","accountLabel":"CLI Login","message":"Codex is disabled in T3 Code settings."},"configReads":1,"subscriptions":0}
+
+stdout | test/verify-issue65-live-quota.test.ts > acceptance probe: publishes a new quota exhaustion after startup without an admin action
+[19:55:32.237] INFO (#56): V2 orchestration shutdown reconciliation completed
+  {
+    terminalizedRuns: 0,
+    stoppedSessions: 0,
+    closedRequests: 0,
+    retiredEffects: 0,
+    requeuedEffects: 0
+  }
+
+ ❯ test/verify-issue65-live-quota.test.ts (1 test | 1 failed) 6878ms
+   × acceptance probe: publishes a new quota exhaustion after startup without an admin action 6877ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/verify-issue65-live-quota.test.ts > acceptance probe: publishes a new quota exhaustion after startup without an admin action
+AssertionError: expected 'ready' to be 'rate_limited' // Object.is equality
+
+Expected: "rate_limited"
+Received: "ready"
+
+ ❯ test/verify-issue65-live-quota.test.ts:105:27
+    103|     const after = runtime.companion.getSnapshot().engine.providers?.fi…
+    104|     console.log("LIVE_QUOTA_PROBE " + JSON.stringify({ before, after, …
+    105|     expect(after?.status).toBe("rate_limited");
+       |                           ^
+    106|
+    107|   } finally {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed (1)
+   Start at  19:55:22
+   Duration  10.22s (tests 68%, import 21%, transform 11%)
+
+Error: ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL
+
+  × "pnpm recursive exec" failed in /home/kingbooty/.t3/worktrees/tomigarchy/
+  │ t3-8969fb9f-3ef242e7c408ce97/companion
+

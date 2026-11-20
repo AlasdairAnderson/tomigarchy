@@ -5,7 +5,7 @@ import Quickshell.Io
 import qs.Ui
 import qs.Commons as Commons
 import qs.Commons
-import "AvatarLoader.js" as Loader
+import "AvatarLoader.js" as Helpers
 
 Panel {
   id: root
@@ -101,9 +101,13 @@ Panel {
     function approve(subjectId: string, requestId: string, turnId: string, decision: string): void { root.approveSubject(subjectId, requestId, turnId, decision) }
     function answer(subjectId: string, requestId: string, turnId: string, text: string): void { root.answerSubject(subjectId, requestId, turnId, text) }
     function startThread(workspace: string, prompt: string): void { root.startThread(workspace, prompt) }
+    // Preserve the original IPC arities; instance-aware calls have explicit names.
     function configureProvider(setupMode: string): void { root.configureProvider(setupMode, "", "") }
     function authLogin(): void { root.authLogin("", "") }
     function authLogout(): void { root.authLogout("", "") }
+    function configureProviderInstance(setupMode: string, instanceId: string, providerId: string): void { root.configureProvider(setupMode, instanceId, providerId) }
+    function authLoginInstance(instanceId: string, providerId: string): void { root.authLogin(instanceId, providerId) }
+    function authLogoutInstance(instanceId: string, providerId: string): void { root.authLogout(instanceId, providerId) }
   }
 
   // ------------------------------------------------------- State Ingestion
@@ -131,13 +135,13 @@ Panel {
     if (!data || !data.engine || data.engine.connected === false) {
       return
     }
-    var nextIds = Loader.collectLiveAttentionIds(data)
+    var nextIds = Helpers.collectLiveAttentionIds(data)
     if (!root._hasSeenConnectedSnapshot) {
       root._hasSeenConnectedSnapshot = true
       root._knownLiveAttentionIds = nextIds
       return
     }
-    var newIds = Loader.findNewLiveAttentionIds(root._knownLiveAttentionIds, nextIds)
+    var newIds = Helpers.findNewLiveAttentionIds(root._knownLiveAttentionIds, nextIds)
     root._knownLiveAttentionIds = nextIds
     if (root.soundEnabled && newIds.length > 0) {
       root.playAttentionChime()
@@ -181,14 +185,14 @@ Panel {
   }
 
   function parseSnapshot(rawText) {
-    var data = Loader.safeJsonParse(rawText, null)
+    var data = Helpers.safeJsonParse(rawText, null)
     if (!data || typeof data !== "object" || data.schemaVersion !== 1) {
       handleSnapshotMissing()
       return
     }
     root.snapshot = data
-    root.companionState = Loader.resolveCompanionState(data)
-    root.companionSummary = Loader.statusSummary(data)
+    root.companionState = Helpers.resolveCompanionState(data)
+    root.companionSummary = Helpers.statusSummary(data)
   }
 
   // ---------------------------------------------------- Avatar Pack Loader
@@ -198,7 +202,7 @@ Panel {
     watchChanges: true
     printErrors: false
     onLoaded: {
-      var conf = Loader.safeJsonParse(text(), {})
+      var conf = Helpers.safeJsonParse(text(), {})
       if (conf && conf.avatarPack && conf.avatarPack !== root.selectedAvatarId) {
         root.selectedAvatarId = conf.avatarPack
         root.refreshActiveAvatar()
@@ -233,7 +237,7 @@ Panel {
   }
 
   function selectTab(tabName) {
-    root.activeTab = Loader.resolveEffectiveTab(root.detached, tabName)
+    root.activeTab = Helpers.resolveEffectiveTab(root.detached, tabName)
   }
 
   function selectSubject(subjectId) {
@@ -297,8 +301,8 @@ Panel {
     proc.command = ["cat", dirPath + "/avatar.json"]
     proc.onExited.connect(function(code) {
       if (code === 0 && collector.text) {
-        var raw = Loader.safeJsonParse(collector.text, null)
-        var validated = Loader.validateManifest(raw, dirPath)
+        var raw = Helpers.safeJsonParse(collector.text, null)
+        var validated = Helpers.validateManifest(raw, dirPath)
         if (validated) {
           addPack(validated, isBundled)
         }

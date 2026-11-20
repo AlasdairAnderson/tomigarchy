@@ -1,0 +1,9 @@
+
+> tomigarchy@0.1.0 test
+> pnpm --dir vendor/t3code --filter @tomigarchy/companion run test && python3 -m unittest discover -s tests -v && ./tests/test_omarchy_plugin.sh && ./tests/test_packaging_and_service.sh && ./tests/test_live_smoke.sh
+
+mise ERROR pnpm is not provided by the active node@26.13.1 (set by /etc/mise/conf.d/omarchy-tools.toml)
+pnpm is provided by: node@26.13.0, pnpm@12.14.0
+Install it for the active version, or switch to a version that provides it.
+mise ERROR Version: 2026.11.9 linux-x64 (2026-11-16)
+mise ERROR Run with --verbose or MISE_VERBOSE=1 for more information

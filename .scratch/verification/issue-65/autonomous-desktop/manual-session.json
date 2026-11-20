@@ -1,0 +1,19 @@
+{
+  "candidate_sha256": "7c018858864ecd458db523e88f5290654218ef8d1614913d93d0aa7bee388022",
+  "mode": "manual",
+  "acceptance_status": "NOT ASSESSED",
+  "time_utc": "2026-11-20T19:34:22.283311+00:00",
+  "quickshell_exit": -15,
+  "settings": {
+    "avatarPack": "starter-sentinel",
+    "detached": false,
+    "soundEnabled": true,
+    "terminalCommand": "native-final-check",
+    "editorCommand": "",
+    "fileManagerCommand": "",
+    "diffCommand": "",
+    "petX": -1,
+    "petY": -1,
+    "petScreenName": "VERIFY-2"
+  }
+}

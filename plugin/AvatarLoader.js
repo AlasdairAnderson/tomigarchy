@@ -183,21 +183,13 @@ function statusSummary(snapshot) {
 function providerAlertKind(provider) {
   if (!provider || typeof provider !== "object") return "";
   var status = String(provider.status || "").toLowerCase();
-  var quota = String(provider.quotaStatus || "").toLowerCase();
-  if (
-    provider.rateLimited === true ||
-    status === "rate_limited" ||
-    status === "rate-limited" ||
-    quota === "rate_limited" ||
-    quota === "rate-limited" ||
-    quota === "exhausted"
-  ) {
+  if (status === "rate_limited") {
     return "rate_limited";
   }
   if (status === "unauthenticated") {
     return "unauthenticated";
   }
-  if (status === "error" || quota === "error") {
+  if (status === "error") {
     return "error";
   }
   return "";
@@ -223,8 +215,8 @@ function providerAlertSummary(providers) {
   if (list.length === 0) return "";
   if (list.length === 1) {
     var p = list[0];
-    var label = String(p.providerId || "Provider").toUpperCase();
-    if (p.accountLabel) label += " (" + p.accountLabel + ")";
+    var label = p.label ? String(p.label) : formatProviderName(p.providerId || "Provider");
+    if (!p.label && p.accountLabel) label += " (" + p.accountLabel + ")";
     var kind = providerAlertKind(p);
     var suffixByKind = {
       rate_limited: " rate-limited — Open Settings",
@@ -234,6 +226,47 @@ function providerAlertSummary(providers) {
     return label + (suffixByKind[kind] || " error — Open Settings");
   }
   return list.length + " providers need attention — Open Settings";
+}
+
+function capitalizeWord(word) {
+  var s = String(word || "").trim();
+  if (!s) return "";
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function formatProviderName(providerId) {
+  var raw = String(providerId || "").trim();
+  var lower = raw.toLowerCase();
+  if (lower === "claudeagent" || lower === "claude") return "Claude";
+  if (lower === "codex") return "Codex";
+  return capitalizeWord(raw);
+}
+
+function formatProviderBadge(providerId, providerInstanceId) {
+  var pName = formatProviderName(providerId);
+  var iid = String(providerInstanceId || "").trim();
+  if (!pName && !iid) return "";
+  if (!iid) return pName;
+  var profile = iid;
+  var colonIdx = iid.indexOf(":");
+  if (colonIdx !== -1) {
+    var prefix = iid.slice(0, colonIdx).trim();
+    if (!pName && prefix) {
+      pName = formatProviderName(prefix);
+    }
+    profile = iid.slice(colonIdx + 1).trim();
+  }
+  if (!profile || profile.toLowerCase() === String(providerId || "").trim().toLowerCase() || profile.toLowerCase() === pName.toLowerCase()) {
+    return pName;
+  }
+  var parts = profile.split(/[-_]+/);
+  var formattedParts = [];
+  for (var i = 0; i < parts.length; i++) {
+    var part = capitalizeWord(parts[i]);
+    if (part) formattedParts.push(part);
+  }
+  var profileLabel = formattedParts.join(" ") || capitalizeWord(profile);
+  return pName ? (pName + " (" + profileLabel + ")") : profileLabel;
 }
 
 function findSubjectById(subjects, subjectId) {

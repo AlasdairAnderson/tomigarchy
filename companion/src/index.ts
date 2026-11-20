@@ -31,6 +31,7 @@ export {
   type CompanionLogEntry,
   type CompanionOptions,
   type CompanionPriorityState,
+  type CompanionProviderStatus,
   type CompanionSnapshot,
   type SourceEventInput,
   type SourceSnapshotInput,

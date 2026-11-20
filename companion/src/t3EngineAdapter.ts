@@ -18,6 +18,7 @@ import {
   MessageId,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
+  type ServerConfig as EngineServerConfig,
   type OrchestrationProjectShell,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
@@ -30,6 +31,7 @@ import {
 import type { WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -399,6 +401,119 @@ export function mapThreadShellToObservation(input: {
   };
 }
 
+function normalizeProviderAuthMethod(
+  rawType: unknown,
+  providerId: string,
+  setupMode: "existing" | "managed",
+): NonNullable<CompanionProviderStatus["authMethod"]> {
+  const normalized = typeof rawType === "string" ? rawType.trim().toLowerCase() : "";
+  if (normalized === "api_key" || normalized === "apikey") return "api_key";
+  if (normalized === "oauth") return "oauth";
+  if (normalized === "chatgpt") return "chatgpt";
+  if (normalized === "cli") return "cli";
+  if (setupMode === "managed") {
+    return providerId === "codex" ? "chatgpt" : "oauth";
+  }
+  return "cli";
+}
+
+// Instance IDs are opaque; resolve their driver from engine records, never from a prefix.
+export function resolveProviderAdminTarget(
+  input: { readonly providerId?: string; readonly instanceId?: string },
+  providers: ReadonlyArray<Pick<CompanionProviderStatus, "instanceId" | "providerId">>,
+): { providerId: string; instanceId?: string } {
+  const existing = input.instanceId
+    ? providers.find((provider) => provider.instanceId === input.instanceId)
+    : undefined;
+  if (existing && input.providerId && input.providerId !== existing.providerId) {
+    throw new CompanionCommandError(
+      "identity_mismatch",
+      `Provider ${input.providerId} does not match instance ${input.instanceId}.`,
+    );
+  }
+  const providerId = input.providerId || existing?.providerId;
+  if (input.instanceId && !providerId) {
+    throw new CompanionCommandError(
+      "identity_mismatch",
+      `Unknown provider instance ${input.instanceId}; specify providerId explicitly.`,
+    );
+  }
+  return {
+    providerId: providerId || "codex",
+    ...(input.instanceId ? { instanceId: input.instanceId } : {}),
+  };
+}
+
+function mapServerProvidersToCompanionStatuses(
+  config: Pick<EngineServerConfig, "providers" | "settings"> | undefined,
+): ReadonlyArray<CompanionProviderStatus> {
+  const providerInstances = config?.settings?.providerInstances;
+  const setupModeFor = (instanceConfig: unknown): "managed" | "existing" =>
+    typeof instanceConfig === "object" && instanceConfig !== null
+      && "setupMode" in instanceConfig && instanceConfig.setupMode === "managed"
+      ? "managed" : "existing";
+  const rawProviders = config?.providers;
+  if (!Array.isArray(rawProviders) || rawProviders.length === 0) {
+    const codexSetupMode = setupModeFor(providerInstances?.[ProviderInstanceId.make("codex")]?.config);
+    return [
+      {
+        instanceId: "codex",
+        providerId: "codex",
+        setupMode: codexSetupMode,
+        status: "ready",
+        authMethod: normalizeProviderAuthMethod(undefined, "codex", codexSetupMode),
+        accountLabel: codexSetupMode === "managed" ? "ChatGPT" : "CLI Login",
+      },
+    ];
+  }
+
+  return rawProviders.map((provider) => {
+    const providerId = String(provider?.driver || provider?.instanceId || "codex");
+    const instanceId = String(provider?.instanceId ?? providerId);
+    const instanceConfig =
+      providerInstances?.[provider.instanceId]?.config
+      ?? providerInstances?.[ProviderInstanceId.make(provider.driver)]?.config;
+    const setupMode = setupModeFor(instanceConfig);
+
+    const exhaustedWindow = exhaustedUsageWindow(provider, Date.now());
+    let status: CompanionProviderStatus["status"] = "ready";
+    if (!provider?.installed) {
+      status = "unconfigured";
+    } else if (provider?.auth?.status === "unauthenticated") {
+      status = "unauthenticated";
+    } else if (
+      exhaustedWindow !== undefined ||
+      (provider?.status === "warning" &&
+        typeof provider?.message === "string" &&
+        /rate.?limit|quota/i.test(provider.message))
+    ) {
+      status = "rate_limited";
+    } else if (provider?.status === "error") {
+      status = "error";
+    }
+
+    const defaultAccountLabel =
+      setupMode === "managed" ? (providerId === "codex" ? "ChatGPT" : "OAuth") : "CLI Login";
+
+    return {
+      instanceId,
+      providerId,
+      ...(provider?.displayName ? { label: String(provider.displayName) } : {}),
+      setupMode,
+      status,
+      authMethod: normalizeProviderAuthMethod(provider?.auth?.type, providerId, setupMode),
+      accountLabel: provider?.auth?.email ?? provider?.auth?.label ?? defaultAccountLabel,
+      ...(provider?.message ? { message: String(provider.message) } : {}),
+      ...(status === "rate_limited" && exhaustedWindow?.resetsAt
+        ? { rateLimitResetAt: exhaustedWindow.resetsAt }
+        : {}),
+      ...(provider?.auth?.subscriptionSharing !== undefined
+        ? { subscriptionSharing: Boolean(provider.auth.subscriptionSharing) }
+        : {}),
+    };
+  });
+}
+
 async function waitForRuntimeOrigin(
   runtimeStatePath: string,
   timeoutMs = 15_000,
@@ -716,57 +831,45 @@ export async function startCompanionRuntime(
     }
   };
 
-  const fetchProviderStatus = async (): Promise<ReadonlyArray<CompanionProviderStatus>> => {
+  let providerConfig: Pick<EngineServerConfig, "providers" | "settings"> | undefined;
+  let providerConfigVersion = 0;
+  let quotaResetTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const publishProviderStatus = (): void => {
+    if (quotaResetTimer) clearTimeout(quotaResetTimer);
+    quotaResetTimer = undefined;
+    if (disposed || !providerConfig) return;
+    const providers = mapServerProvidersToCompanionStatuses(providerConfig);
+    companion.setEngineStatus({ providers });
+    // Re-evaluate cached windows at their reset boundary even if the engine emits no event.
+    const resets = providers.flatMap((provider) => {
+      const at = provider.rateLimitResetAt ? Date.parse(provider.rateLimitResetAt) : NaN;
+      return Number.isFinite(at) ? [at] : [];
+    });
+    if (resets.length > 0) {
+      const delay = Math.max(1, Math.min(Math.min(...resets) - Date.now(), 2_147_483_647));
+      quotaResetTimer = setTimeout(publishProviderStatus, delay);
+      quotaResetTimer.unref();
+    }
+  };
+
+  const updateProviderConfig = (config: NonNullable<typeof providerConfig>): void => {
+    providerConfig = config;
+    providerConfigVersion += 1;
+    publishProviderStatus();
+  };
+
+  const resolveProviderInstanceId = (input: { providerId?: string; instanceId?: string }) =>
+    ProviderInstanceId.make(input.instanceId ?? input.providerId ?? "codex");
+
+  const refreshProviderStatus = async (): Promise<void> => {
+    const version = providerConfigVersion;
     try {
-      const config: any = await Effect.runPromise(rpcClient["server.getConfig"]({}));
-      const codexProvider = config.providers?.find((p: any) => p.driver === "codex");
-      const codexInstance = config.settings?.providerInstances?.codex;
-      const setupMode = codexInstance?.config?.setupMode === "managed" ? "managed" : "existing";
-      if (!codexProvider) {
-        return [
-          {
-            providerId: "codex",
-            setupMode,
-            status: "ready",
-            authMethod: setupMode === "managed" ? "chatgpt" : "cli",
-            accountLabel: setupMode === "managed" ? "ChatGPT" : "CLI Login",
-          },
-        ];
-      }
-      let status: CompanionProviderStatus["status"] = "ready";
-      if (!codexProvider.installed) {
-        status = "unconfigured";
-      } else if (codexProvider.auth?.status === "unauthenticated") {
-        status = "unauthenticated";
-      } else if (codexProvider.status === "error") {
-        status = "error";
-      }
-      return [
-        {
-          providerId: "codex",
-          setupMode,
-          status,
-          authMethod: setupMode === "managed" ? "chatgpt" : "cli",
-          accountLabel:
-            codexProvider.auth?.email ??
-            codexProvider.auth?.label ??
-            (setupMode === "managed" ? "ChatGPT" : "CLI Login"),
-          ...(codexProvider.message ? { message: codexProvider.message } : {}),
-          ...(codexProvider.auth?.subscriptionSharing !== undefined
-            ? { subscriptionSharing: codexProvider.auth.subscriptionSharing }
-            : {}),
-        },
-      ];
+      const config = await Effect.runPromise(rpcClient["server.getConfig"]({}));
+      // An in-flight admin refresh must not replace a newer stream update or revive disposal.
+      if (!disposed && version === providerConfigVersion) updateProviderConfig(config);
     } catch {
-      return [
-        {
-          providerId: "codex",
-          setupMode: "existing",
-          status: "ready",
-          authMethod: "cli",
-          accountLabel: "CLI Login",
-        },
-      ];
+      // Keep the last observed providers; the engine streams own connection state.
     }
   };
 
@@ -820,16 +923,6 @@ export async function startCompanionRuntime(
         endpoint: origin,
         environmentId,
         diagnostic: "Connected",
-      });
-      fetchProviderStatus().then((providers) => {
-        companion.setEngineStatus({
-          mode,
-          connected: true,
-          endpoint: origin,
-          environmentId,
-          diagnostic: "Connected",
-          providers,
-        });
       });
       companion.ingestSourceSnapshot({
         sourceId: T3_ENGINE_SOURCE_ID,
@@ -934,6 +1027,24 @@ export async function startCompanionRuntime(
           }
         }),
       ),
+    ),
+  );
+
+  const providerStreamFiber = Effect.runFork(
+    rpcClient["subscribeServerConfig"]({}).pipe(
+      Stream.runForEach((event) => Effect.sync(() => {
+        if (disposed) return;
+        if (event.type === "snapshot") {
+          updateProviderConfig(event.config);
+        } else if (providerConfig && event.type === "providerStatuses") {
+          updateProviderConfig({ ...providerConfig, providers: event.payload.providers });
+        } else if (providerConfig && event.type === "settingsUpdated") {
+          updateProviderConfig({ ...providerConfig, settings: event.payload.settings });
+        }
+      })),
+      Effect.catchCause(() => Effect.sync(() => {
+        if (!disposed) companion.setEngineStatus({ diagnostic: "Provider status stream ended" });
+      })),
     ),
   );
 
@@ -1232,19 +1343,33 @@ export async function startCompanionRuntime(
     },
 
     configureProvider: async (input) => {
-      const providerId = input.providerId || "codex";
-      const instanceId = input.instanceId ?? providerId;
+      const instanceId = resolveProviderInstanceId(input);
       try {
+        const config = await Effect.runPromise(rpcClient["server.getConfig"]({}));
+        const { providerId } = resolveProviderAdminTarget(input, [
+          ...Object.entries(config.settings.providerInstances).map(([id, instance]) => ({
+            instanceId: id,
+            providerId: instance.driver,
+          })),
+          ...config.providers.map((provider) => ({
+            instanceId: String(provider.instanceId),
+            providerId: provider.driver,
+          })),
+        ]);
+        const existing = config.settings.providerInstances[instanceId];
+        const existingConfig = existing?.config;
         await Effect.runPromise(
           rpcClient["server.updateSettings"]({
             patch: {},
             providerInstanceMutation: {
               operation: "upsert",
-              instanceId: ProviderInstanceId.make(instanceId),
+              instanceId,
               instance: {
+                ...(existing ?? { enabled: true }),
                 driver: providerId as any,
-                enabled: true,
                 config: {
+                  ...(typeof existingConfig === "object" && existingConfig !== null
+                    && !Array.isArray(existingConfig) ? existingConfig : {}),
                   setupMode: input.setupMode,
                   ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
                   ...(input.homePath ? { homePath: input.homePath } : {}),
@@ -1258,7 +1383,7 @@ export async function startCompanionRuntime(
         try {
           await Effect.runPromise(
             rpcClient["server.refreshProviders"]({
-              instanceId: ProviderInstanceId.make(instanceId),
+              instanceId,
               fresh: true,
             }),
           );
@@ -1271,13 +1396,12 @@ export async function startCompanionRuntime(
           `Failed to configure provider ${input.providerId}: ${err?.message || String(err)}`,
         );
       }
-      const providers = await fetchProviderStatus();
-      companion.setEngineStatus({ providers });
+      await refreshProviderStatus();
       return { setupMode: input.setupMode };
     },
 
     authStart: async (input) => {
-      const instanceId = ProviderInstanceId.make(input.instanceId ?? input.providerId ?? "codex");
+      const instanceId = resolveProviderInstanceId(input);
       try {
         const authState: any = await Effect.runPromise(
           rpcClient["provider.auth.start"]({ instanceId }),
@@ -1295,8 +1419,7 @@ export async function startCompanionRuntime(
             launchDesktopBrowser(resolvedUrl);
           }
         }
-        const providers = await fetchProviderStatus();
-        companion.setEngineStatus({ providers });
+        await refreshProviderStatus();
         return authUrl !== undefined ? { authUrl } : {};
       } catch (err: any) {
         throw new CompanionCommandError(
@@ -1307,7 +1430,7 @@ export async function startCompanionRuntime(
     },
 
     authCancel: async (input) => {
-      const instanceId = ProviderInstanceId.make(input.instanceId ?? input.providerId ?? "codex");
+      const instanceId = resolveProviderInstanceId(input);
       try {
         if (currentAuthFlowId) {
           await Effect.runPromise(
@@ -1318,8 +1441,7 @@ export async function startCompanionRuntime(
           );
           currentAuthFlowId = undefined;
         }
-        const providers = await fetchProviderStatus();
-        companion.setEngineStatus({ providers });
+        await refreshProviderStatus();
       } catch (err: any) {
         throw new CompanionCommandError(
           "capability_unavailable",
@@ -1329,13 +1451,12 @@ export async function startCompanionRuntime(
     },
 
     authLogout: async (input) => {
-      const instanceId = ProviderInstanceId.make(input.instanceId ?? input.providerId ?? "codex");
+      const instanceId = resolveProviderInstanceId(input);
       try {
         await Effect.runPromise(
           rpcClient["provider.auth.logout"]({ instanceId }),
         );
-        const providers = await fetchProviderStatus();
-        companion.setEngineStatus({ providers });
+        await refreshProviderStatus();
       } catch (err: any) {
         throw new CompanionCommandError(
           "capability_unavailable",
@@ -1350,6 +1471,8 @@ export async function startCompanionRuntime(
   } catch (error) {
     disposed = true;
     unregisterHandlers();
+    if (quotaResetTimer) clearTimeout(quotaResetTimer);
+    await Effect.runPromise(Fiber.interrupt(providerStreamFiber));
     await Effect.runPromise(Fiber.interrupt(streamFiber));
     await Effect.runPromise(Scope.close(clientScope, Exit.void));
     await cleanupManagedServer();
@@ -1364,6 +1487,8 @@ export async function startCompanionRuntime(
       if (disposed) return;
       disposed = true;
       unregisterHandlers();
+      if (quotaResetTimer) clearTimeout(quotaResetTimer);
+      await Effect.runPromise(Fiber.interrupt(providerStreamFiber));
       await Effect.runPromise(Fiber.interrupt(streamFiber));
       await Effect.runPromise(Scope.close(clientScope, Exit.void));
       await cleanupManagedServer();

@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import qs.Commons as Commons
-import "AvatarLoader.js" as Loader
+import "AvatarLoader.js" as Helpers
 
 Column {
   id: root
@@ -11,7 +11,7 @@ Column {
   property var attentionList: []
   property string uiFont: Commons.Style.font.family
 
-  readonly property var liveAttentionList: Loader.filterLiveAttention(root.attentionList)
+  readonly property var liveAttentionList: Helpers.filterLiveAttention(root.attentionList)
 
   visible: root.liveAttentionList.length > 0
   spacing: Commons.Style.space(6)
@@ -22,6 +22,18 @@ Column {
     Rectangle {
       id: attnCard
       required property var modelData
+
+      function submitAnswer(value) {
+        if (!root.subjectId || !root.controller || typeof root.controller.answerSubject !== "function") return
+        root.controller.answerSubject(
+          root.subjectId,
+          attnCard.modelData.requestId,
+          attnCard.modelData.turnId || "",
+          value,
+          attnCard.modelData.questionId || ""
+        )
+      }
+
       width: parent.width
       implicitHeight: attnCardCol.implicitHeight + Commons.Style.space(12)
       radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(6)
@@ -115,15 +127,7 @@ Column {
                 onClicked: {
                   if (!root.subjectId || !root.controller) return
                   if (attnCard.modelData.kind === "answer") {
-                    if (typeof root.controller.answerSubject === "function") {
-                      root.controller.answerSubject(
-                        root.subjectId,
-                        attnCard.modelData.requestId,
-                        attnCard.modelData.turnId || "",
-                        choiceBtn.modelData.id,
-                        attnCard.modelData.questionId || ""
-                      )
-                    }
+                    attnCard.submitAnswer(choiceBtn.modelData.id)
                   } else if (typeof root.controller.approveSubject === "function") {
                     root.controller.approveSubject(
                       root.subjectId,
@@ -144,39 +148,16 @@ Column {
           width: parent.width
           spacing: Commons.Style.space(6)
 
-          Rectangle {
+          CompanionTextInput {
+            id: answerInput
             width: parent.width - submitBtn.width - Commons.Style.space(6)
-            height: Commons.Style.space(26)
-            radius: Commons.Style.space(4)
-            color: Commons.Util.alpha(Commons.Color.background, 0.6)
-            border.width: 1
-            border.color: Commons.Util.alpha(Commons.Color.foreground, 0.2)
-
-            TextInput {
-              id: answerInput
-              anchors.fill: parent
-              anchors.margins: Commons.Style.space(4)
-              verticalAlignment: TextInput.AlignVCenter
-              color: Commons.Color.foreground
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-              clip: true
-              focus: false
-
-              function triggerAnswer() {
-                if (answerInput.text.trim() !== "" && root.subjectId && root.controller && typeof root.controller.answerSubject === "function") {
-                  root.controller.answerSubject(
-                    root.subjectId,
-                    attnCard.modelData.requestId,
-                    attnCard.modelData.turnId || "",
-                    answerInput.text.trim(),
-                    attnCard.modelData.questionId || ""
-                  )
-                  answerInput.text = ""
-                }
+            uiFont: root.uiFont
+            onSubmitted: function(value) {
+              var trimmed = String(value || "").trim()
+              if (trimmed !== "") {
+                attnCard.submitAnswer(trimmed)
+                answerInput.clear()
               }
-
-              onAccepted: triggerAnswer()
             }
           }
 
@@ -200,7 +181,7 @@ Column {
             MouseArea {
               anchors.fill: parent
               cursorShape: Qt.PointingHandCursor
-              onClicked: answerInput.triggerAnswer()
+              onClicked: answerInput.triggerSubmit()
             }
           }
         }

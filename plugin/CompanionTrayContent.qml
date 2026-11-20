@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import qs.Commons as Commons
-import "AvatarLoader.js" as Loader
+import "AvatarLoader.js" as Helpers
 
 Item {
   id: root
@@ -23,7 +23,7 @@ Item {
   readonly property string uiFont: controller && controller.bar ? controller.bar.fontFamily : Commons.Style.font.family
 
   readonly property string requestedTab: controller && typeof controller.activeTab === "string" ? controller.activeTab : _localTab
-  readonly property string effectiveTab: Loader.resolveEffectiveTab(root.detached, root.requestedTab)
+  readonly property string effectiveTab: Helpers.resolveEffectiveTab(root.detached, root.requestedTab)
   readonly property string selectedSubjectId: controller && typeof controller.selectedSubjectId === "string"
     ? controller.selectedSubjectId
     : _localSelectedSubjectId
@@ -38,18 +38,10 @@ Item {
   readonly property string providerAlertText: chatsView.providerAlertText
 
   function selectTab(tabName) {
-    if (root.detached) {
-      _localTab = "chats"
-      if (controller && typeof controller.selectTab === "function") {
-        controller.selectTab("chats")
-      }
-      return
-    }
-    if (tabName === "chats" || tabName === "avatars" || tabName === "settings") {
-      _localTab = tabName
-      if (controller && typeof controller.selectTab === "function") {
-        controller.selectTab(tabName)
-      }
+    var nextTab = Helpers.resolveEffectiveTab(root.detached, tabName)
+    _localTab = nextTab
+    if (controller && typeof controller.selectTab === "function") {
+      controller.selectTab(nextTab)
     }
   }
 
@@ -115,10 +107,12 @@ Item {
           spacing: Commons.Style.space(2)
 
           Row {
+            id: heroTitleRow
             width: parent.width
             spacing: Commons.Style.space(8)
 
             Text {
+              width: Math.min(implicitWidth, Math.max(0, heroTitleRow.width - heroConnBadge.width - heroTitleRow.spacing))
               text: root.activeAvatarManifest ? root.activeAvatarManifest.name : "Tomigarchy Sentinel"
               color: Commons.Color.foreground
               font.family: root.uiFont
@@ -129,6 +123,7 @@ Item {
             }
 
             CompanionConnectionBadge {
+              id: heroConnBadge
               anchors.verticalCenter: parent.verticalCenter
               connected: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
               uiFont: root.uiFont

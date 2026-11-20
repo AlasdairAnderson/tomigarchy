@@ -16,7 +16,6 @@ import {
   type SubjectKey,
 } from "../src/index.ts";
 import {
-  buildAuthSocketPayload,
   decodeAnswerRequest,
   decodeApproveRequest,
   decodePromptRequest,
@@ -55,6 +54,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       diagnostic: "Connected",
       providers: [
         {
+          instanceId: "codex",
           providerId: "codex",
           setupMode: "existing",
           status: "ready",
@@ -75,6 +75,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     companion.setEngineStatus({
       providers: [
         {
+          instanceId: "codex",
           providerId: "codex",
           setupMode: "managed",
           status: "ready",
@@ -791,6 +792,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       environmentId: "env-isolated",
       providers: [
         {
+          instanceId: "codex",
           providerId: "codex",
           setupMode: "managed",
           status: "ready",
@@ -1465,34 +1467,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     });
     expect(resumeReq.prompt).toBe("continue task");
 
-    // 4. buildAuthSocketPayload forwards optional --instance-id and --provider-id across setup/login/logout
-    expect(buildAuthSocketPayload(["status"])).toEqual({ command: "status" });
-    expect(
-      buildAuthSocketPayload([
-        "setup",
-        "managed",
-        "--instance-id=claude:work",
-        "--provider-id=claudeAgent",
-      ]),
-    ).toEqual({
-      command: "configureProvider",
-      setupMode: "managed",
-      instanceId: "claude:work",
-      providerId: "claudeAgent",
-    });
-    expect(buildAuthSocketPayload(["login", "--instance-id=codex:work"])).toEqual({
-      command: "authStart",
-      instanceId: "codex:work",
-    });
-    expect(
-      buildAuthSocketPayload(["logout", "--instance-id=claude:work", "--provider-id=claudeAgent"]),
-    ).toEqual({
-      command: "authLogout",
-      instanceId: "claude:work",
-      providerId: "claudeAgent",
-    });
-    expect(buildAuthSocketPayload(["login"])).toEqual({ command: "authStart" });
-    expect(buildAuthSocketPayload(["unknown"])).toBeNull();
+
   });
 
   it("dispatches generalized ProviderAdminCommand payloads for non-codex providers per ADR-0006", async () => {
@@ -1585,4 +1560,43 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       },
     ]);
   });
+
+  it("preserves ADR-0006 §4 CompanionProviderStatus multi-instance and rate-limit fields in snapshots", () => {
+    const companion = createCompanion();
+    companion.setEngineStatus({
+      connected: true,
+      mode: "managed-headless",
+      providers: [
+        {
+          instanceId: "claude:work",
+          providerId: "claudeAgent",
+          label: "Claude (Work)",
+          setupMode: "managed",
+          status: "rate_limited",
+          authMethod: "oauth",
+          accountLabel: "work@example.com",
+          message: "Usage limit reached",
+          rateLimitResetAt: "2026-11-17T14:00:00Z",
+          subscriptionSharing: true,
+        },
+      ],
+    });
+
+    const snapshot = companion.getSnapshot();
+    expect(snapshot.engine.providers).toEqual([
+      {
+        instanceId: "claude:work",
+        providerId: "claudeAgent",
+        label: "Claude (Work)",
+        setupMode: "managed",
+        status: "rate_limited",
+        authMethod: "oauth",
+        accountLabel: "work@example.com",
+        message: "Usage limit reached",
+        rateLimitResetAt: "2026-11-17T14:00:00Z",
+        subscriptionSharing: true,
+      },
+    ]);
+  });
+
 });

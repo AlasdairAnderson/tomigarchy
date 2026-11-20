@@ -10,6 +10,7 @@ import {
   isValidDirectory,
   resolveAndValidateWorkspaceDirectory,
   resolveWorkspacePath,
+  resolveProviderAdminTarget,
   startCompanionRuntime,
   validateWorkspaceDirectory,
 } from "./t3EngineAdapter.ts";
@@ -17,6 +18,7 @@ import type {
   ApprovalDecision,
   CompanionCommandResult,
   CompanionSnapshot,
+  CompanionProviderStatus,
   SubjectKey,
 } from "./types.ts";
 
@@ -192,7 +194,20 @@ export function decodeResumeRequest(req: Record<string, unknown>): {
   };
 }
 
-export function buildAuthSocketPayload(authArgs: ReadonlyArray<string>): Record<string, unknown> | null {
+function decodeProviderAdminTarget(
+  req: Record<string, unknown>,
+  providers: ReadonlyArray<CompanionProviderStatus> = [],
+): {
+  providerId: string;
+  instanceId?: string;
+} {
+  return resolveProviderAdminTarget({
+    ...(req.providerId ? { providerId: String(req.providerId) } : {}),
+    ...(req.instanceId ? { instanceId: String(req.instanceId) } : {}),
+  }, providers);
+}
+
+function buildAuthSocketPayload(authArgs: ReadonlyArray<string>): Record<string, unknown> | null {
   const subcommand = authArgs[0] || "status";
   let instanceId: string | undefined;
   let providerId: string | undefined;
@@ -416,35 +431,30 @@ export async function runDaemon(): Promise<void> {
               prompt: decoded.prompt,
             });
           });
-        } else if (req.command === "configureProvider") {
-          await handleDispatch(() => companion.dispatch({
-            type: "configureProvider",
-            providerId: req.providerId ? String(req.providerId) : "codex",
-            instanceId: req.instanceId ? String(req.instanceId) : undefined,
-            setupMode: req.setupMode === "managed" ? "managed" : "existing",
-            binaryPath: req.binaryPath ? String(req.binaryPath) : undefined,
-            homePath: req.homePath ? String(req.homePath) : undefined,
-            shadowHomePath: req.shadowHomePath ? String(req.shadowHomePath) : undefined,
-            launchArgs: req.launchArgs ? String(req.launchArgs) : undefined,
-          }));
-        } else if (req.command === "authStart") {
-          await handleDispatch(() => companion.dispatch({
-            type: "authStart",
-            providerId: req.providerId ? String(req.providerId) : "codex",
-            instanceId: req.instanceId ? String(req.instanceId) : undefined,
-          }));
-        } else if (req.command === "authCancel") {
-          await handleDispatch(() => companion.dispatch({
-            type: "authCancel",
-            providerId: req.providerId ? String(req.providerId) : "codex",
-            instanceId: req.instanceId ? String(req.instanceId) : undefined,
-          }));
-        } else if (req.command === "authLogout") {
-          await handleDispatch(() => companion.dispatch({
-            type: "authLogout",
-            providerId: req.providerId ? String(req.providerId) : "codex",
-            instanceId: req.instanceId ? String(req.instanceId) : undefined,
-          }));
+        } else if (
+          req.command === "configureProvider" ||
+          req.command === "authStart" ||
+          req.command === "authCancel" ||
+          req.command === "authLogout"
+        ) {
+          const target = decodeProviderAdminTarget(req, companion.getSnapshot().engine.providers ?? []);
+          if (req.command === "configureProvider") {
+            await handleDispatch(() => companion.dispatch({
+              type: "configureProvider",
+              ...target,
+              setupMode: req.setupMode === "managed" ? "managed" : "existing",
+              binaryPath: req.binaryPath ? String(req.binaryPath) : undefined,
+              homePath: req.homePath ? String(req.homePath) : undefined,
+              shadowHomePath: req.shadowHomePath ? String(req.shadowHomePath) : undefined,
+              launchArgs: req.launchArgs ? String(req.launchArgs) : undefined,
+            }));
+          } else {
+            const authType = req.command;
+            await handleDispatch(() => companion.dispatch({
+              type: authType,
+              ...target,
+            }));
+          }
         } else if (req.command === "getSnapshot") {
           socket.write(JSON.stringify({ ok: true, snapshot: companion.getSnapshot() }) + "\n");
         } else if (req.command === "status") {
