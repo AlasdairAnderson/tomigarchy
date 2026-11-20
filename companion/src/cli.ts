@@ -17,8 +17,12 @@ import {
 import type {
   ApprovalDecision,
   CompanionCommandResult,
+  CompanionProviderSetupMode,
   CompanionSnapshot,
-  CompanionProviderStatus,
+  MutateProviderInstanceInput,
+  PromptDeliveryMode,
+  ProviderInstanceEnvironmentEntry,
+  ProviderTarget,
   SubjectKey,
 } from "./types.ts";
 
@@ -45,6 +49,7 @@ export function resolveXdgPaths(): {
   runtimeDir: string;
   snapshotPath: string;
   statePath: string;
+  companionSettingsPath: string;
   socketPath: string;
   userAvatarsDir: string;
   bundledAvatarsDir: string;
@@ -62,6 +67,7 @@ export function resolveXdgPaths(): {
 
   const snapshotPath = Path.join(stateDir, "snapshot.json");
   const statePath = Path.join(stateDir, "companion.json");
+  const companionSettingsPath = Path.join(configDir, "companion-settings.json");
   const socketPath = Path.join(runtimeDir, "companion.sock");
   const userAvatarsDir = Path.join(dataDir, "avatars");
 
@@ -79,6 +85,7 @@ export function resolveXdgPaths(): {
     runtimeDir,
     snapshotPath,
     statePath,
+    companionSettingsPath,
     socketPath,
     userAvatarsDir,
     bundledAvatarsDir,
@@ -118,23 +125,48 @@ export function decodeStartRequest(req: Record<string, unknown>): {
   cwd: string;
   prompt: string;
   title?: string;
+  providerId?: string;
+  providerInstanceId?: string;
 } {
   const resolvedCwd = validateWorkspaceDirectory(String(req.cwd || process.cwd()));
+  const providerId = readTrimmedString(req.providerId);
+  if (req.providerInstanceId !== undefined && req.providerInstanceId !== null) {
+    if (readTrimmedString(req.providerInstanceId).length === 0) {
+      throw new Error("invalid_provider_instance_id");
+    }
+  }
+  const providerInstanceId = readTrimmedString(req.providerInstanceId);
   return {
     cwd: resolvedCwd,
     prompt: String(req.prompt || ""),
     ...(req.title ? { title: String(req.title) } : {}),
+    ...(providerId ? { providerId } : {}),
+    ...(providerInstanceId ? { providerInstanceId } : {}),
   };
 }
 
 export function decodePromptRequest(req: Record<string, unknown>): {
   subjectKey: SubjectKey;
   text: string;
+  deliveryMode?: PromptDeliveryMode;
 } {
   const subjectKey = parseSubjectKeyFromRequest(req);
+  const rawMode = req.deliveryMode;
+  if (
+    rawMode !== undefined &&
+    rawMode !== null &&
+    rawMode !== "" &&
+    rawMode !== "queue" &&
+    rawMode !== "steer"
+  ) {
+    throw new Error("invalid_delivery_mode");
+  }
+  const deliveryMode =
+    rawMode === "queue" ? "queue" : rawMode === "steer" ? "steer" : undefined;
   return {
     subjectKey,
     text: String(req.text || req.message || ""),
+    ...(deliveryMode ? { deliveryMode } : {}),
   };
 }
 
@@ -194,72 +226,375 @@ export function decodeResumeRequest(req: Record<string, unknown>): {
   };
 }
 
-function decodeProviderAdminTarget(
-  req: Record<string, unknown>,
-  providers: ReadonlyArray<CompanionProviderStatus> = [],
-): {
-  providerId: string;
-  instanceId?: string;
+export function decodeGetHistoryRequest(req: Record<string, unknown>): {
+  subjectKey: SubjectKey;
+  cursor?: string;
 } {
-  return resolveProviderAdminTarget({
-    ...(req.providerId ? { providerId: String(req.providerId) } : {}),
-    ...(req.instanceId ? { instanceId: String(req.instanceId) } : {}),
-  }, providers);
+  const subjectKey = parseSubjectKeyFromRequest(req);
+  const rawCursor = typeof req.cursor === "string" ? req.cursor.trim() : "";
+  return {
+    subjectKey,
+    ...(rawCursor.length > 0 ? { cursor: rawCursor } : {}),
+  };
 }
 
-function buildAuthSocketPayload(authArgs: ReadonlyArray<string>): Record<string, unknown> | null {
-  const subcommand = authArgs[0] || "status";
-  let instanceId: string | undefined;
-  let providerId: string | undefined;
-  for (let i = 1; i < authArgs.length; i++) {
-    const arg = authArgs[i];
-    if (!arg) continue;
-    if (arg.startsWith("--instance-id=")) {
-      const val = arg.slice("--instance-id=".length).trim();
-      if (val) {
-        instanceId = val;
+function readTrimmedString(value: unknown): string {
+  return value == null ? "" : String(value).trim();
+}
+
+export function decodeMutateProviderInstanceRequest(
+  req: Record<string, unknown>,
+): MutateProviderInstanceInput {
+  const operation = readTrimmedString(req.operation);
+  if (operation !== "create" && operation !== "upsert" && operation !== "remove") {
+    throw new Error("invalid_mutation_operation");
+  }
+  const instanceId = readTrimmedString(req.instanceId);
+  if (!instanceId) {
+    throw new Error("missing_instance_id");
+  }
+
+  if (operation === "remove") {
+    return {
+      operation: "remove",
+      instanceId,
+    };
+  }
+
+  const providerId = readTrimmedString(req.providerId);
+  if (!providerId) {
+    throw new Error("missing_provider_id");
+  }
+
+  const displayName = readTrimmedString(req.displayName);
+  const accentColor = readTrimmedString(req.accentColor);
+  const binaryPath = readTrimmedString(req.binaryPath);
+  const homePath = readTrimmedString(req.homePath);
+  const shadowHomePath = readTrimmedString(req.shadowHomePath);
+  const launchArgs = readTrimmedString(req.launchArgs);
+
+  let setupMode: CompanionProviderSetupMode | undefined;
+  if (req.setupMode !== undefined && req.setupMode !== null && req.setupMode !== "") {
+    if (req.setupMode !== "existing" && req.setupMode !== "managed") {
+      throw new Error("invalid_setup_mode");
+    }
+    setupMode = req.setupMode;
+  }
+
+  let enabled: boolean | undefined;
+  if (req.enabled !== undefined && req.enabled !== null) {
+    if (typeof req.enabled !== "boolean") {
+      throw new Error("invalid_enabled_flag");
+    }
+    enabled = req.enabled;
+  }
+
+  let environment: ProviderInstanceEnvironmentEntry[] | undefined;
+  if (req.environment !== undefined && req.environment !== null) {
+    if (!Array.isArray(req.environment)) {
+      throw new Error("invalid_environment");
+    }
+    environment = req.environment.map((entry) => {
+      if (!entry || typeof entry !== "object") {
+        throw new Error("invalid_environment_entry");
       }
-    } else if (arg.startsWith("--provider-id=")) {
-      const val = arg.slice("--provider-id=".length).trim();
-      if (val) {
-        providerId = val;
+      const record = entry as Record<string, unknown>;
+      const name = readTrimmedString(record.name);
+      if (!name || typeof record.value !== "string") {
+        throw new Error("invalid_environment_entry");
+      }
+      if (record.sensitive !== undefined && typeof record.sensitive !== "boolean") {
+        throw new Error("invalid_environment_entry");
+      }
+      return {
+        name,
+        value: record.value,
+        sensitive: record.sensitive ?? true,
+      };
+    });
+  }
+
+  let config: Readonly<Record<string, unknown>> | undefined;
+  if (req.config !== undefined && req.config !== null) {
+    if (typeof req.config !== "object" || Array.isArray(req.config)) {
+      throw new Error("invalid_provider_config");
+    }
+    config = req.config as Readonly<Record<string, unknown>>;
+  }
+
+  return {
+    operation,
+    providerId,
+    instanceId,
+    ...(displayName ? { displayName } : {}),
+    ...(accentColor ? { accentColor } : {}),
+    ...(enabled !== undefined ? { enabled } : {}),
+    ...(setupMode !== undefined ? { setupMode } : {}),
+    ...(binaryPath ? { binaryPath } : {}),
+    ...(homePath ? { homePath } : {}),
+    ...(shadowHomePath ? { shadowHomePath } : {}),
+    ...(launchArgs ? { launchArgs } : {}),
+    ...(environment !== undefined ? { environment } : {}),
+    ...(config !== undefined ? { config } : {}),
+  };
+}
+
+export function decodeSetDefaultProviderInstanceRequest(req: Record<string, unknown>): {
+  providerInstanceId: string | null;
+} {
+  if (req.providerInstanceId === null || req.clear === true) {
+    return { providerInstanceId: null };
+  }
+  if (typeof req.providerInstanceId !== "string") {
+    throw new Error("invalid_provider_instance_id");
+  }
+  const trimmed = req.providerInstanceId.trim();
+  if (!trimmed) {
+    throw new Error("invalid_provider_instance_id");
+  }
+  return { providerInstanceId: trimmed };
+}
+
+export function decodeProviderTarget(req: Record<string, unknown>): ProviderTarget {
+  const rawProviderId = readTrimmedString(req.providerId);
+  const rawInstanceId = readTrimmedString(req.instanceId);
+  return {
+    providerId: rawProviderId || "codex",
+    ...(rawInstanceId ? { instanceId: rawInstanceId } : {}),
+  };
+}
+
+export type ParsedAuthCliCommand =
+  | { ok: true; payload: Record<string, unknown> }
+  | { ok: false; usage: string };
+
+export type ParsedProviderCliCommand = ParsedAuthCliCommand;
+
+const PROVIDER_CLI_USAGE =
+  "Usage: tomigarchy [companion] provider <list|status|create|upsert|remove|default> ...";
+
+export function parseProviderCliArgs(
+  subcommand: string,
+  restArgs: ReadonlyArray<string>,
+): ParsedProviderCliCommand {
+  if (subcommand === "list" || subcommand === "status") {
+    return { ok: true, payload: { command: "status" } };
+  }
+
+  if (subcommand === "default") {
+    if (restArgs.length === 0) {
+      return { ok: true, payload: { command: "getSettings" } };
+    }
+    if (restArgs.includes("--clear")) {
+      return {
+        ok: true,
+        payload: { command: "setDefaultProviderInstance", providerInstanceId: null },
+      };
+    }
+    const positional = restArgs.filter((a) => !a.startsWith("-")).map((a) => a.trim()).filter(Boolean);
+    if (positional.length !== 1) {
+      return {
+        ok: false,
+        usage: "Usage: tomigarchy [companion] provider default [<instanceId>|--clear]",
+      };
+    }
+    return {
+      ok: true,
+      payload: {
+        command: "setDefaultProviderInstance",
+        providerInstanceId: positional[0]!,
+      },
+    };
+  }
+
+  if (subcommand === "remove") {
+    const positional: string[] = [];
+    for (const arg of restArgs) {
+      if (arg.startsWith("-")) {
+        return {
+          ok: false,
+          usage: "Usage: tomigarchy [companion] provider remove <instanceId>",
+        };
+      }
+      if (arg.trim()) {
+        positional.push(arg.trim());
       }
     }
+    if (positional.length !== 1) {
+      return {
+        ok: false,
+        usage: "Usage: tomigarchy [companion] provider remove <instanceId>",
+      };
+    }
+    return {
+      ok: true,
+      payload: {
+        command: "mutateProviderInstance",
+        operation: "remove",
+        instanceId: positional[0]!,
+      },
+    };
   }
-  const identityExtras = {
-    ...(instanceId ? { instanceId } : {}),
-    ...(providerId ? { providerId } : {}),
-  };
+
+  if (subcommand === "create" || subcommand === "upsert") {
+    let providerId = "";
+    let displayName: string | undefined;
+    let accentColor: string | undefined;
+    let setupMode: CompanionProviderSetupMode | undefined;
+    let binaryPath: string | undefined;
+    let homePath: string | undefined;
+    let shadowHomePath: string | undefined;
+    let launchArgs: string | undefined;
+    let enabled: boolean | undefined;
+    const environment: ProviderInstanceEnvironmentEntry[] = [];
+    const positional: string[] = [];
+
+    for (const arg of restArgs) {
+      if (arg.startsWith("--provider=")) {
+        providerId = arg.slice("--provider=".length).trim();
+      } else if (arg.startsWith("--label=")) {
+        const val = arg.slice("--label=".length).trim();
+        if (val) displayName = val;
+      } else if (arg.startsWith("--accent=")) {
+        const val = arg.slice("--accent=".length).trim();
+        if (val) accentColor = val;
+      } else if (arg.startsWith("--setup=")) {
+        const val = arg.slice("--setup=".length).trim();
+        if (val !== "existing" && val !== "managed") {
+          return { ok: false, usage: PROVIDER_CLI_USAGE };
+        }
+        setupMode = val;
+      } else if (arg.startsWith("--binary=")) {
+        const val = arg.slice("--binary=".length).trim();
+        if (val) binaryPath = val;
+      } else if (arg.startsWith("--home=")) {
+        const val = arg.slice("--home=".length).trim();
+        if (val) homePath = val;
+      } else if (arg.startsWith("--shadow-home=")) {
+        const val = arg.slice("--shadow-home=".length).trim();
+        if (val) shadowHomePath = val;
+      } else if (arg.startsWith("--launch-args=")) {
+        const val = arg.slice("--launch-args=".length).trim();
+        if (val) launchArgs = val;
+      } else if (arg === "--disabled") {
+        enabled = false;
+      } else if (arg === "--enabled") {
+        enabled = true;
+      } else if (arg.startsWith("--env=")) {
+        const rawEnv = arg.slice("--env=".length);
+        const eqIdx = rawEnv.indexOf("=");
+        if (eqIdx === -1) {
+          return { ok: false, usage: PROVIDER_CLI_USAGE };
+        }
+        const envName = rawEnv.slice(0, eqIdx).trim();
+        const envValue = rawEnv.slice(eqIdx + 1);
+        if (!envName) {
+          return { ok: false, usage: PROVIDER_CLI_USAGE };
+        }
+        environment.push({ name: envName, value: envValue, sensitive: true });
+      } else if (arg.startsWith("-")) {
+        return { ok: false, usage: PROVIDER_CLI_USAGE };
+      } else if (arg.trim()) {
+        positional.push(arg.trim());
+      }
+    }
+
+    if (positional.length !== 1 || !providerId) {
+      return {
+        ok: false,
+        usage: `Usage: tomigarchy [companion] provider ${subcommand} <instanceId> --provider=DRIVER [--label=NAME] [--env=NAME=VALUE] [--binary=PATH] [--home=PATH]`,
+      };
+    }
+
+    return {
+      ok: true,
+      payload: {
+        command: "mutateProviderInstance",
+        operation: subcommand,
+        instanceId: positional[0]!,
+        providerId,
+        ...(displayName ? { displayName } : {}),
+        ...(accentColor ? { accentColor } : {}),
+        ...(enabled !== undefined ? { enabled } : {}),
+        ...(setupMode ? { setupMode } : {}),
+        ...(binaryPath ? { binaryPath } : {}),
+        ...(homePath ? { homePath } : {}),
+        ...(shadowHomePath ? { shadowHomePath } : {}),
+        ...(launchArgs ? { launchArgs } : {}),
+        ...(environment.length > 0 ? { environment } : {}),
+      },
+    };
+  }
+
+  return { ok: false, usage: PROVIDER_CLI_USAGE };
+}
+
+const AUTH_SOCKET_COMMANDS: Record<string, "authStart" | "authCancel" | "authLogout"> = {
+  login: "authStart",
+  cancel: "authCancel",
+  logout: "authLogout",
+};
+
+export function parseAuthCliArgs(
+  subcommand: string,
+  restArgs: ReadonlyArray<string>,
+): ParsedAuthCliCommand {
   if (subcommand === "status") {
-    return { command: "status" };
+    return { ok: true, payload: { command: "status" } };
   }
+
+  let providerId: string | undefined;
+  let instanceId: string | undefined;
+  const positionalArgs: string[] = [];
+
+  for (const arg of restArgs) {
+    if (arg.startsWith("--provider=") || arg.startsWith("--provider-id=")) {
+      const value = arg.slice(arg.indexOf("=") + 1).trim();
+      if (value) providerId = value;
+    } else if (arg.startsWith("--instance=") || arg.startsWith("--instance-id=")) {
+      const value = arg.slice(arg.indexOf("=") + 1).trim();
+      if (value) instanceId = value;
+    } else if (arg) {
+      positionalArgs.push(arg);
+    }
+  }
+
+  const target = {
+    ...(providerId ? { providerId } : {}),
+    ...(instanceId ? { instanceId } : {}),
+  };
+
   if (subcommand === "setup") {
-    const setupArg = (
-      authArgs.slice(1).find((a) => !a.startsWith("--instance-id=") && !a.startsWith("--provider-id=")) || ""
-    ).toLowerCase();
-    const setupMode =
+    const setupArg = (positionalArgs[0] ?? "").toLowerCase();
+    const setupMode: CompanionProviderSetupMode =
       setupArg === "chatgpt" || setupArg === "managed" || setupArg === "--managed"
         ? "managed"
         : "existing";
     return {
-      command: "configureProvider",
-      setupMode,
-      ...identityExtras,
+      ok: true,
+      payload: {
+        command: "configureProvider",
+        ...target,
+        setupMode,
+      },
     };
   }
-  if (subcommand === "login") {
+
+  const socketCommand = AUTH_SOCKET_COMMANDS[subcommand];
+  if (socketCommand) {
     return {
-      command: "authStart",
-      ...identityExtras,
+      ok: true,
+      payload: {
+        command: socketCommand,
+        ...target,
+      },
     };
   }
-  if (subcommand === "logout") {
-    return {
-      command: "authLogout",
-      ...identityExtras,
-    };
-  }
-  return null;
+
+  return {
+    ok: false,
+    usage: "Usage: tomigarchy [companion] auth <status|setup|login|cancel|logout> [--provider=ID] [--instance=ID]",
+  };
 }
 
 export async function executeSocketCommand(
@@ -313,39 +648,8 @@ export async function sendSocketCommand(
   });
 }
 
-export async function runDaemon(): Promise<void> {
-  const paths = resolveXdgPaths();
-  FS.mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 });
-  FS.mkdirSync(paths.runtimeDir, { recursive: true, mode: 0o700 });
-
-  let runtime: any;
-  let companion: any;
-  try {
-    runtime = await startCompanionRuntime({
-      companionOptions: {
-        stateFile: paths.statePath,
-        snapshotFile: paths.snapshotPath,
-      },
-    });
-    companion = runtime.companion;
-  } catch (err: any) {
-    console.warn(`[tomigarchy-companion] Managed engine startup deferred (${err?.message}); running standalone aggregator.`);
-    companion = createCompanion({
-      stateFile: paths.statePath,
-      snapshotFile: paths.snapshotPath,
-    });
-  }
-
-  // Clean up existing dead socket
-  try {
-    if (FS.existsSync(paths.socketPath)) {
-      FS.unlinkSync(paths.socketPath);
-    }
-  } catch {
-    /* ignore */
-  }
-
-  const server = Net.createServer((socket) => {
+export function createDaemonSocketServer(companion: ReturnType<typeof createCompanion>): Net.Server {
+  return Net.createServer((socket) => {
     let buf = "";
     socket.on("data", async (chunk) => {
       buf += chunk.toString("utf8");
@@ -383,10 +687,13 @@ export async function runDaemon(): Promise<void> {
             const decoded = decodeStartRequest(req);
             return companion.dispatch({
               type: "start",
-              providerId: "codex",
+              ...(decoded.providerId !== undefined ? { providerId: decoded.providerId } : {}),
+              ...(decoded.providerInstanceId !== undefined
+                ? { providerInstanceId: decoded.providerInstanceId }
+                : {}),
               cwd: decoded.cwd,
               prompt: decoded.prompt,
-              title: decoded.title,
+              ...(decoded.title !== undefined ? { title: decoded.title } : {}),
             });
           });
         } else if (req.command === "prompt") {
@@ -396,8 +703,18 @@ export async function runDaemon(): Promise<void> {
               type: "prompt",
               subjectKey: decoded.subjectKey,
               text: decoded.text,
+              ...(decoded.deliveryMode ? { deliveryMode: decoded.deliveryMode } : {}),
             });
           });
+        } else if (req.command === "stop") {
+          const key = requireSocketSubject();
+          if (!key) return;
+          await handleDispatch(() =>
+            companion.dispatch({
+              type: "stop",
+              subjectKey: key,
+            }),
+          );
         } else if (req.command === "approve") {
           await handleDispatch(() => {
             const decoded = decodeApproveRequest(req);
@@ -419,7 +736,7 @@ export async function runDaemon(): Promise<void> {
               requestId: decoded.requestId,
               text: decoded.text,
               ...(decoded.questionId !== undefined ? { questionId: decoded.questionId } : {}),
-              answers: decoded.answers,
+              ...(decoded.answers !== undefined ? { answers: decoded.answers } : {}),
             });
           });
         } else if (req.command === "resume") {
@@ -428,35 +745,65 @@ export async function runDaemon(): Promise<void> {
             return companion.dispatch({
               type: "resume",
               subjectKey: decoded.subjectKey,
-              prompt: decoded.prompt,
+              ...(decoded.prompt !== undefined ? { prompt: decoded.prompt } : {}),
+            });
+          });
+        } else if (req.command === "configureProvider") {
+          await handleDispatch(() => companion.dispatch({
+            type: "configureProvider",
+            ...resolveProviderAdminTarget({
+              ...(req.providerId ? { providerId: String(req.providerId) } : {}),
+              ...(req.instanceId ? { instanceId: String(req.instanceId) } : {}),
+            }, companion.getSnapshot().engine.providers ?? []),
+            setupMode: req.setupMode === "managed" ? "managed" : "existing",
+            ...(req.binaryPath ? { binaryPath: String(req.binaryPath) } : {}),
+            ...(req.homePath ? { homePath: String(req.homePath) } : {}),
+            ...(req.shadowHomePath ? { shadowHomePath: String(req.shadowHomePath) } : {}),
+            ...(req.launchArgs ? { launchArgs: String(req.launchArgs) } : {}),
+          }));
+        } else if (req.command === "mutateProviderInstance") {
+          await handleDispatch(() => {
+            const decoded = decodeMutateProviderInstanceRequest(req);
+            return companion.dispatch({
+              type: "mutateProviderInstance",
+              ...decoded,
+            });
+          });
+        } else if (req.command === "setDefaultProviderInstance") {
+          await handleDispatch(() => {
+            const decoded = decodeSetDefaultProviderInstanceRequest(req);
+            return companion.dispatch({
+              type: "setDefaultProviderInstance",
+              providerInstanceId: decoded.providerInstanceId,
             });
           });
         } else if (
-          req.command === "configureProvider" ||
           req.command === "authStart" ||
           req.command === "authCancel" ||
           req.command === "authLogout"
         ) {
-          const target = decodeProviderAdminTarget(req, companion.getSnapshot().engine.providers ?? []);
-          if (req.command === "configureProvider") {
-            await handleDispatch(() => companion.dispatch({
-              type: "configureProvider",
-              ...target,
-              setupMode: req.setupMode === "managed" ? "managed" : "existing",
-              binaryPath: req.binaryPath ? String(req.binaryPath) : undefined,
-              homePath: req.homePath ? String(req.homePath) : undefined,
-              shadowHomePath: req.shadowHomePath ? String(req.shadowHomePath) : undefined,
-              launchArgs: req.launchArgs ? String(req.launchArgs) : undefined,
-            }));
-          } else {
-            const authType = req.command;
-            await handleDispatch(() => companion.dispatch({
-              type: authType,
-              ...target,
-            }));
-          }
+          const target = resolveProviderAdminTarget({
+              ...(req.providerId ? { providerId: String(req.providerId) } : {}),
+              ...(req.instanceId ? { instanceId: String(req.instanceId) } : {}),
+            }, companion.getSnapshot().engine.providers ?? []);
+          const commandType = req.command;
+          await handleDispatch(() =>
+            companion.dispatch(
+              commandType === "authStart"
+                ? { type: "authStart", ...target }
+                : commandType === "authCancel"
+                  ? { type: "authCancel", ...target }
+                  : { type: "authLogout", ...target },
+            ),
+          );
+        } else if (req.command === "getSettings") {
+          socket.write(JSON.stringify({ ok: true, settings: companion.getSettings() }) + "\n");
         } else if (req.command === "getSnapshot") {
           socket.write(JSON.stringify({ ok: true, snapshot: companion.getSnapshot() }) + "\n");
+        } else if (req.command === "getHistory") {
+          const decoded = decodeGetHistoryRequest(req);
+          const history = await companion.getHistory(decoded);
+          socket.write(JSON.stringify({ ok: true, history }) + "\n");
         } else if (req.command === "status") {
           socket.write(JSON.stringify({ ok: true, engine: companion.getSnapshot().engine }) + "\n");
         } else {
@@ -467,6 +814,44 @@ export async function runDaemon(): Promise<void> {
       }
     });
   });
+}
+
+export async function runDaemon(): Promise<void> {
+  const paths = resolveXdgPaths();
+  FS.mkdirSync(paths.configDir, { recursive: true, mode: 0o700 });
+  FS.mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 });
+  FS.mkdirSync(paths.runtimeDir, { recursive: true, mode: 0o700 });
+
+  let runtime: any;
+  let companion: any;
+  try {
+    runtime = await startCompanionRuntime({
+      companionOptions: {
+        stateFile: paths.statePath,
+        snapshotFile: paths.snapshotPath,
+        settingsFile: paths.companionSettingsPath,
+      },
+    });
+    companion = runtime.companion;
+  } catch (err: any) {
+    console.warn(`[tomigarchy-companion] Managed engine startup deferred (${err?.message}); running standalone aggregator.`);
+    companion = createCompanion({
+      stateFile: paths.statePath,
+      snapshotFile: paths.snapshotPath,
+      settingsFile: paths.companionSettingsPath,
+    });
+  }
+
+  // Clean up existing dead socket
+  try {
+    if (FS.existsSync(paths.socketPath)) {
+      FS.unlinkSync(paths.socketPath);
+    }
+  } catch {
+    /* ignore */
+  }
+
+  const server = createDaemonSocketServer(companion);
 
   server.listen(paths.socketPath, () => {
     try {
@@ -531,6 +916,8 @@ export async function runCli(args: string[]): Promise<void> {
       let workspace = process.cwd();
       let prompt = "";
       let title: string | undefined;
+      let providerId: string | undefined;
+      let providerInstanceId: string | undefined;
 
       for (let i = 1; i < args.length; i++) {
         const arg = args[i];
@@ -541,6 +928,12 @@ export async function runCli(args: string[]): Promise<void> {
           prompt = arg.slice("--prompt=".length);
         } else if (arg.startsWith("--title=")) {
           title = arg.slice("--title=".length);
+        } else if (arg.startsWith("--provider=")) {
+          const val = arg.slice("--provider=".length).trim();
+          if (val) providerId = val;
+        } else if (arg.startsWith("--instance=")) {
+          const val = arg.slice("--instance=".length).trim();
+          if (val) providerInstanceId = val;
         } else if (!prompt) {
           prompt = arg;
         }
@@ -556,7 +949,9 @@ export async function runCli(args: string[]): Promise<void> {
         command: "start",
         cwd: dirCheck.path,
         prompt,
-        title,
+        ...(title !== undefined ? { title } : {}),
+        ...(providerId ? { providerId } : {}),
+        ...(providerInstanceId ? { providerInstanceId } : {}),
       });
       break;
     }
@@ -564,17 +959,43 @@ export async function runCli(args: string[]): Promise<void> {
     case "prompt": {
       const subjectId = requireCliSubjectId(
         args[1],
-        "Usage: tomigarchy [companion] prompt <subjectId> <message>",
+        "Usage: tomigarchy [companion] prompt <subjectId> <message> [--steer|--queue]",
       );
-      const message = args.slice(2).join(" ");
+      let deliveryMode: PromptDeliveryMode | undefined;
+      const messageTokens: string[] = [];
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (!arg) continue;
+        if (arg === "--queue") {
+          deliveryMode = "queue";
+        } else if (arg === "--steer") {
+          deliveryMode = "steer";
+        } else {
+          messageTokens.push(arg);
+        }
+      }
+      const message = messageTokens.join(" ");
       if (!message) {
-        console.error("Usage: tomigarchy [companion] prompt <subjectId> <message>");
+        console.error("Usage: tomigarchy [companion] prompt <subjectId> <message> [--steer|--queue]");
         process.exit(1);
       }
       await executeSocketCommand(paths.socketPath, {
         command: "prompt",
         subjectId,
         text: message,
+        ...(deliveryMode ? { deliveryMode } : {}),
+      });
+      break;
+    }
+
+    case "stop": {
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy [companion] stop <subjectId>",
+      );
+      await executeSocketCommand(paths.socketPath, {
+        command: "stop",
+        subjectId,
       });
       break;
     }
@@ -658,15 +1079,45 @@ export async function runCli(args: string[]): Promise<void> {
       break;
     }
 
-    case "auth": {
-      const payload = buildAuthSocketPayload(args.slice(1));
-      if (!payload) {
-        console.error(
-          "Usage: tomigarchy [companion] auth <status|setup|login|logout> [--instance-id=<id>] [--provider-id=<id>]",
-        );
+    case "provider": {
+      const parsed = parseProviderCliArgs(args[1] || "list", args.slice(2));
+      if (!parsed.ok) {
+        console.error(parsed.usage);
         process.exit(1);
       }
-      await executeSocketCommand(paths.socketPath, payload);
+      await executeSocketCommand(paths.socketPath, parsed.payload);
+      break;
+    }
+
+    case "history": {
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy [companion] history <subjectId> [--cursor=CURSOR]",
+      );
+      let cursor: string | undefined;
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (!arg) continue;
+        if (arg.startsWith("--cursor=")) {
+          const val = arg.slice("--cursor=".length).trim();
+          if (val) cursor = val;
+        }
+      }
+      await executeSocketCommand(paths.socketPath, {
+        command: "getHistory",
+        subjectId,
+        ...(cursor !== undefined ? { cursor } : {}),
+      });
+      break;
+    }
+
+    case "auth": {
+      const parsed = parseAuthCliArgs(args[1] || "status", args.slice(2));
+      if (!parsed.ok) {
+        console.error(parsed.usage);
+        process.exit(1);
+      }
+      await executeSocketCommand(paths.socketPath, parsed.payload);
       break;
     }
 
@@ -688,20 +1139,27 @@ export async function runCli(args: string[]): Promise<void> {
 
     case "help":
     default: {
-      console.log(`Tomigarchy Companion CLI
+      console.log(`Tomigarchy CLI
 
 Commands:
-  serve, daemon                           Run the companion daemon in the foreground
-  acknowledge <subjectId>                 Acknowledge an unread outcome for a watched subject
-  start [--workspace=DIR] [--prompt=TEXT] Start a new managed Codex thread
-  prompt <subjectId> <message>            Send a prompt or steer to a managed thread
+  serve, daemon                           Run the Tomigarchy daemon in the foreground
+  acknowledge <subjectId>                 Acknowledge an unread outcome for a watched chat
+  start [--workspace=DIR] [--prompt=TEXT] [--provider=ID] [--instance=ID] Start a new managed chat
+  prompt <subjectId> <message>            Send a prompt, steer, or queued follow-up to a managed chat
+  stop <subjectId>                        Stop an active run on a running chat
   approve <subjectId> <reqId> <turnId>    Submit an approval decision (accept|acceptForSession|decline|cancel)
   answer <subjectId> <reqId> <turnId> <answer> [--question-id=ID] Answer a user question
-  resume <subjectId> [message]            Resume an imported historical thread
-  auth status                             Show Codex provider and authentication status
-  auth setup <cli|chatgpt|--managed|--existing> Configure Codex auth mode (CLI login or ChatGPT sharing)
-  auth login                              Start ChatGPT OAuth sign-in flow
-  auth logout                             Log out Codex provider instance
+  resume <subjectId> [message]            Resume an imported historical chat
+  provider list                           Show configured provider instances and status
+  provider create|upsert <id> --provider=DRIVER [--label=NAME] [--env=K=V] Create or update a provider instance
+  provider remove <id>                    Remove a provider instance
+  provider default [<id>|--clear]         Get, set, or clear preferred default provider instance
+  history <subjectId> [--cursor=C]        Query bounded thread conversation history
+  auth status                             Show provider and authentication status
+  auth setup <cli|chatgpt|--managed|--existing> [--provider=ID] [--instance=ID] Configure provider auth mode
+  auth login [--provider=ID] [--instance=ID]  Start provider OAuth sign-in flow
+  auth cancel [--provider=ID] [--instance=ID] Cancel an in-progress provider auth flow
+  auth logout [--provider=ID] [--instance=ID] Log out a provider instance
   snapshot                                Print the current public presentation snapshot
   avatars                                 List available bundled and user avatar packs
 `);

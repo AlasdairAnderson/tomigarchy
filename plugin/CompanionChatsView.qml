@@ -13,8 +13,9 @@ Item {
   property string uiFont: Commons.Style.font.family
   property string selectedSubjectId: ""
   property bool newThreadDrawerOpen: false
+  property real conversationHeight: Commons.Style.space(500)
 
-  readonly property var subjectsList: root.snapshot && root.snapshot.subjects ? root.snapshot.subjects : []
+  readonly property var subjectsList: Helpers.getActiveChats(root.snapshot)
   readonly property var selectedSubject: Helpers.findSubjectById(root.subjectsList, root.selectedSubjectId)
   readonly property bool inConversationView: root.selectedSubjectId !== ""
   readonly property var providersList: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers
@@ -36,7 +37,7 @@ Item {
     }
   }
 
-  implicitHeight: root.inConversationView ? detailView.implicitHeight : listCol.implicitHeight
+  implicitHeight: root.inConversationView ? root.conversationHeight : listCol.implicitHeight
 
   // =========================================================================
   // Single-Chat Conversation View (Drill-Down on Docked & Detached)
@@ -45,8 +46,10 @@ Item {
     id: detailView
     visible: root.inConversationView
     width: parent.width
+    height: root.conversationHeight
     controller: root.controller
     subject: root.selectedSubject
+    subjectId: root.selectedSubjectId
     detached: root.detached
     uiFont: root.uiFont
     onBackRequested: root.clearSelectedSubjectRequested()

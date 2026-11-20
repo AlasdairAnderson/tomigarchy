@@ -2,7 +2,9 @@ import * as FS from "node:fs";
 import * as Path from "node:path";
 import { randomUUID } from "node:crypto";
 
+import { inferProviderId } from "./providerIdentity.ts";
 import {
+  redactSecrets,
   sanitizeDisplayLabel,
   sanitizeEndpointUrl,
   sanitizeLogFields,
@@ -19,17 +21,26 @@ import {
   type CompanionEngineStatus,
   type CompanionOptions,
   type CompanionPriorityState,
+  type CompanionSettings,
   type CompanionSnapshot,
+  type GetThreadHistoryInput,
+  type HistoryEntryKind,
+  type ProviderTarget,
   type SourceEventInput,
   type SourceSnapshotInput,
   type SourceSubjectObservation,
   type SubjectCapability,
+  type SubjectCommand,
   type SubjectCoverage,
+  type SubjectExecution,
   type SubjectFreshness,
   type SubjectKey,
   type SubjectSourceCommandHandlers,
+  type ThreadHistoryEntry,
+  type ThreadHistoryPage,
   type UnreadOutcome,
   type WatchedSubject,
+  type PromptDeliveryMode,
 } from "./types.ts";
 
 export function formatSubjectKey(key: SubjectKey): string {
@@ -83,6 +94,7 @@ interface SourceTrackingState {
 
 const ENGINE_LIVE_CAPABILITIES: ReadonlySet<SubjectCapability> = new Set([
   "prompt",
+  "stop",
   "approve",
   "answer",
   "start",
@@ -95,6 +107,7 @@ function normalizeCapabilities(
   unreadOutcome: UnreadOutcome | undefined,
   attention: ReadonlyArray<AttentionRequest>,
   disconnected: boolean,
+  execution?: SubjectExecution,
 ): ReadonlyArray<SubjectCapability> {
   if (coverage === "observed") {
     return unreadOutcome?.unread === true ? ["acknowledge"] : [];
@@ -103,7 +116,7 @@ function normalizeCapabilities(
   for (const cap of baseCapabilities) {
     if (
       coverage === "historical" &&
-      (cap === "prompt" || cap === "approve" || cap === "answer" || cap === "start")
+      (cap === "prompt" || cap === "stop" || cap === "approve" || cap === "answer" || cap === "start")
     ) {
       continue;
     }
@@ -117,6 +130,11 @@ function normalizeCapabilities(
   }
   if (set.has("answer") && !attention.some((item) => item.live && item.kind === "answer")) {
     set.delete("answer");
+  }
+  if (coverage === "managed" && execution === "running" && !disconnected) {
+    set.add("stop");
+  } else {
+    set.delete("stop");
   }
   if (unreadOutcome?.unread === true) {
     set.add("acknowledge");
@@ -225,6 +243,77 @@ function findAndValidateAttentionRequest(
   return matchingRequest;
 }
 
+function sanitizeAttentionRequest(
+  item: AttentionRequest,
+  isCurrent: boolean,
+): AttentionRequest {
+  const requestId = item.requestId || item.id || "req-unknown";
+  const summary = sanitizeOptionalLabel(item.summary);
+  const operation = sanitizeOptionalLabel(item.operation);
+  const resource = sanitizeOptionalLabel(item.resource);
+  const scope = sanitizeOptionalLabel(item.scope);
+  const prompt = sanitizeOptionalLabel(item.prompt);
+  const choices = item.choices?.map((c) => ({
+    id: c.id,
+    label: sanitizeDisplayLabel(c.label, c.id),
+  }));
+  const questionId = item.questionId;
+  const questionHeader = sanitizeOptionalLabel(item.questionHeader);
+  return {
+    ...(item.id !== undefined ? { id: item.id } : {}),
+    requestId,
+    kind: item.kind,
+    ...(item.turnId !== undefined ? { turnId: item.turnId } : {}),
+    live: isCurrent ? Boolean(item.live) : false,
+    ...(summary !== undefined ? { summary } : {}),
+    ...(operation !== undefined ? { operation } : {}),
+    ...(resource !== undefined ? { resource } : {}),
+    ...(scope !== undefined ? { scope } : {}),
+    ...(prompt !== undefined ? { prompt } : {}),
+    ...(choices !== undefined ? { choices } : {}),
+    ...(questionId !== undefined ? { questionId } : {}),
+    ...(questionHeader !== undefined ? { questionHeader } : {}),
+  };
+}
+
+function defaultHistorySummary(kind: HistoryEntryKind): string {
+  switch (kind) {
+    case "user_message":
+      return "User message";
+    case "assistant_message":
+      return "Assistant reply";
+    case "tool_activity":
+      return "Tool activity";
+    case "attention_request":
+      return "Attention required";
+    case "system_notice":
+      return "System notice";
+  }
+}
+
+function sanitizeHistoryEntry(
+  entry: ThreadHistoryEntry,
+  isCurrent: boolean,
+): ThreadHistoryEntry {
+  const summary = sanitizeDisplayLabel(entry.summary, defaultHistorySummary(entry.kind));
+  const markdown = entry.markdown !== undefined ? redactSecrets(entry.markdown) : undefined;
+  const attention =
+    entry.attention !== undefined
+      ? sanitizeAttentionRequest(entry.attention, isCurrent)
+      : undefined;
+  return {
+    id: entry.id,
+    kind: entry.kind,
+    ...(entry.turnId !== undefined ? { turnId: entry.turnId } : {}),
+    ...(entry.createdAt !== undefined ? { createdAt: entry.createdAt } : {}),
+    ...(entry.status !== undefined ? { status: entry.status } : {}),
+    ...(entry.toolType !== undefined ? { toolType: entry.toolType } : {}),
+    summary,
+    ...(markdown !== undefined ? { markdown } : {}),
+    ...(attention !== undefined ? { attention } : {}),
+  };
+}
+
 export function createCompanion(options: CompanionOptions = {}): Companion {
   const now = options.now ?? (() => new Date());
   const records = new Map<string, StoredSubjectRecord>();
@@ -237,7 +326,15 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     mode: options.engineMode ?? "custom",
     connected: true,
   };
+  let companionSettings: CompanionSettings = {};
   let revision = 0;
+
+  const normalizeCompanionSettings = (raw: unknown): CompanionSettings => {
+    if (!raw || typeof raw !== "object") return {};
+    const candidate = (raw as { defaultProviderInstanceId?: unknown }).defaultProviderInstanceId;
+    const trimmed = typeof candidate === "string" ? candidate.trim() : "";
+    return trimmed.length > 0 ? { defaultProviderInstanceId: trimmed } : {};
+  };
 
   const emitLog = (
     level: "info" | "warn" | "error",
@@ -263,6 +360,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       engine: engineStatus,
       aggregate: reduceAggregateStatus(subjects, engineStatus.connected),
       subjects,
+      ...(companionSettings.defaultProviderInstanceId !== undefined
+        ? { settings: companionSettings }
+        : {}),
     };
   };
 
@@ -289,6 +389,18 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     }
   };
 
+  const persistSettings = () => {
+    if (!options.settingsFile) return;
+    atomicWriteJsonFile(
+      options.settingsFile,
+      {
+        schemaVersion: 1,
+        ...companionSettings,
+      },
+      "Could not persist companion settings",
+    );
+  };
+
   const persist = () => {
     if (!options.stateFile) return;
     atomicWriteJsonFile(
@@ -296,6 +408,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       {
         schemaVersion: 1,
         revision,
+        settings: companionSettings,
         records: Array.from(records.values(), (record) => ({
           ...record,
           completedTurnIds: Array.from(record.completedTurnIds),
@@ -367,35 +480,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       }
     }
 
-    const sanitizedAttention: ReadonlyArray<AttentionRequest> = obs.attention.map((item) => {
-      const requestId = item.requestId || item.id || "req-unknown";
-      const summary = sanitizeOptionalLabel(item.summary);
-      const operation = sanitizeOptionalLabel(item.operation);
-      const resource = sanitizeOptionalLabel(item.resource);
-      const scope = sanitizeOptionalLabel(item.scope);
-      const prompt = sanitizeOptionalLabel(item.prompt);
-      const choices = item.choices?.map((c) => ({
-        id: c.id,
-        label: sanitizeDisplayLabel(c.label, c.id),
-      }));
-      const questionId = item.questionId;
-      const questionHeader = sanitizeOptionalLabel(item.questionHeader);
-      return {
-        ...(item.id !== undefined ? { id: item.id } : {}),
-        requestId,
-        kind: item.kind,
-        ...(item.turnId !== undefined ? { turnId: item.turnId } : {}),
-        live: freshness === "current" ? item.live : false,
-        ...(summary !== undefined ? { summary } : {}),
-        ...(operation !== undefined ? { operation } : {}),
-        ...(resource !== undefined ? { resource } : {}),
-        ...(scope !== undefined ? { scope } : {}),
-        ...(prompt !== undefined ? { prompt } : {}),
-        ...(choices !== undefined ? { choices } : {}),
-        ...(questionId !== undefined ? { questionId } : {}),
-        ...(questionHeader !== undefined ? { questionHeader } : {}),
-      };
-    });
+    const sanitizedAttention: ReadonlyArray<AttentionRequest> = obs.attention.map((item) =>
+      sanitizeAttentionRequest(item, freshness === "current"),
+    );
 
     const capabilities = normalizeCapabilities(
       obs.coverage,
@@ -403,6 +490,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       unreadOutcome,
       sanitizedAttention,
       freshness === "stale",
+      execution,
     );
 
     const workspaceLabel = sanitizeOptionalLabel(obs.workspaceLabel);
@@ -447,6 +535,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         prev.unreadOutcome,
         nextAttention,
         true,
+        prev.execution,
       );
       records.set(id, {
         ...record,
@@ -474,6 +563,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         latestRecord.subject.unreadOutcome,
         updatedAttention,
         latestRecord.subject.freshness === "stale",
+        latestRecord.subject.execution,
       );
       records.set(subjectId, {
         ...latestRecord,
@@ -492,6 +582,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       const saved = JSON.parse(FS.readFileSync(options.stateFile, "utf8")) as {
         schemaVersion: number;
         revision: number;
+        settings?: unknown;
         records: Array<
           Omit<StoredSubjectRecord, "completedTurnIds"> & { completedTurnIds: string[] }
         >;
@@ -515,6 +606,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         });
         markSourceSubjectsStale(source.sourceId);
       }
+      if (saved.settings !== undefined) {
+        companionSettings = normalizeCompanionSettings(saved.settings);
+      }
       revision = saved.revision;
       engineStatus = { ...engineStatus, connected: false };
       currentSnapshot = buildSnapshot(revision);
@@ -525,11 +619,30 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     }
   }
 
+  if (options.settingsFile && FS.existsSync(options.settingsFile)) {
+    try {
+      const savedSettings = JSON.parse(FS.readFileSync(options.settingsFile, "utf8")) as {
+        schemaVersion?: unknown;
+      };
+      if (savedSettings.schemaVersion !== undefined && savedSettings.schemaVersion !== 1) {
+        throw new Error("Invalid companion settings");
+      }
+      companionSettings = normalizeCompanionSettings(savedSettings);
+      currentSnapshot = buildSnapshot(revision);
+    } catch {
+      emitLog("warn", "Could not restore companion settings");
+    }
+  }
+
   persistSnapshot();
 
   return {
     getSnapshot() {
       return currentSnapshot;
+    },
+
+    getSettings() {
+      return companionSettings;
     },
 
     subscribe(listener) {
@@ -568,7 +681,12 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
             : {}),
         ...(diagnostic !== undefined ? { diagnostic } : {}),
         ...(status.providers !== undefined
-          ? { providers: status.providers }
+          ? {
+              providers: status.providers.map((p) => ({
+                ...p,
+                instanceId: p.instanceId ?? p.providerId,
+              })),
+            }
           : engineStatus.providers !== undefined
             ? { providers: engineStatus.providers }
             : {}),
@@ -722,20 +840,143 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         return handler as NonNullable<SubjectSourceCommandHandlers[K]>;
       };
 
+      if (command.type === "setDefaultProviderInstance") {
+        const rawId = command.providerInstanceId;
+        if (typeof rawId === "string" && rawId.length > 0 && rawId.trim().length === 0) {
+          throw new CompanionCommandError(
+            "identity_mismatch",
+            "Preferred default providerInstanceId cannot be whitespace.",
+          );
+        }
+        const trimmed = typeof rawId === "string" ? rawId.trim() : "";
+        companionSettings = trimmed ? { defaultProviderInstanceId: trimmed } : {};
+        persistSettings();
+        publish();
+        return {
+          type: "default_provider_instance_updated",
+          ...(trimmed ? { providerInstanceId: trimmed } : {}),
+        };
+      }
+
+      const selectPreferredOrHealthyInstance = (
+        candidates: ReadonlyArray<{ readonly instanceId: string; readonly providerId: string; readonly status: string }>,
+        defaultId: string | undefined,
+      ) => {
+        const defaultEntry = defaultId
+          ? candidates.find((p) => p.instanceId === defaultId)
+          : undefined;
+        const firstHealthy = candidates.find((p) => p.status === "ready");
+        if (defaultEntry && (defaultEntry.status === "ready" || !firstHealthy)) {
+          return defaultEntry;
+        }
+        return firstHealthy;
+      };
+
+      const resolveStartTarget = (
+        startCmd: Extract<SubjectCommand, { readonly type: "start" }>,
+      ): { readonly providerId: string; readonly providerInstanceId?: string } => {
+        const providers = engineStatus.providers ?? [];
+        const requestedProviderId =
+          typeof startCmd.providerId === "string" ? startCmd.providerId.trim() : "";
+        const requestedInstanceId =
+          typeof startCmd.providerInstanceId === "string"
+            ? startCmd.providerInstanceId.trim()
+            : "";
+
+        if (startCmd.providerInstanceId !== undefined && requestedInstanceId.length === 0) {
+          throw new CompanionCommandError(
+            "identity_mismatch",
+            "providerInstanceId cannot be empty.",
+          );
+        }
+
+        if (requestedInstanceId) {
+          const matched = providers.find((p) => p.instanceId === requestedInstanceId);
+          return {
+            providerId:
+              requestedProviderId ||
+              matched?.providerId ||
+              inferProviderId(requestedInstanceId),
+            providerInstanceId: requestedInstanceId,
+          };
+        }
+
+        const defaultId = companionSettings.defaultProviderInstanceId;
+
+        if (requestedProviderId) {
+          const matchingProviders = providers.filter((p) => p.providerId === requestedProviderId);
+          const selected =
+            selectPreferredOrHealthyInstance(matchingProviders, defaultId) ?? matchingProviders[0];
+          return selected
+            ? { providerId: requestedProviderId, providerInstanceId: selected.instanceId }
+            : { providerId: requestedProviderId };
+        }
+
+        const selected = selectPreferredOrHealthyInstance(providers, defaultId);
+        if (selected) {
+          return {
+            providerId: selected.providerId,
+            providerInstanceId: selected.instanceId,
+          };
+        }
+
+        if (defaultId && providers.length === 0) {
+          return {
+            providerId: inferProviderId(defaultId),
+            providerInstanceId: defaultId,
+          };
+        }
+
+        if (providers.length > 0) {
+          const codexFallback = providers.find((p) => p.providerId === "codex") ?? providers[0]!;
+          return {
+            providerId: codexFallback.providerId,
+            providerInstanceId: codexFallback.instanceId,
+          };
+        }
+
+        return {
+          providerId: "codex",
+        };
+      };
+
       if (command.type === "start") {
         const handler = requireEngineHandler(
           "start",
           "Cannot start a managed thread while the engine is disconnected.",
           "No connected engine handler supports starting threads.",
         );
+        const resolvedTarget = resolveStartTarget(command);
+        const { providerInstanceId: _omittedInstanceId, ...baseStartCommand } = command;
+        const resolvedCommand = {
+          ...baseStartCommand,
+          providerId: resolvedTarget.providerId,
+          ...(resolvedTarget.providerInstanceId !== undefined
+            ? { providerInstanceId: resolvedTarget.providerInstanceId }
+            : {}),
+        };
         emitLog("info", "Starting managed thread", {
-          providerId: command.providerId,
-          cwd: command.cwd,
-          prompt: command.prompt,
+          providerId: resolvedCommand.providerId,
+          ...(resolvedCommand.providerInstanceId !== undefined
+            ? { providerInstanceId: resolvedCommand.providerInstanceId }
+            : {}),
+          cwd: resolvedCommand.cwd,
+          prompt: resolvedCommand.prompt,
         });
-        const subjectKey = await handler(command);
+        const subjectKey = await handler(resolvedCommand);
         return { type: "started", subjectKey };
       }
+
+      const toProviderTarget = (
+        target: ProviderTarget,
+        fallbackInstanceId?: string,
+      ): ProviderTarget => {
+        const instanceId = target.instanceId ?? fallbackInstanceId;
+        return {
+          providerId: target.providerId,
+          ...(instanceId ? { instanceId } : {}),
+        };
+      };
 
       if (command.type === "configureProvider") {
         const handler = requireEngineHandler(
@@ -746,8 +987,62 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         const result = await handler(command);
         return {
           type: "provider_configured",
-          providerId: command.providerId,
+          ...toProviderTarget(command, result.instanceId),
           setupMode: result.setupMode,
+        };
+      }
+
+      if (command.type === "mutateProviderInstance") {
+        const handler = requireEngineHandler(
+          "mutateProviderInstance",
+          "Cannot mutate provider instance while the engine is disconnected.",
+          "No connected engine handler supports mutating provider instances.",
+        );
+        const trimmedInstanceId = command.instanceId.trim();
+        if (!trimmedInstanceId) {
+          throw new CompanionCommandError(
+            "identity_mismatch",
+            "Provider instanceId cannot be empty.",
+          );
+        }
+        if (command.operation !== "remove") {
+          if (!command.providerId.trim()) {
+            throw new CompanionCommandError(
+              "identity_mismatch",
+              "Provider driver (providerId) cannot be empty.",
+            );
+          }
+          if (command.environment) {
+            for (const entry of command.environment) {
+              if (!entry || typeof entry.name !== "string" || !entry.name.trim()) {
+                throw new CompanionCommandError(
+                  "identity_mismatch",
+                  "Provider instance environment variable name cannot be empty.",
+                );
+              }
+            }
+          }
+        }
+        emitLog("info", "Mutating provider instance", {
+          operation: command.operation,
+          instanceId: trimmedInstanceId,
+          ...(command.operation !== "remove" ? { providerId: command.providerId.trim() } : {}),
+        });
+        const { type: _commandType, ...mutationInput } = command;
+        const result = await handler(mutationInput);
+        if (
+          result.operation === "remove" &&
+          companionSettings.defaultProviderInstanceId === result.instanceId
+        ) {
+          companionSettings = {};
+          persistSettings();
+          publish();
+        }
+        return {
+          type: "provider_instance_mutated",
+          operation: result.operation,
+          ...(result.providerId ? { providerId: result.providerId } : {}),
+          instanceId: result.instanceId,
         };
       }
 
@@ -760,7 +1055,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         const result = await handler(command);
         return {
           type: "auth_started",
-          providerId: command.providerId,
+          ...toProviderTarget(command, result.instanceId),
           ...(result.authUrl !== undefined ? { authUrl: result.authUrl } : {}),
         };
       }
@@ -772,7 +1067,10 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           "No connected engine handler supports cancelling provider authentication.",
         );
         await handler(command);
-        return { type: "auth_cancelled", providerId: command.providerId };
+        return {
+          type: "auth_cancelled",
+          ...toProviderTarget(command),
+        };
       }
 
       if (command.type === "authLogout") {
@@ -782,7 +1080,10 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           "No connected engine handler supports provider logout.",
         );
         await handler(command);
-        return { type: "auth_logged_out", providerId: command.providerId };
+        return {
+          type: "auth_logged_out",
+          ...toProviderTarget(command),
+        };
       }
 
       const subjectId = formatSubjectKey(command.subjectKey);
@@ -813,6 +1114,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           nextUnreadOutcome,
           subject.attention,
           subject.freshness === "stale",
+          subject.execution,
         );
         records.set(subjectId, {
           ...record,
@@ -918,63 +1220,101 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         };
       }
 
-      if (command.type === "prompt") {
+      const requireManagedHandler = <K extends "prompt" | "stop" | "resume">(
+        capability: K,
+        messages: { observed: string; missingCap: string; missingHandler: string },
+      ) => {
         if (subject.coverage === "observed") {
-          throw new CompanionCommandError(
-            "ownership_rejected",
-            "Cannot send prompts to an externally observed subject without lifecycle ownership.",
-          );
+          throw new CompanionCommandError("ownership_rejected", messages.observed);
         }
-        if (!subject.capabilities.includes("prompt")) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "Subject does not currently accept prompts.",
-          );
+        if (!subject.capabilities.includes(capability)) {
+          throw new CompanionCommandError("capability_unavailable", messages.missingCap);
         }
-        const handlers = handlersBySource.get(sourceId);
-        if (!handlers?.prompt) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "Source adapter does not support prompts.",
-          );
+        const handler = handlersBySource.get(sourceId)?.[capability];
+        if (!handler) {
+          throw new CompanionCommandError("capability_unavailable", messages.missingHandler);
         }
+        return handler;
+      };
+
+      if (command.type === "prompt") {
+        const promptHandler = requireManagedHandler("prompt", {
+          observed: "Cannot send prompts to an externally observed subject without lifecycle ownership.",
+          missingCap: "Subject does not currently accept prompts.",
+          missingHandler: "Source adapter does not support prompts.",
+        });
         emitLog("info", "Routing prompt to subject", {
           subjectId,
+          ...(command.deliveryMode ? { deliveryMode: command.deliveryMode } : {}),
         });
-        await handlers.prompt(command.subjectKey, command.text);
+        const promptOptions = command.deliveryMode !== undefined
+          ? { deliveryMode: command.deliveryMode }
+          : undefined;
+        await promptHandler(command.subjectKey, command.text, promptOptions);
         return { type: "prompted", subjectId };
       }
 
+      if (command.type === "stop") {
+        const stopHandler = requireManagedHandler("stop", {
+          observed: "Cannot stop an externally observed subject without lifecycle ownership.",
+          missingCap: "Subject does not currently support stop.",
+          missingHandler: "Source adapter does not support stopping threads.",
+        });
+        emitLog("info", "Routing stop to subject", {
+          subjectId,
+        });
+        await stopHandler(command.subjectKey);
+        return { type: "stopped", subjectId };
+      }
+
       if (command.type === "resume") {
-        if (subject.coverage === "observed") {
-          throw new CompanionCommandError(
-            "ownership_rejected",
-            "Cannot resume an externally observed subject without lifecycle ownership.",
-          );
-        }
-        if (!subject.capabilities.includes("resume")) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "Subject does not currently support resume.",
-          );
-        }
-        const handlers = handlersBySource.get(sourceId);
-        if (!handlers?.resume) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            "Source adapter does not support resuming threads.",
-          );
-        }
+        const resumeHandler = requireManagedHandler("resume", {
+          observed: "Cannot resume an externally observed subject without lifecycle ownership.",
+          missingCap: "Subject does not currently support resume.",
+          missingHandler: "Source adapter does not support resuming threads.",
+        });
         emitLog("info", "Routing resume to subject", {
           subjectId,
           prompt: command.prompt,
         });
-        await handlers.resume(command);
+        await resumeHandler(command);
         return { type: "resumed", subjectId };
       }
 
       const exhaustive: never = command;
       throw new Error(`Unhandled command: ${JSON.stringify(exhaustive)}`);
+    },
+
+    async getHistory(input: GetThreadHistoryInput): Promise<ThreadHistoryPage> {
+      const subjectId = formatSubjectKey(input.subjectKey);
+      const record = records.get(subjectId);
+      if (!record) {
+        throw new CompanionCommandError(
+          "subject_not_found",
+          `Watched subject not found: ${subjectId}`,
+        );
+      }
+      if (record.sourceId === "t3-engine" && !engineStatus.connected) {
+        throw new CompanionCommandError(
+          "engine_unavailable",
+          "Cannot fetch conversation history while the engine is disconnected.",
+        );
+      }
+      const handlers = handlersBySource.get(record.sourceId);
+      if (!handlers?.getHistory) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Source adapter '${record.sourceId}' does not support conversation history.`,
+        );
+      }
+      const rawPage = await handlers.getHistory(input);
+      const isCurrent = record.subject.freshness === "current";
+      return {
+        subjectId,
+        entries: rawPage.entries.map((entry) => sanitizeHistoryEntry(entry, isCurrent)),
+        nextCursor: rawPage.nextCursor ?? null,
+        hasMore: Boolean(rawPage.hasMore),
+      };
     },
 
     async dispose() {

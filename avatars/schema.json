@@ -71,6 +71,24 @@
       "default": 8,
       "description": "Default animation frame rate"
     },
+    "scalingMode": {
+      "type": "string",
+      "enum": ["pixel", "smooth"],
+      "default": "pixel",
+      "description": "Sprite scaling filter mode: 'pixel' (nearest-neighbor) or 'smooth' (bilinear + mipmap)"
+    },
+    "smooth": {
+      "type": "boolean",
+      "description": "Optional shorthand boolean for smooth bilinear filtering when scalingMode is omitted"
+    },
+    "sounds": {
+      "type": "object",
+      "description": "Optional map of state or sub-state keys to relative .ogg or .wav audio files inside the avatar pack directory (<= 512 KB)",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^(?![\\\\/])(?![a-zA-Z]:)(?!.*://)(?!.*(?:^|[\\\\/])\\.\\.(?:[\\\\/]|$)).+\\.(?:[oO][gG][gG]|[wW][aA][vV])$"
+      }
+    },
     "animations": {
       "type": "object",
       "required": ["idle"],
@@ -113,6 +131,32 @@
           "type": "boolean",
           "default": true,
           "description": "Whether the animation loops continuously"
+        },
+        "frameDurations": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "minItems": 1,
+          "maxItems": 64,
+          "description": "Optional positive per-frame durations in milliseconds; length must match frameCount"
+        },
+        "loopDelayMs": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0,
+          "description": "Non-negative pause in milliseconds between loop cycles"
+        },
+        "next": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Target animation state key to chain into when a non-looping (loop: false) animation completes"
+        },
+        "flipX": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether to horizontally mirror the rendered sprite frame"
         }
       },
       "additionalProperties": true

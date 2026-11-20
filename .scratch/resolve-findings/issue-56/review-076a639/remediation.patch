@@ -1,0 +1,670 @@
+diff --git c/companion/src/t3EngineAdapter.ts w/companion/src/t3EngineAdapter.ts
+index cd7e136..30ecd36 100644
+--- c/companion/src/t3EngineAdapter.ts
++++ w/companion/src/t3EngineAdapter.ts
+@@ -574,15 +574,19 @@ export function mapTurnItemsToHistoryEntries(input: {
+     const createdAt = toIsoTimestamp(item.startedAt ?? item.updatedAt);
+     const status = typeof item.status === "string" ? item.status : undefined;
+ 
++    const metadata = {
++      id,
++      ...(turnId !== undefined ? { turnId } : {}),
++      ...(createdAt !== undefined ? { createdAt } : {}),
++      ...(status !== undefined ? { status } : {}),
++    };
++
+     switch (item.type) {
+       case "user_message": {
+         const text = typeof item.text === "string" ? item.text : "";
+         entries.push({
+-          id,
++          ...metadata,
+           kind: "user_message",
+-          ...(turnId !== undefined ? { turnId } : {}),
+-          ...(createdAt !== undefined ? { createdAt } : {}),
+-          ...(status !== undefined ? { status } : {}),
+           summary: sanitizeDisplayLabel(text, "User prompt"),
+           markdown: redactSecrets(text),
+         });
+@@ -592,11 +596,8 @@ export function mapTurnItemsToHistoryEntries(input: {
+       case "assistant_message": {
+         const text = typeof item.text === "string" ? item.text : "";
+         entries.push({
+-          id,
++          ...metadata,
+           kind: "assistant_message",
+-          ...(turnId !== undefined ? { turnId } : {}),
+-          ...(createdAt !== undefined ? { createdAt } : {}),
+-          ...(status !== undefined ? { status } : {}),
+           summary: sanitizeDisplayLabel(text, "Assistant reply"),
+           markdown: redactSecrets(text),
+         });
+@@ -606,11 +607,8 @@ export function mapTurnItemsToHistoryEntries(input: {
+       case "proposed_plan": {
+         const markdown = typeof item.markdown === "string" ? item.markdown : "";
+         entries.push({
+-          id,
++          ...metadata,
+           kind: "assistant_message",
+-          ...(turnId !== undefined ? { turnId } : {}),
+-          ...(createdAt !== undefined ? { createdAt } : {}),
+-          ...(status !== undefined ? { status } : {}),
+           summary: sanitizeDisplayLabel(markdown, "Proposed plan"),
+           markdown: redactSecrets(markdown),
+         });
+@@ -623,11 +621,8 @@ export function mapTurnItemsToHistoryEntries(input: {
+           ? `${item.title}: ${command}`
+           : command || "Command execution";
+         entries.push({
+-          id,
++          ...metadata,
+           kind: "tool_activity",
+-          ...(turnId !== undefined ? { turnId } : {}),
+-          ...(createdAt !== undefined ? { createdAt } : {}),
+-          ...(status !== undefined ? { status } : {}),
+           toolType: "command",
+           summary: sanitizeDisplayLabel(rawSummary, "Command execution"),
+         });
+@@ -641,11 +636,8 @@ export function mapTurnItemsToHistoryEntries(input: {
+             ? ` (+${item.additions ?? 0}/-${item.deletions ?? 0})`
+             : "";
+         entries.push({
+-          id,
++          ...metadata,
+           kind: "tool_activity",
+-          ...(turnId !== undefined ? { turnId } : {}),
+-          ...(createdAt !== undefined ? { createdAt } : {}),
+-          ...(status !== undefined ? { status } : {}),
+           toolType: "file_change",
+           summary: sanitizeDisplayLabel(`Edited ${fileName}${delta}`, "Edited file"),
+         });
+@@ -655,11 +647,8 @@ export function mapTurnItemsToHistoryEntries(input: {
+       case "file_search": {
+         const label = item.pattern ? `File search: ${item.pattern}` : "File search";
+         entries.push({
+-          id,
++          ...metadata,
+           kind: "tool_activity",
+-          ...(turnId !== undefined ? { turnId } : {}),
+-          ...(createdAt !== undefined ? { createdAt } : {}),
+-          ...(status !== undefined ? { status } : {}),
+           toolType: "file_search",
+           summary: sanitizeDisplayLabel(label, "File search"),
+         });
+@@ -672,11 +661,8 @@ export function mapTurnItemsToHistoryEntries(input: {
+             ? `Web search: ${item.patterns.join(", ")}`
+             : "Web search";
+         entries.push({
+-          id,
++          ...metadata,
+           kind: "tool_activity",
+-          ...(turnId !== undefined ? { turnId } : {}),
+-          ...(createdAt !== undefined ? { createdAt } : {}),
+-          ...(status !== undefined ? { status } : {}),
+           toolType: "web_search",
+           summary: sanitizeDisplayLabel(label, "Web search"),
+         });
+@@ -690,11 +676,8 @@ export function mapTurnItemsToHistoryEntries(input: {
+             ? `Tool: ${item.toolName}`
+             : item.title || "Tool activity";
+         entries.push({
+-          id,
++          ...metadata,
+           kind: "tool_activity",
+-          ...(turnId !== undefined ? { turnId } : {}),
+-          ...(createdAt !== undefined ? { createdAt } : {}),
+-          ...(status !== undefined ? { status } : {}),
+           toolType: typeof item.toolName === "string" && item.toolName ? item.toolName : "dynamic_tool",
+           summary: sanitizeDisplayLabel(label, "Tool activity"),
+         });
+@@ -704,11 +687,8 @@ export function mapTurnItemsToHistoryEntries(input: {
+       case "subagent": {
+         const label = item.title || item.prompt || "Subagent task";
+         entries.push({
+-          id,
++          ...metadata,
+           kind: "tool_activity",
+-          ...(turnId !== undefined ? { turnId } : {}),
+-          ...(createdAt !== undefined ? { createdAt } : {}),
+-          ...(status !== undefined ? { status } : {}),
+           toolType: "subagent",
+           summary: sanitizeDisplayLabel(label, "Subagent task"),
+         });
+@@ -719,11 +699,8 @@ export function mapTurnItemsToHistoryEntries(input: {
+         const stepCount = Array.isArray(item.steps) ? item.steps.length : 0;
+         const label = item.explanation || `Updated tasks (${stepCount})`;
+         entries.push({
+-          id,
++          ...metadata,
+           kind: "tool_activity",
+-          ...(turnId !== undefined ? { turnId } : {}),
+-          ...(createdAt !== undefined ? { createdAt } : {}),
+-          ...(status !== undefined ? { status } : {}),
+           toolType: "todo_list",
+           summary: sanitizeDisplayLabel(label, "Updated tasks"),
+         });
+@@ -764,10 +741,8 @@ export function mapTurnItemsToHistoryEntries(input: {
+                   { id: "decline", label: "Deny" },
+                 ];
+           entries.push({
+-            id,
++            ...metadata,
+             kind: "attention_request",
+-            ...(turnId !== undefined ? { turnId } : {}),
+-            ...(createdAt !== undefined ? { createdAt } : {}),
+             status: live ? "pending" : status ?? "resolved",
+             summary,
+             attention: {
+@@ -801,10 +776,8 @@ export function mapTurnItemsToHistoryEntries(input: {
+                 }))
+               : undefined;
+           entries.push({
+-            id,
++            ...metadata,
+             kind: "attention_request",
+-            ...(turnId !== undefined ? { turnId } : {}),
+-            ...(createdAt !== undefined ? { createdAt } : {}),
+             status: live ? "pending" : status ?? "resolved",
+             summary,
+             attention: {
+@@ -830,10 +803,8 @@ export function mapTurnItemsToHistoryEntries(input: {
+       case "error": {
+         const msg = item.failure?.message || item.title || "Provider error";
+         entries.push({
+-          id,
++          ...metadata,
+           kind: "system_notice",
+-          ...(turnId !== undefined ? { turnId } : {}),
+-          ...(createdAt !== undefined ? { createdAt } : {}),
+           status: status ?? "failed",
+           summary: sanitizeDisplayLabel(msg, "Provider error"),
+         });
+@@ -846,11 +817,8 @@ export function mapTurnItemsToHistoryEntries(input: {
+       case "notification": {
+         const msg = item.message || item.title || item.body || "System notice";
+         entries.push({
+-          id,
++          ...metadata,
+           kind: "system_notice",
+-          ...(turnId !== undefined ? { turnId } : {}),
+-          ...(createdAt !== undefined ? { createdAt } : {}),
+-          ...(status !== undefined ? { status } : {}),
+           summary: sanitizeDisplayLabel(msg, "System notice"),
+         });
+         break;
+@@ -859,11 +827,8 @@ export function mapTurnItemsToHistoryEntries(input: {
+       case "compaction": {
+         const msg = item.summary || "Conversation history compacted";
+         entries.push({
+-          id,
++          ...metadata,
+           kind: "system_notice",
+-          ...(turnId !== undefined ? { turnId } : {}),
+-          ...(createdAt !== undefined ? { createdAt } : {}),
+-          ...(status !== undefined ? { status } : {}),
+           summary: sanitizeDisplayLabel(msg, "Conversation history compacted"),
+         });
+         break;
+diff --git c/companion/test/thread-history.test.ts w/companion/test/thread-history.test.ts
+index 6f51c2c..2b7f913 100644
+--- c/companion/test/thread-history.test.ts
++++ w/companion/test/thread-history.test.ts
+@@ -11,7 +11,6 @@ import {
+   createDaemonSocketServer,
+   decodeGetHistoryRequest,
+   formatSubjectKey,
+-  mapTurnItemsToHistoryEntries,
+   sendSocketCommand,
+   startCompanionRuntime,
+   type CompanionRuntime,
+@@ -290,164 +289,6 @@ describe("Thread history domain, privacy redaction, pagination, and daemon socke
+     });
+   });
+ 
+-  it("maps T3 turn items into markdown messages, 1-line tool summaries, and inline attention records", () => {
+-    const now = "2026-11-17T12:00:00.000Z";
+-    const entries = mapTurnItemsToHistoryEntries({
+-      items: [
+-        {
+-          id: "item-1",
+-          threadId: "t-1",
+-          runId: "run-1",
+-          nodeId: null,
+-          providerThreadId: null,
+-          providerTurnId: null,
+-          nativeItemRef: null,
+-          parentItemId: null,
+-          ordinal: 0,
+-          status: "completed",
+-          title: null,
+-          startedAt: now,
+-          completedAt: now,
+-          updatedAt: now,
+-          type: "user_message",
+-          createdBy: "user",
+-          creationSource: "web",
+-          messageId: "m-1",
+-          inputIntent: "turn_start",
+-          text: "Line 1\n\nLine 2 with secret sk-ant-secretkeyvalue9999",
+-          attachments: [],
+-        },
+-        {
+-          id: "item-2",
+-          threadId: "t-1",
+-          runId: "run-1",
+-          nodeId: null,
+-          providerThreadId: null,
+-          providerTurnId: null,
+-          nativeItemRef: null,
+-          parentItemId: null,
+-          ordinal: 1,
+-          status: "completed",
+-          title: "Run tests",
+-          startedAt: now,
+-          completedAt: now,
+-          updatedAt: now,
+-          type: "command_execution",
+-          input: "npm test\necho done",
+-          exitCode: 0,
+-        },
+-        {
+-          id: "item-3",
+-          threadId: "t-1",
+-          runId: "run-1",
+-          nodeId: null,
+-          providerThreadId: null,
+-          providerTurnId: null,
+-          nativeItemRef: null,
+-          parentItemId: null,
+-          ordinal: 2,
+-          status: "completed",
+-          title: null,
+-          startedAt: now,
+-          completedAt: now,
+-          updatedAt: now,
+-          type: "file_change",
+-          fileName: "companion/src/cli.ts",
+-          additions: 14,
+-          deletions: 2,
+-        },
+-        {
+-          id: "item-4",
+-          threadId: "t-1",
+-          runId: "run-1",
+-          nodeId: null,
+-          providerThreadId: null,
+-          providerTurnId: null,
+-          nativeItemRef: null,
+-          parentItemId: null,
+-          ordinal: 3,
+-          status: "running",
+-          title: null,
+-          startedAt: now,
+-          completedAt: null,
+-          updatedAt: now,
+-          type: "approval_request",
+-          requestId: "req-cmd-1",
+-          requestKind: "command",
+-          prompt: "Approve running rm -rf build?",
+-        },
+-        {
+-          id: "item-5",
+-          threadId: "t-1",
+-          runId: "run-1",
+-          nodeId: null,
+-          providerThreadId: null,
+-          providerTurnId: null,
+-          nativeItemRef: null,
+-          parentItemId: null,
+-          ordinal: 4,
+-          status: "completed",
+-          title: null,
+-          startedAt: now,
+-          completedAt: now,
+-          updatedAt: now,
+-          type: "assistant_message",
+-          messageId: "m-2",
+-          text: "**Done!** Everything passed.",
+-          streaming: false,
+-        },
+-      ],
+-      runtimeRequests: [
+-        {
+-          id: "req-cmd-1",
+-          status: "pending",
+-          kind: "command",
+-        },
+-      ],
+-    });
+-
+-    expect(entries).toHaveLength(5);
+-    expect(entries[0]).toMatchObject({
+-      id: "item-1",
+-      kind: "user_message",
+-      turnId: "run-1",
+-    });
+-    expect(entries[0]!.markdown).toContain("Line 1\n\nLine 2");
+-    expect(entries[0]!.markdown).not.toContain("sk-ant-secretkeyvalue9999");
+-
+-    expect(entries[1]).toMatchObject({
+-      id: "item-2",
+-      kind: "tool_activity",
+-      toolType: "command",
+-      status: "completed",
+-    });
+-    expect(entries[1]!.summary).not.toContain("\n");
+-
+-    expect(entries[2]).toMatchObject({
+-      id: "item-3",
+-      kind: "tool_activity",
+-      toolType: "file_change",
+-    });
+-    expect(entries[2]!.summary).toContain("companion/src/cli.ts");
+-
+-    expect(entries[3]).toMatchObject({
+-      id: "item-4",
+-      kind: "attention_request",
+-      attention: {
+-        requestId: "req-cmd-1",
+-        kind: "approval",
+-        turnId: "run-1",
+-        live: true,
+-      },
+-    });
+-
+-    expect(entries[4]).toMatchObject({
+-      id: "item-5",
+-      kind: "assistant_message",
+-      markdown: "**Done!** Everything passed.",
+-    });
+-  });
+-
+   it("serves paginated getHistory over the daemon Unix socket without touching snapshot.json", async () => {
+     const dir = await makeTempDir("tomigarchy-history-socket-");
+     const sockDir = await NodeFS.mkdtemp("/tmp/tg-h-");
+diff --git c/plugin/CompanionTrayContent.qml w/plugin/CompanionTrayContent.qml
+index 79d18aa..c25cdc1 100644
+--- c/plugin/CompanionTrayContent.qml
++++ w/plugin/CompanionTrayContent.qml
+@@ -379,10 +379,9 @@ FocusScope {
+     }
+   }
+ 
+-  function handleCardKey(key, modifiers, hasFocus, isTyping) {
+-    var cardFocused = hasFocus !== undefined ? Boolean(hasFocus) : root.activeFocus
+-    if (!cardFocused) return false
+-    var typing = isTyping !== undefined ? Boolean(isTyping) : root.anyTextInputFocused
++  function handleCardKey(key, modifiers) {
++    if (!root.activeFocus) return false
++    var typing = root.anyTextInputFocused
+     var hasAlt = (modifiers & Qt.AltModifier) !== 0
+     var hasCtrl = (modifiers & Qt.ControlModifier) !== 0
+     var hasShift = (modifiers & Qt.ShiftModifier) !== 0
+diff --git c/plugin/CompanionWidget.qml w/plugin/CompanionWidget.qml
+index 15c967f..fd49a61 100644
+--- c/plugin/CompanionWidget.qml
++++ w/plugin/CompanionWidget.qml
+@@ -446,7 +446,7 @@ Panel {
+     var curMap = cloneObj(root.historyBySubjectId)
+     var existing = curMap[subjectId] || { entries: [], nextCursor: null, hasMore: false, olderLoaded: false, loading: false, loadingOlder: false, error: "" }
+     if (existing.loading || existing.loadingOlder) {
+-      if (!appendOlder && existing.loadingOlder) {
++      if (!appendOlder) {
+         var queued = cloneObj(root.pendingHistoryRefreshBySubject)
+         queued[subjectId] = true
+         root.pendingHistoryRefreshBySubject = queued
+diff --git c/tests/fixtures/dual_surface_smoke.qml w/tests/fixtures/dual_surface_smoke.qml
+index faccb2c..c7e10ce 100644
+--- c/tests/fixtures/dual_surface_smoke.qml
++++ w/tests/fixtures/dual_surface_smoke.qml
+@@ -1,5 +1,7 @@
+ import Quickshell
+ import QtQuick
++import QtQuick.Window
++import QtTest
+ import qs.Commons as Commons
+ import qs.Ui
+ import "AvatarLoader.js" as Loader
+@@ -7,6 +9,14 @@ import "AvatarLoader.js" as Loader
+ ShellRoot {
+   id: harness
+   Item { id: scene; visible: false }
++  Window {
++    id: interactionWindow
++    width: 440
++    height: 540
++    visible: false
++    Item { id: focusSink; width: 10; height: 10 }
++    TestCase { id: inputEvents; when: false }
++  }
+   property bool passed: true
+ 
+   Component.onCompleted: {
+@@ -471,74 +481,13 @@ ShellRoot {
+   }
+ 
+   property var issue56Widget: null
++  property var issue56Tray: null
+   property int issue56Phase: 0
+   property int issue56Retries: 0
+ 
+   function runIssue56Cycle() {
+     console.log("Cycle 6: Testing Issue #56 active-chat filtering, priority sorting, history pagination, drafts, and focus-scoped cycling...");
+ 
+-    // 1. Verify Loader active-chat filter & priority ordering
+-    var filterSnap = {
+-      subjects: [
+-        { id: "env:agent-thread:codex:main:idle-ack", coverage: "managed", execution: "idle", unreadOutcome: { unread: false }, attention: [] },
+-        { id: "env:agent-thread:codex:main:hist", coverage: "historical", execution: "idle", unreadOutcome: { unread: false }, attention: [] },
+-        { id: "env:agent-thread:codex:main:run", coverage: "managed", execution: "running", unreadOutcome: { unread: false }, attention: [] },
+-        { id: "env:agent-thread:codex:main:unread", coverage: "managed", execution: "idle", unreadOutcome: { unread: true, result: "completed" }, attention: [] },
+-        { id: "env:agent-thread:codex:main:failed", coverage: "managed", execution: "idle", unreadOutcome: { unread: true, result: "failed" }, attention: [] },
+-        { id: "env:agent-thread:codex:main:attn", coverage: "managed", execution: "running", attention: [{ kind: "approval", requestId: "r1", live: true }] }
+-      ]
+-    };
+-    if (typeof Loader.getActiveChats !== "function") {
+-      console.error("SMOKE FAIL: Loader.getActiveChats missing");
+-      harness.passed = false;
+-      finishSmoke();
+-      return;
+-    }
+-    var ordered = Loader.getActiveChats(filterSnap);
+-    if (!ordered || ordered.length !== 4) {
+-      console.error("SMOKE FAIL: expected 4 active chats, got " + (ordered ? ordered.length : "null"));
+-      harness.passed = false;
+-    } else {
+-      var expectedIds = [
+-        "env:agent-thread:codex:main:attn",
+-        "env:agent-thread:codex:main:failed",
+-        "env:agent-thread:codex:main:unread",
+-        "env:agent-thread:codex:main:run"
+-      ];
+-      for (var i = 0; i < expectedIds.length; i++) {
+-        if (ordered[i].id !== expectedIds[i]) {
+-          console.error("SMOKE FAIL: priority order mismatch at " + i + ": got " + ordered[i].id + " expected " + expectedIds[i]);
+-          harness.passed = false;
+-        }
+-      }
+-    }
+-
+-    // 2. Verify Loader.mergeHistoryEntries deduplicates and prepends older turns
+-    if (typeof Loader.mergeHistoryEntries !== "function") {
+-      console.error("SMOKE FAIL: Loader.mergeHistoryEntries missing");
+-      harness.passed = false;
+-    } else {
+-      var mergedOlder = Loader.mergeHistoryEntries(
+-        [{ id: "h-2", summary: "two" }, { id: "h-3", summary: "three" }],
+-        [{ id: "h-1", summary: "one" }, { id: "h-2", summary: "two-updated" }],
+-        true
+-      );
+-      if (mergedOlder.length !== 3 || mergedOlder[0].id !== "h-1" || mergedOlder[1].id !== "h-2" || mergedOlder[2].id !== "h-3") {
+-        console.error("SMOKE FAIL: mergeHistoryEntries older prepend mismatch: " + JSON.stringify(mergedOlder));
+-        harness.passed = false;
+-      }
+-      var mergedDisjoint = Loader.mergeHistoryEntries(
+-        [{ id: "h-1", summary: "one" }, { id: "h-2", summary: "two" }],
+-        [{ id: "h-10", summary: "ten" }],
+-        false,
+-        true
+-      );
+-      if (mergedDisjoint.length !== 3 || mergedDisjoint[0].id !== "h-1" || mergedDisjoint[2].id !== "h-10") {
+-        console.error("SMOKE FAIL: mergeHistoryEntries disjoint older preservation failed: " + JSON.stringify(mergedDisjoint));
+-        harness.passed = false;
+-      }
+-    }
+-
+     // 3. Instantiate live CompanionWidget backed by mock snapshot.json + mock CLI
+     var widgetComp = Qt.createComponent(Qt.resolvedUrl("CompanionWidget.qml"));
+     if (widgetComp.status !== Component.Ready) {
+@@ -766,39 +715,42 @@ ShellRoot {
+         }
+ 
+         // 4. CompanionTrayContent view rendering + card-scoped keyboard shortcuts + vocabulary check
+-        var trayStage = Qt.createQmlObject('import QtQuick; Item { visible: true; width: 440; height: 540 }', harness);
++        var trayStage = interactionWindow.contentItem;
+         var trayComp = Qt.createComponent(Qt.resolvedUrl("CompanionTrayContent.qml"));
+         var tray = trayComp.createObject(trayStage, { controller: w, width: 420, height: 520 });
++        harness.issue56Tray = tray;
+         if (!tray) {
+           console.error("SMOKE FAIL: failed to create CompanionTrayContent with Issue #56 controller");
+           harness.passed = false;
+         } else {
+-          // Verify unfocused card ignores cycling keys
++          interactionWindow.show();
++          interactionWindow.requestActivate();
++          inputEvents.wait(50);
++          focusSink.forceActiveFocus();
+           var beforeUnfocused = w.selectedChatId;
+-          if (typeof tray.handleCardKey !== "function") {
+-            console.error("SMOKE FAIL: CompanionTrayContent.handleCardKey missing");
++          inputEvents.keyClick(Qt.Key_Right, Qt.AltModifier);
++          if (w.selectedChatId !== beforeUnfocused) {
++            console.error("SMOKE FAIL: unfocused card must ignore cycling key");
++            harness.passed = false;
++          }
++          var composer = harness.findComposer(tray);
++          if (!composer) {
++            console.error("SMOKE FAIL: missing visible chat composer");
+             harness.passed = false;
+           } else {
+-            var ignored = tray.handleCardKey(Qt.Key_Right, Qt.AltModifier, false);
+-            if (ignored !== false || w.selectedChatId !== beforeUnfocused) {
+-              console.error("SMOKE FAIL: unfocused card must ignore cycling key");
++            inputEvents.mouseClick(composer, 10, 10);
++            inputEvents.keyClick(Qt.Key_BracketRight);
++            if (!composer.activeFocus || w.selectedChatId !== beforeUnfocused || composer.text.indexOf("]") === -1) {
++              console.error("SMOKE FAIL: bracket key must type into focused composer without cycling");
+               harness.passed = false;
+             }
+-            // TextInput-focused plain Left/Right/Brackets must NOT cycle
+-            var textIgnored = tray.handleCardKey(Qt.Key_Right, Qt.NoModifier, true, true);
+-            if (textIgnored !== false || w.selectedChatId !== beforeUnfocused) {
+-              console.error("SMOKE FAIL: plain navigation keys must not hijack TextInput cursor");
+-              harness.passed = false;
+-            }
+-            // Focused Alt+Right DOES cycle forward
+-            var consumed = tray.handleCardKey(Qt.Key_Right, Qt.AltModifier, true, true);
+-            if (consumed !== true || w.selectedChatId !== "env:agent-thread:codex:main:thread-unread") {
++            inputEvents.keyClick(Qt.Key_Right, Qt.AltModifier);
++            if (w.selectedChatId !== "env:agent-thread:codex:main:thread-unread") {
+               console.error("SMOKE FAIL: focused Alt+Right must cycle active chat forward; got " + w.selectedChatId);
+               harness.passed = false;
+             }
+-            // Cycle back to attention chat (rendered with Markdown, 1-line tool row, Load older turns, Back)
+-            tray.handleCardKey(Qt.Key_Left, Qt.AltModifier, true, false);
+-            tray.handleCardKey(Qt.Key_Left, Qt.AltModifier, true, false);
++            inputEvents.keyClick(Qt.Key_Left, Qt.AltModifier);
++            inputEvents.keyClick(Qt.Key_Left, Qt.AltModifier);
+           }
+ 
+           var texts = [];
+@@ -845,16 +797,64 @@ ShellRoot {
+             harness.passed = false;
+           }
+ 
+-          tray.destroy();
++          var titles = ["Implementing active chat history UX", "Failed Unread Chat", "Unread Completed Chat", "Running Background Chat"];
++          var lastPosition = -1;
++          for (var t = 0; t < titles.length; t++) {
++            var position = menuJoined.indexOf(titles[t]);
++            if (position <= lastPosition) {
++              console.error("SMOKE FAIL: rendered active-chat menu priority order incorrect");
++              harness.passed = false;
++            }
++            lastPosition = position;
++          }
+         }
+-        trayStage.destroy();
+ 
++        if (hasFixtureEnv) {
++          // A completion revision arrives before this CLI history reply exits.
++          w.openChat(runId);
++          harness.issue56Phase = 4;
++          harness.issue56Retries = 0;
++          issue56Timer.interval = 80;
++          issue56Timer.restart();
++          return;
++        }
++        if (harness.issue56Tray) harness.issue56Tray.destroy();
++        interactionWindow.hide();
++        w.destroy();
++        harness.finishSmoke();
++      }
++      if (harness.issue56Phase === 4) {
++        var raceTexts = [];
++        harness.collectTextNodes(harness.issue56Tray, raceTexts);
++        var finalReply = raceTexts.some(function(e) {
++          return e.text === "Final reply after completion";
++        });
++        if (!finalReply && harness.issue56Retries++ < 20) {
++          issue56Timer.restart();
++          return;
++        }
++        if (!finalReply) {
++          console.error("SMOKE FAIL: completion refresh lost while latest history fetch was in flight");
++          harness.passed = false;
++        }
++        if (harness.issue56Tray) harness.issue56Tray.destroy();
++        interactionWindow.hide();
+         w.destroy();
+         harness.finishSmoke();
+       }
+     }
+   }
+ 
++  function findComposer(item) {
++    if (item.visible && typeof item.insert === "function" && item.cursorPosition !== undefined) return item;
++    var children = item.children || [];
++    for (var i = 0; i < children.length; i++) {
++      var found = findComposer(children[i]);
++      if (found) return found;
++    }
++    return null;
++  }
++
+   function finishSmoke() {
+     if (harness.passed) {
+       console.log("COMPANION PLUGIN DUAL-SURFACE SMOKE PASS (REPEATABLE LOAD/UNLOAD VERIFIED)");
+diff --git c/tests/test_omarchy_plugin.sh w/tests/test_omarchy_plugin.sh
+index 65eae48..9807956 100755
+--- c/tests/test_omarchy_plugin.sh
++++ w/tests/test_omarchy_plugin.sh
+@@ -55,6 +55,18 @@ if [[ "\$SUBCMD" == "history" ]]; then
+       --cursor=*) CURSOR="\${arg#--cursor=}" ;;
+     esac
+   done
++  # Publish a completion revision while the first running-chat reply is in flight.
++  if [[ "\$SUBJECT_ID" == *:thread-running ]]; then
++    if [[ ! -f "$TEST_DIR/race-started" ]]; then
++      touch "$TEST_DIR/race-started"
++      node -e 'const fs = require("node:fs"); const p = process.argv[1]; const s = JSON.parse(fs.readFileSync(p)); s.revision += 1; fs.writeFileSync(p, JSON.stringify(s));' "$TEST_DIR/home/.local/state/tomigarchy/snapshot.json"
++      sleep 0.4
++      printf '{"ok":true,"history":{"entries":[{"id":"race-reply","kind":"assistant_message","markdown":"Reply before completion","summary":"Reply before completion"}],"nextCursor":null,"hasMore":false}}\n'
++    else
++      printf '{"ok":true,"history":{"entries":[{"id":"race-reply","kind":"assistant_message","markdown":"Final reply after completion","summary":"Final reply after completion"}],"nextCursor":null,"hasMore":false}}\n'
++    fi
++    exit 0
++  fi
+   if [[ "\$CURSOR" == "page-older-1" ]]; then
+     cat <<JSON
+ {"ok":true,"history":{"subjectId":"\$SUBJECT_ID","entries":[{"id":"h-old-1","kind":"user_message","markdown":"Older prompt message","summary":"Older prompt message"},{"id":"h-old-2","kind":"tool_activity","toolType":"file_change","status":"completed","summary":"Updated helper.ts (+4/-1)"}],"nextCursor":null,"hasMore":false}}

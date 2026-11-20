@@ -1,0 +1,9 @@
+{
+  "repository": "AlasdairAnderson/tomigarchy",
+  "branch": "t3/implement-issue-56",
+  "commit": "076a639acba7f3eb8532b3a82a497ed767cdd289",
+  "tree": "a92b919f067d83c790044f2f604de76dad55c475",
+  "clean": false,
+  "dirtyPatchSha256": "93054edba5687079162277325cbedab72b5ea1e3e53fc24b84b27ae8b49f3e81",
+  "base": "96de2b2d8069d3e5a6b394a3e6a799f577b9d51a"
+}

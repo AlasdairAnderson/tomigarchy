@@ -16,10 +16,13 @@ export type AttentionKind = "approval" | "answer";
 export type SubjectCapability =
   | "acknowledge"
   | "prompt"
+  | "stop"
   | "approve"
   | "answer"
   | "start"
   | "resume";
+
+export type PromptDeliveryMode = "steer" | "queue";
 
 export interface AttentionChoice {
   readonly id: string;
@@ -87,13 +90,22 @@ export interface CompanionAggregateStatus {
 
 export type CompanionEngineMode = "managed-headless" | "external-local" | "custom";
 
+export type CompanionProviderSetupMode = "existing" | "managed";
+export type CompanionProviderStatusKind =
+  | "ready"
+  | "unconfigured"
+  | "unauthenticated"
+  | "rate_limited"
+  | "error";
+export type CompanionAuthMethod = "cli" | "oauth" | "api_key" | "chatgpt";
+
 export interface CompanionProviderStatus {
   readonly instanceId: string;
   readonly providerId: string;
   readonly label?: string;
-  readonly setupMode: "existing" | "managed";
-  readonly status: "ready" | "unconfigured" | "unauthenticated" | "rate_limited" | "error";
-  readonly authMethod?: "cli" | "oauth" | "api_key" | "chatgpt";
+  readonly setupMode: CompanionProviderSetupMode;
+  readonly status: CompanionProviderStatusKind;
+  readonly authMethod?: CompanionAuthMethod;
   readonly accountLabel?: string;
   readonly message?: string;
   readonly rateLimitResetAt?: string;
@@ -109,6 +121,10 @@ export interface CompanionEngineStatus {
   readonly providers?: ReadonlyArray<CompanionProviderStatus>;
 }
 
+export interface CompanionSettings {
+  readonly defaultProviderInstanceId?: string;
+}
+
 export interface CompanionSnapshot {
   readonly schemaVersion: 1;
   readonly revision: number;
@@ -116,6 +132,7 @@ export interface CompanionSnapshot {
   readonly engine: CompanionEngineStatus;
   readonly aggregate: CompanionAggregateStatus;
   readonly subjects: ReadonlyArray<WatchedSubject>;
+  readonly settings?: CompanionSettings;
 }
 
 export interface SourceSubjectObservation {
@@ -172,6 +189,11 @@ export type SubjectCommand =
       readonly type: "prompt";
       readonly subjectKey: SubjectKey;
       readonly text: string;
+      readonly deliveryMode?: PromptDeliveryMode;
+    }
+  | {
+      readonly type: "stop";
+      readonly subjectKey: SubjectKey;
     }
   | {
       readonly type: "approve";
@@ -192,7 +214,7 @@ export type SubjectCommand =
   | {
       readonly type: "start";
       readonly environmentId?: string;
-      readonly providerId: string;
+      readonly providerId?: string;
       readonly providerInstanceId?: string;
       readonly cwd: string;
       readonly prompt: string;
@@ -204,38 +226,73 @@ export type SubjectCommand =
       readonly prompt?: string;
     };
 
-export type ProviderAdminCommand =
-  | {
-      readonly type: "configureProvider";
+export interface ProviderTarget {
+  readonly providerId: string;
+  readonly instanceId?: string;
+}
+
+export type ProviderInstanceMutationOperation = "create" | "upsert" | "remove";
+
+export interface ProviderInstanceEnvironmentEntry {
+  readonly name: string;
+  readonly value: string;
+  readonly sensitive?: boolean;
+}
+
+export interface ProviderInstanceLaunchConfig {
+  readonly setupMode?: CompanionProviderSetupMode;
+  readonly binaryPath?: string;
+  readonly homePath?: string;
+  readonly shadowHomePath?: string;
+  readonly launchArgs?: string;
+}
+
+export type MutateProviderInstanceInput =
+  | (ProviderInstanceLaunchConfig & {
+      readonly operation: "create" | "upsert";
       readonly providerId: string;
-      readonly instanceId?: string;
-      readonly setupMode: "existing" | "managed";
-      readonly binaryPath?: string;
-      readonly homePath?: string;
-      readonly shadowHomePath?: string;
-      readonly launchArgs?: string;
-    }
+      readonly instanceId: string;
+      readonly displayName?: string;
+      readonly accentColor?: string;
+      readonly enabled?: boolean;
+      readonly environment?: ReadonlyArray<ProviderInstanceEnvironmentEntry>;
+      readonly config?: Readonly<Record<string, unknown>>;
+    })
   | {
-      readonly type: "authStart";
-      readonly providerId: string;
-      readonly instanceId?: string;
-    }
-  | {
-      readonly type: "authCancel";
-      readonly providerId: string;
-      readonly instanceId?: string;
-    }
-  | {
-      readonly type: "authLogout";
-      readonly providerId: string;
-      readonly instanceId?: string;
+      readonly operation: "remove";
+      readonly instanceId: string;
     };
 
-export type CompanionCommand = SubjectCommand | ProviderAdminCommand;
+export type ProviderAdminCommand =
+  | (ProviderTarget &
+      ProviderInstanceLaunchConfig & {
+        readonly type: "configureProvider";
+        readonly setupMode: CompanionProviderSetupMode;
+      })
+  | (MutateProviderInstanceInput & {
+      readonly type: "mutateProviderInstance";
+    })
+  | (ProviderTarget & {
+      readonly type: "authStart";
+    })
+  | (ProviderTarget & {
+      readonly type: "authCancel";
+    })
+  | (ProviderTarget & {
+      readonly type: "authLogout";
+    });
+
+export type CompanionSettingsCommand = {
+  readonly type: "setDefaultProviderInstance";
+  readonly providerInstanceId: string | null;
+};
+
+export type CompanionCommand = SubjectCommand | ProviderAdminCommand | CompanionSettingsCommand;
 
 export type CompanionCommandResult =
   | { readonly type: "acknowledged"; readonly subjectId: string }
   | { readonly type: "prompted"; readonly subjectId: string }
+  | { readonly type: "stopped"; readonly subjectId: string }
   | { readonly type: "approved"; readonly subjectId: string; readonly requestId: string }
   | {
       readonly type: "answered";
@@ -246,10 +303,30 @@ export type CompanionCommandResult =
     }
   | { readonly type: "started"; readonly subjectKey: SubjectKey }
   | { readonly type: "resumed"; readonly subjectId: string }
-  | { readonly type: "provider_configured"; readonly providerId: string; readonly setupMode: "existing" | "managed" }
-  | { readonly type: "auth_started"; readonly providerId: string; readonly authUrl?: string }
-  | { readonly type: "auth_cancelled"; readonly providerId: string }
-  | { readonly type: "auth_logged_out"; readonly providerId: string };
+  | (ProviderTarget & {
+      readonly type: "provider_configured";
+      readonly setupMode: CompanionProviderSetupMode;
+    })
+  | {
+      readonly type: "provider_instance_mutated";
+      readonly operation: ProviderInstanceMutationOperation;
+      readonly providerId?: string;
+      readonly instanceId: string;
+    }
+  | (ProviderTarget & {
+      readonly type: "auth_started";
+      readonly authUrl?: string;
+    })
+  | (ProviderTarget & {
+      readonly type: "auth_cancelled";
+    })
+  | (ProviderTarget & {
+      readonly type: "auth_logged_out";
+    })
+  | {
+      readonly type: "default_provider_instance_updated";
+      readonly providerInstanceId?: string;
+    };
 
 export type CompanionCommandErrorCode =
   | "subject_not_found"
@@ -271,31 +348,67 @@ export class CompanionCommandError extends Error {
 }
 
 export interface ProviderAdminCommandHandlers {
-  readonly configureProvider?: (input: {
-    readonly providerId: string;
-    readonly instanceId?: string;
-    readonly setupMode: "existing" | "managed";
-    readonly binaryPath?: string;
-    readonly homePath?: string;
-    readonly shadowHomePath?: string;
-    readonly launchArgs?: string;
-  }) => Promise<{ setupMode: "existing" | "managed" }>;
-  readonly authStart?: (input: {
-    readonly providerId: string;
-    readonly instanceId?: string;
-  }) => Promise<{ authUrl?: string }>;
-  readonly authCancel?: (input: {
-    readonly providerId: string;
-    readonly instanceId?: string;
-  }) => Promise<void>;
-  readonly authLogout?: (input: {
-    readonly providerId: string;
-    readonly instanceId?: string;
-  }) => Promise<void>;
+  readonly configureProvider?: (
+    input: ProviderTarget & {
+      readonly setupMode: CompanionProviderSetupMode;
+      readonly binaryPath?: string;
+      readonly homePath?: string;
+      readonly shadowHomePath?: string;
+      readonly launchArgs?: string;
+    },
+  ) => Promise<{ setupMode: CompanionProviderSetupMode; instanceId?: string }>;
+  readonly mutateProviderInstance?: (
+    input: MutateProviderInstanceInput,
+  ) => Promise<{
+    readonly operation: ProviderInstanceMutationOperation;
+    readonly providerId?: string;
+    readonly instanceId: string;
+  }>;
+  readonly authStart?: (
+    input: ProviderTarget,
+  ) => Promise<{ authUrl?: string; instanceId?: string }>;
+  readonly authCancel?: (input: ProviderTarget) => Promise<void>;
+  readonly authLogout?: (input: ProviderTarget) => Promise<void>;
+}
+
+export type HistoryEntryKind =
+  | "user_message"
+  | "assistant_message"
+  | "tool_activity"
+  | "attention_request"
+  | "system_notice";
+
+export interface ThreadHistoryEntry {
+  readonly id: string;
+  readonly kind: HistoryEntryKind;
+  readonly turnId?: string;
+  readonly createdAt?: string;
+  readonly status?: string;
+  readonly toolType?: string;
+  readonly summary: string;
+  readonly markdown?: string;
+  readonly attention?: AttentionRequest;
+}
+
+export interface ThreadHistoryPage {
+  readonly subjectId: string;
+  readonly entries: ReadonlyArray<ThreadHistoryEntry>;
+  readonly nextCursor: string | null;
+  readonly hasMore: boolean;
+}
+
+export interface GetThreadHistoryInput {
+  readonly subjectKey: SubjectKey;
+  readonly cursor?: string;
 }
 
 export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandlers {
-  readonly prompt?: (subjectKey: SubjectKey, text: string) => Promise<void>;
+  readonly prompt?: (
+    subjectKey: SubjectKey,
+    text: string,
+    options?: { readonly deliveryMode?: PromptDeliveryMode | undefined },
+  ) => Promise<void>;
+  readonly stop?: (subjectKey: SubjectKey) => Promise<void>;
   readonly approve?: (input: {
     readonly subjectKey: SubjectKey;
     readonly turnId: string;
@@ -322,6 +435,7 @@ export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandle
     readonly subjectKey: SubjectKey;
     readonly prompt?: string;
   }) => Promise<void>;
+  readonly getHistory?: (input: GetThreadHistoryInput) => Promise<ThreadHistoryPage>;
 }
 
 export interface CompanionLogEntry {
@@ -335,6 +449,8 @@ export interface CompanionOptions {
   readonly stateFile?: string;
   /** Atomic public presentation snapshot written for Quickshell/tray. */
   readonly snapshotFile?: string;
+  /** Persistent companion settings (preferred default providerInstanceId). */
+  readonly settingsFile?: string;
   readonly now?: () => Date;
   readonly engineMode?: CompanionEngineMode;
   readonly onLog?: (entry: CompanionLogEntry) => void;
@@ -342,6 +458,7 @@ export interface CompanionOptions {
 
 export interface Companion {
   getSnapshot(): CompanionSnapshot;
+  getSettings(): CompanionSettings;
   subscribe(listener: (snapshot: CompanionSnapshot) => void): () => void;
   registerSourceHandlers(sourceId: string, handlers: SubjectSourceCommandHandlers): () => void;
   setEngineStatus(status: Partial<CompanionEngineStatus>): void;
@@ -352,5 +469,6 @@ export interface Companion {
     options?: { readonly diagnostic?: string },
   ): void;
   dispatch(command: CompanionCommand): Promise<CompanionCommandResult>;
+  getHistory(input: GetThreadHistoryInput): Promise<ThreadHistoryPage>;
   dispose(): Promise<void>;
 }

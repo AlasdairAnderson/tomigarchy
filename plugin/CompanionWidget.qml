@@ -40,6 +40,13 @@ Panel {
   property string activeTab: "chats"
   property string selectedSubjectId: ""
 
+  // Issue #56: Strictly in-memory active chat navigation, per-chat drafts, and paginated history
+  property string selectedChatId: ""
+  property var draftsBySubjectId: ({})
+  property var historyBySubjectId: ({})
+  property var pendingHistoryRefreshBySubject: ({})
+  readonly property var activeChats: Helpers.getActiveChats(root.snapshot)
+
   // Avatar pack inventory
   property var availablePacks: []
   property string selectedAvatarId: "starter-sentinel"
@@ -58,6 +65,7 @@ Panel {
   property var petScreen: root.screen || (root.bar ? root.bar.screen : null) || (Quickshell.screens && Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
 
   readonly property string uiFont: bar ? bar.fontFamily : Commons.Style.font.family
+  readonly property alias tooltipText: button.tooltipText
 
   readonly property int unreadCount: {
     if (!root.snapshot || !root.snapshot.aggregate || !root.snapshot.aggregate.counts) return 0
@@ -97,6 +105,8 @@ Panel {
     function selectAvatar(id: string): void { root.selectAvatarPack(id) }
     function acknowledge(subjectId: string): void { root.acknowledgeSubject(subjectId) }
     function prompt(subjectId: string, text: string): void { root.promptSubject(subjectId, text) }
+    function promptWithMode(subjectId: string, text: string, deliveryMode: string): void { root.promptSubject(subjectId, text, deliveryMode) }
+    function stop(subjectId: string): void { root.stopSubject(subjectId) }
     function resume(subjectId: string, prompt: string): void { root.resumeSubject(subjectId, prompt) }
     function approve(subjectId: string, requestId: string, turnId: string, decision: string): void { root.approveSubject(subjectId, requestId, turnId, decision) }
     function answer(subjectId: string, requestId: string, turnId: string, text: string): void { root.answerSubject(subjectId, requestId, turnId, text) }
@@ -170,7 +180,7 @@ Panel {
       schemaVersion: 1,
       revision: 0,
       generatedAt: new Date().toISOString(),
-      engine: { mode: "managed-headless", connected: false, diagnostic: "Companion daemon offline" },
+      engine: { mode: "managed-headless", connected: false, diagnostic: "Tomigarchy daemon offline" },
       aggregate: {
         priority: "idle",
         freshness: "stale",
@@ -190,9 +200,13 @@ Panel {
       handleSnapshotMissing()
       return
     }
+    var prevRevision = root.snapshot && typeof root.snapshot.revision === "number" ? root.snapshot.revision : -1
     root.snapshot = data
     root.companionState = Helpers.resolveCompanionState(data)
     root.companionSummary = Helpers.statusSummary(data)
+    if (root.selectedChatId !== "" && data.revision !== prevRevision) {
+      refreshOpenChatHistory()
+    }
   }
 
   // ---------------------------------------------------- Avatar Pack Loader
@@ -242,6 +256,7 @@ Panel {
 
   function selectSubject(subjectId) {
     root.selectedSubjectId = subjectId || ""
+    root.openChat(root.selectedSubjectId)
     if (root.selectedSubjectId !== "") {
       root.activeTab = "chats"
     }
@@ -249,6 +264,7 @@ Panel {
 
   function clearSelectedSubject() {
     root.selectedSubjectId = ""
+    root.goBackToMenu()
   }
 
   function openSettingsTab() {
@@ -294,6 +310,47 @@ Panel {
     loadManifestFromDir(starterDir, true)
   }
 
+  function verifyPackSoundsAndAdd(dirPath, validated, isBundled) {
+    if (!validated.sounds || Object.keys(validated.sounds).length === 0) {
+      addPack(validated, isBundled)
+      return
+    }
+    var keys = Object.keys(validated.sounds)
+    var paths = []
+    for (var i = 0; i < keys.length; i++) {
+      paths.push(validated.sounds[keys[i]])
+    }
+    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
+    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
+    proc.stdout = collector
+    var script = 'BASE=$(readlink -f -- "$1" 2>/dev/null || true); shift; for f in "$@"; do ' +
+      'if [[ -n "$BASE" && -f "$f" ]]; then REAL=$(readlink -f -- "$f" 2>/dev/null || true); ' +
+      'case "$REAL" in "$BASE"/*) SZ=$(stat -c %s -- "$REAL" 2>/dev/null || echo 999999); ' +
+      'if [[ "$SZ" -le ' + Helpers.MAX_AVATAR_SOUND_BYTES + ' ]]; then echo "1"; else echo "0"; fi ;; ' +
+      '*) echo "0" ;; esac; else echo "0"; fi; done'
+    proc.command = ["bash", "-c", script, "verify", dirPath].concat(paths)
+    proc.onExited.connect(function(code) {
+      var allValid = false
+      if (code === 0 && collector.text) {
+        var lines = String(collector.text).trim().split("\n")
+        if (lines.length === keys.length) {
+          allValid = true
+          for (var j = 0; j < keys.length; j++) {
+            if (!lines[j] || lines[j].trim() !== "1") {
+              allValid = false
+              break
+            }
+          }
+        }
+      }
+      if (allValid) {
+        addPack(validated, isBundled)
+      }
+      proc.destroy()
+    })
+    proc.running = true
+  }
+
   function loadManifestFromDir(dirPath, isBundled) {
     var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
     var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
@@ -304,7 +361,7 @@ Panel {
         var raw = Helpers.safeJsonParse(collector.text, null)
         var validated = Helpers.validateManifest(raw, dirPath)
         if (validated) {
-          addPack(validated, isBundled)
+          verifyPackSoundsAndAdd(dirPath, validated, isBundled)
         }
       }
       proc.destroy()
@@ -424,19 +481,169 @@ Panel {
     }
   }
 
-  // ------------------------------------------------- Command Dispatcher
+  // ------------------------------------------------- Command Dispatcher & History
+  readonly property string cliRunnerScript: 'PLUGIN_DIR="$1"; shift; ' +
+    'if command -v tomigarchy >/dev/null 2>&1; then tomigarchy companion "$@"; ' +
+    'elif [[ -x "$HOME/.local/bin/tomigarchy" ]]; then "$HOME/.local/bin/tomigarchy" companion "$@"; ' +
+    'elif [[ -x "$PLUGIN_DIR/../bin/tomigarchy" ]]; then "$PLUGIN_DIR/../bin/tomigarchy" companion "$@"; ' +
+    'elif [[ -x "$PLUGIN_DIR/bin/tomigarchy" ]]; then "$PLUGIN_DIR/bin/tomigarchy" companion "$@"; ' +
+    'elif command -v tomigarchy-companion >/dev/null 2>&1; then tomigarchy-companion "$@"; ' +
+    'elif [[ -x "$HOME/.local/bin/tomigarchy-companion" ]]; then "$HOME/.local/bin/tomigarchy-companion" "$@"; ' +
+    'elif [[ -x "$PLUGIN_DIR/../bin/tomigarchy-companion" ]]; then "$PLUGIN_DIR/../bin/tomigarchy-companion" "$@"; ' +
+    'elif [[ -x "$PLUGIN_DIR/bin/tomigarchy-companion" ]]; then "$PLUGIN_DIR/bin/tomigarchy-companion" "$@"; fi'
+
+  function cloneObj(src) {
+    var out = {}
+    if (src && typeof src === "object") {
+      var keys = Object.keys(src)
+      for (var i = 0; i < keys.length; i++) {
+        out[keys[i]] = src[keys[i]]
+      }
+    }
+    return out
+  }
+
+  function getDraft(subjectId) {
+    if (!subjectId || !root.draftsBySubjectId) return ""
+    var val = root.draftsBySubjectId[subjectId]
+    return typeof val === "string" ? val : ""
+  }
+
+  function setDraft(subjectId, text) {
+    if (!subjectId) return
+    root.draftsBySubjectId = Helpers.withUpdatedDraft(root.draftsBySubjectId, subjectId, text)
+  }
+
+  function clearDraft(subjectId) {
+    setDraft(subjectId, "")
+  }
+
+  function getHistoryState(subjectId) {
+    if (!subjectId || !root.historyBySubjectId || !root.historyBySubjectId[subjectId]) {
+      return { entries: [], nextCursor: null, hasMore: false, olderLoaded: false, loading: false, loadingOlder: false, error: "" }
+    }
+    return root.historyBySubjectId[subjectId]
+  }
+
+  function openChat(subjectId) {
+    var id = subjectId ? String(subjectId) : ""
+    root.selectedChatId = id
+    root.selectedSubjectId = id
+    if (id !== "") {
+      fetchChatHistory(id, "", false)
+    }
+  }
+
+  function goBackToMenu() {
+    root.selectedChatId = ""
+    root.selectedSubjectId = ""
+  }
+
+  function cycleActiveChat(delta) {
+    var nextId = Helpers.nextWrappedChatId(root.activeChats || [], root.selectedChatId, delta)
+    if (!nextId) return ""
+    openChat(nextId)
+    return nextId
+  }
+
+  function fetchChatHistory(subjectId, cursor, appendOlder) {
+    if (!subjectId) return
+    var curMap = cloneObj(root.historyBySubjectId)
+    var existing = curMap[subjectId] || { entries: [], nextCursor: null, hasMore: false, olderLoaded: false, loading: false, loadingOlder: false, error: "" }
+    if (existing.loading || existing.loadingOlder) {
+      if (!appendOlder) {
+        var queued = cloneObj(root.pendingHistoryRefreshBySubject)
+        queued[subjectId] = true
+        root.pendingHistoryRefreshBySubject = queued
+      }
+      return
+    }
+
+    curMap[subjectId] = {
+      entries: existing.entries || [],
+      nextCursor: existing.nextCursor !== undefined ? existing.nextCursor : null,
+      hasMore: Boolean(existing.hasMore),
+      olderLoaded: Boolean(existing.olderLoaded),
+      loading: !appendOlder,
+      loadingOlder: Boolean(appendOlder),
+      error: ""
+    }
+    root.historyBySubjectId = curMap
+
+    var args = ["history", subjectId]
+    if (cursor && String(cursor).trim() !== "") {
+      args.push("--cursor=" + String(cursor).trim())
+    }
+
+    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
+    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
+    proc.stdout = collector
+    proc.command = ["bash", "-c", root.cliRunnerScript, "history", root.pluginSourceDir].concat(args)
+    proc.onExited.connect(function(code) {
+      var parsed = code === 0 && collector.text ? Helpers.safeJsonParse(collector.text, null) : null
+      var nextMap = cloneObj(root.historyBySubjectId)
+      var prevState = nextMap[subjectId] || { entries: [], nextCursor: null, hasMore: false, olderLoaded: false, loading: false, loadingOlder: false, error: "" }
+      if (parsed && parsed.ok === true && parsed.history && Array.isArray(parsed.history.entries)) {
+        var prevEntries = prevState.entries || []
+        var olderWasLoaded = Boolean(appendOlder || prevState.olderLoaded)
+        var merged = Helpers.mergeHistoryEntries(
+          prevEntries,
+          parsed.history.entries,
+          Boolean(appendOlder),
+          Boolean(prevState.olderLoaded)
+        )
+        var keepOlderPagination = !appendOlder && prevState.olderLoaded && prevEntries.length > 0 && merged.length > parsed.history.entries.length
+        nextMap[subjectId] = {
+          entries: merged,
+          nextCursor: keepOlderPagination ? prevState.nextCursor : (parsed.history.nextCursor || null),
+          hasMore: keepOlderPagination ? Boolean(prevState.hasMore) : Boolean(parsed.history.hasMore),
+          olderLoaded: olderWasLoaded,
+          loading: false,
+          loadingOlder: false,
+          error: ""
+        }
+      } else {
+        var errMsg = parsed && parsed.error ? String(parsed.error) : (code !== 0 ? "Failed to load chat history" : "Unavailable")
+        nextMap[subjectId] = {
+          entries: prevState.entries || [],
+          nextCursor: prevState.nextCursor !== undefined ? prevState.nextCursor : null,
+          hasMore: Boolean(prevState.hasMore),
+          olderLoaded: Boolean(prevState.olderLoaded),
+          loading: false,
+          loadingOlder: false,
+          error: errMsg
+        }
+      }
+      root.historyBySubjectId = nextMap
+      proc.destroy()
+
+      if (root.pendingHistoryRefreshBySubject && root.pendingHistoryRefreshBySubject[subjectId]) {
+        var nextPending = cloneObj(root.pendingHistoryRefreshBySubject)
+        delete nextPending[subjectId]
+        root.pendingHistoryRefreshBySubject = nextPending
+        if (root.selectedChatId === subjectId) {
+          fetchChatHistory(subjectId, "", false)
+        }
+      }
+    })
+    proc.running = true
+  }
+
+  function loadOlderTurns(subjectId) {
+    if (!subjectId) return
+    var state = getHistoryState(subjectId)
+    if (!state.hasMore || !state.nextCursor || state.loadingOlder) return
+    fetchChatHistory(subjectId, state.nextCursor, true)
+  }
+
+  function refreshOpenChatHistory() {
+    if (!root.selectedChatId) return
+    fetchChatHistory(root.selectedChatId, "", false)
+  }
+
   function dispatchCli(actionArgs) {
     var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    var script = 'PLUGIN_DIR="$1"; shift; ' +
-      'if command -v tomigarchy >/dev/null 2>&1; then tomigarchy companion "$@"; ' +
-      'elif [[ -x "$HOME/.local/bin/tomigarchy" ]]; then "$HOME/.local/bin/tomigarchy" companion "$@"; ' +
-      'elif [[ -x "$PLUGIN_DIR/../bin/tomigarchy" ]]; then "$PLUGIN_DIR/../bin/tomigarchy" companion "$@"; ' +
-      'elif [[ -x "$PLUGIN_DIR/bin/tomigarchy" ]]; then "$PLUGIN_DIR/bin/tomigarchy" companion "$@"; ' +
-      'elif command -v tomigarchy-companion >/dev/null 2>&1; then tomigarchy-companion "$@"; ' +
-      'elif [[ -x "$HOME/.local/bin/tomigarchy-companion" ]]; then "$HOME/.local/bin/tomigarchy-companion" "$@"; ' +
-      'elif [[ -x "$PLUGIN_DIR/../bin/tomigarchy-companion" ]]; then "$PLUGIN_DIR/../bin/tomigarchy-companion" "$@"; ' +
-      'elif [[ -x "$PLUGIN_DIR/bin/tomigarchy-companion" ]]; then "$PLUGIN_DIR/bin/tomigarchy-companion" "$@"; fi'
-    proc.command = ["bash", "-c", script, "dispatch", root.pluginSourceDir].concat(actionArgs)
+    proc.command = ["bash", "-c", root.cliRunnerScript, "dispatch", root.pluginSourceDir].concat(actionArgs)
     proc.onExited.connect(function(code) {
       proc.destroy()
       snapshotView.reload()
@@ -449,13 +656,26 @@ Panel {
     dispatchCli(["acknowledge", subjectId])
   }
 
-  function promptSubject(subjectId, text) {
+  function promptSubject(subjectId, text, deliveryMode) {
     if (!subjectId || !text) return
-    dispatchCli(["prompt", subjectId, text])
+    clearDraft(subjectId)
+    var args = ["prompt", subjectId, text]
+    if (deliveryMode === "queue") {
+      args.push("--queue")
+    } else if (deliveryMode === "steer") {
+      args.push("--steer")
+    }
+    dispatchCli(args)
+  }
+
+  function stopSubject(subjectId) {
+    if (!subjectId) return
+    dispatchCli(["stop", subjectId])
   }
 
   function resumeSubject(subjectId, prompt) {
     if (!subjectId) return
+    if (prompt) clearDraft(subjectId)
     var args = ["resume", subjectId]
     if (prompt) args.push(prompt)
     dispatchCli(args)
@@ -526,8 +746,8 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     tooltipText: root.detached
-      ? ("Tomigarchy Companion (Detached) · Click to dock to bar")
-      : ("Tomigarchy Companion · " + root.companionSummary)
+      ? ("Detached Tomigarchy · Click to dock to bar")
+      : ("Docked Tomigarchy · " + root.companionSummary)
     hasVisualContent: true
 
     onPressed: function(b) {
@@ -566,21 +786,32 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened && !root.detached
+    focusTarget: panel.loadedContent
     contentWidth: panel.fittedContentWidth(Commons.Style.space(440))
     contentHeight: panel.fittedContentHeight(Math.min(Commons.Style.space(560), panel.loadedContentHeight > 0 ? panel.loadedContentHeight : Commons.Style.space(320)))
 
     content: Rectangle {
       id: traySurface
+      focus: true
       color: Commons.Color.popups ? Commons.Color.popups.background : Commons.Color.background
       radius: Commons.Style.cornerRadius
       border.width: 1
       border.color: Commons.Color.popups ? Commons.Color.popups.border : Commons.Util.alpha(Commons.Color.foreground, 0.12)
       implicitHeight: trayContent.implicitHeight + Commons.Style.space(24)
 
+      onActiveFocusChanged: {
+        if (activeFocus) trayContent.forceActiveFocus()
+      }
+
+      Component.onCompleted: {
+        if (panel.open) trayContent.forceActiveFocus()
+      }
+
       CompanionTrayContent {
         id: trayContent
         anchors.fill: parent
         anchors.margins: Commons.Style.space(12)
+        focus: true
         controller: root
         onCloseRequested: root.close()
       }

@@ -1,0 +1,20 @@
+{
+  "companion/package.json": "66f64c5d45aa85d8920bef3cd8cf7bf0b35fa5ce0056da2932af934fe229698c",
+  "companion/src/avatarPack.ts": "56ceab1611ffa106695d683982bb7b065e7a35e85a264764bf6c026b0d23dfbb",
+  "companion/src/cli.ts": "192ca229be6536e6249a309ec8d4c01ed9a40ff90fc7000db465b0dfa31b9de3",
+  "companion/src/companion.ts": "824b673e2aeed8d927452ad646c0f7757a038620f007ddff2976d5b07e220dd2",
+  "companion/src/index.ts": "2ee1a203978f1f43ef0dc9399f7dcf9dfd7b4b032d012b42c208798528631785",
+  "companion/src/privacy.ts": "d7e27717237e15991e10afb12f870453debf429ca9d59d07e5b856bb4b9932a8",
+  "companion/src/providerIdentity.ts": "3953ee5628f5a6403dc02b670c901560cc4ad442e9b1f4c0ba3ace29e0d9efec",
+  "companion/src/t3EngineAdapter.ts": "6021229845451746a974862702def10ae1a6c920714b43e8c0643b25664ef2d4",
+  "companion/src/types.ts": "a7ae3719854d6ead14598b5d8597b0576ba81b098ca512a2d9b27c40c9bca7bf",
+  "companion/test/avatar-pack.test.ts": "4bd397311492586fe3599937dd1bee7a138402a45f88d7e37222699164d199ae",
+  "companion/test/codex-threads-and-auth.test.ts": "901f42440f99f24f72bba8b4c44e8471952a6945af4e157c89b31aa6b6fbbdde",
+  "companion/test/companion-aggregator.test.ts": "e106b3cd64d1218aaa0c9e892b9a574922a2eec7113432cdf4b344b9b7ac1ebb",
+  "companion/test/companion-resilience-and-privacy.test.ts": "2dee405854aea51a7a1f64ad522d419acc0e80a8670068c51542257c50f61434",
+  "companion/test/engine-identity-and-xdg.test.ts": "a94dee754619a0ef1a74be583f130fa7d1406bf0b909126a72221daa9c111c32",
+  "companion/test/snapshot-persistence.test.ts": "dda03a525db6b0385621314cbfcca82d045015e33617ba4a807cd0e3bde6f781",
+  "companion/test/t3-engine-integration.test.ts": "cdc9bd8989ef77c434b0269d30183bdacf87658169c0fe1cb18a9fb78734bbca",
+  "companion/tsconfig.json": "6a08835570e9261a052b44a8cfc5f5c0cfc345794f67709e75c1d73749df42bd",
+  "companion/vite.config.ts": "f63d952be879bb6a5ce34a64690a4f0bd1df945925a4218dbe306c74dd2876bc"
+}

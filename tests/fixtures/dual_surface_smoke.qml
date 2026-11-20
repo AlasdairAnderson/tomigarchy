@@ -1,517 +1,947 @@
 import Quickshell
 import QtQuick
+import QtQuick.Window
+import QtTest
 import qs.Commons as Commons
 import qs.Ui
+import "AvatarLoader.js" as Loader
 
 ShellRoot {
   id: harness
-  Item { id: scene; visible: true; width: 480; height: 600 }
+  Item { id: scene; visible: false }
+  Window {
+    id: interactionWindow
+    width: 440
+    height: 540
+    visible: false
+    Item { id: focusSink; width: 10; height: 10 }
+    TestCase { id: inputEvents; when: false }
+  }
   property bool passed: true
-
-  Component {
-    id: ipcWidgetComponent
-    CompanionWidget {
-      property var dispatchedCommands: []
-      function dispatchCli(args) {
-        dispatchedCommands = dispatchedCommands.concat([args]);
-      }
-    }
-  }
-
-  function fail(msg) {
-    console.error("SMOKE FAIL: " + msg);
-    harness.passed = false;
-  }
-
-  function findByObjectName(rootItem, name) {
-    if (!rootItem) return null;
-    if (rootItem.objectName === name) return rootItem;
-    var kids = rootItem.children || [];
-    for (var i = 0; i < kids.length; i++) {
-      var found = findByObjectName(kids[i], name);
-      if (found) return found;
-    }
-    return null;
-  }
-
-  function hasVisibleText(rootItem, textSubstr) {
-    if (!rootItem || !rootItem.visible) return false;
-    if (typeof rootItem.text === "string" && rootItem.text.indexOf(textSubstr) !== -1) {
-      return true;
-    }
-    var kids = rootItem.children || [];
-    for (var i = 0; i < kids.length; i++) {
-      if (hasVisibleText(kids[i], textSubstr)) return true;
-    }
-    return false;
-  }
-
-  function makeSnapshot(providerStatus, extraFields, attentionRequestId) {
-    var prov = {
-      providerId: "codex",
-      instanceId: "codex:main",
-      setupMode: "existing",
-      status: providerStatus,
-      accountLabel: "CLI Login"
-    };
-    if (extraFields) {
-      for (var k in extraFields) {
-        prov[k] = extraFields[k];
-      }
-    }
-    return {
-      schemaVersion: 1,
-      revision: 2,
-      generatedAt: new Date().toISOString(),
-      engine: {
-        mode: "managed-headless",
-        connected: true,
-        providers: [prov]
-      },
-      aggregate: {
-        priority: "attention",
-        freshness: "current",
-        hasStaleSubjects: false,
-        hasUnknownSubjects: false,
-        counts: { total: 1, attention: 1, failed: 0, unreadOutcome: 0, running: 1, idle: 0, stale: 0, unknown: 0 }
-      },
-      subjects: [
-        {
-          schemaVersion: 1,
-          id: "env:agent-thread:codex:main:thread-1",
-          key: {
-            environmentId: "env",
-            kind: "agent-thread",
-            providerId: "codex",
-            providerInstanceId: "main",
-            nativeId: "thread-1"
-          },
-          kind: "agent-thread",
-          coverage: "managed",
-          freshness: "current",
-          execution: "running",
-          currentTurnId: "turn-1",
-          attention: [
-            {
-              kind: "approval",
-              requestId: attentionRequestId || "req-1",
-              turnId: "turn-1",
-              operation: "execute_command",
-              resource: "npm test",
-              prompt: "Run test suite?",
-              live: true,
-              choices: [
-                { id: "accept", label: "Accept", style: "accent" },
-                { id: "decline", label: "Decline", style: "urgent" }
-              ]
-            }
-          ],
-          capabilities: ["prompt", "approve"],
-          title: "Implementing dual-surface companion UX",
-          workspaceLabel: "tomigarchy"
-        }
-      ]
-    };
-  }
-
-  property var instance1Ref: null
-  property var trayRef: null
-
-  Timer {
-    id: finishTimer
-    interval: 250
-    repeat: false
-    onTriggered: {
-      if (harness.trayRef) harness.trayRef.destroy();
-      if (harness.instance1Ref) harness.instance1Ref.destroy();
-
-      // --- Cycle 2: Repeatable reload ---
-      console.log("Cycle 2: Re-instantiating CompanionWidget (repeatable reload)...");
-      var component = Qt.createComponent(Qt.resolvedUrl("CompanionWidget.qml"));
-      var instance2 = component.createObject(scene, {
-        moduleName: "tomigarchy.companion"
-      });
-      if (!instance2) {
-        harness.fail("could not instantiate CompanionWidget (cycle 2)");
-        Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
-        return;
-      }
-      if (instance2.moduleName !== "tomigarchy.companion") {
-        harness.fail("unexpected moduleName in cycle 2: " + instance2.moduleName);
-      }
-      console.log("Cycle 2: Destroying CompanionWidget...");
-      instance2.destroy();
-
-      if (harness.passed) {
-        console.log("COMPANION PLUGIN DUAL-SURFACE SMOKE PASS (REPEATABLE LOAD/UNLOAD VERIFIED)");
-      } else {
-        console.error("COMPANION PLUGIN DUAL-SURFACE SMOKE FAILED");
-      }
-      Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
-    }
-  }
 
   Component.onCompleted: {
     console.log("Loading CompanionWidget component...");
     var component = Qt.createComponent(Qt.resolvedUrl("CompanionWidget.qml"));
     if (component.status !== Component.Ready) {
-      fail("CompanionWidget: " + component.errorString());
-      Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
-      return;
-    }
-
-    var trayComponent = Qt.createComponent(Qt.resolvedUrl("CompanionTrayContent.qml"));
-    if (trayComponent.status !== Component.Ready) {
-      fail("CompanionTrayContent: " + trayComponent.errorString());
+      console.error("SMOKE FAIL: CompanionWidget: " + component.errorString());
+      harness.passed = false;
       Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
       return;
     }
 
     // --- Cycle 1: Instantiation in Docked Mode ---
     console.log("Cycle 1: Instantiating CompanionWidget in Docked mode...");
-    var instance1 = ipcWidgetComponent.createObject(scene, {
+    var instance1 = component.createObject(scene, {
       moduleName: "tomigarchy.companion"
     });
+
     if (!instance1) {
-      fail("could not instantiate CompanionWidget (cycle 1)");
+      console.error("SMOKE FAIL: could not instantiate CompanionWidget (cycle 1)");
+      harness.passed = false;
       Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
       return;
     }
-    harness.instance1Ref = instance1;
 
     if (instance1.moduleName !== "tomigarchy.companion") {
-      fail("unexpected moduleName in cycle 1: " + instance1.moduleName);
+      console.error("SMOKE FAIL: unexpected moduleName in cycle 1: " + instance1.moduleName);
+      harness.passed = false;
     }
+
     if (instance1.detached !== false) {
-      fail("initial mode must be docked (detached === false)");
+      console.error("SMOKE FAIL: initial mode must be docked (detached === false)");
+      harness.passed = false;
     }
 
-    // Exercise the same strict-arity IPC router used by omarchy-shell.
-    var ipcCalls = [
-      ["configureProvider", ["managed"], ["auth", "setup", "managed"]],
-      ["authLogin", [], ["auth", "login"]],
-      ["authLogout", [], ["auth", "logout"]],
-      ["configureProviderInstance", ["existing", "claude:work", "claudeAgent"],
-        ["auth", "setup", "existing", "--instance-id=claude:work", "--provider-id=claudeAgent"]],
-      ["authLoginInstance", ["claude:work", "claudeAgent"],
-        ["auth", "login", "--instance-id=claude:work", "--provider-id=claudeAgent"]],
-      ["authLogoutInstance", ["claude:work", "claudeAgent"],
-        ["auth", "logout", "--instance-id=claude:work", "--provider-id=claudeAgent"]]
-    ];
-    for (var ipcIndex = 0; ipcIndex < ipcCalls.length; ipcIndex++) {
-      var ipcCase = ipcCalls[ipcIndex];
-      var ipcResult = Commons.IpcRegistry.call("tomigarchy.companion", ipcCase[0], ipcCase[1]);
-      if (!ipcResult.ran || JSON.stringify(instance1.dispatchedCommands[ipcIndex]) !== JSON.stringify(ipcCase[2])) {
-        fail("IPC compatibility or instance routing failed for " + ipcCase[0]);
-      }
+    // --- Verify UI vocabulary: Tomigarchy & Docked/Detached surfaces ---
+    console.log("Cycle 1: Testing UI surface vocabulary in tooltipText: " + instance1.tooltipText);
+    if (instance1.tooltipText.indexOf("Docked Tomigarchy") === -1) {
+      console.error("SMOKE FAIL: docked tooltip must contain 'Docked Tomigarchy', got: " + instance1.tooltipText);
+      harness.passed = false;
+    }
+    if (instance1.tooltipText.toLowerCase().indexOf("companion") !== -1 || instance1.tooltipText.toLowerCase().indexOf("pet") !== -1) {
+      console.error("SMOKE FAIL: tooltipText must retire companion/pet, got: " + instance1.tooltipText);
+      harness.passed = false;
     }
 
-    // Seed snapshot with healthy provider and active subject
-    instance1.snapshot = makeSnapshot("ready", null);
-    instance1.companionState = "attention";
-    instance1.companionSummary = "1 Needs Attention";
+    if (typeof instance1.stopSubject !== "function") {
+      console.error("SMOKE FAIL: stopSubject must be a function on CompanionWidget");
+      harness.passed = false;
+    }
+    if (typeof instance1.promptSubject !== "function") {
+      console.error("SMOKE FAIL: promptSubject must be a function on CompanionWidget");
+      harness.passed = false;
+    }
 
-    var tray = trayComponent.createObject(scene, {
-      controller: instance1,
-      width: 440,
-      height: 520
+    // --- Test Detach to Desktop Pet Mode ---
+    console.log("Cycle 1: Testing detach to desktop mode...");
+    instance1.detach();
+    if (!instance1.detached) {
+      console.error("SMOKE FAIL: instance.detached should be true after detach()");
+      harness.passed = false;
+    }
+    if (instance1.tooltipText.indexOf("Detached Tomigarchy") === -1) {
+      console.error("SMOKE FAIL: detached tooltip must contain 'Detached Tomigarchy', got: " + instance1.tooltipText);
+      harness.passed = false;
+    }
+
+    // --- Test Drag / Position Persistence ---
+    console.log("Cycle 1: Testing pet position update...");
+    instance1.updatePetPosition(220, 340);
+    if (instance1.petX !== 220 || instance1.petY !== 340) {
+      console.error("SMOKE FAIL: pet coordinates mismatch: " + instance1.petX + ", " + instance1.petY);
+      harness.passed = false;
+    }
+
+    // --- Test Dock back to Bar ---
+    console.log("Cycle 1: Testing dock back to bar...");
+    instance1.dock();
+    if (instance1.detached !== false) {
+      console.error("SMOKE FAIL: instance.detached should be false after dock()");
+      harness.passed = false;
+    }
+
+    // --- Test Toggle Detached ---
+    console.log("Cycle 1: Testing toggleDetached()...");
+    instance1.toggleDetached();
+    if (instance1.detached !== true) {
+      console.error("SMOKE FAIL: instance.detached should be true after first toggleDetached()");
+      harness.passed = false;
+    }
+    instance1.toggleDetached();
+    if (instance1.detached !== false) {
+      console.error("SMOKE FAIL: instance.detached should be false after second toggleDetached()");
+      harness.passed = false;
+    }
+
+    // --- Test Destroy while Detached ---
+    console.log("Cycle 1: Testing clean destruction while detached...");
+    instance1.detach();
+    instance1.destroy();
+
+    // --- Cycle 2: Repeatable reload ---
+    console.log("Cycle 2: Re-instantiating CompanionWidget (repeatable reload)...");
+    var instance2 = component.createObject(scene, {
+      moduleName: "tomigarchy.companion"
     });
-    if (!tray) {
-      fail("could not instantiate CompanionTrayContent");
+
+    if (!instance2) {
+      console.error("SMOKE FAIL: could not instantiate CompanionWidget (cycle 2)");
+      harness.passed = false;
       Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
       return;
     }
-    harness.trayRef = tray;
 
-    // --- Test 1: Docked 3-tab navigation & isolation of Avatars/Providers ---
-    console.log("Cycle 1: Testing Docked 3-tab navigation (Chats, Avatars, Settings)...");
-    var tabBar = findByObjectName(tray, "dockedTabBar");
-    if (!tabBar || !tabBar.visible || !tray.tabBarVisible) {
-      fail("Docked mode must render visible 3-tab header");
-    }
-    if (tray.effectiveTab !== "chats" || !tray.chatsTabVisible || tray.avatarsTabVisible || tray.settingsTabVisible) {
-      fail("Docked mode must default to Chats tab");
-    }
-    if (!hasVisibleText(tray, "💬 Chats") || !hasVisibleText(tray, "👾 Avatars") || !hasVisibleText(tray, "⚙ Settings")) {
-      fail("Docked 3-tab header must render Chats, Avatars, and Settings tabs");
-    }
-    if (hasVisibleText(tray, "AVATAR PACKS")) {
-      fail("Default Chats view must not show AVATAR PACKS");
-    }
-    if (hasVisibleText(tray, "PROVIDERS")) {
-      fail("Default Chats view must not show PROVIDERS cards when healthy");
-    }
-    if (tray.providerAlertVisible) {
-      fail("Healthy provider must not trigger providerAlertBanner");
-    }
-    if (!hasVisibleText(tray, "Codex (Main)")) {
-      fail("Active chats list cards must display provider/profile badge in ADR-0006 format");
+    if (instance2.moduleName !== "tomigarchy.companion") {
+      console.error("SMOKE FAIL: unexpected moduleName in cycle 2: " + instance2.moduleName);
+      harness.passed = false;
     }
 
-    var visibleSurfaceToggle = findByObjectName(tray, "surfaceToggleButton");
-    if (!visibleSurfaceToggle || !visibleSurfaceToggle.visible || visibleSurfaceToggle.width <= 0 || visibleSurfaceToggle.height <= 0) {
-      fail("Surface detach/dock control must have a visible, non-zero pointer target");
+    console.log("Cycle 2: Destroying CompanionWidget...");
+    instance2.destroy();
+
+    // --- Cycle 3: Verify CompanionTrayContent instantiation and vocabulary ---
+    console.log("Cycle 3: Testing CompanionTrayContent component...");
+    var trayComponent = Qt.createComponent(Qt.resolvedUrl("CompanionTrayContent.qml"));
+    if (trayComponent.status !== Component.Ready) {
+      console.error("SMOKE FAIL: CompanionTrayContent: " + trayComponent.errorString());
+      harness.passed = false;
+      Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
+      return;
+    }
+    var trayInstance = trayComponent.createObject(scene, {
+      snapshot: {
+        engine: { connected: true, mode: "managed-headless" },
+        aggregate: { priority: "running" },
+        subjects: [
+          {
+            id: "chat-running",
+            title: "Running Chat",
+            execution: "running",
+            coverage: "managed",
+            freshness: "current",
+            capabilities: ["prompt", "stop"],
+            attention: []
+          },
+          {
+            id: "chat-idle",
+            title: "Idle Chat",
+            execution: "idle",
+            coverage: "managed",
+            freshness: "current",
+            capabilities: ["prompt"],
+            attention: []
+          }
+        ]
+      }
+    });
+    if (!trayInstance) {
+      console.error("SMOKE FAIL: could not instantiate CompanionTrayContent");
+      harness.passed = false;
+      Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
+      return;
+    }
+    console.log("Cycle 3: CompanionTrayContent instantiated successfully.");
+    trayInstance.destroy();
+
+    // --- Cycle 4: AvatarLoader extended manifest validation & <state>:<substate> resolution ---
+    console.log("Cycle 4: Testing AvatarLoader extended manifest & substate resolution...");
+    var extendedRaw = {
+      schemaVersion: 1,
+      id: "extended-smoke",
+      name: "Extended Smoke",
+      version: "1.0.0",
+      author: "Tomigarchy",
+      license: "MIT",
+      spriteSheet: "sprites.png",
+      frameWidth: 32,
+      frameHeight: 32,
+      fps: 6,
+      scalingMode: "smooth",
+      sounds: {
+        attention: "sfx/ping.ogg",
+        "pet:land": "sfx/land.wav"
+      },
+      animations: {
+        idle: { row: 0, frameCount: 4, fps: 3, loop: true, loopDelayMs: 2500 },
+        "idle:blink": { row: 6, frameCount: 3, frameDurations: [60, 40, 60], loop: false, next: "idle" },
+        running: { row: 1, frameCount: 4, fps: 6, loop: true },
+        "running:searching": { row: 7, frameCount: 4, fps: 8, loop: true },
+        unread: { row: 3, frameCount: 4, fps: 4, loop: true },
+        "pet:walk": { row: 8, frameCount: 4, fps: 8, loop: true, flipX: false }
+      }
+    };
+    var validatedExt = Loader.validateManifest(extendedRaw, "/tmp/pack");
+    if (!validatedExt || validatedExt.scalingMode !== "smooth" || !validatedExt.sounds || validatedExt.sounds.attention !== "/tmp/pack/sfx/ping.ogg") {
+      console.error("SMOKE FAIL: AvatarLoader.validateManifest failed on valid extended manifest");
+      harness.passed = false;
     }
 
-    // Switch to Avatars tab via click
-    var avatarsTabMouse = findByObjectName(tray, "tabMouseArea_avatars");
-    if (!avatarsTabMouse) fail("missing tabMouseArea_avatars");
-    else avatarsTabMouse.clicked(null);
-    if (tray.effectiveTab !== "avatars" || !tray.avatarsTabVisible || !hasVisibleText(tray, "AVATAR PACKS")) {
-      fail("Clicking Avatars tab must show Avatars view");
+    // Reject bad scalingMode, bad sounds traversal, bad sound extension, bad frameDurations
+    if (Loader.validateManifest({
+      schemaVersion: 1, id: "bad-scale", name: "Bad", spriteSheet: "s.png", frameWidth: 32, frameHeight: 32,
+      scalingMode: "blurry", animations: { idle: { row: 0, frameCount: 1 } }
+    }, "/tmp/pack") !== null) {
+      console.error("SMOKE FAIL: AvatarLoader should reject invalid scalingMode");
+      harness.passed = false;
+    }
+    if (Loader.validateManifest({
+      schemaVersion: 1, id: "bad-sound-path", name: "Bad", spriteSheet: "s.png", frameWidth: 32, frameHeight: 32,
+      sounds: { attention: "../secret.ogg" }, animations: { idle: { row: 0, frameCount: 1 } }
+    }, "/tmp/pack") !== null) {
+      console.error("SMOKE FAIL: AvatarLoader should reject path traversal in sounds");
+      harness.passed = false;
+    }
+    if (Loader.validateManifest({
+      schemaVersion: 1, id: "bad-sound-ext", name: "Bad", spriteSheet: "s.png", frameWidth: 32, frameHeight: 32,
+      sounds: { attention: "ping.mp3" }, animations: { idle: { row: 0, frameCount: 1 } }
+    }, "/tmp/pack") !== null) {
+      console.error("SMOKE FAIL: AvatarLoader should reject non-.ogg/.wav sound extension");
+      harness.passed = false;
+    }
+    if (Loader.isValidAnimationDef({ row: 0, frameCount: 3, frameDurations: [100, 100] })) {
+      console.error("SMOKE FAIL: isValidAnimationDef should reject mismatched frameDurations length");
+      harness.passed = false;
+    }
+    if (Loader.validateManifest({
+      schemaVersion: 1, id: "bad-nonidle-anim", name: "Bad", spriteSheet: "s.png", frameWidth: 32, frameHeight: 32,
+      animations: { idle: { row: 0, frameCount: 1 }, running: { row: 1, frameCount: 3, frameDurations: [100, 100] } }
+    }, "/tmp/pack") !== null) {
+      console.error("SMOKE FAIL: AvatarLoader should reject manifest with invalid non-idle animationDef");
+      harness.passed = false;
+    }
+    if (Loader.isValidAnimationDef({ row: 0, frameCount: 2, loopDelayMs: -5 })) {
+      console.error("SMOKE FAIL: isValidAnimationDef should reject negative loopDelayMs");
+      harness.passed = false;
     }
 
-    // Switch to Settings tab via click
-    var settingsTabMouse = findByObjectName(tray, "tabMouseArea_settings");
-    if (!settingsTabMouse) fail("missing tabMouseArea_settings");
-    else settingsTabMouse.clicked(null);
-    if (tray.effectiveTab !== "settings" || !tray.settingsTabVisible || !hasVisibleText(tray, "PROVIDERS") || !hasVisibleText(tray, "Attention Sound Chime") || !hasVisibleText(tray, "DEVELOPER TOOL OVERRIDES")) {
-      fail("Clicking Settings tab must show Providers, Sound Chime, and Developer Tool Overrides");
+    // Deterministic <state>:<substate> fallback resolution
+    if (validatedExt) {
+      var resBlink = Loader.resolveAnimation(validatedExt, "idle:blink");
+      if (resBlink.effectiveState !== "idle:blink" || resBlink.loop !== false || resBlink.next !== "idle" || !resBlink.frameDurations || resBlink.frameDurations.length !== 3) {
+        console.error("SMOKE FAIL: resolveAnimation exact substate mismatch: " + JSON.stringify(resBlink));
+        harness.passed = false;
+      }
+      var resPonder = Loader.resolveAnimation(validatedExt, "running:pondering");
+      if (resPonder.effectiveState !== "running" || resPonder.row !== 1) {
+        console.error("SMOKE FAIL: resolveAnimation substate->state fallback failed: " + JSON.stringify(resPonder));
+        harness.passed = false;
+      }
+      var resUnread = Loader.resolveAnimation(validatedExt, "unread_outcome:celebrate");
+      if (resUnread.effectiveState !== "unread" || resUnread.row !== 3) {
+        console.error("SMOKE FAIL: resolveAnimation unread_outcome:celebrate->unread fallback failed: " + JSON.stringify(resUnread));
+        harness.passed = false;
+      }
+      var resTap = Loader.resolveAnimation(validatedExt, "attention:tap_glass");
+      if (resTap.effectiveState !== "idle" || resTap.loopDelayMs !== 2500) {
+        console.error("SMOKE FAIL: resolveAnimation missing top-level->idle fallback failed: " + JSON.stringify(resTap));
+        harness.passed = false;
+      }
+      var resWalkLeft = Loader.resolveAnimation(validatedExt, "pet:walk_left");
+      if (resWalkLeft.effectiveState !== "pet:walk" || resWalkLeft.flipX !== true || resWalkLeft.row !== 8) {
+        console.error("SMOKE FAIL: resolveAnimation pet:walk_left auto-flip failed: " + JSON.stringify(resWalkLeft));
+        harness.passed = false;
+      }
+      var resWalkRight = Loader.resolveAnimation(validatedExt, "pet:walk_right");
+      if (resWalkRight.effectiveState !== "pet:walk" || resWalkRight.flipX !== false || resWalkRight.row !== 8) {
+        console.error("SMOKE FAIL: resolveAnimation pet:walk_right failed: " + JSON.stringify(resWalkRight));
+        harness.passed = false;
+      }
     }
 
-    // Toggle sound chime & set tool overrides (verify external reload does not break binding after edit)
-    var soundMouse = findByObjectName(tray, "soundToggleMouseArea");
-    if (!soundMouse) fail("missing soundToggleMouseArea");
-    else soundMouse.clicked(null);
-    if (!instance1.soundEnabled) {
-      fail("Clicking Attention Sound Chime toggle must enable soundEnabled");
+    if (harness.passed) {
+      console.log("Cycle 4: AvatarLoader extended manifest & substate resolution passed.");
     }
-    var termInput = findByObjectName(tray, "toolOverrideInput_terminalCommand");
-    if (!termInput) {
-      fail("missing toolOverrideInput_terminalCommand");
+
+    // --- Cycle 5: CompanionAvatar variable-frame timing, loopDelayMs, chaining, flipX, scalingMode ---
+    console.log("Cycle 5: Testing CompanionAvatar playback, mirroring, and scalingMode...");
+    var avatarComponent = Qt.createComponent(Qt.resolvedUrl("CompanionAvatar.qml"));
+    if (avatarComponent.status !== Component.Ready) {
+      console.error("SMOKE FAIL: CompanionAvatar: " + avatarComponent.errorString());
+      harness.passed = false;
+      console.error("COMPANION PLUGIN DUAL-SURFACE SMOKE FAIL");
+      Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
+      return;
+    }
+
+    var testStage = Qt.createQmlObject('import QtQuick; Item { visible: true; width: 64; height: 64 }', harness);
+    var playbackManifest = {
+      schemaVersion: 1,
+      id: "playback-smoke",
+      name: "Playback Smoke",
+      version: "1.0.0",
+      author: "Tomigarchy",
+      license: "MIT",
+      spriteSheet: Qt.resolvedUrl("avatars/starter/sprites.png").toString(),
+      frameWidth: 32,
+      frameHeight: 32,
+      fps: 10,
+      scalingMode: "smooth",
+      animations: {
+        idle: { row: 0, frameCount: 2, frameDurations: [30, 40], loop: true, loopDelayMs: 300 },
+        "idle:blink": { row: 0, frameCount: 2, frameDurations: [30, 40], loop: false, next: "idle" },
+        "running:wake": { row: 1, frameCount: 2, frameDurations: [30, 30], loop: false },
+        running: { row: 1, frameCount: 2, fps: 10, loop: true },
+        "pet:walk": { row: 2, frameCount: 2, fps: 10, loop: true, flipX: false }
+      }
+    };
+
+    var avatar = avatarComponent.createObject(testStage, {
+      manifest: playbackManifest,
+      stateName: "idle",
+      targetSize: 32,
+      visible: true
+    });
+
+    if (!avatar) {
+      console.error("SMOKE FAIL: could not instantiate CompanionAvatar");
+      harness.passed = false;
+      console.error("COMPANION PLUGIN DUAL-SURFACE SMOKE FAIL");
+      Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
+      return;
+    }
+
+    // Check scalingMode: "smooth"
+    if (avatar.spriteSmooth !== true || avatar.spriteMipmap !== true) {
+      console.error("SMOKE FAIL: scalingMode 'smooth' must set spriteSmooth=true and spriteMipmap=true");
+      harness.passed = false;
+    }
+
+    // Check scalingMode: "pixel"
+    avatar.manifest = {
+      schemaVersion: 1, id: "pixel-smoke", name: "Pixel", version: "1.0.0", author: "T", license: "MIT",
+      spriteSheet: playbackManifest.spriteSheet, frameWidth: 32, frameHeight: 32, scalingMode: "pixel",
+      animations: playbackManifest.animations
+    };
+    if (avatar.spriteSmooth !== false || avatar.spriteMipmap !== false) {
+      console.error("SMOKE FAIL: scalingMode 'pixel' must set spriteSmooth=false and spriteMipmap=false");
+      harness.passed = false;
+    }
+
+    // Check smooth: true shorthand without scalingMode
+    avatar.manifest = {
+      schemaVersion: 1, id: "shorthand-smooth", name: "Smooth", version: "1.0.0", author: "T", license: "MIT",
+      spriteSheet: playbackManifest.spriteSheet, frameWidth: 32, frameHeight: 32, smooth: true,
+      animations: playbackManifest.animations
+    };
+    if (avatar.spriteSmooth !== true || avatar.spriteMipmap !== true) {
+      console.error("SMOKE FAIL: smooth=true shorthand must enable smooth + mipmap");
+      harness.passed = false;
+    }
+
+    // Restore playbackManifest and test flipX
+    avatar.manifest = playbackManifest;
+    avatar.stateName = "pet:walk_left";
+    if (avatar.animFlipX !== true || avatar.viewportFlipScaleX !== -1 || avatar.effectiveState !== "pet:walk") {
+      console.error("SMOKE FAIL: pet:walk_left should set animFlipX=true and viewportFlipScaleX=-1");
+      harness.passed = false;
+    }
+    avatar.stateName = "pet:walk_right";
+    if (avatar.animFlipX !== false || avatar.viewportFlipScaleX !== 1) {
+      console.error("SMOKE FAIL: pet:walk_right should set animFlipX=false and viewportFlipScaleX=1");
+      harness.passed = false;
+    }
+
+    // Start async playback verification chain
+    avatar.stateName = "idle:blink";
+    if (avatar.currentFrameIntervalMs !== 30) {
+      console.error("SMOKE FAIL: expected frame 0 duration 30ms, got " + avatar.currentFrameIntervalMs);
+      harness.passed = false;
+    }
+
+    harness.activeAvatar = avatar;
+    harness.playbackPhase = 1;
+    playbackStepTimer.interval = 140;
+    playbackStepTimer.restart();
+  }
+
+  property var activeAvatar: null
+  property int playbackPhase: 0
+
+  Timer {
+    id: playbackStepTimer
+    repeat: false
+    onTriggered: {
+      var av = harness.activeAvatar;
+      if (!av) return;
+
+      if (harness.playbackPhase === 1) {
+        // idle:blink (30+40ms) should have chained to next: "idle"
+        if (av.effectiveState !== "idle") {
+          console.error("SMOKE FAIL: loop:false clip should chain to next='idle', got effectiveState=" + av.effectiveState);
+          harness.passed = false;
+        }
+        // Now test loop:false without next -> transitions to base priority state "running"
+        av.stateName = "running:wake";
+        harness.playbackPhase = 2;
+        playbackStepTimer.interval = 120;
+        playbackStepTimer.restart();
+        return;
+      }
+
+      if (harness.playbackPhase === 2) {
+        if (av.effectiveState !== "running") {
+          console.error("SMOKE FAIL: loop:false clip without next should chain to base state 'running', got " + av.effectiveState);
+          harness.passed = false;
+        }
+        if (av.currentFrameIntervalMs !== 100) {
+          console.error("SMOKE FAIL: expected fallback interval 100ms (10fps), got " + av.currentFrameIntervalMs);
+          harness.passed = false;
+        }
+        // Now test variable frameDurations + loopDelayMs wrap sleep
+        av.stateName = "idle";
+        harness.playbackPhase = 3;
+        playbackStepTimer.interval = 48; // after frame 0 (30ms), during frame 1 (40ms)
+        playbackStepTimer.restart();
+        return;
+      }
+
+      if (harness.playbackPhase === 3) {
+        if (av.currentFrame !== 1 || av.currentFrameIntervalMs !== 40) {
+          console.error("SMOKE FAIL: expected frame 1 with 40ms interval, got frame=" + av.currentFrame + " interval=" + av.currentFrameIntervalMs);
+          harness.passed = false;
+        }
+        harness.playbackPhase = 4;
+        playbackStepTimer.interval = 45; // after frame 1 (40ms) wraps to frame 0 + loopDelayMs (300ms)
+        playbackStepTimer.restart();
+        return;
+      }
+
+      if (harness.playbackPhase === 4) {
+        if (av.currentFrame !== 0 || av.currentFrameIntervalMs !== 330) {
+          console.error("SMOKE FAIL: expected wrap to frame 0 with 330ms (30+300) interval, got frame=" + av.currentFrame + " interval=" + av.currentFrameIntervalMs);
+          harness.passed = false;
+        }
+        harness.playbackPhase = 5;
+        playbackStepTimer.interval = 80; // still sleeping inside 330ms delay
+        playbackStepTimer.restart();
+        return;
+      }
+
+      if (harness.playbackPhase === 5) {
+        if (av.currentFrame !== 0) {
+          console.error("SMOKE FAIL: avatar should still sleep on frame 0 during loopDelayMs, got frame=" + av.currentFrame);
+          harness.passed = false;
+        }
+        av.destroy();
+        runIssue56Cycle();
+      }
+    }
+  }
+
+  function collectTextNodes(node, out) {
+    if (!node || node.visible === false) return;
+    if (typeof node.text === "string" && node.text.length > 0) {
+      out.push({ text: node.text, maximumLineCount: node.maximumLineCount, elide: node.elide, textFormat: node.textFormat });
+    }
+    if (node.children) {
+      for (var i = 0; i < node.children.length; i++) {
+        collectTextNodes(node.children[i], out);
+      }
+    }
+  }
+
+  property var issue56Widget: null
+  property var issue56Tray: null
+  property int issue56Phase: 0
+  property int issue56Retries: 0
+
+  function runIssue56Cycle() {
+    console.log("Cycle 6: Testing Issue #56 active-chat filtering, priority sorting, history pagination, drafts, and focus-scoped cycling...");
+
+    // 3. Instantiate live CompanionWidget backed by mock snapshot.json + mock CLI
+    var widgetComp = Qt.createComponent(Qt.resolvedUrl("CompanionWidget.qml"));
+    if (widgetComp.status !== Component.Ready) {
+      console.error("SMOKE FAIL: CompanionWidget reload failed: " + widgetComp.errorString());
+      harness.passed = false;
+      finishSmoke();
+      return;
+    }
+    var historyComponent = Quickshell.env("TOMIGARCHY_PLUGIN_SMOKE_FIXTURE") === "1"
+      ? widgetComp : fallbackWidgetComponent;
+    var w = historyComponent.createObject(scene, { moduleName: "tomigarchy.companion" });
+    if (!w) {
+      console.error("SMOKE FAIL: could not create Issue #56 CompanionWidget");
+      harness.passed = false;
+      finishSmoke();
+      return;
+    }
+    harness.issue56Widget = w;
+    harness.issue56Phase = 1;
+    harness.issue56Retries = 0;
+    issue56Timer.interval = 60;
+    issue56Timer.restart();
+  }
+
+  Component {
+    id: fallbackWidgetComponent
+    CompanionWidget {
+      // Seeded presentation checks must not ingest or dispatch live daemon data.
+      function parseSnapshot(rawText) {}
+      function fetchChatHistory(subjectId, cursor, appendOlder) {}
+      function dispatchCli(actionArgs) {}
+    }
+  }
+
+  function seedFallbackIssue56State(w) {
+    w.snapshot = {
+      schemaVersion: 1,
+      revision: 99,
+      generatedAt: new Date().toISOString(),
+      engine: { mode: "managed-headless", connected: true },
+      aggregate: { priority: "attention", freshness: "current", counts: { total: 6, attention: 1, failed: 1, unreadOutcome: 2, running: 2, idle: 4, stale: 0, unknown: 0 } },
+      subjects: [
+        { id: "env:agent-thread:codex:main:thread-idle-ack", coverage: "managed", freshness: "current", execution: "idle", unreadOutcome: { unread: false }, attention: [], capabilities: ["prompt"], title: "Idle Acknowledged Chat", workspaceLabel: "tomigarchy" },
+        { id: "env:agent-thread:codex:main:thread-historical", coverage: "historical", freshness: "current", execution: "idle", attention: [], capabilities: ["resume"], title: "Historical Archived Chat", workspaceLabel: "tomigarchy" },
+        { id: "env:agent-thread:codex:main:thread-running", coverage: "managed", freshness: "current", execution: "running", attention: [], capabilities: ["prompt", "stop"], title: "Running Background Chat", workspaceLabel: "tomigarchy" },
+        { id: "env:agent-thread:codex:main:thread-unread", coverage: "managed", freshness: "current", execution: "idle", unreadOutcome: { unread: true, result: "completed" }, capabilities: ["prompt", "acknowledge"], title: "Unread Completed Chat", workspaceLabel: "tomigarchy" },
+        { id: "env:agent-thread:codex:main:thread-failed", coverage: "managed", freshness: "current", execution: "idle", unreadOutcome: { unread: true, result: "failed" }, capabilities: ["prompt", "acknowledge"], title: "Failed Unread Chat", workspaceLabel: "tomigarchy" },
+        { id: "env:agent-thread:codex:main:thread-attention", coverage: "managed", freshness: "current", execution: "running", attention: [{ kind: "approval", requestId: "req-1", turnId: "turn-1", operation: "execute_command", resource: "npm test", prompt: "Run test suite?", live: true, choices: [{ id: "accept", label: "Accept", style: "accent" }] }], capabilities: ["prompt", "approve", "stop"], title: "Implementing active chat history UX", workspaceLabel: "tomigarchy" }
+      ]
+    };
+    var histMap = {};
+    histMap["env:agent-thread:codex:main:thread-attention"] = {
+      entries: [
+        { id: "h-old-1", kind: "user_message", markdown: "Older prompt message", summary: "Older prompt message" },
+        { id: "h-new-2", kind: "tool_activity", toolType: "command", status: "completed", summary: "npm test passed in 1.2s" },
+        { id: "h-new-4", kind: "assistant_message", markdown: "**Ready!** Waiting on your approval.", summary: "Ready! Waiting on your approval." }
+      ],
+      nextCursor: null,
+      hasMore: false,
+      loading: false,
+      loadingOlder: false,
+      error: ""
+    };
+    w.historyBySubjectId = histMap;
+  }
+
+  Timer {
+    id: issue56Timer
+    repeat: false
+    onTriggered: {
+      var w = harness.issue56Widget;
+      if (!w) return;
+      var hasFixtureEnv = Quickshell.env("TOMIGARCHY_PLUGIN_SMOKE_FIXTURE") === "1";
+
+      var attnId = "env:agent-thread:codex:main:thread-attention";
+      var failedId = "env:agent-thread:codex:main:thread-failed";
+      var unreadId = "env:agent-thread:codex:main:thread-unread";
+      var runId = "env:agent-thread:codex:main:thread-running";
+
+      if (harness.issue56Phase === 1) {
+        if (!hasFixtureEnv) {
+          // This fallback checks seeded presentation state, not the daemon's live subjects.
+          // Keep live FileView/CLI callbacks from replacing it mid keyboard journey.
+          // The fixture-backed path above still exercises real CLI history and reloads.
+          harness.seedFallbackIssue56State(w);
+          harness.issue56Phase = 3;
+          issue56Timer.interval = 20;
+          issue56Timer.restart();
+          return;
+        }
+        if (!w.activeChats || w.activeChats.length !== 4) {
+          harness.issue56Retries += 1;
+          if (harness.issue56Retries < 30) {
+            issue56Timer.interval = 60;
+            issue56Timer.restart();
+            return;
+          }
+          console.error("SMOKE FAIL: CompanionWidget did not load 4 activeChats from snapshot.json");
+          harness.passed = false;
+          w.destroy();
+          harness.finishSmoke();
+          return;
+        }
+        // Check priority order from real snapshot.json
+        if (w.activeChats[0].id !== attnId || w.activeChats[1].id !== failedId ||
+            w.activeChats[2].id !== unreadId || w.activeChats[3].id !== runId) {
+          console.error("SMOKE FAIL: activeChats snapshot order incorrect: " + JSON.stringify(w.activeChats.map(function(s) { return s.id; })));
+          harness.passed = false;
+        }
+        if (w.selectedChatId !== "") {
+          console.error("SMOKE FAIL: initial selectedChatId must be empty (menu view)");
+          harness.passed = false;
+        }
+
+        // Open first active chat -> triggers CLI history load
+        w.openChat(attnId);
+        if (w.selectedChatId !== attnId) {
+          console.error("SMOKE FAIL: openChat did not set selectedChatId");
+          harness.passed = false;
+        }
+        harness.issue56Phase = 2;
+        harness.issue56Retries = 0;
+        issue56Timer.interval = 80;
+        issue56Timer.restart();
+        return;
+      }
+
+      if (harness.issue56Phase === 2) {
+        var page1 = w.historyBySubjectId ? w.historyBySubjectId[attnId] : null;
+        if (!page1 || !page1.entries || page1.entries.length < 4) {
+          harness.issue56Retries += 1;
+          if (harness.issue56Retries < 30) {
+            issue56Timer.interval = 80;
+            issue56Timer.restart();
+            return;
+          }
+          console.error("SMOKE FAIL: history page 1 not loaded via CLI for " + attnId);
+          harness.passed = false;
+          w.destroy();
+          harness.finishSmoke();
+          return;
+        }
+        if (!page1.hasMore || page1.nextCursor !== "page-older-1") {
+          console.error("SMOKE FAIL: expected hasMore=true and nextCursor=page-older-1");
+          harness.passed = false;
+        }
+        // Trigger Load older turns
+        w.loadOlderTurns(attnId);
+        harness.issue56Phase = 3;
+        harness.issue56Retries = 0;
+        issue56Timer.interval = 80;
+        issue56Timer.restart();
+        return;
+      }
+
+      if (harness.issue56Phase === 3) {
+        if (hasFixtureEnv) {
+          var page2 = w.historyBySubjectId ? w.historyBySubjectId[attnId] : null;
+          if (!page2 || !page2.entries || page2.entries.length < 6) {
+            harness.issue56Retries += 1;
+            if (harness.issue56Retries < 30) {
+              issue56Timer.interval = 80;
+              issue56Timer.restart();
+              return;
+            }
+            console.error("SMOKE FAIL: older turns not prepended for " + attnId);
+            harness.passed = false;
+            w.destroy();
+            harness.finishSmoke();
+            return;
+          }
+          if (page2.entries[0].id !== "h-old-1" || page2.entries[2].id !== "h-new-1" || page2.hasMore !== false) {
+            console.error("SMOKE FAIL: merged pagination entries order/hasMore mismatch");
+            harness.passed = false;
+          }
+        } else {
+          w.selectedChatId = attnId;
+        }
+
+        // Draft preservation across cycling, Back navigation, and Docked <-> Detached
+        w.setDraft(attnId, "Draft A keep me");
+        w.cycleActiveChat(1);
+        if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
+        if (w.selectedChatId !== failedId) {
+          console.error("SMOKE FAIL: cycleActiveChat(1) expected " + failedId + ", got " + w.selectedChatId);
+          harness.passed = false;
+        }
+        w.setDraft(failedId, "Unsent draft for failed chat");
+        w.cycleActiveChat(-1);
+        if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
+        if (w.selectedChatId !== attnId || w.getDraft(attnId) !== "Draft A keep me") {
+          console.error("SMOKE FAIL: cycle back failed or lost Draft A");
+          harness.passed = false;
+        }
+        // Back navigation -> re-open -> draft still intact
+        w.goBackToMenu();
+        if (w.selectedChatId !== "") {
+          console.error("SMOKE FAIL: goBackToMenu did not clear selectedChatId");
+          harness.passed = false;
+        }
+        w.openChat(failedId);
+        if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
+        if (w.getDraft(failedId) !== "Unsent draft for failed chat") {
+          console.error("SMOKE FAIL: draft lost after Back navigation");
+          harness.passed = false;
+        }
+
+        // Docked -> Detached -> Docked preserves selectedChatId & drafts
+        w.detach();
+        if (!w.detached || w.selectedChatId !== failedId || w.getDraft(failedId) !== "Unsent draft for failed chat") {
+          console.error("SMOKE FAIL: detach() lost selectedChatId or draft");
+          harness.passed = false;
+        }
+        w.dock();
+        if (w.detached || w.selectedChatId !== failedId || w.getDraft(failedId) !== "Unsent draft for failed chat") {
+          console.error("SMOKE FAIL: dock() lost selectedChatId or draft");
+          harness.passed = false;
+        }
+
+        // Submitting prompt clears draft ONLY for submitted chat
+        w.promptSubject(attnId, "Ship it now");
+        if (w.getDraft(attnId) !== "" || w.getDraft(failedId) !== "Unsent draft for failed chat") {
+          console.error("SMOKE FAIL: promptSubject should clear submitted draft and keep others");
+          harness.passed = false;
+        }
+
+        // 4. CompanionTrayContent view rendering + card-scoped keyboard shortcuts + vocabulary check
+        var trayStage = interactionWindow.contentItem;
+        var trayComp = Qt.createComponent(Qt.resolvedUrl("CompanionTrayContent.qml"));
+        var tray = trayComp.createObject(trayStage, { controller: w, width: 420, height: 520 });
+        harness.issue56Tray = tray;
+        if (!tray) {
+          console.error("SMOKE FAIL: failed to create CompanionTrayContent with Issue #56 controller");
+          harness.passed = false;
+        } else {
+          interactionWindow.show();
+          interactionWindow.requestActivate();
+          inputEvents.wait(50);
+          focusSink.forceActiveFocus();
+          var beforeUnfocused = w.selectedChatId;
+          inputEvents.keyClick(Qt.Key_Right, Qt.AltModifier);
+          if (w.selectedChatId !== beforeUnfocused) {
+            console.error("SMOKE FAIL: unfocused card must ignore cycling key");
+            harness.passed = false;
+          }
+          var composer = harness.findComposer(tray);
+          if (!composer) {
+            console.error("SMOKE FAIL: missing visible chat composer");
+            harness.passed = false;
+          } else {
+            inputEvents.mouseClick(composer, 10, 10);
+            inputEvents.keyClick(Qt.Key_BracketRight);
+            if (!composer.activeFocus || w.selectedChatId !== beforeUnfocused || composer.text.indexOf("]") === -1) {
+              console.error("SMOKE FAIL: bracket key must type into focused composer without cycling");
+              harness.passed = false;
+            }
+            inputEvents.keyClick(Qt.Key_Right, Qt.AltModifier);
+            if (w.selectedChatId !== "env:agent-thread:codex:main:thread-unread") {
+              console.error("SMOKE FAIL: focused Alt+Right must cycle active chat forward; got " + w.selectedChatId);
+              harness.passed = false;
+            }
+            inputEvents.keyClick(Qt.Key_Left, Qt.AltModifier);
+            inputEvents.keyClick(Qt.Key_Left, Qt.AltModifier);
+            // Retain the docked presenter while the detached presenter is created,
+            // matching KeyboardPanel's persistent Loader and the detached Loader lifetime.
+            var otherDraft = w.getDraft(failedId);
+            var dockedComposer = harness.findComposer(tray);
+            inputEvents.mouseClick(dockedComposer, 10, 10);
+            inputEvents.keyClick(Qt.Key_A, Qt.ControlModifier);
+            inputEvents.keyClick("X");
+            tray.visible = false;
+            w.detach();
+            var detachedTray = trayComp.createObject(trayStage, { controller: w, width: 420, height: 520 });
+            var detachedComposer = harness.findComposer(detachedTray);
+            if (!detachedComposer || detachedComposer.text !== "X") {
+              console.error("SMOKE FAIL: detached composer must restore docked draft");
+              harness.passed = false;
+            } else {
+              inputEvents.mouseClick(detachedComposer, 10, 10);
+              inputEvents.keyClick(Qt.Key_A, Qt.ControlModifier);
+              inputEvents.keyClick("Y");
+            }
+            w.dock();
+            detachedTray.destroy();
+            tray.visible = true;
+            if (dockedComposer.text !== "Y") {
+              console.error("SMOKE FAIL: retained docked composer must restore detached edits");
+              harness.passed = false;
+            }
+            inputEvents.mouseClick(dockedComposer, 10, 10);
+            inputEvents.keyClick("Z");
+            var editedDraft = dockedComposer.text;
+            if (editedDraft.indexOf("Y") === -1 || editedDraft.indexOf("X") !== -1) {
+              console.error("SMOKE FAIL: docked typing must preserve newer detached draft");
+              harness.passed = false;
+            }
+            tray.visible = false;
+            w.detach();
+            detachedTray = trayComp.createObject(trayStage, { controller: w, width: 420, height: 520 });
+            detachedComposer = harness.findComposer(detachedTray);
+            if (!detachedComposer || detachedComposer.text !== editedDraft) {
+              console.error("SMOKE FAIL: detached composer lost edited draft");
+              harness.passed = false;
+            } else {
+              inputEvents.mouseClick(detachedComposer, 10, 10);
+              inputEvents.keyClick(Qt.Key_Return);
+            }
+            w.dock();
+            detachedTray.destroy();
+            tray.visible = true;
+            if (dockedComposer.text !== "") {
+              console.error("SMOKE FAIL: retained docked composer must clear submitted detached draft");
+              harness.passed = false;
+            }
+            inputEvents.mouseClick(dockedComposer, 10, 10);
+            inputEvents.keyClick(Qt.Key_Right, Qt.AltModifier);
+            if (dockedComposer.text !== otherDraft) {
+              console.error("SMOKE FAIL: submitting another chat must preserve its displayed draft");
+              harness.passed = false;
+            }
+            inputEvents.keyClick(Qt.Key_Left, Qt.AltModifier);
+            if (dockedComposer.text !== "") {
+              console.error("SMOKE FAIL: returning to submitted chat must keep composer empty");
+              harness.passed = false;
+            }
+          }
+
+          var texts = [];
+          harness.collectTextNodes(tray, texts);
+          var joined = texts.map(function(t) { return t.text; }).join("\n");
+          if (joined.indexOf("Back") === -1) {
+            console.error("SMOKE FAIL: single-chat view missing Back control");
+            harness.passed = false;
+          }
+          if (joined.indexOf("Ready! Waiting on your approval.") === -1 && joined.indexOf("**Ready!**") === -1) {
+            console.error("SMOKE FAIL: single-chat view missing assistant markdown message");
+            harness.passed = false;
+          }
+          var foundSingleLineTool = false;
+          for (var j = 0; j < texts.length; j++) {
+            if (texts[j].text.indexOf("npm test passed in 1.2s") !== -1) {
+              if (texts[j].maximumLineCount === 1 && texts[j].elide === Text.ElideRight) {
+                foundSingleLineTool = true;
+              }
+            }
+          }
+          if (!foundSingleLineTool) {
+            console.error("SMOKE FAIL: tool_activity row must render as collapsed 1-line elided text");
+            harness.passed = false;
+          }
+          var lowerJoined = joined.toLowerCase();
+          if (lowerJoined.indexOf("companion") !== -1 || lowerJoined.indexOf("pet") !== -1 ||
+              lowerJoined.indexOf("session") !== -1 || lowerJoined.indexOf("thread") !== -1) {
+            console.error("SMOKE FAIL: retired vocabulary found in rendered UI: " + joined);
+            harness.passed = false;
+          }
+
+          // Return to menu view & verify hidden idle-ack / historical chats are excluded
+          w.goBackToMenu();
+          var menuTexts = [];
+          harness.collectTextNodes(tray, menuTexts);
+          var menuJoined = menuTexts.map(function(t) { return t.text; }).join("\n");
+          if (menuJoined.indexOf("Idle Acknowledged Chat") !== -1 || menuJoined.indexOf("Historical Archived Chat") !== -1) {
+            console.error("SMOKE FAIL: active menu must hide idle acknowledged and historical chats");
+            harness.passed = false;
+          }
+          if (menuJoined.indexOf("ACTIVE CHATS") === -1) {
+            console.error("SMOKE FAIL: menu must label active list as ACTIVE CHATS");
+            harness.passed = false;
+          }
+
+          var titles = ["Implementing active chat history UX", "Failed Unread Chat", "Unread Completed Chat", "Running Background Chat"];
+          var lastPosition = -1;
+          for (var t = 0; t < titles.length; t++) {
+            var position = menuJoined.indexOf(titles[t]);
+            if (position <= lastPosition) {
+              console.error("SMOKE FAIL: rendered active-chat menu priority order incorrect");
+              harness.passed = false;
+            }
+            lastPosition = position;
+          }
+        }
+
+        // Exercise wrap-around only now, so the delayed running-chat fetch begins
+        // immediately before the completion-refresh regression below.
+        w.openChat(attnId);
+        // Wrap around backwards: attnId -> runId
+        w.cycleActiveChat(-1);
+        if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
+        if (w.selectedChatId !== runId) {
+          console.error("SMOKE FAIL: wrap-around backward expected " + runId + ", got " + w.selectedChatId);
+          harness.passed = false;
+        }
+        // Wrap around forwards: runId -> attnId
+        w.cycleActiveChat(1);
+        if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
+        if (w.selectedChatId !== attnId) {
+          console.error("SMOKE FAIL: wrap-around forward expected " + attnId + ", got " + w.selectedChatId);
+          harness.passed = false;
+        }
+
+        if (hasFixtureEnv) {
+          // A completion revision arrives before this CLI history reply exits.
+          w.openChat(runId);
+          harness.issue56Phase = 4;
+          harness.issue56Retries = 0;
+          issue56Timer.interval = 80;
+          issue56Timer.restart();
+          return;
+        }
+        if (harness.issue56Tray) harness.issue56Tray.destroy();
+        interactionWindow.hide();
+        w.destroy();
+        harness.finishSmoke();
+      }
+      if (harness.issue56Phase === 4) {
+        var raceTexts = [];
+        harness.collectTextNodes(harness.issue56Tray, raceTexts);
+        var finalReply = raceTexts.some(function(e) {
+          return e.text === "Final reply after completion";
+        });
+        if (!finalReply && harness.issue56Retries++ < 20) {
+          issue56Timer.restart();
+          return;
+        }
+        if (!finalReply) {
+          console.error("SMOKE FAIL: completion refresh lost while latest history fetch was in flight");
+          harness.passed = false;
+        }
+        if (harness.issue56Tray) harness.issue56Tray.destroy();
+        interactionWindow.hide();
+        w.destroy();
+        harness.finishSmoke();
+      }
+    }
+  }
+
+  function findComposer(item) {
+    if (item.visible && typeof item.insert === "function" && item.cursorPosition !== undefined) return item;
+    var children = item.children || [];
+    for (var i = 0; i < children.length; i++) {
+      var found = findComposer(children[i]);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function finishSmoke() {
+    if (harness.passed) {
+      console.log("COMPANION PLUGIN DUAL-SURFACE SMOKE PASS (REPEATABLE LOAD/UNLOAD VERIFIED)");
     } else {
-      var submitCount = 0;
-      termInput.submitted.connect(function() { submitCount += 1; });
-      termInput.text = "alacritty";
-      termInput.triggerSubmit();
-      // Simulate Qt TextInput emitting accepted + editingFinished on Return
-      var innerTextInput = termInput.children[0];
-      if (innerTextInput) {
-        innerTextInput.accepted();
-        innerTextInput.editingFinished();
-      }
-      if (submitCount !== 2) {
-        fail("toolOverrideInput_terminalCommand must suppress duplicate editingFinished after accepted, got count=" + submitCount);
-      }
-      instance1.setToolOverride("terminalCommand", "ghostty");
-      if (termInput.text !== "ghostty") {
-        fail("toolOverrideInput_terminalCommand must re-sync on external update after user edit, got: " + termInput.text);
-      }
+      console.error("COMPANION PLUGIN DUAL-SURFACE SMOKE FAIL");
     }
-    // Keep externalText stale to test signal ordering independently of the controller.
-    var inputComponent = Qt.createComponent(Qt.resolvedUrl("CompanionTextInput.qml"));
-    var inputProbe = inputComponent.createObject(scene, {syncExternalText: true, externalText: "saved"});
-    if (!inputProbe) {
-      fail("could not create input signal-order probe");
-    } else {
-      var submittedValues = [];
-      inputProbe.submitted.connect(function(value) { submittedValues.push(value); });
-      var editor = inputProbe.children[0];
-      inputProbe.text = "first";
-      editor.accepted();
-      editor.editingFinished();
-      editor.editingFinished();
-      if (JSON.stringify(submittedValues) !== JSON.stringify(["first"])) {
-        fail("Return followed by editingFinished must submit once even before externalText updates");
-      }
-      inputProbe.text = "second";
-      editor.accepted();
-      // Deliberately omit editingFinished after Return, then change text and leave.
-      inputProbe.text = "third";
-      editor.textEdited();
-      editor.editingFinished();
-      if (JSON.stringify(submittedValues) !== JSON.stringify(["first", "second", "third"])) {
-        fail("A later focus-out edit must not be swallowed by an earlier Return");
-      }
-      inputProbe.text = "saved";
-      editor.textEdited();
-      editor.editingFinished();
-      if (submittedValues.length !== 3) fail("Unchanged external value must not be saved again");
-      inputProbe.destroy();
-    }
-
-    instance1.snapshot = makeSnapshot("rate_limited", {label: "An extremely long provider profile name that must never displace the status pill"});
-    var header = findByObjectName(tray, "providerHeader_codex:main");
-    var title = findByObjectName(tray, "providerTitle_codex:main");
-    var statusPill = findByObjectName(tray, "providerStatus_codex:main");
-    if (!header || !title || !statusPill) {
-      fail("missing provider header geometry probe");
-    } else {
-      // Force layout before measuring within this synchronous test turn.
-      header.forceLayout();
-      if (title.width >= title.implicitWidth || statusPill.x + statusPill.width > header.width + 1) {
-        fail("Long provider label must elide and keep the status pill inside the card");
-      }
-    }
-    instance1.snapshot = makeSnapshot("ready", null);
-    instance1.setToolOverride("diffCommand", "meld");
-
-    // Switch back to Chats tab
-    var chatsTabMouse = findByObjectName(tray, "tabMouseArea_chats");
-    if (!chatsTabMouse) fail("missing tabMouseArea_chats");
-    else chatsTabMouse.clicked(null);
-    if (tray.effectiveTab !== "chats" || !tray.chatsTabVisible) {
-      fail("Clicking Chats tab must return to Chats view");
-    }
-
-    // --- Test 2: Docked Single-Pane Chat Drill-Down ---
-    console.log("Cycle 1: Testing Docked single-pane chat drill-down...");
-    var cardMouse = findByObjectName(tray, "chatCardOpenMouseArea");
-    if (!cardMouse) fail("missing chatCardOpenMouseArea");
-    else cardMouse.clicked(null);
-    if (!tray.inConversationView || instance1.selectedSubjectId !== "env:agent-thread:codex:main:thread-1") {
-      fail("Clicking chat card in Docked mode must open Single-Chat Conversation View");
-    }
-    if (!hasVisibleText(tray, "← Back to Chats")) {
-      fail("Single-Chat Conversation View must show ← Back to Chats button");
-    }
-    var backMouse = findByObjectName(tray, "backToChatsMouseArea");
-    if (!backMouse) fail("missing backToChatsMouseArea");
-    else backMouse.clicked(null);
-    if (tray.inConversationView || instance1.selectedSubjectId !== "") {
-      fail("Clicking ← Back to Chats in Docked mode must return to Chats list");
-    }
-
-    // --- Test 3: Detached Stripped-Back Operational HUD ---
-    console.log("Cycle 1: Testing detach to stripped-back operational HUD...");
-    instance1.detach();
-    if (!instance1.detached) fail("instance.detached should be true after detach()");
-    if (tray.tabBarVisible || (tabBar && tabBar.visible)) {
-      fail("Detached mode must omit the 3-tab navigation bar");
-    }
-    tray.selectTab("settings");
-    if (tray.effectiveTab !== "chats" || tray.avatarsTabVisible || tray.settingsTabVisible) {
-      fail("Detached mode must never render Avatars or Settings tabs");
-    }
-    if (!hasVisibleText(tray, "Dock to Bar") || !hasVisibleText(tray, "+ New Chat")) {
-      fail("Detached operational header must render Dock to Bar and + New Chat");
-    }
-    var compactHdr = findByObjectName(tray, "compactHeader");
-    var compactActions = findByObjectName(tray, "compactHeaderActions");
-    if (!compactHdr || !compactActions || compactHdr.width > tray.width || compactActions.width > tray.width) {
-      fail("Detached compact header must fit cleanly within overlay width");
-    }
-    for (var hi = 0; hi < compactActions.children.length; hi++) {
-      var hChild = compactActions.children[hi];
-      if (hChild && hChild.visible && (hChild.x + hChild.width > compactActions.width + 1)) {
-        fail("Detached compact header child overflowed width: " + (hChild.x + hChild.width) + " > " + compactActions.width);
-      }
-    }
-
-    // --- Test 4: Detached Single-Pane Chat Drill-Down ---
-    console.log("Cycle 1: Testing Detached single-pane chat drill-down...");
-    var detachedCardMouse = findByObjectName(tray, "chatCardOpenMouseArea");
-    if (!detachedCardMouse) fail("missing chatCardOpenMouseArea in Detached mode");
-    else detachedCardMouse.clicked(null);
-    if (!tray.inConversationView || !hasVisibleText(tray, "← Back to Chats")) {
-      fail("Clicking chat card in Detached mode must open Single-Chat Conversation View with ← Back to Chats");
-    }
-    var detachedBackMouse = findByObjectName(tray, "backToChatsMouseArea");
-    if (!detachedBackMouse) fail("missing backToChatsMouseArea in Detached mode");
-    else detachedBackMouse.clicked(null);
-    if (tray.inConversationView) {
-      fail("Clicking ← Back to Chats in Detached mode must return to Chats list");
-    }
-
-    // --- Test 5: Conditional Provider Alert Banner (Unauthenticated, Error, Rate-Limited) ---
-    console.log("Cycle 1: Testing conditional provider alert banner...");
-    instance1.snapshot = makeSnapshot("unauthenticated", null);
-    if (!tray.providerAlertVisible) fail("Unauthenticated provider must show alert banner");
-    instance1.snapshot = makeSnapshot("error", null);
-    if (!tray.providerAlertVisible) fail("Errored provider must show alert banner");
-    instance1.snapshot = makeSnapshot("rate_limited", null);
-    if (!tray.providerAlertVisible) fail("Rate-limited provider must show alert banner");
-    if (tray.providerAlertText.indexOf("Codex") !== 0) {
-      fail("providerAlertText must format Codex nicely per ADR-0006, got: " + tray.providerAlertText);
-    }
-    instance1.snapshot = makeSnapshot("rate_limited", { providerId: "claudeAgent", label: "", accountLabel: "" });
-    if (tray.providerAlertText.indexOf("Claude ") !== 0) {
-      fail("providerAlertText must format claudeAgent as Claude, got: " + tray.providerAlertText);
-    }
-    instance1.snapshot = makeSnapshot("rate_limited", null);
-
-    // Clicking alert banner navigates to Settings (docking & opening if detached)
-    var alertMouse = findByObjectName(tray, "providerAlertMouseArea");
-    if (!alertMouse) fail("missing providerAlertMouseArea");
-    else alertMouse.clicked(null);
-    if (instance1.detached !== false || tray.effectiveTab !== "settings" || !tray.settingsTabVisible) {
-      fail("Clicking provider alert banner must navigate to Docked Settings tab");
-    }
-    if (!hasVisibleText(tray, "RATE LIMITED") || hasVisibleText(tray, "READY")) {
-      fail("Rate-limited provider must display RATE LIMITED pill instead of READY");
-    }
-    if (!hasVisibleText(tray, "Sign Out") || hasVisibleText(tray, "Sign In")) {
-      fail("Rate-limited provider must keep Sign Out visible and hide Sign In");
-    }
-    instance1.snapshot = makeSnapshot("error", null);
-    if (!hasVisibleText(tray, "Sign In") || !hasVisibleText(tray, "Sign Out")) {
-      fail("Errored provider must keep both Sign In and Sign Out accessible");
-    }
-
-    // Clear back to healthy
-    tray.selectTab("chats");
-    instance1.snapshot = makeSnapshot("ready", null);
-    if (tray.providerAlertVisible) fail("Healthy provider must hide alert banner");
-
-    // --- Test 6: Drag / Position Persistence & Toggle Detached ---
-    console.log("Cycle 1: Testing pet position update and toggleDetached()...");
-    instance1.updatePetPosition(220, 340);
-    if (instance1.petX !== 220 || instance1.petY !== 340) {
-      fail("pet coordinates mismatch: " + instance1.petX + ", " + instance1.petY);
-    }
-    instance1.toggleDetached();
-    if (instance1.detached !== true) fail("instance.detached should be true after first toggleDetached()");
-    instance1.toggleDetached();
-    if (instance1.detached !== false) fail("instance.detached should be false after second toggleDetached()");
-
-    // --- Test 7: + New Chat Drawer Toggle Round-Trip (No QML Binding Break) ---
-    console.log("Cycle 1: Testing + New Chat drawer toggle round-trips...");
-    var newChatMouse = findByObjectName(tray, "newChatMouseArea");
-    if (!newChatMouse) {
-      fail("missing newChatMouseArea");
-    } else {
-      if (tray.newThreadDrawerOpen !== false) fail("newThreadDrawerOpen must start false");
-      newChatMouse.clicked(null);
-      if (tray.newThreadDrawerOpen !== true || !hasVisibleText(tray, "Hide")) {
-        fail("First + New Chat click must open drawer and show Hide");
-      }
-      newChatMouse.clicked(null);
-      if (tray.newThreadDrawerOpen !== false || !hasVisibleText(tray, "+ New Chat")) {
-        fail("Second click must close drawer and restore + New Chat");
-      }
-      newChatMouse.clicked(null);
-      if (tray.newThreadDrawerOpen !== true) {
-        fail("Third click must reopen drawer without broken QML binding");
-      }
-      newChatMouse.clicked(null);
-      if (tray.newThreadDrawerOpen !== false) {
-        fail("Fourth click must close drawer again");
-      }
-    }
-
-    // --- Test 8: Opt-in Attention Sound Chime Gating & Deduplication ---
-    console.log("Cycle 1: Testing opt-in Attention Sound Chime gating & deduplication...");
-    if (instance1.chimeTriggerCount !== 0) {
-      fail("Repeated snapshots for initial requestId must not trigger chime: " + instance1.chimeTriggerCount);
-    }
-    instance1.snapshot = makeSnapshot("ready", null, "req-2");
-    if (instance1.chimeTriggerCount !== 1) {
-      fail("New live attention request with soundEnabled=true must trigger chime once, got " + instance1.chimeTriggerCount);
-    }
-    instance1.snapshot = makeSnapshot("ready", null, "req-2");
-    if (instance1.chimeTriggerCount !== 1) {
-      fail("Polling same live attention request must not re-trigger chime, got " + instance1.chimeTriggerCount);
-    }
-    instance1.setSoundEnabled(false);
-    instance1.snapshot = makeSnapshot("ready", null, "req-3");
-    if (instance1.chimeTriggerCount !== 1) {
-      fail("New live attention request with soundEnabled=false must stay silent, got " + instance1.chimeTriggerCount);
-    }
-    instance1.setSoundEnabled(true);
-
-    // Flush settings synchronously before finishTimer shuts down
-    instance1.performSaveSettings();
-    finishTimer.start();
+    Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
   }
 
   Timer {

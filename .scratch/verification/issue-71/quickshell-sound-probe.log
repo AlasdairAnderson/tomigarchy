@@ -1,0 +1,10 @@
+  INFO: Launching config: "/home/kingbooty/.t3/userdata/antigravity-tmp/ac0a3dfd6ddd/run-7nFmbb/tmp.fVRtrBbuaR/qs/shell.qml"
+  INFO: Shell ID: "72f534d433615a4bab5e0ad1c0a7db5d" Path ID "72f534d433615a4bab5e0ad1c0a7db5d"
+  INFO: Saving logs to "/home/kingbooty/.t3/userdata/antigravity-tmp/ac0a3dfd6ddd/run-7nFmbb/tmp.fVRtrBbuaR/runtime/quickshell/by-id/9cbs1k7cnot/log.qslog"
+ ERROR quickshell.ipc: Failed to start IPC server on path "/home/kingbooty/.t3/userdata/antigravity-tmp/ac0a3dfd6ddd/run-7nFmbb/tmp.fVRtrBbuaR/runtime/quickshell/by-id/9cbs1k7cnot/ipc.sock"
+  WARN scene: QML CompanionWidget at @CompanionWidget.qml[10:1]: Created graphical object was not placed in the graphics scene.
+  WARN: Unable to find hyprland socket. Cannot connect to hyprland.
+  INFO: Configuration Loaded
+ DEBUG qml: PACK_IDS=["starter-sentinel","good-pack"]
+ DEBUG qml: GOOD_SOUNDS={"attention":"/home/kingbooty/.t3/userdata/antigravity-tmp/ac0a3dfd6ddd/run-7nFmbb/tmp.fVRtrBbuaR/home/.local/share/tomigarchy/avatars/good/sfx/ok.ogg","pet:land":"/home/kingbooty/.t3/userdata/antigravity-tmp/ac0a3dfd6ddd/run-7nFmbb/tmp.fVRtrBbuaR/home/.local/share/tomigarchy/avatars/good/sfx/max.wav"}
+ DEBUG qml: STRICT SOUND REJECTION PASS

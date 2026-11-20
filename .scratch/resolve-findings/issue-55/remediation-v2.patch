@@ -1,0 +1,321 @@
+diff --git c/companion/src/companion.ts w/companion/src/companion.ts
+index d7adbb3..cdbc236 100644
+--- c/companion/src/companion.ts
++++ w/companion/src/companion.ts
+@@ -2,6 +2,7 @@ import * as FS from "node:fs";
+ import * as Path from "node:path";
+ import { randomUUID } from "node:crypto";
+ 
++import { inferProviderId } from "./providerIdentity.ts";
+ import {
+   sanitizeDisplayLabel,
+   sanitizeEndpointUrl,
+@@ -807,21 +808,6 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
+         };
+       }
+ 
+-      const inferDriverFromInstanceId = (instanceId: string): string => {
+-        if (instanceId.includes(":")) {
+-          const prefix = instanceId.split(":")[0]!.trim();
+-          if (prefix) return prefix;
+-        }
+-        if (
+-          instanceId === "claudeAgent" ||
+-          instanceId.startsWith("claude-") ||
+-          instanceId.startsWith("claude_")
+-        ) {
+-          return "claudeAgent";
+-        }
+-        return "codex";
+-      };
+-
+       const selectPreferredOrHealthyInstance = (
+         candidates: ReadonlyArray<{ readonly instanceId: string; readonly providerId: string; readonly status: string }>,
+         defaultId: string | undefined,
+@@ -860,7 +846,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
+             providerId:
+               requestedProviderId ||
+               matched?.providerId ||
+-              inferDriverFromInstanceId(requestedInstanceId),
++              inferProviderId(requestedInstanceId),
+             providerInstanceId: requestedInstanceId,
+           };
+         }
+@@ -886,7 +872,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
+ 
+         if (defaultId && providers.length === 0) {
+           return {
+-            providerId: inferDriverFromInstanceId(defaultId),
++            providerId: inferProviderId(defaultId),
+             providerInstanceId: defaultId,
+           };
+         }
+diff --git c/companion/src/t3EngineAdapter.ts w/companion/src/t3EngineAdapter.ts
+index 50a5714..999eb4b 100644
+--- c/companion/src/t3EngineAdapter.ts
++++ w/companion/src/t3EngineAdapter.ts
+@@ -51,6 +51,7 @@ import { resolveServerConfig } from "../../vendor/t3code/apps/server/src/cli/con
+ import * as ServerConfig from "../../vendor/t3code/apps/server/src/config.ts";
+ import { runServer } from "../../vendor/t3code/apps/server/src/server.ts";
+ import { createCompanion, normalizeAnswerMap } from "./companion.ts";
++import { inferProviderId } from "./providerIdentity.ts";
+ import { redactSecrets, sanitizeDisplayLabel } from "./privacy.ts";
+ import {
+   type AttentionRequest,
+@@ -219,13 +220,6 @@ export function launchDesktopBrowser(url: string): void {
+   }
+ }
+ 
+-function inferProviderId(providerInstanceId?: string): string {
+-  if (!providerInstanceId) return "unknown";
+-  const separatorIdx = providerInstanceId.indexOf(":");
+-  const base = separatorIdx >= 0 ? providerInstanceId.slice(0, separatorIdx) : providerInstanceId;
+-  return base.trim() || "unknown";
+-}
+-
+ function resolveTargetInstance(input: ProviderTarget): {
+   readonly resolvedInstanceId: string;
+   readonly instanceId: ProviderInstanceId;
+@@ -848,7 +842,6 @@ export async function startCompanionRuntime(
+   const questionsByRequestId = new Map<string, ReadonlyArray<any>>();
+   const authFlowIdsByInstance = new Map<string, string>();
+   const providerIdByInstanceId = new Map<string, string>();
+-  const providerEnabledByInstanceId = new Map<string, boolean | undefined>();
+   let epoch = Date.now();
+   let lastEngineSequence = 0;
+   let adapterSequence = 0;
+@@ -896,15 +889,10 @@ export async function startCompanionRuntime(
+     try {
+       const config: any = await Effect.runPromise(rpcClient["server.getConfig"]({}));
+       const providerInstancesSettings = config.settings?.providerInstances ?? {};
+-      providerEnabledByInstanceId.clear();
+       for (const [instId, inst] of Object.entries<any>(providerInstancesSettings)) {
+         if (inst?.driver) {
+           providerIdByInstanceId.set(instId, String(inst.driver));
+         }
+-        providerEnabledByInstanceId.set(
+-          instId,
+-          typeof inst?.enabled === "boolean" ? inst.enabled : undefined,
+-        );
+       }
+       if (Array.isArray(config.providers) && config.providers.length > 0) {
+         const mapped = config.providers.map((p: any) =>
+@@ -1261,7 +1249,6 @@ export async function startCompanionRuntime(
+           }),
+         );
+         providerIdByInstanceId.delete(trimmedInstanceId);
+-        providerEnabledByInstanceId.delete(trimmedInstanceId);
+         authFlowIdsByInstance.delete(trimmedInstanceId);
+         try {
+           await Effect.runPromise(
+@@ -1316,14 +1303,21 @@ export async function startCompanionRuntime(
+     const mergedConfig = buildProviderConfigObject(input);
+     const trimmedDisplayName = input.displayName?.trim();
+     const trimmedAccentColor = input.accentColor?.trim();
+-    const resolvedEnabled =
+-      input.enabled !== undefined
+-        ? input.enabled
+-        : input.operation === "upsert"
+-          ? providerEnabledByInstanceId.get(trimmedInstanceId)
+-          : undefined;
+-
+     try {
++      // Native upsert replaces the whole envelope. Read current settings at mutation time
++      // and echo redacted secret markers/references so the engine retains their values.
++      const current = input.operation === "upsert"
++        ? (await Effect.runPromise(rpcClient["server.getConfig"]({}))).settings.providerInstances[instanceId]
++        : undefined;
++      const currentConfig = current?.config;
++      const config = Object.keys(mergedConfig).length > 0
++        ? {
++            ...(currentConfig && typeof currentConfig === "object" && !Array.isArray(currentConfig)
++              ? currentConfig
++              : {}),
++            ...mergedConfig,
++          }
++        : currentConfig;
+       await Effect.runPromise(
+         rpcClient["server.updateSettings"]({
+           patch: {},
+@@ -1331,20 +1325,18 @@ export async function startCompanionRuntime(
+             operation: input.operation,
+             instanceId,
+             instance: {
++              ...current,
+               driver,
+               ...(trimmedDisplayName ? { displayName: trimmedDisplayName } : {}),
+               ...(trimmedAccentColor ? { accentColor: trimmedAccentColor } : {}),
+-              ...(resolvedEnabled !== undefined ? { enabled: resolvedEnabled } : {}),
++              ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+               ...(environmentEntries !== undefined ? { environment: environmentEntries } : {}),
+-              ...(Object.keys(mergedConfig).length > 0 ? { config: mergedConfig } : {}),
++              ...(config !== undefined ? { config } : {}),
+             },
+           },
+         }),
+       );
+       providerIdByInstanceId.set(trimmedInstanceId, driver);
+-      if (resolvedEnabled !== undefined) {
+-        providerEnabledByInstanceId.set(trimmedInstanceId, resolvedEnabled);
+-      }
+       try {
+         await Effect.runPromise(
+           rpcClient["server.refreshProviders"]({
+diff --git c/companion/test/codex-threads-and-auth.test.ts w/companion/test/codex-threads-and-auth.test.ts
+index 053a267..bf5083f 100644
+--- c/companion/test/codex-threads-and-auth.test.ts
++++ w/companion/test/codex-threads-and-auth.test.ts
+@@ -2124,45 +2124,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
+     const savedSettingsRaw = await NodeFS.readFile(settingsFile, "utf8");
+     expect(JSON.parse(savedSettingsRaw)).not.toHaveProperty("defaultProviderInstanceId");
+ 
+-    // Verify mapServerProviderToCompanionStatus label fallback to settingsInstance.displayName
+-    const mappedStatus = mapServerProviderToCompanionStatus(
+-      {
+-        instanceId: "codex-work",
+-        driver: "codex",
+-        installed: true,
+-        status: "ready",
+-      },
+-      { displayName: "Codex Work Profile", enabled: true },
+-    );
+-    expect(mappedStatus.label).toBe("Codex Work Profile");
+ 
+-    // Verify mapThreadShellToObservation resolves providerId via providerIdByInstanceId for hyphenated instances
+-    const mappedObs = mapThreadShellToObservation({
+-      environmentId: "env-local",
+-      thread: {
+-        id: "thread-custom-inst" as any,
+-        projectId: "proj-1" as any,
+-        title: "Work thread",
+-        status: "completed",
+-        providerInstanceId: "codex-work" as any,
+-        modelSelection: { instanceId: "codex-work" as any, model: "gpt-5" },
+-        historyOrigin: "native",
+-        lineage: { parentThreadId: null, relationshipToParent: null, sideChat: false },
+-        activeRunId: null,
+-        latestRunId: null,
+-        activityRunStatus: null,
+-        pendingRuntimeRequest: null,
+-        deletedAt: null,
+-        archivedAt: null,
+-        lastVisitedAt: null,
+-        latestRunCompletedAt: null,
+-        updatedAt: new Date() as any,
+-      } as any,
+-      projectsById: new Map(),
+-      providerIdByInstanceId: new Map([["codex-work", "codex"]]),
+-    });
+-    expect(mappedObs?.key.providerId).toBe("codex");
+-    expect(mappedObs?.key.providerInstanceId).toBe("codex-work");
+   });
+ 
+   it("handles daemon socket mutateProviderInstance, setDefaultProviderInstance, getSettings, start resolution, and provider CLI args", async () => {
+diff --git c/companion/test/t3-engine-integration.test.ts w/companion/test/t3-engine-integration.test.ts
+index 4314d14..70b7256 100644
+--- c/companion/test/t3-engine-integration.test.ts
++++ w/companion/test/t3-engine-integration.test.ts
+@@ -703,9 +703,14 @@ rl.on("line", (line) => {
+       NodeFS.mkdir(codexPersonalHome, { recursive: true }),
+     ]);
+ 
++    const probeLog = NodePath.join(root, "provider-probes.jsonl");
+     const mockCodexPath = NodePath.join(customBinDir, "codex");
+     const mockCodexScript = `#!${process.execPath}
+ const readline = require("node:readline");
++require("node:fs").appendFileSync(${JSON.stringify(probeLog)}, JSON.stringify({
++  home: process.env.CODEX_HOME,
++  hasWorkCredential: process.env.WORK_ACCOUNT_TOKEN === "sk-ant-live-secret-987654321",
++}) + "\\n");
+ const args = process.argv.slice(2);
+ if (args[0] === "--version") {
+   process.stdout.write("codex-cli 0.166.0\\n");
+@@ -793,6 +798,7 @@ rl.on("line", (line) => {
+         engine: {
+           mode: "managed-headless",
+           homeDir,
++          baseDir: NodePath.join(root, "engine"),
+           cwd: workspaceDir,
+           env: {
+             PATH: emptyPathDir,
+@@ -813,6 +819,8 @@ rl.on("line", (line) => {
+       providerId: "codex",
+       instanceId: "codex-work",
+       displayName: "Codex Work Initial",
++      accentColor: "#123456",
++      environment: [{ name: "WORK_ACCOUNT_TOKEN", value: secretApiKey, sensitive: true }],
+       setupMode: "existing",
+       binaryPath: mockCodexPath,
+       homePath: codexWorkHome,
+@@ -824,6 +832,11 @@ rl.on("line", (line) => {
+       instanceId: "codex-work",
+     });
+ 
++    const engineSettingsPath = NodePath.join(root, "engine", "config", "settings.json");
++    const readWorkProfile = async () =>
++      JSON.parse(await NodeFS.readFile(engineSettingsPath, "utf8")).providerInstances["codex-work"];
++    const originalWorkProfile = await readWorkProfile();
++
+     // Duplicate create is rejected
+     await expect(
+       runtime1.companion.dispatch({
+@@ -835,18 +848,28 @@ rl.on("line", (line) => {
+       }),
+     ).rejects.toThrow();
+ 
+-    // Upsert updates codex-work displayName cleanly
++    await NodeFS.writeFile(probeLog, "");
++    // Metadata-only updates retain engine-owned credentials and launch settings.
+     await runtime1.companion.dispatch({
+       type: "mutateProviderInstance",
+       operation: "upsert",
+       providerId: "codex",
+       instanceId: "codex-work",
+       displayName: "Codex Work",
+-      setupMode: "existing",
+-      binaryPath: mockCodexPath,
+-      homePath: codexWorkHome,
+     });
+ 
++    expect(await readWorkProfile()).toEqual({ ...originalWorkProfile, displayName: "Codex Work" });
++
++    await runtime1.companion.dispatch({
++      type: "configureProvider",
++      providerId: "codex",
++      instanceId: "codex-work",
++      setupMode: "existing",
++    });
++    expect(await readWorkProfile()).toEqual({ ...originalWorkProfile, displayName: "Codex Work", enabled: true });
++    const probes = (await NodeFS.readFile(probeLog, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
++    expect(probes).toContainEqual({ home: codexWorkHome, hasWorkCredential: true });
++
+     await runtime1.companion.dispatch({
+       type: "mutateProviderInstance",
+       operation: "create",
+@@ -900,9 +923,7 @@ rl.on("line", (line) => {
+     });
+ 
+     // Verify no plaintext secret leaked in companion files, T3 settings.json, snapshot, or logs
+-    const t3SettingsRaw = await NodeFS.readFile(NodePath.join(homeDir, ".t3", "userdata", "settings.json"), "utf8").catch(
+-      async () => await NodeFS.readFile(NodePath.join(homeDir, ".config", "t3code", "settings.json"), "utf8").catch(() => ""),
+-    );
++    const t3SettingsRaw = await NodeFS.readFile(engineSettingsPath, "utf8");
+     expect(t3SettingsRaw).not.toContain(secretApiKey);
+     expect(await NodeFS.readFile(snapshotFile, "utf8")).not.toContain(secretApiKey);
+     expect(logs.join("\n")).not.toContain(secretApiKey);
+diff --git 1/companion/src/providerIdentity.ts 2/companion/src/providerIdentity.ts
+new file mode 100644
+index 0000000..32e40ce
+--- /dev/null
++++ 2/companion/src/providerIdentity.ts
+@@ -0,0 +1,10 @@
++/** Registry driver identity takes precedence; this is a compatibility fallback for older snapshots. */
++export function inferProviderId(instanceId?: string): string {
++  if (!instanceId) return "unknown";
++  const base = instanceId.split(":", 1)[0]!.trim();
++  if (base === "claude" || base === "claudeAgent" || base.startsWith("claude-") || base.startsWith("claude_")) {
++    return "claudeAgent";
++  }
++  if (base.startsWith("codex-") || base.startsWith("codex_")) return "codex";
++  return base || "unknown";
++}

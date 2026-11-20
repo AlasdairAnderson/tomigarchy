@@ -3,8 +3,10 @@ import QtQuick.Controls
 import qs.Commons as Commons
 import "AvatarLoader.js" as Helpers
 
-Item {
+FocusScope {
   id: root
+  focus: true
+  Keys.priority: Keys.BeforeItem
 
   property var controller: null
   signal closeRequested()
@@ -13,7 +15,7 @@ Item {
   property string _localSelectedSubjectId: ""
   readonly property bool newThreadDrawerOpen: chatsView.newThreadDrawerOpen
 
-  readonly property var snapshot: controller ? controller.snapshot : null
+  property var snapshot: controller ? controller.snapshot : null
   readonly property string companionState: controller ? controller.companionState : "stale"
   readonly property string companionSummary: controller ? controller.companionSummary : "Offline · Stale"
   readonly property var activeAvatarManifest: controller ? controller.activeAvatarManifest : null
@@ -67,9 +69,17 @@ Item {
     }
   }
 
-  implicitHeight: trayColumn.implicitHeight
+  function submitAcknowledge(subjectId) {
+    if (controller && typeof controller.acknowledgeSubject === "function") {
+      controller.acknowledgeSubject(subjectId)
+    }
+  }
 
+  implicitHeight: root.inConversationView ? Commons.Style.space(560) : trayColumn.implicitHeight
+
+  // ========================================================= MENU VIEW
   Flickable {
+    id: menuFlickable
     anchors.fill: parent
     contentHeight: trayColumn.implicitHeight
     clip: true
@@ -211,6 +221,7 @@ Item {
       // =====================================================================
       CompanionChatsView {
         id: chatsView
+        conversationHeight: Math.max(Commons.Style.space(240), root.height - dockedHero.implicitHeight - dockedTabBar.height - Commons.Style.space(30))
         visible: root.chatsTabVisible
         width: parent.width
         controller: root.controller
@@ -246,4 +257,5 @@ Item {
       }
     }
   }
+
 }

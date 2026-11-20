@@ -14,6 +14,16 @@ PanelWindow {
   readonly property int petSize: Commons.Style.space(56)
   readonly property string uiFont: controller ? controller.uiFont : Commons.Style.font.family
 
+  onOverlayOpenChanged: {
+    if (overlayOpen) {
+      Qt.callLater(function() {
+        if (petWindow.overlayOpen) {
+          trayContent.forceActiveFocus()
+        }
+      })
+    }
+  }
+
   visible: controller ? controller.detached : false
   screen: controller && controller.petScreen ? controller.petScreen : (Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
   color: "transparent"

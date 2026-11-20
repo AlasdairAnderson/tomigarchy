@@ -1,0 +1,5 @@
+{
+  "name": "local-omarchy",
+  "toolchain": "node-26.13.0_pnpm-12.18.0_quickshell-0.3.2-2b4501a",
+  "configuration": "tomigarchy-issue-56-local-isolated-home-xdg"
+}

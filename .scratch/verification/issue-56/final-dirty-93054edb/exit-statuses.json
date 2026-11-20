@@ -1,0 +1,12 @@
+{
+  "ui-probe-restart": 0,
+  "ui-probe-final": 0,
+  "smoke": 0,
+  "packaging": 0,
+  "cli-invalid": 1,
+  "plugin": 0,
+  "python": 0,
+  "ui-probe": 0,
+  "npm-test": 1,
+  "typecheck": 0
+}
