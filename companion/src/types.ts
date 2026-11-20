@@ -179,6 +179,7 @@ export type SourceEventInput =
     };
 
 export type ApprovalDecision = "accept" | "acceptForSession" | "decline" | "cancel";
+export type CompanionRuntimeMode = "approval-required" | "auto-accept-edits" | "auto" | "full-access";
 
 export type SubjectCommand =
   | {
@@ -219,6 +220,8 @@ export type SubjectCommand =
       readonly cwd: string;
       readonly prompt: string;
       readonly title?: string;
+      readonly runtimeMode?: CompanionRuntimeMode;
+      readonly model?: string;
     }
   | {
       readonly type: "resume";
@@ -430,6 +433,8 @@ export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandle
     readonly cwd: string;
     readonly prompt: string;
     readonly title?: string;
+    readonly runtimeMode?: CompanionRuntimeMode;
+    readonly model?: string;
   }) => Promise<SubjectKey>;
   readonly resume?: (input: {
     readonly subjectKey: SubjectKey;

@@ -13,6 +13,7 @@ import {
   AuthTokenExchangeGrantType,
   CommandId,
   DEFAULT_MODEL,
+  DEFAULT_MODEL_BY_PROVIDER,
   ExecutionEnvironmentDescriptor,
   isListedThreadLineage,
   MessageId,
@@ -25,6 +26,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceEnvironmentVariableName,
   ProviderInstanceId,
+  type RuntimeMode,
   RuntimeRequestId,
   ThreadId,
   WsRpcGroup,
@@ -152,6 +154,59 @@ export const PERMISSION_REQUEST_KINDS: ReadonlySet<string> = new Set([
   "file-read",
   "mcp-elicitation",
 ]);
+
+export const SUPPORTED_START_PROVIDERS: ReadonlySet<string> = new Set(
+  Object.keys(DEFAULT_MODEL_BY_PROVIDER),
+);
+
+const VALID_APPROVAL_DECISIONS: ReadonlySet<string> = new Set([
+  "accept",
+  "acceptForSession",
+  "decline",
+  "cancel",
+]);
+
+export interface PendingApprovalDetails {
+  readonly prompt?: string;
+  readonly reason?: string;
+  readonly appName?: string;
+  readonly requestKind?: string;
+  readonly options?: ReadonlyArray<{
+    readonly decision?: string;
+    readonly id?: string;
+    readonly label?: string;
+  }>;
+}
+
+export function resolveDefaultModelForProvider(input: {
+  readonly providerId: string;
+  readonly instanceId?: string;
+  readonly requestedModel?: string;
+  readonly providerModelsByInstanceId?: ReadonlyMap<
+    string,
+    ReadonlyArray<{ readonly slug: string; readonly isDefault?: boolean }>
+  >;
+}): string {
+  const explicit = input.requestedModel?.trim();
+  if (explicit) {
+    return explicit;
+  }
+  const instanceKey = input.instanceId ?? input.providerId;
+  const reportedModels = input.providerModelsByInstanceId?.get(instanceKey);
+  const reportedDefault = reportedModels?.find((m) => m.isDefault && m.slug.trim().length > 0)?.slug;
+  if (reportedDefault) {
+    return reportedDefault;
+  }
+  const driverDefault = DEFAULT_MODEL_BY_PROVIDER[input.providerId as ProviderDriverKind];
+  if (driverDefault) {
+    return driverDefault;
+  }
+  const firstReported = reportedModels?.find((m) => m.slug.trim().length > 0)?.slug;
+  if (firstReported) {
+    return firstReported;
+  }
+  return DEFAULT_MODEL;
+}
 
 export function isValidDirectory(path: string): boolean {
   try {
@@ -367,6 +422,7 @@ export function mapThreadShellToObservation(input: {
   readonly projectsById: ReadonlyMap<string, OrchestrationProjectShell>;
   readonly threadsById?: ReadonlyMap<string, OrchestrationV2ThreadShell>;
   readonly questionsByRequestId?: ReadonlyMap<string, ReadonlyArray<any>>;
+  readonly approvalDetailsByRequestId?: ReadonlyMap<string, PendingApprovalDetails>;
   readonly providerIdByInstanceId?: ReadonlyMap<string, string>;
 }): SourceSubjectObservation | null {
   const {
@@ -375,6 +431,7 @@ export function mapThreadShellToObservation(input: {
     projectsById,
     threadsById,
     questionsByRequestId,
+    approvalDetailsByRequestId,
     providerIdByInstanceId,
   } = input;
   if (thread.deletedAt !== null || thread.archivedAt !== null) {
@@ -453,6 +510,7 @@ export function mapThreadShellToObservation(input: {
     let choices: Array<{ readonly id: string; readonly label: string }> | undefined;
     let summary: string;
     let prompt: string;
+    let resource: string = thread.title;
     let questionId: string | undefined;
     let questionHeader: string | undefined;
 
@@ -473,13 +531,39 @@ export function mapThreadShellToObservation(input: {
         prompt = `Question awaiting response on ${thread.title}`;
       }
     } else {
-      summary = `Approval required (${thread.pendingRuntimeRequest.kind})`;
-      prompt = `Approve ${thread.pendingRuntimeRequest.kind} operation for ${thread.title}?`;
-      choices = [
-        { id: "accept", label: "Approve" },
-        { id: "acceptForSession", label: "Approve for Chat" },
-        { id: "decline", label: "Deny" },
-      ];
+      const approvalDetail = approvalDetailsByRequestId?.get(thread.pendingRuntimeRequest.id);
+      const detailPrompt = approvalDetail?.prompt?.trim() || pendingSummary.prompt?.trim();
+      const detailReason = approvalDetail?.reason?.trim() || pendingSummary.reason?.trim();
+      const detailAppName = approvalDetail?.appName?.trim() || pendingSummary.appName?.trim();
+      const rawOptions = approvalDetail?.options ?? pendingSummary.options;
+      if (detailAppName) {
+        resource = detailAppName;
+      }
+      summary = detailReason
+        ? `Approval required (${thread.pendingRuntimeRequest.kind}): ${detailReason}`
+        : `Approval required (${thread.pendingRuntimeRequest.kind})`;
+      prompt =
+        detailPrompt ||
+        detailReason ||
+        `Approve ${thread.pendingRuntimeRequest.kind} operation for ${thread.title}?`;
+      const mappedOptions = Array.isArray(rawOptions)
+        ? rawOptions
+            .map((opt: any) => {
+              const rawDecision = String(opt?.decision ?? opt?.id ?? "").trim();
+              const id = rawDecision === "acceptAlways" ? "acceptForSession" : rawDecision;
+              const label = String(opt?.label ?? id).trim();
+              return VALID_APPROVAL_DECISIONS.has(id) && label ? { id, label } : null;
+            })
+            .filter((opt): opt is { readonly id: string; readonly label: string } => opt !== null)
+        : [];
+      choices =
+        mappedOptions.length > 0
+          ? mappedOptions
+          : [
+              { id: "accept", label: "Approve" },
+              { id: "acceptForSession", label: "Approve for Chat" },
+              { id: "decline", label: "Deny" },
+            ];
     }
 
     attention.push({
@@ -490,7 +574,7 @@ export function mapThreadShellToObservation(input: {
       live: !isHistoricalImport,
       summary,
       operation: thread.pendingRuntimeRequest.kind,
-      resource: thread.title,
+      resource,
       scope: isUserInput ? "turn" : "permission",
       prompt,
       ...(choices !== undefined ? { choices } : {}),
@@ -1140,23 +1224,74 @@ export async function startCompanionRuntime(
   const projectsById = new Map<string, OrchestrationProjectShell>();
   const threadsById = new Map<string, OrchestrationV2ThreadShell>();
   const questionsByRequestId = new Map<string, ReadonlyArray<any>>();
+  const approvalDetailsByRequestId = new Map<string, PendingApprovalDetails>();
+  const inFlightRequestDetails = new Set<string>();
   const authFlowIdsByInstance = new Map<string, string>();
   const providerIdByInstanceId = new Map<string, string>();
+  const knownEngineDrivers = new Set<string>(SUPPORTED_START_PROVIDERS);
+  const providerModelsByInstanceId = new Map<
+    string,
+    ReadonlyArray<{ readonly slug: string; readonly isDefault?: boolean }>
+  >();
+  let latestProviderInstancesSettings: Record<string, any> = {};
+  let latestRawProviders: ReadonlyArray<any> = [];
   let epoch = Date.now();
   let lastEngineSequence = 0;
   let adapterSequence = 0;
 
-  const resolveQuestionsForThread = async (threadId: string, requestId: string) => {
+  const clearCachedRequestDetails = (requestId: string | undefined) => {
+    if (!requestId) return;
+    questionsByRequestId.delete(requestId);
+    approvalDetailsByRequestId.delete(requestId);
+  };
+
+  const resolvePendingRuntimeRequestDetails = async (
+    threadId: string,
+    requestId: string,
+    requestKind: string,
+  ) => {
+    const isUserInput = requestKind === "user_input";
+    const isApproval = PERMISSION_REQUEST_KINDS.has(requestKind);
+    if (!isUserInput && !isApproval) return;
+    if (isUserInput && questionsByRequestId.has(requestId)) return;
+    if (isApproval && approvalDetailsByRequestId.has(requestId)) return;
+    if (inFlightRequestDetails.has(requestId)) return;
+
+    inFlightRequestDetails.add(requestId);
     try {
       const projection: any = await Effect.runPromise(
         rpcClient["orchestration.getThreadProjection"]({ threadId: ThreadId.make(threadId) }),
       );
       const items: any[] = projection?.turnItems ?? [];
-      const userInputItem =
-        items.findLast?.((ti: any) => ti.type === "user_input_request" && ti.requestId === requestId) ??
-        items.filter((ti: any) => ti.type === "user_input_request" && ti.requestId === requestId).pop();
-      if (userInputItem?.questions && userInputItem.questions.length > 0) {
-        questionsByRequestId.set(requestId, userInputItem.questions);
+      let updated = false;
+
+      if (isUserInput) {
+        const userInputItem =
+          items.findLast?.((ti: any) => ti.type === "user_input_request" && ti.requestId === requestId) ??
+          items.filter((ti: any) => ti.type === "user_input_request" && ti.requestId === requestId).pop();
+        if (userInputItem?.questions && userInputItem.questions.length > 0) {
+          questionsByRequestId.set(requestId, userInputItem.questions);
+          updated = true;
+        }
+      } else if (isApproval) {
+        const approvalItem =
+          items.findLast?.((ti: any) => ti.type === "approval_request" && ti.requestId === requestId) ??
+          items.filter((ti: any) => ti.type === "approval_request" && ti.requestId === requestId).pop();
+        if (approvalItem) {
+          approvalDetailsByRequestId.set(requestId, {
+            ...(typeof approvalItem.prompt === "string" ? { prompt: approvalItem.prompt } : {}),
+            ...(typeof approvalItem.reason === "string" ? { reason: approvalItem.reason } : {}),
+            ...(typeof approvalItem.appName === "string" ? { appName: approvalItem.appName } : {}),
+            ...(typeof approvalItem.requestKind === "string"
+              ? { requestKind: approvalItem.requestKind }
+              : {}),
+            ...(Array.isArray(approvalItem.options) ? { options: approvalItem.options } : {}),
+          });
+          updated = true;
+        }
+      }
+
+      if (updated) {
         const thread = threadsById.get(threadId);
         if (thread && thread.pendingRuntimeRequest?.id === requestId) {
           adapterSequence += 1;
@@ -1166,6 +1301,7 @@ export async function startCompanionRuntime(
             projectsById,
             threadsById,
             questionsByRequestId,
+            approvalDetailsByRequestId,
             providerIdByInstanceId,
           });
           if (mapped) {
@@ -1173,7 +1309,7 @@ export async function startCompanionRuntime(
               sourceId: T3_ENGINE_SOURCE_ID,
               epoch,
               sequence: adapterSequence,
-              eventId: `questions-${requestId}-${Date.now()}`,
+              eventId: `request-details-${requestId}-${Date.now()}`,
               kind: "subject.upsert",
               subject: mapped,
             });
@@ -1182,55 +1318,106 @@ export async function startCompanionRuntime(
       }
     } catch {
       /* non-fatal fallback */
+    } finally {
+      inFlightRequestDetails.delete(requestId);
     }
+  };
+
+  const projectProvidersSnapshot = (
+    rawProviders: ReadonlyArray<any>,
+    providerInstancesSettings: Record<string, any>,
+  ): ReadonlyArray<CompanionProviderStatus> => {
+    for (const [instId, inst] of Object.entries<any>(providerInstancesSettings)) {
+      if (inst?.driver) {
+        providerIdByInstanceId.set(instId, String(inst.driver));
+        knownEngineDrivers.add(String(inst.driver));
+      }
+    }
+    if (Array.isArray(rawProviders) && rawProviders.length > 0) {
+      const mapped = rawProviders.map((p: any) => {
+        const instanceKey = String(p.instanceId ?? p.id ?? p.driver ?? p.providerId ?? "");
+        if (instanceKey && Array.isArray(p.models)) {
+          const models = p.models
+            .filter((m: any) => typeof m?.slug === "string" && m.slug.trim().length > 0)
+            .map((m: any) => ({
+              slug: String(m.slug).trim(),
+              ...(m.isDefault === true ? { isDefault: true } : {}),
+            }));
+          if (models.length > 0) {
+            providerModelsByInstanceId.set(instanceKey, models);
+          }
+        }
+        return mapServerProviderToCompanionStatus(p, providerInstancesSettings[p.instanceId]);
+      });
+      for (const item of mapped) {
+        providerIdByInstanceId.set(item.instanceId, item.providerId);
+        knownEngineDrivers.add(item.providerId);
+      }
+      return mapped;
+    }
+    const settingKeys = Object.keys(providerInstancesSettings);
+    if (settingKeys.length > 0) {
+      const mapped = settingKeys.map((instId) => {
+        const inst = providerInstancesSettings[instId];
+        return mapServerProviderToCompanionStatus(
+          {
+            instanceId: instId,
+            driver: inst.driver ?? inferProviderId(instId),
+            displayName: inst.displayName,
+            installed: true,
+            enabled: inst.enabled !== false,
+            status: inst.enabled === false ? "unconfigured" : "ready",
+          },
+          inst,
+        );
+      });
+      for (const item of mapped) {
+        providerIdByInstanceId.set(item.instanceId, item.providerId);
+        knownEngineDrivers.add(item.providerId);
+      }
+      return mapped;
+    }
+    return [];
   };
 
   const fetchProviderStatus = async (): Promise<ReadonlyArray<CompanionProviderStatus>> => {
     try {
       const config: any = await Effect.runPromise(rpcClient["server.getConfig"]({}));
-      const providerInstancesSettings = config.settings?.providerInstances ?? {};
-      for (const [instId, inst] of Object.entries<any>(providerInstancesSettings)) {
-        if (inst?.driver) {
-          providerIdByInstanceId.set(instId, String(inst.driver));
-        }
-      }
-      if (Array.isArray(config.providers) && config.providers.length > 0) {
-        const mapped = config.providers.map((p: any) =>
-          mapServerProviderToCompanionStatus(p, providerInstancesSettings[p.instanceId]),
-        );
-        for (const item of mapped) {
-          providerIdByInstanceId.set(item.instanceId, item.providerId);
-        }
-        return mapped;
-      }
-      const settingKeys = Object.keys(providerInstancesSettings);
-      if (settingKeys.length > 0) {
-        const mapped = settingKeys.map((instId) => {
-          const inst = providerInstancesSettings[instId];
-          return mapServerProviderToCompanionStatus(
-            {
-              instanceId: instId,
-              driver: inst.driver ?? inferProviderId(instId),
-              displayName: inst.displayName,
-              installed: true,
-              enabled: inst.enabled !== false,
-              status: inst.enabled === false ? "unconfigured" : "ready",
-            },
-            inst,
-          );
-        });
-        for (const item of mapped) {
-          providerIdByInstanceId.set(item.instanceId, item.providerId);
-        }
-        return mapped;
-      }
-      return [];
+      latestProviderInstancesSettings = config.settings?.providerInstances ?? {};
+      latestRawProviders = Array.isArray(config.providers) ? config.providers : [];
+      return projectProvidersSnapshot(latestRawProviders, latestProviderInstancesSettings);
     } catch {
       return [];
     }
   };
 
   await fetchProviderStatus();
+
+  const configStreamFiber = Effect.runFork(
+    rpcClient["subscribeServerConfig"]({}).pipe(
+      Stream.runForEach((event: any) =>
+        Effect.sync(() => {
+          if (disposed) return;
+          if (event?.type === "snapshot" && event.config) {
+            latestProviderInstancesSettings = event.config.settings?.providerInstances ?? {};
+            latestRawProviders = Array.isArray(event.config.providers) ? event.config.providers : [];
+          } else if (event?.type === "providerStatuses" && Array.isArray(event.payload?.providers)) {
+            latestRawProviders = event.payload.providers;
+          } else if (event?.type === "settingsUpdated" && event.payload?.settings) {
+            latestProviderInstancesSettings = event.payload.settings.providerInstances ?? {};
+          } else {
+            return;
+          }
+          const providers = projectProvidersSnapshot(
+            latestRawProviders,
+            latestProviderInstancesSettings,
+          );
+          companion.setEngineStatus({ providers });
+        }),
+      ),
+      Effect.catchCause(() => Effect.void),
+    ),
+  );
 
   const handleStreamItem = (item: OrchestrationV2ShellStreamItem) => {
     if (item.kind === "synchronized") {
@@ -1269,8 +1456,12 @@ export async function startCompanionRuntime(
         ) {
           continue;
         }
-        if (thread.pendingRuntimeRequest?.kind === "user_input") {
-          resolveQuestionsForThread(thread.id, thread.pendingRuntimeRequest.id);
+        if (thread.pendingRuntimeRequest !== null) {
+          resolvePendingRuntimeRequestDetails(
+            thread.id,
+            thread.pendingRuntimeRequest.id,
+            thread.pendingRuntimeRequest.kind,
+          );
         }
         const mapped = mapThreadShellToObservation({
           environmentId,
@@ -1278,6 +1469,7 @@ export async function startCompanionRuntime(
           projectsById,
           threadsById,
           questionsByRequestId,
+          approvalDetailsByRequestId,
           providerIdByInstanceId,
         });
         if (mapped) {
@@ -1326,6 +1518,8 @@ export async function startCompanionRuntime(
     }
 
     const dispatchSubjectRemove = (threadId: string, instanceId: string, sequence: number) => {
+      const prev = threadsById.get(threadId);
+      clearCachedRequestDetails(prev?.pendingRuntimeRequest?.id);
       threadsById.delete(threadId);
       adapterSequence += 1;
       companion.ingestSourceEvent({
@@ -1363,9 +1557,19 @@ export async function startCompanionRuntime(
         return;
       }
 
+      const previousRequestId = threadsById.get(item.thread.id)?.pendingRuntimeRequest?.id;
+      const nextRequestId = item.thread.pendingRuntimeRequest?.id;
+      if (previousRequestId && previousRequestId !== nextRequestId) {
+        clearCachedRequestDetails(previousRequestId);
+      }
+
       threadsById.set(item.thread.id, item.thread);
-      if (item.thread.pendingRuntimeRequest?.kind === "user_input") {
-        resolveQuestionsForThread(item.thread.id, item.thread.pendingRuntimeRequest.id);
+      if (item.thread.pendingRuntimeRequest !== null) {
+        resolvePendingRuntimeRequestDetails(
+          item.thread.id,
+          item.thread.pendingRuntimeRequest.id,
+          item.thread.pendingRuntimeRequest.kind,
+        );
       }
       const mapped = mapThreadShellToObservation({
         environmentId,
@@ -1373,6 +1577,7 @@ export async function startCompanionRuntime(
         projectsById,
         threadsById,
         questionsByRequestId,
+        approvalDetailsByRequestId,
         providerIdByInstanceId,
       });
       if (!mapped) return;
@@ -1673,20 +1878,44 @@ export async function startCompanionRuntime(
 
   const unregisterHandlers = companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
     start: async (input) => {
-      if (input.providerId !== "codex") {
-        throw new CompanionCommandError(
-          "capability_unavailable",
-          "Only Codex is enabled in this Tomigarchy increment.",
-        );
-      }
       const { resolvedInstanceId, instanceId } = resolveTargetInstance({
         providerId: input.providerId,
         ...(input.providerInstanceId !== undefined ? { instanceId: input.providerInstanceId } : {}),
       });
-      providerIdByInstanceId.set(resolvedInstanceId, input.providerId);
+      const registeredDriver = providerIdByInstanceId.get(resolvedInstanceId);
+      if (
+        registeredDriver !== undefined &&
+        knownEngineDrivers.has(input.providerId) &&
+        input.providerId !== registeredDriver
+      ) {
+        throw new CompanionCommandError(
+          "identity_mismatch",
+          `Provider instance "${resolvedInstanceId}" uses driver "${registeredDriver}", not "${input.providerId}".`,
+        );
+      }
+      const effectiveProviderId =
+        registeredDriver && !knownEngineDrivers.has(input.providerId)
+          ? registeredDriver
+          : input.providerId;
+      if (!knownEngineDrivers.has(effectiveProviderId)) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Unsupported provider "${effectiveProviderId}" for starting threads.`,
+        );
+      }
+      providerIdByInstanceId.set(resolvedInstanceId, effectiveProviderId);
       const projectId = await ensureProjectForCwd(input.cwd);
       const threadId = ThreadId.make(NodeCrypto.randomUUID());
       const title = sanitizeDisplayLabel(input.title ?? "Companion thread", "Companion thread");
+      const model = resolveDefaultModelForProvider({
+        providerId: effectiveProviderId,
+        instanceId: resolvedInstanceId,
+        ...(input.model !== undefined ? { requestedModel: input.model } : {}),
+        providerModelsByInstanceId,
+      });
+      const runtimeMode: RuntimeMode =
+        input.runtimeMode ??
+        (effectiveProviderId === "claudeAgent" ? "approval-required" : "full-access");
 
       if (input.prompt.trim().length > 0) {
         await Effect.runPromise(
@@ -1698,9 +1927,9 @@ export async function startCompanionRuntime(
             title,
             modelSelection: {
               instanceId,
-              model: DEFAULT_MODEL,
+              model,
             },
-            runtimeMode: "full-access",
+            runtimeMode,
             interactionMode: "default",
             workspaceStrategy: { type: "root" },
             initialMessage: {
@@ -1722,9 +1951,9 @@ export async function startCompanionRuntime(
             title,
             modelSelection: {
               instanceId,
-              model: DEFAULT_MODEL,
+              model,
             },
-            runtimeMode: "full-access",
+            runtimeMode,
             interactionMode: "default",
             branch: null,
             worktreePath: null,
@@ -1735,8 +1964,8 @@ export async function startCompanionRuntime(
       return {
         environmentId,
         kind: "agent-thread",
-        providerId: input.providerId,
-        providerInstanceId: instanceId,
+        providerId: effectiveProviderId,
+        providerInstanceId: resolvedInstanceId,
         nativeId: threadId,
       };
     },
@@ -2096,6 +2325,7 @@ export async function startCompanionRuntime(
   } catch (error) {
     disposed = true;
     unregisterHandlers();
+    await Effect.runPromise(Fiber.interrupt(configStreamFiber));
     await Effect.runPromise(Fiber.interrupt(streamFiber));
     await Effect.runPromise(Scope.close(clientScope, Exit.void));
     await cleanupManagedServer();
@@ -2110,6 +2340,7 @@ export async function startCompanionRuntime(
       if (disposed) return;
       disposed = true;
       unregisterHandlers();
+      await Effect.runPromise(Fiber.interrupt(configStreamFiber));
       await Effect.runPromise(Fiber.interrupt(streamFiber));
       await Effect.runPromise(Scope.close(clientScope, Exit.void));
       await cleanupManagedServer();

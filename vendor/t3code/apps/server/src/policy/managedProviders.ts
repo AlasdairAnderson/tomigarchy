@@ -143,8 +143,6 @@ export const disallowedDriverReason = (
   summary: ManagedPolicySummary | undefined,
   driver: ProviderDriverKind,
 ): string | undefined => {
-  // Tomigarchy ADR-0004: additional provider routes await authentication validation.
-  if (driver !== "codex") return "This Tomigarchy build enables only Codex.";
   const allowed = summary?.limits?.providers?.allowedDrivers;
   return allowed === undefined || allowed.includes(driver)
     ? undefined

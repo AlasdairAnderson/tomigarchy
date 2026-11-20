@@ -2,6 +2,7 @@ export { createCompanion, formatSubjectKey, normalizeAnswerMap, parseSubjectIdTo
 export { redactSecrets, sanitizeDisplayLabel, sanitizeEndpointUrl } from "./privacy.ts";
 export {
   PERMISSION_REQUEST_KINDS,
+  SUPPORTED_START_PROVIDERS,
   T3_ENGINE_SOURCE_ID,
   extractProviderAuthUrl,
   isValidDirectory,
@@ -10,12 +11,14 @@ export {
   mapThreadShellToObservation,
   mapTurnItemsToHistoryEntries,
   resolveAndValidateWorkspaceDirectory,
+  resolveDefaultModelForProvider,
   resolveWorkspacePath,
   startCompanionRuntime,
   validateWorkspaceDirectory,
   type CompanionRuntime,
   type ExternalLocalEngineConfig,
   type ManagedHeadlessEngineConfig,
+  type PendingApprovalDetails,
   type StartCompanionRuntimeOptions,
   type T3EngineConnectionConfig,
 } from "./t3EngineAdapter.ts";
@@ -38,6 +41,7 @@ export {
   type CompanionProviderSetupMode,
   type CompanionProviderStatusKind,
   type CompanionAuthMethod,
+  type CompanionRuntimeMode,
   type CompanionSettings,
   type CompanionSettingsCommand,
   type CompanionSnapshot,
