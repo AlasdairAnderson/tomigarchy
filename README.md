@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/readme-lockup.png" alt="Tomigarchy" width="520" />
+</p>
+
 # Tomigarchy
 
 A native Linux / Omarchy desktop companion for coding agents, featuring a dual-surface Quickshell UI (docked Omarchy bar widget and detachable transparent desktop pet) running above an **upstream-tracked headless T3 Code engine** (`vendor/t3code`).
