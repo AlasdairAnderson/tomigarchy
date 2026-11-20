@@ -178,8 +178,29 @@ export type SourceEventInput =
       readonly subjectKey: SubjectKey;
     };
 
-export type ApprovalDecision = "accept" | "acceptForSession" | "decline" | "cancel";
-export type CompanionRuntimeMode = "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+export const APPROVAL_DECISIONS = [
+  "accept",
+  "acceptForSession",
+  "decline",
+  "cancel",
+] as const;
+export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number];
+
+export function isApprovalDecision(value: string): value is ApprovalDecision {
+  return (APPROVAL_DECISIONS as ReadonlyArray<string>).includes(value);
+}
+
+export const COMPANION_RUNTIME_MODES = [
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+] as const;
+export type CompanionRuntimeMode = (typeof COMPANION_RUNTIME_MODES)[number];
+
+export function isCompanionRuntimeMode(value: string): value is CompanionRuntimeMode {
+  return (COMPANION_RUNTIME_MODES as ReadonlyArray<string>).includes(value);
+}
 
 export type SubjectCommand =
   | {

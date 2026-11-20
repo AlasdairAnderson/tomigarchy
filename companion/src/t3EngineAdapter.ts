@@ -56,6 +56,7 @@ import { createCompanion, formatSubjectKey, normalizeAnswerMap } from "./compani
 import { inferProviderId } from "./providerIdentity.ts";
 import { redactSecrets, sanitizeDisplayLabel } from "./privacy.ts";
 import {
+  type AttentionChoice,
   type AttentionRequest,
   type Companion,
   CompanionCommandError,
@@ -64,6 +65,7 @@ import {
   type CompanionProviderSetupMode,
   type CompanionProviderStatusKind,
   type CompanionAuthMethod,
+  isApprovalDecision,
   type MutateProviderInstanceInput,
   type PromptDeliveryMode,
   type ProviderInstanceLaunchConfig,
@@ -159,23 +161,56 @@ export const SUPPORTED_START_PROVIDERS: ReadonlySet<string> = new Set(
   Object.keys(DEFAULT_MODEL_BY_PROVIDER),
 );
 
-const VALID_APPROVAL_DECISIONS: ReadonlySet<string> = new Set([
-  "accept",
-  "acceptForSession",
-  "decline",
-  "cancel",
-]);
-
 export interface PendingApprovalDetails {
   readonly prompt?: string;
   readonly reason?: string;
   readonly appName?: string;
-  readonly requestKind?: string;
   readonly options?: ReadonlyArray<{
     readonly decision?: string;
     readonly id?: string;
     readonly label?: string;
   }>;
+}
+
+function normalizeApprovalChoices(
+  rawOptions: unknown,
+  requestKind?: string,
+): ReadonlyArray<AttentionChoice> {
+  if (Array.isArray(rawOptions) && rawOptions.length > 0) {
+    const seen = new Set<string>();
+    const mapped: AttentionChoice[] = [];
+    for (const opt of rawOptions) {
+      const rawDecision = String(opt?.decision ?? opt?.id ?? "").trim();
+      const id = rawDecision === "acceptAlways" ? "acceptForSession" : rawDecision;
+      const label = sanitizeDisplayLabel(opt?.label ?? id, id || "Approve");
+      if (isApprovalDecision(id) && label && !seen.has(id)) {
+        seen.add(id);
+        mapped.push({ id, label });
+      }
+    }
+    if (mapped.length > 0) {
+      return mapped;
+    }
+  }
+  if (requestKind === "mcp-elicitation") {
+    return [
+      { id: "accept", label: "Approve" },
+      { id: "decline", label: "Deny" },
+    ];
+  }
+  return [
+    { id: "accept", label: "Approve" },
+    { id: "acceptForSession", label: "Approve for Chat" },
+    { id: "decline", label: "Deny" },
+  ];
+}
+
+function findLastItem<T>(items: ReadonlyArray<T>, predicate: (item: T) => boolean): T | undefined {
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i]!;
+    if (predicate(item)) return item;
+  }
+  return undefined;
 }
 
 export function resolveDefaultModelForProvider(input: {
@@ -507,7 +542,7 @@ export function mapThreadShellToObservation(input: {
       questionsByRequestId?.get(thread.pendingRuntimeRequest.id);
     const firstQuestion = questionsList && questionsList.length > 0 ? questionsList[0] : undefined;
 
-    let choices: Array<{ readonly id: string; readonly label: string }> | undefined;
+    let choices: ReadonlyArray<AttentionChoice> | undefined;
     let summary: string;
     let prompt: string;
     let resource: string = thread.title;
@@ -546,24 +581,7 @@ export function mapThreadShellToObservation(input: {
         detailPrompt ||
         detailReason ||
         `Approve ${thread.pendingRuntimeRequest.kind} operation for ${thread.title}?`;
-      const mappedOptions = Array.isArray(rawOptions)
-        ? rawOptions
-            .map((opt: any) => {
-              const rawDecision = String(opt?.decision ?? opt?.id ?? "").trim();
-              const id = rawDecision === "acceptAlways" ? "acceptForSession" : rawDecision;
-              const label = String(opt?.label ?? id).trim();
-              return VALID_APPROVAL_DECISIONS.has(id) && label ? { id, label } : null;
-            })
-            .filter((opt): opt is { readonly id: string; readonly label: string } => opt !== null)
-        : [];
-      choices =
-        mappedOptions.length > 0
-          ? mappedOptions
-          : [
-              { id: "accept", label: "Approve" },
-              { id: "acceptForSession", label: "Approve for Chat" },
-              { id: "decline", label: "Deny" },
-            ];
+      choices = normalizeApprovalChoices(rawOptions, thread.pendingRuntimeRequest.kind);
     }
 
     attention.push({
@@ -826,17 +844,7 @@ export function mapTurnItemsToHistoryEntries(input: {
                 ? item.reason
                 : `Approve ${operation} request?`;
           const summary = sanitizeDisplayLabel(`Approval (${operation}): ${promptText}`, "Approval required");
-          const choices =
-            Array.isArray(item.options) && item.options.length > 0
-              ? item.options.map((opt: any) => ({
-                  id: String(opt.id ?? opt.decision ?? opt.label ?? "accept"),
-                  label: sanitizeDisplayLabel(opt.label ?? opt.id, "Approve"),
-                }))
-              : [
-                  { id: "accept", label: "Approve" },
-                  { id: "acceptForSession", label: "Approve for Chat" },
-                  { id: "decline", label: "Deny" },
-                ];
+          const choices = normalizeApprovalChoices(item.options, operation);
           entries.push({
             ...metadata,
             kind: "attention_request",
@@ -1245,6 +1253,17 @@ export async function startCompanionRuntime(
     approvalDetailsByRequestId.delete(requestId);
   };
 
+  const mapThread = (thread: OrchestrationV2ThreadShell): SourceSubjectObservation | null =>
+    mapThreadShellToObservation({
+      environmentId,
+      thread,
+      projectsById,
+      threadsById,
+      questionsByRequestId,
+      approvalDetailsByRequestId,
+      providerIdByInstanceId,
+    });
+
   const resolvePendingRuntimeRequestDetails = async (
     threadId: string,
     requestId: string,
@@ -1262,29 +1281,29 @@ export async function startCompanionRuntime(
       const projection: any = await Effect.runPromise(
         rpcClient["orchestration.getThreadProjection"]({ threadId: ThreadId.make(threadId) }),
       );
+      if (disposed) return;
       const items: any[] = projection?.turnItems ?? [];
       let updated = false;
 
       if (isUserInput) {
-        const userInputItem =
-          items.findLast?.((ti: any) => ti.type === "user_input_request" && ti.requestId === requestId) ??
-          items.filter((ti: any) => ti.type === "user_input_request" && ti.requestId === requestId).pop();
+        const userInputItem = findLastItem(
+          items,
+          (ti: any) => ti.type === "user_input_request" && ti.requestId === requestId,
+        );
         if (userInputItem?.questions && userInputItem.questions.length > 0) {
           questionsByRequestId.set(requestId, userInputItem.questions);
           updated = true;
         }
       } else if (isApproval) {
-        const approvalItem =
-          items.findLast?.((ti: any) => ti.type === "approval_request" && ti.requestId === requestId) ??
-          items.filter((ti: any) => ti.type === "approval_request" && ti.requestId === requestId).pop();
+        const approvalItem = findLastItem(
+          items,
+          (ti: any) => ti.type === "approval_request" && ti.requestId === requestId,
+        );
         if (approvalItem) {
           approvalDetailsByRequestId.set(requestId, {
             ...(typeof approvalItem.prompt === "string" ? { prompt: approvalItem.prompt } : {}),
             ...(typeof approvalItem.reason === "string" ? { reason: approvalItem.reason } : {}),
             ...(typeof approvalItem.appName === "string" ? { appName: approvalItem.appName } : {}),
-            ...(typeof approvalItem.requestKind === "string"
-              ? { requestKind: approvalItem.requestKind }
-              : {}),
             ...(Array.isArray(approvalItem.options) ? { options: approvalItem.options } : {}),
           });
           updated = true;
@@ -1295,15 +1314,7 @@ export async function startCompanionRuntime(
         const thread = threadsById.get(threadId);
         if (thread && thread.pendingRuntimeRequest?.id === requestId) {
           adapterSequence += 1;
-          const mapped = mapThreadShellToObservation({
-            environmentId,
-            thread,
-            projectsById,
-            threadsById,
-            questionsByRequestId,
-            approvalDetailsByRequestId,
-            providerIdByInstanceId,
-          });
+          const mapped = mapThread(thread);
           if (mapped) {
             companion.ingestSourceEvent({
               sourceId: T3_ENGINE_SOURCE_ID,
@@ -1327,9 +1338,30 @@ export async function startCompanionRuntime(
     rawProviders: ReadonlyArray<any>,
     providerInstancesSettings: Record<string, any>,
   ): ReadonlyArray<CompanionProviderStatus> => {
+    const nextProviderIds = new Map<string, string>();
+    const nextProviderModels = new Map<
+      string,
+      ReadonlyArray<{ readonly slug: string; readonly isDefault?: boolean }>
+    >();
+    const recordMappedProviders = (mapped: ReadonlyArray<CompanionProviderStatus>) => {
+      for (const item of mapped) {
+        nextProviderIds.set(item.instanceId, item.providerId);
+        knownEngineDrivers.add(item.providerId);
+      }
+      providerIdByInstanceId.clear();
+      for (const [k, v] of nextProviderIds) {
+        providerIdByInstanceId.set(k, v);
+      }
+      providerModelsByInstanceId.clear();
+      for (const [k, v] of nextProviderModels) {
+        providerModelsByInstanceId.set(k, v);
+      }
+      return mapped;
+    };
+
     for (const [instId, inst] of Object.entries<any>(providerInstancesSettings)) {
       if (inst?.driver) {
-        providerIdByInstanceId.set(instId, String(inst.driver));
+        nextProviderIds.set(instId, String(inst.driver));
         knownEngineDrivers.add(String(inst.driver));
       }
     }
@@ -1344,16 +1376,12 @@ export async function startCompanionRuntime(
               ...(m.isDefault === true ? { isDefault: true } : {}),
             }));
           if (models.length > 0) {
-            providerModelsByInstanceId.set(instanceKey, models);
+            nextProviderModels.set(instanceKey, models);
           }
         }
         return mapServerProviderToCompanionStatus(p, providerInstancesSettings[p.instanceId]);
       });
-      for (const item of mapped) {
-        providerIdByInstanceId.set(item.instanceId, item.providerId);
-        knownEngineDrivers.add(item.providerId);
-      }
-      return mapped;
+      return recordMappedProviders(mapped);
     }
     const settingKeys = Object.keys(providerInstancesSettings);
     if (settingKeys.length > 0) {
@@ -1371,11 +1399,7 @@ export async function startCompanionRuntime(
           inst,
         );
       });
-      for (const item of mapped) {
-        providerIdByInstanceId.set(item.instanceId, item.providerId);
-        knownEngineDrivers.add(item.providerId);
-      }
-      return mapped;
+      return recordMappedProviders(mapped);
     }
     return [];
   };
@@ -1463,15 +1487,7 @@ export async function startCompanionRuntime(
             thread.pendingRuntimeRequest.kind,
           );
         }
-        const mapped = mapThreadShellToObservation({
-          environmentId,
-          thread,
-          projectsById,
-          threadsById,
-          questionsByRequestId,
-          approvalDetailsByRequestId,
-          providerIdByInstanceId,
-        });
+        const mapped = mapThread(thread);
         if (mapped) {
           observations.push(mapped);
         }
@@ -1571,15 +1587,7 @@ export async function startCompanionRuntime(
           item.thread.pendingRuntimeRequest.kind,
         );
       }
-      const mapped = mapThreadShellToObservation({
-        environmentId,
-        thread: item.thread,
-        projectsById,
-        threadsById,
-        questionsByRequestId,
-        approvalDetailsByRequestId,
-        providerIdByInstanceId,
-      });
+      const mapped = mapThread(item.thread);
       if (!mapped) return;
 
       adapterSequence += 1;
@@ -1903,7 +1911,6 @@ export async function startCompanionRuntime(
           `Unsupported provider "${effectiveProviderId}" for starting threads.`,
         );
       }
-      providerIdByInstanceId.set(resolvedInstanceId, effectiveProviderId);
       const projectId = await ensureProjectForCwd(input.cwd);
       const threadId = ThreadId.make(NodeCrypto.randomUUID());
       const title = sanitizeDisplayLabel(input.title ?? "Companion thread", "Companion thread");
@@ -1960,6 +1967,8 @@ export async function startCompanionRuntime(
           }),
         );
       }
+
+      providerIdByInstanceId.set(resolvedInstanceId, effectiveProviderId);
 
       return {
         environmentId,

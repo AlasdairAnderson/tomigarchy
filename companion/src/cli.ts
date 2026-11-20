@@ -13,33 +13,28 @@ import {
   startCompanionRuntime,
   validateWorkspaceDirectory,
 } from "./t3EngineAdapter.ts";
-import type {
-  ApprovalDecision,
-  CompanionCommandResult,
-  CompanionProviderSetupMode,
-  CompanionRuntimeMode,
-  CompanionSnapshot,
-  MutateProviderInstanceInput,
-  PromptDeliveryMode,
-  ProviderInstanceEnvironmentEntry,
-  ProviderTarget,
-  SubjectKey,
+import {
+  APPROVAL_DECISIONS,
+  COMPANION_RUNTIME_MODES,
+  isApprovalDecision,
+  isCompanionRuntimeMode,
+  type ApprovalDecision,
+  type CompanionCommandResult,
+  type CompanionProviderSetupMode,
+  type CompanionRuntimeMode,
+  type CompanionSnapshot,
+  type MutateProviderInstanceInput,
+  type PromptDeliveryMode,
+  type ProviderInstanceEnvironmentEntry,
+  type ProviderTarget,
+  type SubjectKey,
 } from "./types.ts";
 
 export { isValidDirectory, parseSubjectIdToKey, resolveAndValidateWorkspaceDirectory };
 
-const APPROVAL_DECISIONS: ReadonlyArray<ApprovalDecision> = [
-  "accept",
-  "acceptForSession",
-  "decline",
-  "cancel",
-];
-
 export function parseApprovalDecision(value: unknown): ApprovalDecision | undefined {
   const decision = value === undefined || value === null || value === "" ? "accept" : String(value);
-  return (APPROVAL_DECISIONS as ReadonlyArray<string>).includes(decision)
-    ? (decision as ApprovalDecision)
-    : undefined;
+  return isApprovalDecision(decision) ? decision : undefined;
 }
 
 export function resolveXdgPaths(): {
@@ -121,13 +116,6 @@ export function parseSubjectKeyFromRequest(req: { subjectId?: unknown }): Subjec
   return key;
 }
 
-const VALID_RUNTIME_MODES: ReadonlyArray<CompanionRuntimeMode> = [
-  "approval-required",
-  "auto-accept-edits",
-  "auto",
-  "full-access",
-];
-
 export function decodeStartRequest(req: Record<string, unknown>): {
   cwd: string;
   prompt: string;
@@ -148,10 +136,10 @@ export function decodeStartRequest(req: Record<string, unknown>): {
   let runtimeMode: CompanionRuntimeMode | undefined;
   if (req.runtimeMode !== undefined && req.runtimeMode !== null && req.runtimeMode !== "") {
     const rawRuntimeMode = readTrimmedString(req.runtimeMode);
-    if (!(VALID_RUNTIME_MODES as ReadonlyArray<string>).includes(rawRuntimeMode)) {
+    if (!isCompanionRuntimeMode(rawRuntimeMode)) {
       throw new Error("invalid_runtime_mode");
     }
-    runtimeMode = rawRuntimeMode as CompanionRuntimeMode;
+    runtimeMode = rawRuntimeMode;
   }
   const model = readTrimmedString(req.model);
   return {
@@ -954,13 +942,13 @@ export async function runCli(args: string[]): Promise<void> {
           if (val) providerInstanceId = val;
         } else if (arg.startsWith("--runtime-mode=")) {
           const val = arg.slice("--runtime-mode=".length).trim();
-          if (!(VALID_RUNTIME_MODES as ReadonlyArray<string>).includes(val)) {
+          if (!isCompanionRuntimeMode(val)) {
             console.error(
-              `Invalid runtime mode "${val}". Expected one of: ${VALID_RUNTIME_MODES.join(", ")}`,
+              `Invalid runtime mode "${val}". Expected one of: ${COMPANION_RUNTIME_MODES.join(", ")}`,
             );
             process.exit(1);
           }
-          runtimeMode = val as CompanionRuntimeMode;
+          runtimeMode = val;
         } else if (arg.startsWith("--model=")) {
           const val = arg.slice("--model=".length).trim();
           if (val) model = val;

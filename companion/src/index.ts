@@ -23,7 +23,11 @@ export {
   type T3EngineConnectionConfig,
 } from "./t3EngineAdapter.ts";
 export {
+  APPROVAL_DECISIONS,
+  COMPANION_RUNTIME_MODES,
   CompanionCommandError,
+  isApprovalDecision,
+  isCompanionRuntimeMode,
   type ApprovalDecision,
   type AttentionKind,
   type AttentionRequest,

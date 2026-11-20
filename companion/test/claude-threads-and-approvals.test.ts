@@ -8,6 +8,7 @@ import {
   createCompanion,
   decodeStartRequest,
   mapThreadShellToObservation,
+  mapTurnItemsToHistoryEntries,
   resolveDefaultModelForProvider,
   T3_ENGINE_SOURCE_ID,
   type SubjectKey,
@@ -203,7 +204,6 @@ describe("Claude Code thread lifecycle, model resolution, and session-scoped app
         {
           prompt: "pnpm --dir vendor/t3code test",
           reason: "Run project test suite",
-          requestKind: "command",
         },
       ],
     ]);
@@ -256,6 +256,76 @@ describe("Claude Code thread lifecycle, model resolution, and session-scoped app
       { id: "decline", label: "Decline" },
       { id: "accept", label: "Approve" },
     ]);
+
+    // acceptAlways normalizes to acceptForSession and deduplicates across snapshot & history
+    const dedupeOptions = [
+      { decision: "accept", label: "Approve" },
+      { decision: "acceptForSession", label: "Approve for Chat" },
+      { decision: "acceptAlways", label: "Always Allow" },
+      { decision: "decline", label: "Deny" },
+    ];
+    const dedupeObs = mapThreadShellToObservation({
+      environmentId: "env-local",
+      thread: baseThreadShell,
+      projectsById,
+      providerIdByInstanceId,
+      approvalDetailsByRequestId: new Map([
+        ["req-bash-1", { prompt: "npm test", options: dedupeOptions }],
+      ]),
+    });
+    expect(dedupeObs!.attention[0]!.choices?.map((c) => c.id)).toEqual([
+      "accept",
+      "acceptForSession",
+      "decline",
+    ]);
+
+    const historyEntries = mapTurnItemsToHistoryEntries({
+      items: [
+        {
+          id: "item-approval-1",
+          type: "approval_request",
+          requestId: "req-bash-1",
+          requestKind: "command",
+          prompt: "npm test",
+          options: dedupeOptions,
+          status: "waiting",
+        },
+        {
+          id: "item-mcp-1",
+          type: "approval_request",
+          requestId: "req-mcp-1",
+          requestKind: "mcp-elicitation",
+          prompt: "Allow MCP form submission?",
+          status: "waiting",
+        },
+      ],
+      pendingRequestId: "req-bash-1",
+    });
+    expect(historyEntries[0]!.attention!.choices?.map((c) => c.id)).toEqual([
+      "accept",
+      "acceptForSession",
+      "decline",
+    ]);
+    expect(historyEntries[1]!.attention!.choices?.map((c) => c.id)).toEqual([
+      "accept",
+      "decline",
+    ]);
+
+    const mcpObs = mapThreadShellToObservation({
+      environmentId: "env-local",
+      thread: {
+        ...baseThreadShell,
+        pendingRuntimeRequest: {
+          id: "req-mcp-1",
+          kind: "mcp-elicitation",
+          createdAt: new Date(),
+          blocking: true,
+        },
+      },
+      projectsById,
+      providerIdByInstanceId,
+    });
+    expect(mcpObs!.attention[0]!.choices?.map((c) => c.id)).toEqual(["accept", "decline"]);
 
     // Dispatching acceptForSession through companion forwards decision and resolves attention
     const companion = createCompanion();
