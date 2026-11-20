@@ -1,0 +1,1 @@
+{"schemaVersion":1,"toolVersion":"1.2.3","verdict":"INCOMPLETE","planHash":null,"repository":null,"candidate":null,"environment":null,"generatedAt":"2026-11-17T19:28:40.487Z","gaps":[{"checkId":null,"reason":"ENOENT: no such file or directory, open '/tmp/tomigarchy-verify55-WT5kwlSk/unavailable-owner-profile.json'"}],"failures":[],"checks":[]}

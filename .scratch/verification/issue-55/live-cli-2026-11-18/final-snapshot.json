@@ -1,0 +1,217 @@
+{
+  "schemaVersion": 1,
+  "revision": 21,
+  "generatedAt": "2026-11-18T06:11:30.685Z",
+  "engine": {
+    "mode": "managed-headless",
+    "connected": true,
+    "endpoint": "http://127.0.0.1:42997/",
+    "environmentId": "70fd977e-e134-4307-83a9-9f93f15635d6",
+    "diagnostic": "Connected",
+    "providers": [
+      {
+        "instanceId": "codex",
+        "providerId": "codex",
+        "label": "Codex",
+        "setupMode": "existing",
+        "status": "unconfigured",
+        "authMethod": "cli",
+        "accountLabel": "Codex",
+        "message": "Could not start Codex CLI (`codex`). Check Settings \u2192 Providers \u2192 Codex \u2192 Binary path on the server. Installing ChatGPT or Codex desktop may not add codex to PATH."
+      },
+      {
+        "instanceId": "codex-personal",
+        "providerId": "codex",
+        "label": "codex-personal",
+        "setupMode": "existing",
+        "status": "ready",
+        "authMethod": "api_key",
+        "accountLabel": "OpenAI API Key"
+      },
+      {
+        "instanceId": "claude-work",
+        "providerId": "claudeAgent",
+        "label": "Claude Work",
+        "setupMode": "existing",
+        "status": "unconfigured",
+        "authMethod": "cli",
+        "accountLabel": "Claude Work",
+        "message": "This Tomigarchy build enables only Codex."
+      },
+      {
+        "instanceId": "claudeAgent",
+        "providerId": "claudeAgent",
+        "label": "claudeAgent",
+        "setupMode": "existing",
+        "status": "unconfigured",
+        "authMethod": "cli",
+        "accountLabel": "claudeAgent",
+        "message": "This Tomigarchy build enables only Codex."
+      },
+      {
+        "instanceId": "cursor",
+        "providerId": "cursor",
+        "label": "cursor",
+        "setupMode": "existing",
+        "status": "unconfigured",
+        "authMethod": "cli",
+        "accountLabel": "cursor",
+        "message": "This Tomigarchy build enables only Codex."
+      },
+      {
+        "instanceId": "grok",
+        "providerId": "grok",
+        "label": "grok",
+        "setupMode": "existing",
+        "status": "unconfigured",
+        "authMethod": "cli",
+        "accountLabel": "grok",
+        "message": "This Tomigarchy build enables only Codex."
+      },
+      {
+        "instanceId": "opencode",
+        "providerId": "opencode",
+        "label": "opencode",
+        "setupMode": "existing",
+        "status": "unconfigured",
+        "authMethod": "cli",
+        "accountLabel": "opencode",
+        "message": "This Tomigarchy build enables only Codex."
+      },
+      {
+        "instanceId": "antigravity",
+        "providerId": "antigravity",
+        "label": "antigravity",
+        "setupMode": "existing",
+        "status": "unconfigured",
+        "authMethod": "cli",
+        "accountLabel": "antigravity",
+        "message": "This Tomigarchy build enables only Codex."
+      },
+      {
+        "instanceId": "fx",
+        "providerId": "fx",
+        "label": "fx",
+        "setupMode": "existing",
+        "status": "unconfigured",
+        "authMethod": "cli",
+        "accountLabel": "fx",
+        "message": "This Tomigarchy build enables only Codex."
+      },
+      {
+        "instanceId": "kiro",
+        "providerId": "kiro",
+        "label": "kiro",
+        "setupMode": "existing",
+        "status": "unconfigured",
+        "authMethod": "cli",
+        "accountLabel": "kiro",
+        "message": "This Tomigarchy build enables only Codex."
+      },
+      {
+        "instanceId": "muse",
+        "providerId": "muse",
+        "label": "muse",
+        "setupMode": "existing",
+        "status": "unconfigured",
+        "authMethod": "cli",
+        "accountLabel": "muse",
+        "message": "This Tomigarchy build enables only Codex."
+      },
+      {
+        "instanceId": "pi",
+        "providerId": "pi",
+        "label": "pi",
+        "setupMode": "existing",
+        "status": "unconfigured",
+        "authMethod": "cli",
+        "accountLabel": "pi",
+        "message": "This Tomigarchy build enables only Codex."
+      }
+    ]
+  },
+  "aggregate": {
+    "priority": "idle",
+    "freshness": "current",
+    "hasStaleSubjects": false,
+    "hasUnknownSubjects": false,
+    "counts": {
+      "total": 3,
+      "attention": 0,
+      "failed": 0,
+      "unreadOutcome": 0,
+      "running": 0,
+      "idle": 3,
+      "stale": 0,
+      "unknown": 0
+    }
+  },
+  "subjects": [
+    {
+      "schemaVersion": 1,
+      "id": "70fd977e-e134-4307-83a9-9f93f15635d6:agent-thread:codex:codex-work:fb4180d4-6c42-4c52-afd9-e73b2aa35799",
+      "key": {
+        "environmentId": "70fd977e-e134-4307-83a9-9f93f15635d6",
+        "kind": "agent-thread",
+        "providerId": "codex",
+        "providerInstanceId": "codex-work",
+        "nativeId": "fb4180d4-6c42-4c52-afd9-e73b2aa35799"
+      },
+      "kind": "agent-thread",
+      "coverage": "managed",
+      "freshness": "current",
+      "execution": "idle",
+      "attention": [],
+      "capabilities": [
+        "prompt"
+      ],
+      "title": "Default Work",
+      "workspaceLabel": "workspace",
+      "observedAt": "2026-11-18T06:11:19.860Z"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "70fd977e-e134-4307-83a9-9f93f15635d6:agent-thread:codex:codex-personal:beb00a78-ee65-4a7a-bbc4-6bfd4bc9fe30",
+      "key": {
+        "environmentId": "70fd977e-e134-4307-83a9-9f93f15635d6",
+        "kind": "agent-thread",
+        "providerId": "codex",
+        "providerInstanceId": "codex-personal",
+        "nativeId": "beb00a78-ee65-4a7a-bbc4-6bfd4bc9fe30"
+      },
+      "kind": "agent-thread",
+      "coverage": "managed",
+      "freshness": "current",
+      "execution": "idle",
+      "attention": [],
+      "capabilities": [
+        "prompt"
+      ],
+      "title": "Explicit Personal",
+      "workspaceLabel": "workspace",
+      "observedAt": "2026-11-18T06:11:22.479Z"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "70fd977e-e134-4307-83a9-9f93f15635d6:agent-thread:codex:codex-personal:59e994bf-0598-4359-96b3-56673f193e12",
+      "key": {
+        "environmentId": "70fd977e-e134-4307-83a9-9f93f15635d6",
+        "kind": "agent-thread",
+        "providerId": "codex",
+        "providerInstanceId": "codex-personal",
+        "nativeId": "59e994bf-0598-4359-96b3-56673f193e12"
+      },
+      "kind": "agent-thread",
+      "coverage": "managed",
+      "freshness": "current",
+      "execution": "idle",
+      "attention": [],
+      "capabilities": [
+        "prompt"
+      ],
+      "title": "Healthy fallback",
+      "workspaceLabel": "workspace",
+      "observedAt": "2026-11-18T06:11:28.064Z"
+    }
+  ]
+}

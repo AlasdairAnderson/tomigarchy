@@ -199,4 +199,61 @@ describe("Companion snapshot presentation persistence and acknowledge handling",
 
     await companion.dispose();
   });
+
+  it("persists preferred default providerInstanceId across settingsFile and stateFile restarts", async () => {
+    const settingsFile = Path.join(tempDir, "config", "companion-settings.json");
+    const companion = createCompanion({ snapshotFile, stateFile, settingsFile });
+
+    expect(companion.getSettings()).toEqual({});
+
+    const setResult = await companion.dispatch({
+      type: "setDefaultProviderInstance",
+      providerInstanceId: "claude:work",
+    });
+    expect(setResult).toEqual({
+      type: "default_provider_instance_updated",
+      providerInstanceId: "claude:work",
+    });
+    expect(companion.getSettings()).toEqual({ defaultProviderInstanceId: "claude:work" });
+
+    const settingsDirStat = FS.statSync(Path.dirname(settingsFile));
+    expect(settingsDirStat.mode & 0o777).toBe(0o700);
+    const settingsStat = FS.statSync(settingsFile);
+    expect(settingsStat.mode & 0o777).toBe(0o600);
+
+    const snap = JSON.parse(FS.readFileSync(snapshotFile, "utf8")) as CompanionSnapshot;
+    expect(snap.settings).toEqual({ defaultProviderInstanceId: "claude:work" });
+    await companion.dispose();
+
+    // Restart with settingsFile -> restores preferred default
+    const restored = createCompanion({ snapshotFile, stateFile, settingsFile });
+    expect(restored.getSettings()).toEqual({ defaultProviderInstanceId: "claude:work" });
+    expect(restored.getSnapshot().settings).toEqual({ defaultProviderInstanceId: "claude:work" });
+
+    // Clear preferred default
+    const clearResult = await restored.dispatch({
+      type: "setDefaultProviderInstance",
+      providerInstanceId: null,
+    });
+    expect(clearResult).toEqual({ type: "default_provider_instance_updated" });
+    expect(restored.getSettings()).toEqual({});
+    await restored.dispose();
+
+    const restoredCleared = createCompanion({ settingsFile });
+    expect(restoredCleared.getSettings()).toEqual({});
+    await restoredCleared.dispose();
+
+    // State-file-only fallback persistence (when settingsFile is omitted)
+    const stateOnlyFile = Path.join(tempDir, "state-only", "companion.json");
+    const stateOnly = createCompanion({ stateFile: stateOnlyFile });
+    await stateOnly.dispatch({
+      type: "setDefaultProviderInstance",
+      providerInstanceId: "codex:personal",
+    });
+    await stateOnly.dispose();
+
+    const restoredStateOnly = createCompanion({ stateFile: stateOnlyFile });
+    expect(restoredStateOnly.getSettings()).toEqual({ defaultProviderInstanceId: "codex:personal" });
+    await restoredStateOnly.dispose();
+  });
 });

@@ -681,4 +681,379 @@ rl.on("line", (line) => {
     const rpcsAfterStop = await readRpcMethods();
     expect(rpcsAfterStop.some((r) => r.method === "turn/interrupt")).toBe(true);
   }, 30_000);
+
+  it("mutates multiple provider instances on the live engine, persists default instance across restarts, resolves explicit vs default starts, and never leaks env secrets", async () => {
+    const root = await makeTempDir("tomigarchy-multi-account-live-");
+    const homeDir = NodePath.join(root, "home");
+    const workspaceDir = NodePath.join(root, "workspace");
+    const customBinDir = NodePath.join(root, "custom-bin");
+    const emptyPathDir = NodePath.join(root, "empty-path");
+    const codexWorkHome = NodePath.join(homeDir, ".codex-work");
+    const codexPersonalHome = NodePath.join(homeDir, ".codex-personal");
+    const snapshotFile = NodePath.join(homeDir, "snapshot.json");
+    const stateFile = NodePath.join(homeDir, "companion.json");
+    const settingsFile = NodePath.join(homeDir, "companion-settings.json");
+
+    await Promise.all([
+      NodeFS.mkdir(homeDir, { recursive: true }),
+      NodeFS.mkdir(workspaceDir, { recursive: true }),
+      NodeFS.mkdir(customBinDir, { recursive: true }),
+      NodeFS.mkdir(emptyPathDir, { recursive: true }),
+      NodeFS.mkdir(codexWorkHome, { recursive: true }),
+      NodeFS.mkdir(codexPersonalHome, { recursive: true }),
+    ]);
+
+    const probeLog = NodePath.join(root, "provider-probes.jsonl");
+    const mockCodexPath = NodePath.join(customBinDir, "codex");
+    const mockCodexScript = `#!${process.execPath}
+const readline = require("node:readline");
+require("node:fs").appendFileSync(${JSON.stringify(probeLog)}, JSON.stringify({
+  home: process.env.CODEX_HOME,
+  hasWorkCredential: process.env.WORK_ACCOUNT_TOKEN === "sk-ant-live-secret-987654321",
+}) + "\\n");
+const args = process.argv.slice(2);
+if (args[0] === "--version") {
+  process.stdout.write("codex-cli 0.166.0\\n");
+  process.exit(0);
+}
+if (args.includes("--help")) {
+  process.stdout.write("Usage: codex app-server\\n");
+  process.exit(0);
+}
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  let msg;
+  try { msg = JSON.parse(line); } catch { return; }
+  const { id, method, params } = msg;
+  if (method === "initialize") {
+    process.stdout.write(JSON.stringify({ id, result: { userAgent: "tomigarchy-mock/0.166.0", codexHome: "/tmp", platformFamily: "unix", platformOs: "linux" } }) + "\\n");
+  } else if (method === "account/read") {
+    process.stdout.write(JSON.stringify({ id, result: { account: { type: "apiKey" }, requiresOpenaiAuth: false } }) + "\\n");
+  } else if (method === "skills/list" || method === "model/list") {
+    process.stdout.write(JSON.stringify({ id, result: { data: [] } }) + "\\n");
+  } else if (method === "thread/start") {
+    const cwd = (params && params.cwd) || "/tmp";
+    process.stdout.write(JSON.stringify({
+      id,
+      result: {
+        thread: {
+          id: "mock-thread-multi",
+          extra: null,
+          sessionId: "mock-thread-multi",
+          forkedFromId: null,
+          parentThreadId: null,
+          preview: "",
+          projectId: null,
+          ephemeral: false,
+          historyMode: "legacy",
+          modelProvider: "openai",
+          createdAt: 1785898342,
+          updatedAt: 1785898342,
+          recencyAt: 1785898342,
+          status: { type: "idle" },
+          path: "/tmp/mock-rollout.jsonl",
+          cwd,
+          cliVersion: "0.166.0",
+          source: "vscode",
+          canAcceptDirectInput: true,
+          threadSource: null,
+          agentNickname: null,
+          agentRole: null,
+          gitInfo: null,
+          name: null,
+          turns: [],
+        },
+        model: "gpt-5.3-codex",
+        modelProvider: "openai",
+        serviceTier: "default",
+        cwd,
+        runtimeWorkspaceRoots: [cwd],
+        instructionSources: [],
+        approvalPolicy: "on-request",
+        approvalsReviewer: "auto_review",
+        sandbox: { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false },
+        activePermissionProfile: null,
+        reasoningEffort: "high",
+        multiAgentMode: "explicitRequestOnly",
+      },
+    }) + "\\n");
+  } else if (id !== undefined) {
+    process.stdout.write(JSON.stringify({ id, result: {} }) + "\\n");
+  }
+});
+`;
+    await NodeFS.writeFile(mockCodexPath, mockCodexScript, { mode: 0o755 });
+
+    const logs: string[] = [];
+    const secretApiKey = "sk-ant-live-secret-987654321";
+
+    const bootRuntime = async () => {
+      const rt = await startCompanionRuntime({
+        companionOptions: {
+          snapshotFile,
+          stateFile,
+          settingsFile,
+          onLog: (entry) => logs.push(JSON.stringify(entry)),
+        },
+        engine: {
+          mode: "managed-headless",
+          homeDir,
+          baseDir: NodePath.join(root, "engine"),
+          cwd: workspaceDir,
+          env: {
+            PATH: emptyPathDir,
+          },
+        },
+      });
+      activeDisposers.push(() => rt.dispose());
+      await waitForSnapshot(rt, (s) => s.engine.connected && Boolean(s.engine.environmentId));
+      return rt;
+    };
+
+    const runtime1 = await bootRuntime();
+
+    // 1. Create two Codex instances + one Claude instance with sensitive ANTHROPIC_API_KEY
+    const createWorkResp = await runtime1.companion.dispatch({
+      type: "mutateProviderInstance",
+      operation: "create",
+      providerId: "codex",
+      instanceId: "codex-work",
+      displayName: "Codex Work Initial",
+      accentColor: "#123456",
+      environment: [{ name: "WORK_ACCOUNT_TOKEN", value: secretApiKey, sensitive: true }],
+      setupMode: "existing",
+      binaryPath: mockCodexPath,
+      homePath: codexWorkHome,
+    });
+    expect(createWorkResp).toEqual({
+      type: "provider_instance_mutated",
+      operation: "create",
+      providerId: "codex",
+      instanceId: "codex-work",
+    });
+
+    const engineSettingsPath = NodePath.join(root, "engine", "config", "settings.json");
+    const readWorkProfile = async () =>
+      JSON.parse(await NodeFS.readFile(engineSettingsPath, "utf8")).providerInstances["codex-work"];
+    const originalWorkProfile = await readWorkProfile();
+
+    // Duplicate create is rejected
+    await expect(
+      runtime1.companion.dispatch({
+        type: "mutateProviderInstance",
+        operation: "create",
+        providerId: "codex",
+        instanceId: "codex-work",
+        displayName: "Duplicate Work",
+      }),
+    ).rejects.toThrow();
+
+    await NodeFS.writeFile(probeLog, "");
+    // Metadata-only updates retain engine-owned credentials and launch settings.
+    await runtime1.companion.dispatch({
+      type: "mutateProviderInstance",
+      operation: "upsert",
+      providerId: "codex",
+      instanceId: "codex-work",
+      displayName: "Codex Work",
+    });
+
+    expect(await readWorkProfile()).toEqual({ ...originalWorkProfile, displayName: "Codex Work" });
+
+    await runtime1.companion.dispatch({
+      type: "configureProvider",
+      providerId: "codex",
+      instanceId: "codex-work",
+      setupMode: "existing",
+    });
+    expect(await readWorkProfile()).toEqual({ ...originalWorkProfile, displayName: "Codex Work", enabled: true });
+    const probes = (await NodeFS.readFile(probeLog, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+    expect(probes).toContainEqual({ home: codexWorkHome, hasWorkCredential: true });
+
+    await runtime1.companion.dispatch({
+      type: "mutateProviderInstance",
+      operation: "create",
+      providerId: "codex",
+      instanceId: "codex-personal",
+      displayName: "Codex Personal",
+      setupMode: "existing",
+      binaryPath: mockCodexPath,
+      homePath: codexPersonalHome,
+    });
+
+    await runtime1.companion.dispatch({
+      type: "mutateProviderInstance",
+      operation: "create",
+      providerId: "claudeAgent",
+      instanceId: "claude-work",
+      displayName: "Claude Work",
+      environment: [
+        { name: "ANTHROPIC_API_KEY", value: secretApiKey, sensitive: true },
+      ],
+    });
+
+    const multiSnap = await waitForSnapshot(
+      runtime1,
+      (s) =>
+        Boolean(s.engine.providers?.some((p) => p.instanceId === "codex-work" && p.status === "ready")) &&
+        Boolean(s.engine.providers?.some((p) => p.instanceId === "codex-personal" && p.status === "ready")) &&
+        Boolean(s.engine.providers?.some((p) => p.instanceId === "claude-work")),
+      15_000,
+    );
+
+    const workProvider = multiSnap.engine.providers!.find((p) => p.instanceId === "codex-work");
+    const personalProvider = multiSnap.engine.providers!.find((p) => p.instanceId === "codex-personal");
+    const claudeProvider = multiSnap.engine.providers!.find((p) => p.instanceId === "claude-work");
+    expect(workProvider).toMatchObject({
+      instanceId: "codex-work",
+      providerId: "codex",
+      label: "Codex Work",
+      status: "ready",
+    });
+    expect(personalProvider).toMatchObject({
+      instanceId: "codex-personal",
+      providerId: "codex",
+      label: "Codex Personal",
+      status: "ready",
+    });
+    expect(claudeProvider).toMatchObject({
+      instanceId: "claude-work",
+      providerId: "claudeAgent",
+      label: "Claude Work",
+    });
+
+    // Verify no plaintext secret leaked in companion files, T3 settings.json, snapshot, or logs
+    const t3SettingsRaw = await NodeFS.readFile(engineSettingsPath, "utf8");
+    expect(t3SettingsRaw).not.toContain(secretApiKey);
+    expect(await NodeFS.readFile(snapshotFile, "utf8")).not.toContain(secretApiKey);
+    expect(logs.join("\n")).not.toContain(secretApiKey);
+
+    // 2. Persist defaultProviderInstanceId and verify survival across companion restart
+    await runtime1.companion.dispatch({
+      type: "setDefaultProviderInstance",
+      providerInstanceId: "codex-work",
+    });
+    expect(runtime1.companion.getSettings()).toEqual({ defaultProviderInstanceId: "codex-work" });
+    await runtime1.dispose();
+
+    const runtime2 = await bootRuntime();
+    expect(runtime2.companion.getSettings()).toEqual({ defaultProviderInstanceId: "codex-work" });
+    const rebootSnap = await waitForSnapshot(
+      runtime2,
+      (s) =>
+        s.settings?.defaultProviderInstanceId === "codex-work" &&
+        Boolean(s.engine.providers?.some((p) => p.instanceId === "codex-work" && p.status === "ready")) &&
+        Boolean(s.engine.providers?.some((p) => p.instanceId === "codex-personal" && p.status === "ready")),
+      15_000,
+    );
+    expect(rebootSnap.settings?.defaultProviderInstanceId).toBe("codex-work");
+
+    // 3. Start omitting providerInstanceId resolves to persisted default (codex-work)
+    const defaultStart = await runtime2.companion.dispatch({
+      type: "start",
+      cwd: workspaceDir,
+      prompt: "",
+      title: "Default Work Thread",
+    });
+    expect(defaultStart.type).toBe("started");
+    if (defaultStart.type !== "started") throw new Error("Expected started result");
+    expect(defaultStart.subjectKey.providerId).toBe("codex");
+    expect(defaultStart.subjectKey.providerInstanceId).toBe("codex-work");
+
+    await waitForSnapshot(runtime2, (s) =>
+      s.subjects.some(
+        (subj) =>
+          subj.key.nativeId === defaultStart.subjectKey.nativeId &&
+          subj.key.providerId === "codex" &&
+          subj.key.providerInstanceId === "codex-work",
+      ),
+    );
+
+    // 4. Start with explicit providerInstanceId overrides the default
+    const explicitStart = await runtime2.companion.dispatch({
+      type: "start",
+      providerId: "codex",
+      providerInstanceId: "codex-personal",
+      cwd: workspaceDir,
+      prompt: "",
+      title: "Explicit Personal Thread",
+    });
+    expect(explicitStart.type).toBe("started");
+    if (explicitStart.type !== "started") throw new Error("Expected started result");
+    expect(explicitStart.subjectKey.providerId).toBe("codex");
+    expect(explicitStart.subjectKey.providerInstanceId).toBe("codex-personal");
+
+    // 5. Removing default instance clears preferred default and falls back to first healthy instance (codex-personal)
+    await runtime2.companion.dispatch({
+      type: "mutateProviderInstance",
+      operation: "remove",
+      instanceId: "codex-work",
+    });
+    expect(runtime2.companion.getSettings().defaultProviderInstanceId).toBeUndefined();
+
+    await waitForSnapshot(
+      runtime2,
+      (s) => !s.engine.providers?.some((p) => p.instanceId === "codex-work"),
+      10_000,
+    );
+
+    const fallbackStart = await runtime2.companion.dispatch({
+      type: "start",
+      cwd: workspaceDir,
+      prompt: "",
+      title: "Fallback Healthy Thread",
+    });
+    expect(fallbackStart.type).toBe("started");
+    if (fallbackStart.type !== "started") throw new Error("Expected started result");
+    expect(fallbackStart.subjectKey.providerId).toBe("codex");
+    expect(fallbackStart.subjectKey.providerInstanceId).toBe("codex-personal");
+
+    // 6. Upserting a disabled instance without `enabled` preserves its disabled state
+    await runtime2.companion.dispatch({
+      type: "mutateProviderInstance",
+      operation: "create",
+      providerId: "codex",
+      instanceId: "codex-disabled",
+      displayName: "Codex Disabled",
+      enabled: false,
+      setupMode: "existing",
+      binaryPath: mockCodexPath,
+      homePath: codexPersonalHome,
+    });
+    await waitForSnapshot(
+      runtime2,
+      (s) =>
+        Boolean(
+          s.engine.providers?.some(
+            (p) =>
+              p.instanceId === "codex-disabled" &&
+              p.label === "Codex Disabled" &&
+              p.status === "unconfigured",
+          ),
+        ),
+      10_000,
+    );
+
+    await runtime2.companion.dispatch({
+      type: "mutateProviderInstance",
+      operation: "upsert",
+      providerId: "codex",
+      instanceId: "codex-disabled",
+      displayName: "Codex Disabled Renamed",
+    });
+    const disabledAfterUpsert = await waitForSnapshot(
+      runtime2,
+      (s) =>
+        Boolean(
+          s.engine.providers?.some(
+            (p) => p.instanceId === "codex-disabled" && p.label === "Codex Disabled Renamed",
+          ),
+        ),
+      10_000,
+    );
+    const disabledProvider = disabledAfterUpsert.engine.providers!.find(
+      (p) => p.instanceId === "codex-disabled",
+    );
+    expect(disabledProvider?.status).toBe("unconfigured");
+  }, 45_000);
 });

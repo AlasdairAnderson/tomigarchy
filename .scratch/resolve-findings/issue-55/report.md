@@ -1,0 +1,80 @@
+# Resolve Findings Ledger — Issue #55
+
+- **Originating Spec**: `AlasdairAnderson/tomigarchy#55` (part of `#51`, blocked by `#54`, blocking `#57`)
+- **Review Base**: `96de2b2d8069d3e5a6b394a3e6a799f577b9d51a` (`origin/main`)
+- **Reviewed Candidate**: `fe2d792dc6bf7939198d940892c4384cf211d03b` (`t3/implement-issue-55`)
+- **Resolved Candidate**: `89fc8679d7c98196ea244c8fa274726576cef7c5` (`t3/implement-issue-55`, remediation diff `fe2d792..89fc867`)
+
+## Findings Ledger
+
+| ID / source | Claim / location | Evidence / requirement | Resolution path | Status / rationale |
+| --- | --- | --- | --- | --- |
+| **Spec-(a)-1** (`code-review-spec-issue-55-v1`) | [`t3EngineAdapter.ts:1220-1246`](file:///home/kingbooty/.t3/worktrees/tomigarchy/t3-5f98335d-c53020fce379d910/companion/src/t3EngineAdapter.ts#L1220-L1246) still rejects `input.providerId !== "codex"` and hardcodes `DEFAULT_MODEL`; `t3-engine-integration.test.ts:112-119` still asserts `start` rejects `claudeAgent`. | Sibling/successor Issue `#57` (*Claude Code Thread Lifecycle & Session-Scoped Tool Approvals*, `Blocked by: #54, #55`) explicitly owns enabling `start` for `claudeAgent` (`"Users can start threads targeting Claude Code (providerId: \"claudeAgent\" or configured instance ID) with full lifecycle state observation"`), and baseline test `t3-engine-integration.test.ts:112-119` asserts Codex-only `start` for this increment. Companion-level resolution in `resolveStartTarget` already resolves non-Codex defaults cleanly. | Document boundary with Issue `#57` (no unrequested Claude `start`/model unlock here). | **DISPUTED** (deferred to `#57` per explicit `#55` -> `#57` ticket split). |
+| **Spec-(b)-1** (`code-review-spec-issue-55-v1`) | Extra CLI subcommands (`tomigarchy provider <list\|status\|create\|upsert\|remove\|default>`), `getSettings` socket command, and `--provider=`/`--instance=` flags on `start` in `companion/src/cli.ts`. | Matches `#54`'s established `tomigarchy auth ...` CLI/socket pattern so users and live smoke/daemon operators can invoke AC-1 (`mutateProviderInstance`), AC-2 (`default` / `getSettings`), and AC-3 (`start` default vs override) end to end without inventing an undocumented side-channel. | Document CLI/daemon parity with `#54` `auth` commands. | **DISPUTED** (intentional companion daemon CLI/socket parity with `#54`). |
+| **Spec-(c)-1** (`code-review-spec-issue-55-v1`) | In `resolveStartTarget` (`companion/src/companion.ts`), when `providers` is empty and `defaultProviderInstanceId` lacks `:`, hyphenated Claude IDs like `claude-work` inferred `codex`. | Extracted `inferDriverFromInstanceId` in [`companion/src/companion.ts`](file:///home/kingbooty/.t3/worktrees/tomigarchy/t3-5f98335d-c53020fce379d910/companion/src/companion.ts) handling `:`, `claudeAgent`, `claude-*`, and `claude_*` -> `"claudeAgent"`. Added regression test step 8 in [`companion-aggregator.test.ts`](file:///home/kingbooty/.t3/worktrees/tomigarchy/t3-5f98335d-c53020fce379d910/companion/test/companion-aggregator.test.ts#L782-L808). | Clear defect fix. | **FIXED** (committed in `89fc867`; verified in Vitest). |
+| **Spec-(c)-2** (`code-review-spec-issue-55-v1`) | `mutateProviderInstance` `upsert` in `companion/src/t3EngineAdapter.ts` sent `enabled: input.enabled ?? true`, re-enabling disabled instances when `enabled` was omitted. | Tracked `providerEnabledByInstanceId` from `server.getSettings` snapshots in `fetchProviderStatus()` and passed `input.enabled ?? existingEnabled ?? true` inside `applyProviderInstanceMutation`. Added live integration test step 6 in [`t3-engine-integration.test.ts`](file:///home/kingbooty/.t3/worktrees/tomigarchy/t3-5f98335d-c53020fce379d910/companion/test/t3-engine-integration.test.ts#L990-L1036). | Clear defect fix. | **FIXED** (committed in `89fc867`; verified in live headless integration test). |
+| **Standards-(b)-1** (`code-review-standards-issue-55-v1`) | Duplicated Code in `resolveStartTarget` (`companion/src/companion.ts`): repeated `:`-split driver inference and default/healthy selection cascade. | Extracted shared `inferDriverFromInstanceId` and `selectPreferredOrHealthyInstance` helpers used across both `requestedProviderId` and default/fallback branches. | Small refactor fix. | **FIXED** (committed in `89fc867`). |
+| **Standards-(b)-2** (`code-review-standards-issue-55-v1`) | Duplicated Code in `companion/src/t3EngineAdapter.ts`: `configureProvider` and `mutateProviderInstance` duplicated `server.updateSettings` -> `providerIdByInstanceId.set` -> non-fatal `server.refreshProviders` -> `fetchProviderStatus` -> `setEngineStatus`. | Extracted `applyProviderInstanceMutation` + `buildProviderConfigObject` and made `configureProvider` delegate to `applyProviderInstanceMutation` (`operation: "upsert"`, `enabled: true`). | Small refactor fix. | **FIXED** (committed in `89fc867`). |
+| **Standards-(b)-3** (`code-review-standards-issue-55-v1`) | Data Clumps across `types.ts`, `cli.ts`, `t3EngineAdapter.ts` (`setupMode`, `binaryPath`, `homePath`, `shadowHomePath`, `launchArgs`). | Extracted [`ProviderInstanceLaunchConfig`](file:///home/kingbooty/.t3/worktrees/tomigarchy/t3-5f98335d-c53020fce379d910/companion/src/types.ts) in `companion/src/types.ts` (re-exported from `index.ts`) and extended `ConfigureProviderInput`, `MutateProviderInstanceInput` (non-`remove`), and `buildProviderConfigObject`. | Small refactor fix. | **FIXED** (committed in `89fc867`). |
+| **Standards-(b)-4** (`code-review-standards-issue-55-v1`) | Speculative Generality: `providerId?: string` on `"remove"` variant of `MutateProviderInstanceInput` (`types.ts`, `cli.ts`, `companion.ts`) was unused/ignored by engine. | Removed `providerId` from the `"remove"` variant in `types.ts`, removed `--provider=` handling on `"remove"` in `decodeMutateProviderInstanceRequest` & `parseProviderCliArgs`, removed unused `providerId` log field in `companion.ts`, and narrowed mock handlers in `codex-threads-and-auth.test.ts`. | Small cleanup fix. | **FIXED** (committed in `89fc867`). |
+
+
+## Resolution pass 2 — 2026-11-17
+
+This section records the latest two-axis review in this conversation; the earlier ledger remains historical evidence.
+
+- Source: user-requested code-review of `96de2b2...89fc867`, Standards and Spec reports returned in this conversation.
+- Governing sources: [#55](https://github.com/AlasdairAnderson/tomigarchy/issues/55), native parent [#51](https://github.com/AlasdairAnderson/tomigarchy/issues/51), their comments, `CONTEXT.md`, accepted ADRs 0004–0007, and repository agent instructions. No approved scope amendments.
+- Original review base: `96de2b2d8069d3e5a6b394a3e6a799f577b9d51a`.
+- Original candidate and current HEAD: `89fc8679d7c98196ea244c8fa274726576cef7c5`, branch `t3/implement-issue-55`.
+- Initial tree: no tracked modifications; pre-existing untracked `.scratch/resolve-findings/issue-55/`, `.scratch/review-55/`, `.scratch/verification/issue-55/` preserved.
+- Final candidate: same HEAD plus uncommitted changes in `companion/src/companion.ts`, `companion/src/t3EngineAdapter.ts`, new `companion/src/providerIdentity.ts`, `companion/test/codex-threads-and-auth.test.ts`, and `companion/test/t3-engine-integration.test.ts`. See `remediation-v2.patch` beside this report for the exact remediation diff against HEAD, including the new helper. No vendor edits or commits.
+
+| ID / source | Claim / location | Evidence / requirement | Resolution path | Status / rationale |
+| --- | --- | --- | --- | --- |
+| V2-Spec-P1 / Spec [P1] | Metadata-only profile upsert and configureProvider drop saved environment/config/labels at adapter original line 1333. | #55 requires profile updates; #51 requires separated account usage and billing. Native `applyProviderInstanceMutation` replaces the whole record. Regression reproduced on original source: label-only upsert lost environment, config (binaryPath/homePath/setupMode), and accentColor. | Read current engine settings at upsert time, preserve omitted envelope fields, merge supplied config keys, and echo engine-owned secret references/redaction markers. Remove enabled-only cache. Explicit environment arrays still replace environment, including empty arrays. | FIXED — live-engine assertions check exact persisted profile after metadata update and configureProvider, and provider subprocess observes its original credential and CODEX_HOME. Full checks below; pending independent review/verification. |
+| V2-Standards-1 / Standards documented rule | New mapper tests at original codex-threads-and-auth.test.ts:2127–2163 assert internal mapping and supplied identity map. | #51: tests verify command dispatch inputs and presentation snapshot outputs rather than implementation details. Runtime map population could break while direct helper assertions pass. | Remove the two new direct mapper assertion blocks; rely on live create/upsert/start and provider-label/subject-key snapshot assertions, with stronger profile persistence/process evidence. | FIXED — live integration covers hyphenated profile driver identity, account label, and start binding through public dispatch and snapshots. |
+| V2-Standards-2 / Standards judgment call | Duplicated inference in companion.ts:810 and t3EngineAdapter.ts:222 disagrees on claude-work. | Source inspection confirms dispatch inferred claudeAgent while observation fallback returned claude-work. Registry identity remains authoritative. | Share inferProviderId in providerIdentity.ts across dispatch and adapter; recognize Claude/Codex hyphen/underscore forms and colon prefixes consistently; preserve generic driver names rather than silently guessing Codex. | FIXED — duplicate implementations removed; existing fallback dispatch and live instance-aware snapshot regressions pass. |
+
+### Decisions and scope
+
+All three findings are small corrections within existing requirements. No engineer decision, deferral, or requirement change was needed. Credential storage and resolution remain engine-owned; only redacted settings/reference envelopes pass through the adapter. Upsert now reads current settings immediately before constructing its replacement instead of using cached enabled state. Native RPC read/update remains a two-call operation, without new cross-client transaction guarantees.
+
+### Reproduction and validation
+
+- Before implementation: `pnpm --dir vendor/t3code --filter @tomigarchy/companion run test -- t3-engine-integration.test.ts -t 'mutates multiple'` exited 1. The runner executed the suite (66 passed, 1 failed). At the new metadata-only assertion, actual profile contained only driver/displayName; expected also retained accentColor, config, and redacted environment. No real credentials used.
+- After implementation: `npm run test:companion` passed, 7 files / 67 tests (before the final subprocess evidence assertion was added).
+- Final subprocess probe records only account home and a boolean credential match, never the credential. The live test now uses an explicit isolated engine baseDir and reads its actual settings file; the previous fallback could silently read an empty string.
+- `npm run typecheck` exited 0, all 31 vendor tasks successful/cache hits. Vendor emits existing advisory schema-brand suggestions; companion check is clean.
+- Final `npm test` exited 0: 67 companion tests, 14 Python tests, Quickshell plugin tests, isolated packaging/service/daemon lifecycle tests, and live end-to-end smoke all passed. This includes the final subprocess credential/home evidence assertion.
+- `git diff --check` passed. `git diff HEAD -- vendor/t3code` is empty.
+
+### Handoff
+
+No unresolved decisions or blockers. FIXED means implemented and checked, pending independent review and acceptance verification. Next: review the affected remediation against `89fc867` using `remediation-v2.patch`, carrying all V2 IDs; then refresh issue #55 verification for profile update/configure credential retention, restart persistence, explicit/default launch, snapshot identities, and secret non-disclosure. Prior verification evidence for these paths predates this candidate and must be refreshed. Historical disputed findings remain recorded above; they are not new reviewer acceptance. No issue comments, closure, commit, push, or merge performed in this pass.
+
+
+## Resolution pass 3 — CLI behavior coverage
+
+- Source: latest user-requested Standards/Spec re-review in this conversation, against `96de2b2` including the uncommitted pass-2 remediation. Standards reported one P2; Spec reported none and independently passed all 67 companion tests. Both previous Standards findings were accepted as fixed.
+- Requirements remain #55 and governing #51 (including its behavioral test requirement); repository instructions and accepted ADRs remain unchanged. This is a focused test correction, without new decisions or scope changes.
+- Original review base: `96de2b2d8069d3e5a6b394a3e6a799f577b9d51a`. Original/final HEAD: `89fc8679d7c98196ea244c8fa274726576cef7c5`, branch `t3/implement-issue-55`.
+- Starting dirty changes are preserved: pass-2 edits in companion.ts, t3EngineAdapter.ts, codex-threads-and-auth.test.ts, t3-engine-integration.test.ts, and untracked providerIdentity.ts, plus pre-existing scratch directories. This pass changes only codex-threads-and-auth.test.ts and scratch evidence. Final candidate remains uncommitted.
+- Reproducible candidate references: pass-2 `remediation-v2.patch` is the starting candidate against HEAD; `remediation-v3.patch` captures the final cumulative diff against HEAD, including the new helper. The difference between those patches is this pass's test correction.
+
+| ID / source | Claim / location | Evidence / requirement | Resolution path | Status / rationale |
+| --- | --- | --- | --- | --- |
+| V3-Standards-P2 / Standards [P2] | Direct parser/decoder assertions near original codex-threads-and-auth.test.ts:2194 bypass runCli routing and socket transport, so they can pass when entry-point routing fails. | #51 Testing Decisions: verify external behavior through command dispatch inputs and presentation snapshot outputs; avoid implementation dependencies. Source inspection confirms the flagged assertions invoke parseProviderCliArgs/decodeStartRequest directly. This is a demonstrated coverage gap; no existing runtime routing defect is claimed or reproduced. | Replace these new parser/decoder assertions and their TCP-only harness with real bin/tomigarchy companion subprocess calls against createDaemonSocketServer on an isolated Unix socket. Assert public mutation/start handler inputs, CLI results, and companion settings snapshots. | FIXED — real CLI/Unix-socket dispatch and snapshot checks passed in the companion suite; pending independent review and verification. |
+
+### Changes and evidence
+
+The replacement test executes create, upsert, list, default set/get/clear, remove, default start, and explicit provider/instance start through the real executable. It checks environment parsing reaches mutation dispatch, settings changes reach snapshots, starts resolve the intended instance, and a create without a required provider is rejected with exit status 1. Subprocesses use temporary HOME/XDG roots, a private socket, a 10-second execution timeout, and synthetic credentials. The server and companion are disposed in finally. No product code changes in this pass.
+
+- `pnpm --dir vendor/t3code --filter @tomigarchy/companion run typecheck`: passed, exit 0.
+- `npm run test:companion`: passed, 7 files / 67 tests, exit 0 (51.94 seconds), including the real CLI/Unix-socket regression.
+- `git diff --check`: passed.
+- Pass-2 full npm test/typecheck evidence remains applicable to unchanged production code; this pass refreshes companion test/typecheck evidence for the changed test.
+
+### Next stage
+
+No unresolved engineering decision, requirement ambiguity, or blocker. Next: independent code review of V3-Standards-P2 and the affected test, then final issue #55 implementation verification. No tracker writes, commits, pushes, merges, or deployment performed. This resolution does not itself establish reviewer acceptance or feature completion.

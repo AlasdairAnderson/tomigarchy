@@ -121,6 +121,10 @@ export interface CompanionEngineStatus {
   readonly providers?: ReadonlyArray<CompanionProviderStatus>;
 }
 
+export interface CompanionSettings {
+  readonly defaultProviderInstanceId?: string;
+}
+
 export interface CompanionSnapshot {
   readonly schemaVersion: 1;
   readonly revision: number;
@@ -128,6 +132,7 @@ export interface CompanionSnapshot {
   readonly engine: CompanionEngineStatus;
   readonly aggregate: CompanionAggregateStatus;
   readonly subjects: ReadonlyArray<WatchedSubject>;
+  readonly settings?: CompanionSettings;
 }
 
 export interface SourceSubjectObservation {
@@ -209,7 +214,7 @@ export type SubjectCommand =
   | {
       readonly type: "start";
       readonly environmentId?: string;
-      readonly providerId: string;
+      readonly providerId?: string;
       readonly providerInstanceId?: string;
       readonly cwd: string;
       readonly prompt: string;
@@ -226,14 +231,46 @@ export interface ProviderTarget {
   readonly instanceId?: string;
 }
 
+export type ProviderInstanceMutationOperation = "create" | "upsert" | "remove";
+
+export interface ProviderInstanceEnvironmentEntry {
+  readonly name: string;
+  readonly value: string;
+  readonly sensitive?: boolean;
+}
+
+export interface ProviderInstanceLaunchConfig {
+  readonly setupMode?: CompanionProviderSetupMode;
+  readonly binaryPath?: string;
+  readonly homePath?: string;
+  readonly shadowHomePath?: string;
+  readonly launchArgs?: string;
+}
+
+export type MutateProviderInstanceInput =
+  | (ProviderInstanceLaunchConfig & {
+      readonly operation: "create" | "upsert";
+      readonly providerId: string;
+      readonly instanceId: string;
+      readonly displayName?: string;
+      readonly accentColor?: string;
+      readonly enabled?: boolean;
+      readonly environment?: ReadonlyArray<ProviderInstanceEnvironmentEntry>;
+      readonly config?: Readonly<Record<string, unknown>>;
+    })
+  | {
+      readonly operation: "remove";
+      readonly instanceId: string;
+    };
+
 export type ProviderAdminCommand =
-  | (ProviderTarget & {
-      readonly type: "configureProvider";
-      readonly setupMode: CompanionProviderSetupMode;
-      readonly binaryPath?: string;
-      readonly homePath?: string;
-      readonly shadowHomePath?: string;
-      readonly launchArgs?: string;
+  | (ProviderTarget &
+      ProviderInstanceLaunchConfig & {
+        readonly type: "configureProvider";
+        readonly setupMode: CompanionProviderSetupMode;
+      })
+  | (MutateProviderInstanceInput & {
+      readonly type: "mutateProviderInstance";
     })
   | (ProviderTarget & {
       readonly type: "authStart";
@@ -245,7 +282,12 @@ export type ProviderAdminCommand =
       readonly type: "authLogout";
     });
 
-export type CompanionCommand = SubjectCommand | ProviderAdminCommand;
+export type CompanionSettingsCommand = {
+  readonly type: "setDefaultProviderInstance";
+  readonly providerInstanceId: string | null;
+};
+
+export type CompanionCommand = SubjectCommand | ProviderAdminCommand | CompanionSettingsCommand;
 
 export type CompanionCommandResult =
   | { readonly type: "acknowledged"; readonly subjectId: string }
@@ -265,6 +307,12 @@ export type CompanionCommandResult =
       readonly type: "provider_configured";
       readonly setupMode: CompanionProviderSetupMode;
     })
+  | {
+      readonly type: "provider_instance_mutated";
+      readonly operation: ProviderInstanceMutationOperation;
+      readonly providerId?: string;
+      readonly instanceId: string;
+    }
   | (ProviderTarget & {
       readonly type: "auth_started";
       readonly authUrl?: string;
@@ -274,7 +322,11 @@ export type CompanionCommandResult =
     })
   | (ProviderTarget & {
       readonly type: "auth_logged_out";
-    });
+    })
+  | {
+      readonly type: "default_provider_instance_updated";
+      readonly providerInstanceId?: string;
+    };
 
 export type CompanionCommandErrorCode =
   | "subject_not_found"
@@ -305,6 +357,13 @@ export interface ProviderAdminCommandHandlers {
       readonly launchArgs?: string;
     },
   ) => Promise<{ setupMode: CompanionProviderSetupMode; instanceId?: string }>;
+  readonly mutateProviderInstance?: (
+    input: MutateProviderInstanceInput,
+  ) => Promise<{
+    readonly operation: ProviderInstanceMutationOperation;
+    readonly providerId?: string;
+    readonly instanceId: string;
+  }>;
   readonly authStart?: (
     input: ProviderTarget,
   ) => Promise<{ authUrl?: string; instanceId?: string }>;
@@ -390,6 +449,8 @@ export interface CompanionOptions {
   readonly stateFile?: string;
   /** Atomic public presentation snapshot written for Quickshell/tray. */
   readonly snapshotFile?: string;
+  /** Persistent companion settings (preferred default providerInstanceId). */
+  readonly settingsFile?: string;
   readonly now?: () => Date;
   readonly engineMode?: CompanionEngineMode;
   readonly onLog?: (entry: CompanionLogEntry) => void;
@@ -397,6 +458,7 @@ export interface CompanionOptions {
 
 export interface Companion {
   getSnapshot(): CompanionSnapshot;
+  getSettings(): CompanionSettings;
   subscribe(listener: (snapshot: CompanionSnapshot) => void): () => void;
   registerSourceHandlers(sourceId: string, handlers: SubjectSourceCommandHandlers): () => void;
   setEngineStatus(status: Partial<CompanionEngineStatus>): void;

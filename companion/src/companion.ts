@@ -2,6 +2,7 @@ import * as FS from "node:fs";
 import * as Path from "node:path";
 import { randomUUID } from "node:crypto";
 
+import { inferProviderId } from "./providerIdentity.ts";
 import {
   redactSecrets,
   sanitizeDisplayLabel,
@@ -20,6 +21,7 @@ import {
   type CompanionEngineStatus,
   type CompanionOptions,
   type CompanionPriorityState,
+  type CompanionSettings,
   type CompanionSnapshot,
   type GetThreadHistoryInput,
   type HistoryEntryKind,
@@ -28,6 +30,7 @@ import {
   type SourceSnapshotInput,
   type SourceSubjectObservation,
   type SubjectCapability,
+  type SubjectCommand,
   type SubjectCoverage,
   type SubjectExecution,
   type SubjectFreshness,
@@ -323,7 +326,15 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     mode: options.engineMode ?? "custom",
     connected: true,
   };
+  let companionSettings: CompanionSettings = {};
   let revision = 0;
+
+  const normalizeCompanionSettings = (raw: unknown): CompanionSettings => {
+    if (!raw || typeof raw !== "object") return {};
+    const candidate = (raw as { defaultProviderInstanceId?: unknown }).defaultProviderInstanceId;
+    const trimmed = typeof candidate === "string" ? candidate.trim() : "";
+    return trimmed.length > 0 ? { defaultProviderInstanceId: trimmed } : {};
+  };
 
   const emitLog = (
     level: "info" | "warn" | "error",
@@ -349,6 +360,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       engine: engineStatus,
       aggregate: reduceAggregateStatus(subjects, engineStatus.connected),
       subjects,
+      ...(companionSettings.defaultProviderInstanceId !== undefined
+        ? { settings: companionSettings }
+        : {}),
     };
   };
 
@@ -375,6 +389,18 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     }
   };
 
+  const persistSettings = () => {
+    if (!options.settingsFile) return;
+    atomicWriteJsonFile(
+      options.settingsFile,
+      {
+        schemaVersion: 1,
+        ...companionSettings,
+      },
+      "Could not persist companion settings",
+    );
+  };
+
   const persist = () => {
     if (!options.stateFile) return;
     atomicWriteJsonFile(
@@ -382,6 +408,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       {
         schemaVersion: 1,
         revision,
+        settings: companionSettings,
         records: Array.from(records.values(), (record) => ({
           ...record,
           completedTurnIds: Array.from(record.completedTurnIds),
@@ -555,6 +582,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       const saved = JSON.parse(FS.readFileSync(options.stateFile, "utf8")) as {
         schemaVersion: number;
         revision: number;
+        settings?: unknown;
         records: Array<
           Omit<StoredSubjectRecord, "completedTurnIds"> & { completedTurnIds: string[] }
         >;
@@ -578,6 +606,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         });
         markSourceSubjectsStale(source.sourceId);
       }
+      if (saved.settings !== undefined) {
+        companionSettings = normalizeCompanionSettings(saved.settings);
+      }
       revision = saved.revision;
       engineStatus = { ...engineStatus, connected: false };
       currentSnapshot = buildSnapshot(revision);
@@ -588,11 +619,30 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     }
   }
 
+  if (options.settingsFile && FS.existsSync(options.settingsFile)) {
+    try {
+      const savedSettings = JSON.parse(FS.readFileSync(options.settingsFile, "utf8")) as {
+        schemaVersion?: unknown;
+      };
+      if (savedSettings.schemaVersion !== undefined && savedSettings.schemaVersion !== 1) {
+        throw new Error("Invalid companion settings");
+      }
+      companionSettings = normalizeCompanionSettings(savedSettings);
+      currentSnapshot = buildSnapshot(revision);
+    } catch {
+      emitLog("warn", "Could not restore companion settings");
+    }
+  }
+
   persistSnapshot();
 
   return {
     getSnapshot() {
       return currentSnapshot;
+    },
+
+    getSettings() {
+      return companionSettings;
     },
 
     subscribe(listener) {
@@ -790,18 +840,130 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         return handler as NonNullable<SubjectSourceCommandHandlers[K]>;
       };
 
+      if (command.type === "setDefaultProviderInstance") {
+        const rawId = command.providerInstanceId;
+        if (typeof rawId === "string" && rawId.length > 0 && rawId.trim().length === 0) {
+          throw new CompanionCommandError(
+            "identity_mismatch",
+            "Preferred default providerInstanceId cannot be whitespace.",
+          );
+        }
+        const trimmed = typeof rawId === "string" ? rawId.trim() : "";
+        companionSettings = trimmed ? { defaultProviderInstanceId: trimmed } : {};
+        persistSettings();
+        publish();
+        return {
+          type: "default_provider_instance_updated",
+          ...(trimmed ? { providerInstanceId: trimmed } : {}),
+        };
+      }
+
+      const selectPreferredOrHealthyInstance = (
+        candidates: ReadonlyArray<{ readonly instanceId: string; readonly providerId: string; readonly status: string }>,
+        defaultId: string | undefined,
+      ) => {
+        const defaultEntry = defaultId
+          ? candidates.find((p) => p.instanceId === defaultId)
+          : undefined;
+        const firstHealthy = candidates.find((p) => p.status === "ready");
+        if (defaultEntry && (defaultEntry.status === "ready" || !firstHealthy)) {
+          return defaultEntry;
+        }
+        return firstHealthy;
+      };
+
+      const resolveStartTarget = (
+        startCmd: Extract<SubjectCommand, { readonly type: "start" }>,
+      ): { readonly providerId: string; readonly providerInstanceId?: string } => {
+        const providers = engineStatus.providers ?? [];
+        const requestedProviderId =
+          typeof startCmd.providerId === "string" ? startCmd.providerId.trim() : "";
+        const requestedInstanceId =
+          typeof startCmd.providerInstanceId === "string"
+            ? startCmd.providerInstanceId.trim()
+            : "";
+
+        if (startCmd.providerInstanceId !== undefined && requestedInstanceId.length === 0) {
+          throw new CompanionCommandError(
+            "identity_mismatch",
+            "providerInstanceId cannot be empty.",
+          );
+        }
+
+        if (requestedInstanceId) {
+          const matched = providers.find((p) => p.instanceId === requestedInstanceId);
+          return {
+            providerId:
+              requestedProviderId ||
+              matched?.providerId ||
+              inferProviderId(requestedInstanceId),
+            providerInstanceId: requestedInstanceId,
+          };
+        }
+
+        const defaultId = companionSettings.defaultProviderInstanceId;
+
+        if (requestedProviderId) {
+          const matchingProviders = providers.filter((p) => p.providerId === requestedProviderId);
+          const selected =
+            selectPreferredOrHealthyInstance(matchingProviders, defaultId) ?? matchingProviders[0];
+          return selected
+            ? { providerId: requestedProviderId, providerInstanceId: selected.instanceId }
+            : { providerId: requestedProviderId };
+        }
+
+        const selected = selectPreferredOrHealthyInstance(providers, defaultId);
+        if (selected) {
+          return {
+            providerId: selected.providerId,
+            providerInstanceId: selected.instanceId,
+          };
+        }
+
+        if (defaultId && providers.length === 0) {
+          return {
+            providerId: inferProviderId(defaultId),
+            providerInstanceId: defaultId,
+          };
+        }
+
+        if (providers.length > 0) {
+          const codexFallback = providers.find((p) => p.providerId === "codex") ?? providers[0]!;
+          return {
+            providerId: codexFallback.providerId,
+            providerInstanceId: codexFallback.instanceId,
+          };
+        }
+
+        return {
+          providerId: "codex",
+        };
+      };
+
       if (command.type === "start") {
         const handler = requireEngineHandler(
           "start",
           "Cannot start a managed thread while the engine is disconnected.",
           "No connected engine handler supports starting threads.",
         );
+        const resolvedTarget = resolveStartTarget(command);
+        const { providerInstanceId: _omittedInstanceId, ...baseStartCommand } = command;
+        const resolvedCommand = {
+          ...baseStartCommand,
+          providerId: resolvedTarget.providerId,
+          ...(resolvedTarget.providerInstanceId !== undefined
+            ? { providerInstanceId: resolvedTarget.providerInstanceId }
+            : {}),
+        };
         emitLog("info", "Starting managed thread", {
-          providerId: command.providerId,
-          cwd: command.cwd,
-          prompt: command.prompt,
+          providerId: resolvedCommand.providerId,
+          ...(resolvedCommand.providerInstanceId !== undefined
+            ? { providerInstanceId: resolvedCommand.providerInstanceId }
+            : {}),
+          cwd: resolvedCommand.cwd,
+          prompt: resolvedCommand.prompt,
         });
-        const subjectKey = await handler(command);
+        const subjectKey = await handler(resolvedCommand);
         return { type: "started", subjectKey };
       }
 
@@ -827,6 +989,60 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           type: "provider_configured",
           ...toProviderTarget(command, result.instanceId),
           setupMode: result.setupMode,
+        };
+      }
+
+      if (command.type === "mutateProviderInstance") {
+        const handler = requireEngineHandler(
+          "mutateProviderInstance",
+          "Cannot mutate provider instance while the engine is disconnected.",
+          "No connected engine handler supports mutating provider instances.",
+        );
+        const trimmedInstanceId = command.instanceId.trim();
+        if (!trimmedInstanceId) {
+          throw new CompanionCommandError(
+            "identity_mismatch",
+            "Provider instanceId cannot be empty.",
+          );
+        }
+        if (command.operation !== "remove") {
+          if (!command.providerId.trim()) {
+            throw new CompanionCommandError(
+              "identity_mismatch",
+              "Provider driver (providerId) cannot be empty.",
+            );
+          }
+          if (command.environment) {
+            for (const entry of command.environment) {
+              if (!entry || typeof entry.name !== "string" || !entry.name.trim()) {
+                throw new CompanionCommandError(
+                  "identity_mismatch",
+                  "Provider instance environment variable name cannot be empty.",
+                );
+              }
+            }
+          }
+        }
+        emitLog("info", "Mutating provider instance", {
+          operation: command.operation,
+          instanceId: trimmedInstanceId,
+          ...(command.operation !== "remove" ? { providerId: command.providerId.trim() } : {}),
+        });
+        const { type: _commandType, ...mutationInput } = command;
+        const result = await handler(mutationInput);
+        if (
+          result.operation === "remove" &&
+          companionSettings.defaultProviderInstanceId === result.instanceId
+        ) {
+          companionSettings = {};
+          persistSettings();
+          publish();
+        }
+        return {
+          type: "provider_instance_mutated",
+          operation: result.operation,
+          ...(result.providerId ? { providerId: result.providerId } : {}),
+          instanceId: result.instanceId,
         };
       }
 

@@ -1,3 +1,6 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import * as NodeFS from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -825,6 +828,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       cmd: {
         type: "start",
         providerId: "codex",
+        providerInstanceId: "codex",
         cwd: "/workspace/omarchy-companion",
         prompt: "Initialize fixture session",
       },
@@ -2023,6 +2027,218 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       expect(lines).toEqual([{ ok: false, error: "invalid_subject_id" }]);
     } finally {
       server.close();
+    }
+  });
+
+  it("routes mutateProviderInstance (create/upsert/remove), clears removed default, maps custom instance labels/drivers, and never leaks env secrets", async () => {
+    const dir = await makeTempDir("tomigarchy-mutate-unit-");
+    const settingsFile = NodePath.join(dir, "companion-settings.json");
+    const logs: Array<unknown> = [];
+    const companion = createCompanion({
+      settingsFile,
+      onLog: (entry) => logs.push(entry),
+    });
+
+    const calls: Array<any> = [];
+    companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
+      mutateProviderInstance: async (input) => {
+        calls.push(input);
+        return {
+          operation: input.operation,
+          ...(input.operation !== "remove" && input.providerId ? { providerId: input.providerId } : {}),
+          instanceId: input.instanceId,
+        };
+      },
+    });
+
+    const createResult = await companion.dispatch({
+      type: "mutateProviderInstance",
+      operation: "create",
+      providerId: "claudeAgent",
+      instanceId: "claude-work",
+      displayName: "Claude Work",
+      environment: [
+        { name: "ANTHROPIC_API_KEY", value: "sk-ant-super-secret-value-12345", sensitive: true },
+      ],
+    });
+    expect(createResult).toEqual({
+      type: "provider_instance_mutated",
+      operation: "create",
+      providerId: "claudeAgent",
+      instanceId: "claude-work",
+    });
+    expect(calls[0]).toMatchObject({
+      operation: "create",
+      providerId: "claudeAgent",
+      instanceId: "claude-work",
+      displayName: "Claude Work",
+    });
+
+    const upsertResult = await companion.dispatch({
+      type: "mutateProviderInstance",
+      operation: "upsert",
+      providerId: "codex",
+      instanceId: "codex-work",
+      displayName: "Codex Work",
+      binaryPath: "/opt/bin/codex",
+    });
+    expect(upsertResult).toEqual({
+      type: "provider_instance_mutated",
+      operation: "upsert",
+      providerId: "codex",
+      instanceId: "codex-work",
+    });
+
+    // Reject whitespace/empty env variable name
+    await expect(
+      companion.dispatch({
+        type: "mutateProviderInstance",
+        operation: "upsert",
+        providerId: "codex",
+        instanceId: "codex-work",
+        environment: [{ name: "   ", value: "secret", sensitive: true }],
+      }),
+    ).rejects.toMatchObject({ code: "identity_mismatch" });
+
+    // Set default to claude-work, then remove it -> clears defaultProviderInstanceId
+    await companion.dispatch({
+      type: "setDefaultProviderInstance",
+      providerInstanceId: "claude-work",
+    });
+    expect(companion.getSettings().defaultProviderInstanceId).toBe("claude-work");
+
+    const removeResult = await companion.dispatch({
+      type: "mutateProviderInstance",
+      operation: "remove",
+      instanceId: "claude-work",
+    });
+    expect(removeResult).toEqual({
+      type: "provider_instance_mutated",
+      operation: "remove",
+      instanceId: "claude-work",
+    });
+    expect(companion.getSettings().defaultProviderInstanceId).toBeUndefined();
+    expect(companion.getSnapshot().settings).toBeUndefined();
+
+    // Ensure no secret value was logged or stored in snapshot/settings
+    expect(JSON.stringify(logs)).not.toContain("sk-ant-super-secret-value-12345");
+    expect(JSON.stringify(companion.getSnapshot())).not.toContain("sk-ant-super-secret-value-12345");
+    const savedSettingsRaw = await NodeFS.readFile(settingsFile, "utf8");
+    expect(JSON.parse(savedSettingsRaw)).not.toHaveProperty("defaultProviderInstanceId");
+  });
+
+  it("routes provider CLI commands through the daemon socket and resolves default and explicit starts", async () => {
+    const dir = await makeTempDir("tg-cli-");
+    const runtimeDir = NodePath.join(dir, "tomigarchy");
+    const workspaceDir = NodePath.join(dir, "workspace");
+    await NodeFS.mkdir(runtimeDir, { recursive: true });
+    await NodeFS.mkdir(workspaceDir, { recursive: true });
+
+    const startCalls: Array<any> = [];
+    const mutationCalls: Array<any> = [];
+    const companion = createCompanion({ settingsFile: NodePath.join(dir, "settings.json") });
+    companion.setEngineStatus({
+      connected: true,
+      providers: [
+        { instanceId: "codex-work", providerId: "codex", setupMode: "existing", status: "ready" },
+        { instanceId: "claude-work", providerId: "claudeAgent", setupMode: "existing", status: "ready" },
+      ],
+    });
+    companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
+      mutateProviderInstance: async (input) => {
+        mutationCalls.push(input);
+        return {
+          operation: input.operation,
+          ...(input.operation !== "remove" ? { providerId: input.providerId } : {}),
+          instanceId: input.instanceId,
+        };
+      },
+      start: async (input) => {
+        startCalls.push(input);
+        return {
+          environmentId: "env-local",
+          kind: "agent-thread",
+          providerId: input.providerId,
+          providerInstanceId: input.providerInstanceId ?? input.providerId,
+          nativeId: `thread-${startCalls.length}`,
+        };
+      },
+    });
+
+    const server = createDaemonSocketServer(companion);
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(NodePath.join(runtimeDir, "companion.sock"), resolve);
+    });
+    const cliPath = fileURLToPath(new URL("../../bin/tomigarchy", import.meta.url));
+    const execute = promisify(execFile);
+    const run = async (...args: string[]) => {
+      const { stdout } = await execute(process.execPath, [cliPath, "companion", ...args], {
+        env: {
+          ...process.env,
+          HOME: dir,
+          XDG_RUNTIME_DIR: dir,
+          XDG_CONFIG_HOME: dir,
+          XDG_DATA_HOME: dir,
+          XDG_STATE_HOME: dir,
+        },
+        timeout: 10_000,
+      });
+      return JSON.parse(stdout);
+    };
+
+    try {
+      expect(await run("provider", "create", "claude-work", "--provider=claudeAgent",
+        "--label=Claude Work", "--env=ANTHROPIC_API_KEY=synthetic-cli-value")).toEqual({
+        ok: true,
+        result: {
+          type: "provider_instance_mutated",
+          operation: "create",
+          providerId: "claudeAgent",
+          instanceId: "claude-work",
+        },
+      });
+      expect(mutationCalls[0]).toEqual({
+        operation: "create",
+        providerId: "claudeAgent",
+        instanceId: "claude-work",
+        displayName: "Claude Work",
+        environment: [{ name: "ANTHROPIC_API_KEY", value: "synthetic-cli-value", sensitive: true }],
+      });
+
+      await run("provider", "upsert", "claude-work", "--provider=claudeAgent", "--label=Renamed");
+      expect(mutationCalls.at(-1)).toEqual({
+        operation: "upsert", providerId: "claudeAgent", instanceId: "claude-work", displayName: "Renamed",
+      });
+      expect(await run("provider", "list")).toMatchObject({ ok: true });
+      await run("provider", "default", "claude-work");
+      expect(companion.getSnapshot().settings).toEqual({ defaultProviderInstanceId: "claude-work" });
+      expect(await run("provider", "default")).toEqual({
+        ok: true, settings: { defaultProviderInstanceId: "claude-work" },
+      });
+
+      expect(await run("start", `--workspace=${workspaceDir}`, "--prompt=hi")).toMatchObject({
+        ok: true,
+        result: { type: "started", subjectKey: { providerId: "claudeAgent", providerInstanceId: "claude-work" } },
+      });
+      expect(startCalls[0]).toMatchObject({
+        cwd: workspaceDir, prompt: "hi", providerId: "claudeAgent", providerInstanceId: "claude-work",
+      });
+      await run("start", `--workspace=${workspaceDir}`, "--prompt=explicit",
+        "--provider=codex", "--instance=codex-work");
+      expect(startCalls.at(-1)).toMatchObject({
+        cwd: workspaceDir, prompt: "explicit", providerId: "codex", providerInstanceId: "codex-work",
+      });
+
+      await run("provider", "default", "--clear");
+      expect(companion.getSnapshot().settings).toBeUndefined();
+      expect(await run("provider", "default")).toEqual({ ok: true, settings: {} });
+      await run("provider", "remove", "claude-work");
+      expect(mutationCalls.at(-1)).toEqual({ operation: "remove", instanceId: "claude-work" });
+      await expect(run("provider", "create", "missing-driver")).rejects.toMatchObject({ code: 1 });
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      await companion.dispose();
     }
   });
 });

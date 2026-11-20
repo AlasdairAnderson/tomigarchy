@@ -1,0 +1,7 @@
+{
+  "verdict": "VERIFIED",
+  "scope": "working tree, uncommitted",
+  "generatedAt": "2026-11-18T06:11:36.199200+00:00",
+  "steps": 13,
+  "fixtureProvider": "local fake codex; real CLI/daemon/T3 engine/RPC/persistence"
+}

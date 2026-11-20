@@ -1,0 +1,2328 @@
+diff --git a/companion/src/cli.ts b/companion/src/cli.ts
+index 26f604f..b295f34 100644
+--- a/companion/src/cli.ts
++++ b/companion/src/cli.ts
+@@ -18,7 +18,9 @@ import type {
+   CompanionCommandResult,
+   CompanionProviderSetupMode,
+   CompanionSnapshot,
++  MutateProviderInstanceInput,
+   PromptDeliveryMode,
++  ProviderInstanceEnvironmentEntry,
+   ProviderTarget,
+   SubjectKey,
+ } from "./types.ts";
+@@ -46,6 +48,7 @@ export function resolveXdgPaths(): {
+   runtimeDir: string;
+   snapshotPath: string;
+   statePath: string;
++  companionSettingsPath: string;
+   socketPath: string;
+   userAvatarsDir: string;
+   bundledAvatarsDir: string;
+@@ -63,6 +66,7 @@ export function resolveXdgPaths(): {
+ 
+   const snapshotPath = Path.join(stateDir, "snapshot.json");
+   const statePath = Path.join(stateDir, "companion.json");
++  const companionSettingsPath = Path.join(configDir, "companion-settings.json");
+   const socketPath = Path.join(runtimeDir, "companion.sock");
+   const userAvatarsDir = Path.join(dataDir, "avatars");
+ 
+@@ -80,6 +84,7 @@ export function resolveXdgPaths(): {
+     runtimeDir,
+     snapshotPath,
+     statePath,
++    companionSettingsPath,
+     socketPath,
+     userAvatarsDir,
+     bundledAvatarsDir,
+@@ -119,12 +124,23 @@ export function decodeStartRequest(req: Record<string, unknown>): {
+   cwd: string;
+   prompt: string;
+   title?: string;
++  providerId?: string;
++  providerInstanceId?: string;
+ } {
+   const resolvedCwd = validateWorkspaceDirectory(String(req.cwd || process.cwd()));
++  const providerId = readTrimmedString(req.providerId);
++  if (req.providerInstanceId !== undefined && req.providerInstanceId !== null) {
++    if (readTrimmedString(req.providerInstanceId).length === 0) {
++      throw new Error("invalid_provider_instance_id");
++    }
++  }
++  const providerInstanceId = readTrimmedString(req.providerInstanceId);
+   return {
+     cwd: resolvedCwd,
+     prompt: String(req.prompt || ""),
+     ...(req.title ? { title: String(req.title) } : {}),
++    ...(providerId ? { providerId } : {}),
++    ...(providerInstanceId ? { providerInstanceId } : {}),
+   };
+ }
+ 
+@@ -213,6 +229,120 @@ function readTrimmedString(value: unknown): string {
+   return value == null ? "" : String(value).trim();
+ }
+ 
++export function decodeMutateProviderInstanceRequest(
++  req: Record<string, unknown>,
++): MutateProviderInstanceInput {
++  const operation = readTrimmedString(req.operation);
++  if (operation !== "create" && operation !== "upsert" && operation !== "remove") {
++    throw new Error("invalid_mutation_operation");
++  }
++  const instanceId = readTrimmedString(req.instanceId);
++  if (!instanceId) {
++    throw new Error("missing_instance_id");
++  }
++  const providerId = readTrimmedString(req.providerId);
++
++  if (operation === "remove") {
++    return {
++      operation: "remove",
++      instanceId,
++      ...(providerId ? { providerId } : {}),
++    };
++  }
++
++  if (!providerId) {
++    throw new Error("missing_provider_id");
++  }
++
++  const displayName = readTrimmedString(req.displayName);
++  const accentColor = readTrimmedString(req.accentColor);
++  const binaryPath = readTrimmedString(req.binaryPath);
++  const homePath = readTrimmedString(req.homePath);
++  const shadowHomePath = readTrimmedString(req.shadowHomePath);
++  const launchArgs = readTrimmedString(req.launchArgs);
++
++  let setupMode: CompanionProviderSetupMode | undefined;
++  if (req.setupMode !== undefined && req.setupMode !== null && req.setupMode !== "") {
++    if (req.setupMode !== "existing" && req.setupMode !== "managed") {
++      throw new Error("invalid_setup_mode");
++    }
++    setupMode = req.setupMode;
++  }
++
++  let enabled: boolean | undefined;
++  if (req.enabled !== undefined && req.enabled !== null) {
++    if (typeof req.enabled !== "boolean") {
++      throw new Error("invalid_enabled_flag");
++    }
++    enabled = req.enabled;
++  }
++
++  let environment: ProviderInstanceEnvironmentEntry[] | undefined;
++  if (req.environment !== undefined && req.environment !== null) {
++    if (!Array.isArray(req.environment)) {
++      throw new Error("invalid_environment");
++    }
++    environment = req.environment.map((entry) => {
++      if (!entry || typeof entry !== "object") {
++        throw new Error("invalid_environment_entry");
++      }
++      const record = entry as Record<string, unknown>;
++      const name = readTrimmedString(record.name);
++      if (!name || typeof record.value !== "string") {
++        throw new Error("invalid_environment_entry");
++      }
++      if (record.sensitive !== undefined && typeof record.sensitive !== "boolean") {
++        throw new Error("invalid_environment_entry");
++      }
++      return {
++        name,
++        value: record.value,
++        sensitive: record.sensitive ?? true,
++      };
++    });
++  }
++
++  let config: Readonly<Record<string, unknown>> | undefined;
++  if (req.config !== undefined && req.config !== null) {
++    if (typeof req.config !== "object" || Array.isArray(req.config)) {
++      throw new Error("invalid_provider_config");
++    }
++    config = req.config as Readonly<Record<string, unknown>>;
++  }
++
++  return {
++    operation,
++    providerId,
++    instanceId,
++    ...(displayName ? { displayName } : {}),
++    ...(accentColor ? { accentColor } : {}),
++    ...(enabled !== undefined ? { enabled } : {}),
++    ...(setupMode !== undefined ? { setupMode } : {}),
++    ...(binaryPath ? { binaryPath } : {}),
++    ...(homePath ? { homePath } : {}),
++    ...(shadowHomePath ? { shadowHomePath } : {}),
++    ...(launchArgs ? { launchArgs } : {}),
++    ...(environment !== undefined ? { environment } : {}),
++    ...(config !== undefined ? { config } : {}),
++  };
++}
++
++export function decodeSetDefaultProviderInstanceRequest(req: Record<string, unknown>): {
++  providerInstanceId: string | null;
++} {
++  if (req.providerInstanceId === null || req.clear === true) {
++    return { providerInstanceId: null };
++  }
++  if (typeof req.providerInstanceId !== "string") {
++    throw new Error("invalid_provider_instance_id");
++  }
++  const trimmed = req.providerInstanceId.trim();
++  if (!trimmed) {
++    throw new Error("invalid_provider_instance_id");
++  }
++  return { providerInstanceId: trimmed };
++}
++
+ export function decodeProviderTarget(req: Record<string, unknown>): ProviderTarget {
+   const rawProviderId = readTrimmedString(req.providerId);
+   const rawInstanceId = readTrimmedString(req.instanceId);
+@@ -226,6 +356,171 @@ export type ParsedAuthCliCommand =
+   | { ok: true; payload: Record<string, unknown> }
+   | { ok: false; usage: string };
+ 
++export type ParsedProviderCliCommand = ParsedAuthCliCommand;
++
++const PROVIDER_CLI_USAGE =
++  "Usage: tomigarchy [companion] provider <list|status|create|upsert|remove|default> ...";
++
++export function parseProviderCliArgs(
++  subcommand: string,
++  restArgs: ReadonlyArray<string>,
++): ParsedProviderCliCommand {
++  if (subcommand === "list" || subcommand === "status") {
++    return { ok: true, payload: { command: "status" } };
++  }
++
++  if (subcommand === "default") {
++    if (restArgs.length === 0) {
++      return { ok: true, payload: { command: "getSettings" } };
++    }
++    if (restArgs.includes("--clear")) {
++      return {
++        ok: true,
++        payload: { command: "setDefaultProviderInstance", providerInstanceId: null },
++      };
++    }
++    const positional = restArgs.filter((a) => !a.startsWith("-")).map((a) => a.trim()).filter(Boolean);
++    if (positional.length !== 1) {
++      return {
++        ok: false,
++        usage: "Usage: tomigarchy [companion] provider default [<instanceId>|--clear]",
++      };
++    }
++    return {
++      ok: true,
++      payload: {
++        command: "setDefaultProviderInstance",
++        providerInstanceId: positional[0]!,
++      },
++    };
++  }
++
++  if (subcommand === "remove") {
++    let providerId: string | undefined;
++    const positional: string[] = [];
++    for (const arg of restArgs) {
++      if (arg.startsWith("--provider=")) {
++        const value = arg.slice("--provider=".length).trim();
++        if (value) providerId = value;
++      } else if (arg.startsWith("-")) {
++        return {
++          ok: false,
++          usage: "Usage: tomigarchy [companion] provider remove <instanceId> [--provider=ID]",
++        };
++      } else if (arg.trim()) {
++        positional.push(arg.trim());
++      }
++    }
++    if (positional.length !== 1) {
++      return {
++        ok: false,
++        usage: "Usage: tomigarchy [companion] provider remove <instanceId> [--provider=ID]",
++      };
++    }
++    return {
++      ok: true,
++      payload: {
++        command: "mutateProviderInstance",
++        operation: "remove",
++        instanceId: positional[0]!,
++        ...(providerId ? { providerId } : {}),
++      },
++    };
++  }
++
++  if (subcommand === "create" || subcommand === "upsert") {
++    let providerId = "";
++    let displayName: string | undefined;
++    let accentColor: string | undefined;
++    let setupMode: CompanionProviderSetupMode | undefined;
++    let binaryPath: string | undefined;
++    let homePath: string | undefined;
++    let shadowHomePath: string | undefined;
++    let launchArgs: string | undefined;
++    let enabled: boolean | undefined;
++    const environment: ProviderInstanceEnvironmentEntry[] = [];
++    const positional: string[] = [];
++
++    for (const arg of restArgs) {
++      if (arg.startsWith("--provider=")) {
++        providerId = arg.slice("--provider=".length).trim();
++      } else if (arg.startsWith("--label=")) {
++        const val = arg.slice("--label=".length).trim();
++        if (val) displayName = val;
++      } else if (arg.startsWith("--accent=")) {
++        const val = arg.slice("--accent=".length).trim();
++        if (val) accentColor = val;
++      } else if (arg.startsWith("--setup=")) {
++        const val = arg.slice("--setup=".length).trim();
++        if (val !== "existing" && val !== "managed") {
++          return { ok: false, usage: PROVIDER_CLI_USAGE };
++        }
++        setupMode = val;
++      } else if (arg.startsWith("--binary=")) {
++        const val = arg.slice("--binary=".length).trim();
++        if (val) binaryPath = val;
++      } else if (arg.startsWith("--home=")) {
++        const val = arg.slice("--home=".length).trim();
++        if (val) homePath = val;
++      } else if (arg.startsWith("--shadow-home=")) {
++        const val = arg.slice("--shadow-home=".length).trim();
++        if (val) shadowHomePath = val;
++      } else if (arg.startsWith("--launch-args=")) {
++        const val = arg.slice("--launch-args=".length).trim();
++        if (val) launchArgs = val;
++      } else if (arg === "--disabled") {
++        enabled = false;
++      } else if (arg === "--enabled") {
++        enabled = true;
++      } else if (arg.startsWith("--env=")) {
++        const rawEnv = arg.slice("--env=".length);
++        const eqIdx = rawEnv.indexOf("=");
++        if (eqIdx === -1) {
++          return { ok: false, usage: PROVIDER_CLI_USAGE };
++        }
++        const envName = rawEnv.slice(0, eqIdx).trim();
++        const envValue = rawEnv.slice(eqIdx + 1);
++        if (!envName) {
++          return { ok: false, usage: PROVIDER_CLI_USAGE };
++        }
++        environment.push({ name: envName, value: envValue, sensitive: true });
++      } else if (arg.startsWith("-")) {
++        return { ok: false, usage: PROVIDER_CLI_USAGE };
++      } else if (arg.trim()) {
++        positional.push(arg.trim());
++      }
++    }
++
++    if (positional.length !== 1 || !providerId) {
++      return {
++        ok: false,
++        usage: `Usage: tomigarchy [companion] provider ${subcommand} <instanceId> --provider=DRIVER [--label=NAME] [--env=NAME=VALUE] [--binary=PATH] [--home=PATH]`,
++      };
++    }
++
++    return {
++      ok: true,
++      payload: {
++        command: "mutateProviderInstance",
++        operation: subcommand,
++        instanceId: positional[0]!,
++        providerId,
++        ...(displayName ? { displayName } : {}),
++        ...(accentColor ? { accentColor } : {}),
++        ...(enabled !== undefined ? { enabled } : {}),
++        ...(setupMode ? { setupMode } : {}),
++        ...(binaryPath ? { binaryPath } : {}),
++        ...(homePath ? { homePath } : {}),
++        ...(shadowHomePath ? { shadowHomePath } : {}),
++        ...(launchArgs ? { launchArgs } : {}),
++        ...(environment.length > 0 ? { environment } : {}),
++      },
++    };
++  }
++
++  return { ok: false, usage: PROVIDER_CLI_USAGE };
++}
++
+ const AUTH_SOCKET_COMMANDS: Record<string, "authStart" | "authCancel" | "authLogout"> = {
+   login: "authStart",
+   cancel: "authCancel",
+@@ -384,7 +679,10 @@ export function createDaemonSocketServer(companion: ReturnType<typeof createComp
+             const decoded = decodeStartRequest(req);
+             return companion.dispatch({
+               type: "start",
+-              providerId: "codex",
++              ...(decoded.providerId !== undefined ? { providerId: decoded.providerId } : {}),
++              ...(decoded.providerInstanceId !== undefined
++                ? { providerInstanceId: decoded.providerInstanceId }
++                : {}),
+               cwd: decoded.cwd,
+               prompt: decoded.prompt,
+               ...(decoded.title !== undefined ? { title: decoded.title } : {}),
+@@ -452,6 +750,22 @@ export function createDaemonSocketServer(companion: ReturnType<typeof createComp
+             ...(req.shadowHomePath ? { shadowHomePath: String(req.shadowHomePath) } : {}),
+             ...(req.launchArgs ? { launchArgs: String(req.launchArgs) } : {}),
+           }));
++        } else if (req.command === "mutateProviderInstance") {
++          await handleDispatch(() => {
++            const decoded = decodeMutateProviderInstanceRequest(req);
++            return companion.dispatch({
++              type: "mutateProviderInstance",
++              ...decoded,
++            });
++          });
++        } else if (req.command === "setDefaultProviderInstance") {
++          await handleDispatch(() => {
++            const decoded = decodeSetDefaultProviderInstanceRequest(req);
++            return companion.dispatch({
++              type: "setDefaultProviderInstance",
++              providerInstanceId: decoded.providerInstanceId,
++            });
++          });
+         } else if (
+           req.command === "authStart" ||
+           req.command === "authCancel" ||
+@@ -468,6 +782,8 @@ export function createDaemonSocketServer(companion: ReturnType<typeof createComp
+                   : { type: "authLogout", ...target },
+             ),
+           );
++        } else if (req.command === "getSettings") {
++          socket.write(JSON.stringify({ ok: true, settings: companion.getSettings() }) + "\n");
+         } else if (req.command === "getSnapshot") {
+           socket.write(JSON.stringify({ ok: true, snapshot: companion.getSnapshot() }) + "\n");
+         } else if (req.command === "status") {
+@@ -484,6 +800,7 @@ export function createDaemonSocketServer(companion: ReturnType<typeof createComp
+ 
+ export async function runDaemon(): Promise<void> {
+   const paths = resolveXdgPaths();
++  FS.mkdirSync(paths.configDir, { recursive: true, mode: 0o700 });
+   FS.mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 });
+   FS.mkdirSync(paths.runtimeDir, { recursive: true, mode: 0o700 });
+ 
+@@ -494,6 +811,7 @@ export async function runDaemon(): Promise<void> {
+       companionOptions: {
+         stateFile: paths.statePath,
+         snapshotFile: paths.snapshotPath,
++        settingsFile: paths.companionSettingsPath,
+       },
+     });
+     companion = runtime.companion;
+@@ -502,6 +820,7 @@ export async function runDaemon(): Promise<void> {
+     companion = createCompanion({
+       stateFile: paths.statePath,
+       snapshotFile: paths.snapshotPath,
++      settingsFile: paths.companionSettingsPath,
+     });
+   }
+ 
+@@ -579,6 +898,8 @@ export async function runCli(args: string[]): Promise<void> {
+       let workspace = process.cwd();
+       let prompt = "";
+       let title: string | undefined;
++      let providerId: string | undefined;
++      let providerInstanceId: string | undefined;
+ 
+       for (let i = 1; i < args.length; i++) {
+         const arg = args[i];
+@@ -589,6 +910,12 @@ export async function runCli(args: string[]): Promise<void> {
+           prompt = arg.slice("--prompt=".length);
+         } else if (arg.startsWith("--title=")) {
+           title = arg.slice("--title=".length);
++        } else if (arg.startsWith("--provider=")) {
++          const val = arg.slice("--provider=".length).trim();
++          if (val) providerId = val;
++        } else if (arg.startsWith("--instance=")) {
++          const val = arg.slice("--instance=".length).trim();
++          if (val) providerInstanceId = val;
+         } else if (!prompt) {
+           prompt = arg;
+         }
+@@ -604,7 +931,9 @@ export async function runCli(args: string[]): Promise<void> {
+         command: "start",
+         cwd: dirCheck.path,
+         prompt,
+-        title,
++        ...(title !== undefined ? { title } : {}),
++        ...(providerId ? { providerId } : {}),
++        ...(providerInstanceId ? { providerInstanceId } : {}),
+       });
+       break;
+     }
+@@ -732,6 +1061,16 @@ export async function runCli(args: string[]): Promise<void> {
+       break;
+     }
+ 
++    case "provider": {
++      const parsed = parseProviderCliArgs(args[1] || "list", args.slice(2));
++      if (!parsed.ok) {
++        console.error(parsed.usage);
++        process.exit(1);
++      }
++      await executeSocketCommand(paths.socketPath, parsed.payload);
++      break;
++    }
++
+     case "auth": {
+       const parsed = parseAuthCliArgs(args[1] || "status", args.slice(2));
+       if (!parsed.ok) {
+@@ -765,12 +1104,16 @@ export async function runCli(args: string[]): Promise<void> {
+ Commands:
+   serve, daemon                           Run the Tomigarchy daemon in the foreground
+   acknowledge <subjectId>                 Acknowledge an unread outcome for a watched chat
+-  start [--workspace=DIR] [--prompt=TEXT] Start a new managed Codex chat
++  start [--workspace=DIR] [--prompt=TEXT] [--provider=ID] [--instance=ID] Start a new managed chat
+   prompt <subjectId> <message>            Send a prompt, steer, or queued follow-up to a managed chat
+   stop <subjectId>                        Stop an active run on a running chat
+   approve <subjectId> <reqId> <turnId>    Submit an approval decision (accept|acceptForSession|decline|cancel)
+   answer <subjectId> <reqId> <turnId> <answer> [--question-id=ID] Answer a user question
+   resume <subjectId> [message]            Resume an imported historical chat
++  provider list                           Show configured provider instances and status
++  provider create|upsert <id> --provider=DRIVER [--label=NAME] [--env=K=V] Create or update a provider instance
++  provider remove <id>                    Remove a provider instance
++  provider default [<id>|--clear]         Get, set, or clear preferred default provider instance
+   auth status                             Show provider and authentication status
+   auth setup <cli|chatgpt|--managed|--existing> [--provider=ID] [--instance=ID] Configure provider auth mode
+   auth login [--provider=ID] [--instance=ID]  Start provider OAuth sign-in flow
+diff --git a/companion/src/companion.ts b/companion/src/companion.ts
+index 467ca25..45814c4 100644
+--- a/companion/src/companion.ts
++++ b/companion/src/companion.ts
+@@ -19,12 +19,14 @@ import {
+   type CompanionEngineStatus,
+   type CompanionOptions,
+   type CompanionPriorityState,
++  type CompanionSettings,
+   type CompanionSnapshot,
+   type ProviderTarget,
+   type SourceEventInput,
+   type SourceSnapshotInput,
+   type SourceSubjectObservation,
+   type SubjectCapability,
++  type SubjectCommand,
+   type SubjectCoverage,
+   type SubjectExecution,
+   type SubjectFreshness,
+@@ -247,8 +249,16 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
+     mode: options.engineMode ?? "custom",
+     connected: true,
+   };
++  let companionSettings: CompanionSettings = {};
+   let revision = 0;
+ 
++  const normalizeCompanionSettings = (raw: unknown): CompanionSettings => {
++    if (!raw || typeof raw !== "object") return {};
++    const candidate = (raw as { defaultProviderInstanceId?: unknown }).defaultProviderInstanceId;
++    const trimmed = typeof candidate === "string" ? candidate.trim() : "";
++    return trimmed.length > 0 ? { defaultProviderInstanceId: trimmed } : {};
++  };
++
+   const emitLog = (
+     level: "info" | "warn" | "error",
+     message: string,
+@@ -273,6 +283,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
+       engine: engineStatus,
+       aggregate: reduceAggregateStatus(subjects, engineStatus.connected),
+       subjects,
++      ...(companionSettings.defaultProviderInstanceId !== undefined
++        ? { settings: companionSettings }
++        : {}),
+     };
+   };
+ 
+@@ -299,6 +312,18 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
+     }
+   };
+ 
++  const persistSettings = () => {
++    if (!options.settingsFile) return;
++    atomicWriteJsonFile(
++      options.settingsFile,
++      {
++        schemaVersion: 1,
++        ...companionSettings,
++      },
++      "Could not persist companion settings",
++    );
++  };
++
+   const persist = () => {
+     if (!options.stateFile) return;
+     atomicWriteJsonFile(
+@@ -306,6 +331,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
+       {
+         schemaVersion: 1,
+         revision,
++        settings: companionSettings,
+         records: Array.from(records.values(), (record) => ({
+           ...record,
+           completedTurnIds: Array.from(record.completedTurnIds),
+@@ -505,6 +531,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
+       const saved = JSON.parse(FS.readFileSync(options.stateFile, "utf8")) as {
+         schemaVersion: number;
+         revision: number;
++        settings?: unknown;
+         records: Array<
+           Omit<StoredSubjectRecord, "completedTurnIds"> & { completedTurnIds: string[] }
+         >;
+@@ -528,6 +555,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
+         });
+         markSourceSubjectsStale(source.sourceId);
+       }
++      if (saved.settings !== undefined) {
++        companionSettings = normalizeCompanionSettings(saved.settings);
++      }
+       revision = saved.revision;
+       engineStatus = { ...engineStatus, connected: false };
+       currentSnapshot = buildSnapshot(revision);
+@@ -538,6 +568,21 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
+     }
+   }
+ 
++  if (options.settingsFile && FS.existsSync(options.settingsFile)) {
++    try {
++      const savedSettings = JSON.parse(FS.readFileSync(options.settingsFile, "utf8")) as {
++        schemaVersion?: unknown;
++      };
++      if (savedSettings.schemaVersion !== undefined && savedSettings.schemaVersion !== 1) {
++        throw new Error("Invalid companion settings");
++      }
++      companionSettings = normalizeCompanionSettings(savedSettings);
++      currentSnapshot = buildSnapshot(revision);
++    } catch {
++      emitLog("warn", "Could not restore companion settings");
++    }
++  }
++
+   persistSnapshot();
+ 
+   return {
+@@ -545,6 +590,10 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
+       return currentSnapshot;
+     },
+ 
++    getSettings() {
++      return companionSettings;
++    },
++
+     subscribe(listener) {
+       listeners.add(listener);
+       return () => {
+@@ -740,18 +789,164 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
+         return handler as NonNullable<SubjectSourceCommandHandlers[K]>;
+       };
+ 
++      if (command.type === "setDefaultProviderInstance") {
++        const rawId = command.providerInstanceId;
++        if (typeof rawId === "string" && rawId.length > 0 && rawId.trim().length === 0) {
++          throw new CompanionCommandError(
++            "identity_mismatch",
++            "Preferred default providerInstanceId cannot be whitespace.",
++          );
++        }
++        const trimmed = typeof rawId === "string" ? rawId.trim() : "";
++        companionSettings = trimmed ? { defaultProviderInstanceId: trimmed } : {};
++        persistSettings();
++        publish();
++        return {
++          type: "default_provider_instance_updated",
++          ...(trimmed ? { providerInstanceId: trimmed } : {}),
++        };
++      }
++
++      const resolveStartTarget = (
++        startCmd: Extract<SubjectCommand, { readonly type: "start" }>,
++      ): { readonly providerId: string; readonly providerInstanceId?: string } => {
++        const providers = engineStatus.providers ?? [];
++        const requestedProviderId =
++          typeof startCmd.providerId === "string" ? startCmd.providerId.trim() : "";
++        const requestedInstanceId =
++          typeof startCmd.providerInstanceId === "string"
++            ? startCmd.providerInstanceId.trim()
++            : "";
++
++        if (startCmd.providerInstanceId !== undefined && requestedInstanceId.length === 0) {
++          throw new CompanionCommandError(
++            "identity_mismatch",
++            "providerInstanceId cannot be empty.",
++          );
++        }
++
++        if (requestedInstanceId) {
++          const matched = providers.find((p) => p.instanceId === requestedInstanceId);
++          const inferredProviderId =
++            requestedProviderId ||
++            matched?.providerId ||
++            (requestedInstanceId.includes(":")
++              ? requestedInstanceId.split(":")[0]!.trim()
++              : requestedInstanceId === "claudeAgent"
++                ? "claudeAgent"
++                : "codex");
++          return {
++            providerId: inferredProviderId || "codex",
++            providerInstanceId: requestedInstanceId,
++          };
++        }
++
++        const defaultId = companionSettings.defaultProviderInstanceId;
++
++        if (requestedProviderId) {
++          const matchingProviders = providers.filter((p) => p.providerId === requestedProviderId);
++          const defaultMatch = defaultId
++            ? matchingProviders.find((p) => p.instanceId === defaultId)
++            : undefined;
++          const firstHealthyMatch = matchingProviders.find((p) => p.status === "ready");
++          if (defaultMatch && (defaultMatch.status === "ready" || !firstHealthyMatch)) {
++            return {
++              providerId: requestedProviderId,
++              providerInstanceId: defaultMatch.instanceId,
++            };
++          }
++          if (firstHealthyMatch) {
++            return {
++              providerId: requestedProviderId,
++              providerInstanceId: firstHealthyMatch.instanceId,
++            };
++          }
++          if (matchingProviders.length > 0) {
++            return {
++              providerId: requestedProviderId,
++              providerInstanceId: matchingProviders[0]!.instanceId,
++            };
++          }
++          return {
++            providerId: requestedProviderId,
++          };
++        }
++
++        const defaultEntry = defaultId
++          ? providers.find((p) => p.instanceId === defaultId)
++          : undefined;
++        const firstHealthy = providers.find((p) => p.status === "ready");
++
++        if (defaultId) {
++          if (defaultEntry) {
++            if (defaultEntry.status === "ready" || !firstHealthy) {
++              return {
++                providerId: defaultEntry.providerId,
++                providerInstanceId: defaultEntry.instanceId,
++              };
++            }
++            return {
++              providerId: firstHealthy.providerId,
++              providerInstanceId: firstHealthy.instanceId,
++            };
++          }
++          if (providers.length === 0) {
++            const inferredDefaultProvider = defaultId.includes(":")
++              ? defaultId.split(":")[0]!.trim() || "codex"
++              : defaultId === "claudeAgent"
++                ? "claudeAgent"
++                : "codex";
++            return {
++              providerId: inferredDefaultProvider,
++              providerInstanceId: defaultId,
++            };
++          }
++        }
++
++        if (firstHealthy) {
++          return {
++            providerId: firstHealthy.providerId,
++            providerInstanceId: firstHealthy.instanceId,
++          };
++        }
++
++        if (providers.length > 0) {
++          const codexFallback = providers.find((p) => p.providerId === "codex") ?? providers[0]!;
++          return {
++            providerId: codexFallback.providerId,
++            providerInstanceId: codexFallback.instanceId,
++          };
++        }
++
++        return {
++          providerId: "codex",
++        };
++      };
++
+       if (command.type === "start") {
+         const handler = requireEngineHandler(
+           "start",
+           "Cannot start a managed thread while the engine is disconnected.",
+           "No connected engine handler supports starting threads.",
+         );
++        const resolvedTarget = resolveStartTarget(command);
++        const { providerInstanceId: _omittedInstanceId, ...baseStartCommand } = command;
++        const resolvedCommand = {
++          ...baseStartCommand,
++          providerId: resolvedTarget.providerId,
++          ...(resolvedTarget.providerInstanceId !== undefined
++            ? { providerInstanceId: resolvedTarget.providerInstanceId }
++            : {}),
++        };
+         emitLog("info", "Starting managed thread", {
+-          providerId: command.providerId,
+-          cwd: command.cwd,
+-          prompt: command.prompt,
++          providerId: resolvedCommand.providerId,
++          ...(resolvedCommand.providerInstanceId !== undefined
++            ? { providerInstanceId: resolvedCommand.providerInstanceId }
++            : {}),
++          cwd: resolvedCommand.cwd,
++          prompt: resolvedCommand.prompt,
+         });
+-        const subjectKey = await handler(command);
++        const subjectKey = await handler(resolvedCommand);
+         return { type: "started", subjectKey };
+       }
+ 
+@@ -780,6 +975,60 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
+         };
+       }
+ 
++      if (command.type === "mutateProviderInstance") {
++        const handler = requireEngineHandler(
++          "mutateProviderInstance",
++          "Cannot mutate provider instance while the engine is disconnected.",
++          "No connected engine handler supports mutating provider instances.",
++        );
++        const trimmedInstanceId = command.instanceId.trim();
++        if (!trimmedInstanceId) {
++          throw new CompanionCommandError(
++            "identity_mismatch",
++            "Provider instanceId cannot be empty.",
++          );
++        }
++        if (command.operation !== "remove") {
++          if (!command.providerId.trim()) {
++            throw new CompanionCommandError(
++              "identity_mismatch",
++              "Provider driver (providerId) cannot be empty.",
++            );
++          }
++          if (command.environment) {
++            for (const entry of command.environment) {
++              if (!entry || typeof entry.name !== "string" || !entry.name.trim()) {
++                throw new CompanionCommandError(
++                  "identity_mismatch",
++                  "Provider instance environment variable name cannot be empty.",
++                );
++              }
++            }
++          }
++        }
++        emitLog("info", "Mutating provider instance", {
++          operation: command.operation,
++          instanceId: trimmedInstanceId,
++          ...(command.providerId ? { providerId: command.providerId.trim() } : {}),
++        });
++        const { type: _commandType, ...mutationInput } = command;
++        const result = await handler(mutationInput);
++        if (
++          result.operation === "remove" &&
++          companionSettings.defaultProviderInstanceId === result.instanceId
++        ) {
++          companionSettings = {};
++          persistSettings();
++          publish();
++        }
++        return {
++          type: "provider_instance_mutated",
++          operation: result.operation,
++          ...(result.providerId ? { providerId: result.providerId } : {}),
++          instanceId: result.instanceId,
++        };
++      }
++
+       if (command.type === "authStart") {
+         const handler = requireEngineHandler(
+           "authStart",
+diff --git a/companion/src/index.ts b/companion/src/index.ts
+index 9c06417..96a2dae 100644
+--- a/companion/src/index.ts
++++ b/companion/src/index.ts
+@@ -37,9 +37,14 @@ export {
+   type CompanionProviderSetupMode,
+   type CompanionProviderStatusKind,
+   type CompanionAuthMethod,
++  type CompanionSettings,
++  type CompanionSettingsCommand,
+   type CompanionSnapshot,
++  type MutateProviderInstanceInput,
+   type ProviderAdminCommand,
+   type ProviderAdminCommandHandlers,
++  type ProviderInstanceEnvironmentEntry,
++  type ProviderInstanceMutationOperation,
+   type ProviderTarget,
+   type SourceEventInput,
+   type SourceSnapshotInput,
+@@ -72,13 +77,16 @@ export {
+ export {
+   decodeAnswerRequest,
+   decodeApproveRequest,
++  decodeMutateProviderInstanceRequest,
+   decodePromptRequest,
+   decodeProviderTarget,
+   decodeResumeRequest,
++  decodeSetDefaultProviderInstanceRequest,
+   decodeStartRequest,
+   executeSocketCommand,
+   parseApprovalDecision,
+   parseAuthCliArgs,
++  parseProviderCliArgs,
+   parseSocketSubjectKey,
+   requireCliSubjectId,
+   resolveXdgPaths,
+@@ -86,4 +94,5 @@ export {
+   runDaemon,
+   sendSocketCommand,
+   type ParsedAuthCliCommand,
++  type ParsedProviderCliCommand,
+ } from "./cli.ts";
+diff --git a/companion/src/t3EngineAdapter.ts b/companion/src/t3EngineAdapter.ts
+index c644733..a890580 100644
+--- a/companion/src/t3EngineAdapter.ts
++++ b/companion/src/t3EngineAdapter.ts
+@@ -22,6 +22,8 @@ import {
+   type OrchestrationV2ShellStreamItem,
+   type OrchestrationV2ThreadShell,
+   ProjectId,
++  ProviderDriverKind,
++  ProviderInstanceEnvironmentVariableName,
+   ProviderInstanceId,
+   RuntimeRequestId,
+   ThreadId,
+@@ -49,7 +51,7 @@ import { resolveServerConfig } from "../../vendor/t3code/apps/server/src/cli/con
+ import * as ServerConfig from "../../vendor/t3code/apps/server/src/config.ts";
+ import { runServer } from "../../vendor/t3code/apps/server/src/server.ts";
+ import { createCompanion, normalizeAnswerMap } from "./companion.ts";
+-import { sanitizeDisplayLabel } from "./privacy.ts";
++import { redactSecrets, sanitizeDisplayLabel } from "./privacy.ts";
+ import {
+   type AttentionRequest,
+   type Companion,
+@@ -339,10 +341,15 @@ export function mapServerProviderToCompanionStatus(
+     provider.displayName ??
+     (setupMode === "managed" ? "Managed" : "CLI Login");
+ 
++  const label =
++    provider.displayName ??
++    provider.label ??
++    settingsInstance?.displayName;
++
+   return {
+     instanceId,
+     providerId,
+-    ...(provider.displayName || provider.label ? { label: provider.displayName ?? provider.label } : {}),
++    ...(label ? { label: sanitizeDisplayLabel(String(label)) } : {}),
+     setupMode,
+     status,
+     ...(authMethod !== undefined ? { authMethod } : {}),
+@@ -363,8 +370,16 @@ export function mapThreadShellToObservation(input: {
+   readonly projectsById: ReadonlyMap<string, OrchestrationProjectShell>;
+   readonly threadsById?: ReadonlyMap<string, OrchestrationV2ThreadShell>;
+   readonly questionsByRequestId?: ReadonlyMap<string, ReadonlyArray<any>>;
++  readonly providerIdByInstanceId?: ReadonlyMap<string, string>;
+ }): SourceSubjectObservation | null {
+-  const { environmentId, thread, projectsById, threadsById, questionsByRequestId } = input;
++  const {
++    environmentId,
++    thread,
++    projectsById,
++    threadsById,
++    questionsByRequestId,
++    providerIdByInstanceId,
++  } = input;
+   if (thread.deletedAt !== null || thread.archivedAt !== null) {
+     return null;
+   }
+@@ -372,7 +387,9 @@ export function mapThreadShellToObservation(input: {
+     return null;
+   }
+ 
+-  const providerId = inferProviderId(thread.providerInstanceId);
++  const providerId =
++    providerIdByInstanceId?.get(thread.providerInstanceId) ??
++    inferProviderId(thread.providerInstanceId);
+   const key: SubjectKey = {
+     environmentId,
+     kind: "agent-thread",
+@@ -388,7 +405,7 @@ export function mapThreadShellToObservation(input: {
+     parent = {
+       environmentId,
+       kind: "agent-thread",
+-      providerId: inferProviderId(parentInstanceId),
++      providerId: providerIdByInstanceId?.get(parentInstanceId) ?? inferProviderId(parentInstanceId),
+       providerInstanceId: parentInstanceId,
+       nativeId: thread.lineage.parentThreadId,
+     };
+@@ -642,14 +659,23 @@ export async function startCompanionRuntime(
+   let origin: string;
+   let bearerToken: string;
+   let stateFile: string;
++  let settingsFile: string | undefined;
+ 
+   if (engineCfg.mode === "external-local") {
+     origin = normalizeHttpOrigin(engineCfg.endpoint);
++    const originHash = NodeCrypto.createHash("sha256").update(origin).digest("hex").slice(0, 16);
+     stateFile = NodePath.join(
+       process.env.XDG_STATE_HOME ?? NodePath.join(NodeOS.homedir(), ".local", "state"),
+       "tomigarchy",
+-      `companion-${NodeCrypto.createHash("sha256").update(origin).digest("hex").slice(0, 16)}.json`,
++      `companion-${originHash}.json`,
+     );
++    if (!options.companionOptions?.stateFile && !options.companionOptions?.settingsFile) {
++      settingsFile = NodePath.join(
++        process.env.XDG_CONFIG_HOME ?? NodePath.join(NodeOS.homedir(), ".config"),
++        "tomigarchy",
++        `companion-settings-${originHash}.json`,
++      );
++    }
+     if (engineCfg.bearerToken && engineCfg.bearerToken.trim().length > 0) {
+       bearerToken = engineCfg.bearerToken.trim();
+     } else if (engineCfg.bootstrapToken && engineCfg.bootstrapToken.trim().length > 0) {
+@@ -723,6 +749,7 @@ export async function startCompanionRuntime(
+     };
+ 
+     stateFile = NodePath.join(serverConfig.stateDir, "companion.json");
++    settingsFile = NodePath.join(NodePath.dirname(serverConfig.settingsPath), "companion-settings.json");
+     await NodeFS.rm(serverConfig.serverRuntimeStatePath, { force: true });
+ 
+     managedServerFiber = Effect.runFork(
+@@ -746,6 +773,7 @@ export async function startCompanionRuntime(
+     options.companion ??
+     createCompanion({
+       stateFile,
++      ...(settingsFile !== undefined ? { settingsFile } : {}),
+       ...options.companionOptions,
+       engineMode: mode,
+     });
+@@ -817,6 +845,7 @@ export async function startCompanionRuntime(
+   const threadsById = new Map<string, OrchestrationV2ThreadShell>();
+   const questionsByRequestId = new Map<string, ReadonlyArray<any>>();
+   const authFlowIdsByInstance = new Map<string, string>();
++  const providerIdByInstanceId = new Map<string, string>();
+   let epoch = Date.now();
+   let lastEngineSequence = 0;
+   let adapterSequence = 0;
+@@ -841,6 +870,7 @@ export async function startCompanionRuntime(
+             projectsById,
+             threadsById,
+             questionsByRequestId,
++            providerIdByInstanceId,
+           });
+           if (mapped) {
+             companion.ingestSourceEvent({
+@@ -863,14 +893,23 @@ export async function startCompanionRuntime(
+     try {
+       const config: any = await Effect.runPromise(rpcClient["server.getConfig"]({}));
+       const providerInstancesSettings = config.settings?.providerInstances ?? {};
++      for (const [instId, inst] of Object.entries<any>(providerInstancesSettings)) {
++        if (inst?.driver) {
++          providerIdByInstanceId.set(instId, String(inst.driver));
++        }
++      }
+       if (Array.isArray(config.providers) && config.providers.length > 0) {
+-        return config.providers.map((p: any) =>
++        const mapped = config.providers.map((p: any) =>
+           mapServerProviderToCompanionStatus(p, providerInstancesSettings[p.instanceId]),
+         );
++        for (const item of mapped) {
++          providerIdByInstanceId.set(item.instanceId, item.providerId);
++        }
++        return mapped;
+       }
+       const settingKeys = Object.keys(providerInstancesSettings);
+       if (settingKeys.length > 0) {
+-        return settingKeys.map((instId) => {
++        const mapped = settingKeys.map((instId) => {
+           const inst = providerInstancesSettings[instId];
+           return mapServerProviderToCompanionStatus(
+             {
+@@ -884,6 +923,10 @@ export async function startCompanionRuntime(
+             inst,
+           );
+         });
++        for (const item of mapped) {
++          providerIdByInstanceId.set(item.instanceId, item.providerId);
++        }
++        return mapped;
+       }
+       return [];
+     } catch {
+@@ -891,6 +934,8 @@ export async function startCompanionRuntime(
+     }
+   };
+ 
++  await fetchProviderStatus();
++
+   const handleStreamItem = (item: OrchestrationV2ShellStreamItem) => {
+     if (item.kind === "synchronized") {
+       return;
+@@ -929,6 +974,7 @@ export async function startCompanionRuntime(
+           projectsById,
+           threadsById,
+           questionsByRequestId,
++          providerIdByInstanceId,
+         });
+         if (mapped) {
+           observations.push(mapped);
+@@ -987,7 +1033,7 @@ export async function startCompanionRuntime(
+         subjectKey: {
+           environmentId,
+           kind: "agent-thread",
+-          providerId: inferProviderId(instanceId),
++          providerId: providerIdByInstanceId.get(instanceId) ?? inferProviderId(instanceId),
+           providerInstanceId: instanceId,
+           nativeId: threadId,
+         },
+@@ -1023,6 +1069,7 @@ export async function startCompanionRuntime(
+         projectsById,
+         threadsById,
+         questionsByRequestId,
++        providerIdByInstanceId,
+       });
+       if (!mapped) return;
+ 
+@@ -1173,8 +1220,12 @@ export async function startCompanionRuntime(
+           "Only Codex is enabled in this Tomigarchy increment.",
+         );
+       }
++      const { resolvedInstanceId, instanceId } = resolveTargetInstance({
++        providerId: input.providerId,
++        ...(input.providerInstanceId !== undefined ? { instanceId: input.providerInstanceId } : {}),
++      });
++      providerIdByInstanceId.set(resolvedInstanceId, input.providerId);
+       const projectId = await ensureProjectForCwd(input.cwd);
+-      const instanceId = ProviderInstanceId.make(input.providerInstanceId ?? input.providerId);
+       const threadId = ThreadId.make(NodeCrypto.randomUUID());
+       const title = sanitizeDisplayLabel(input.title ?? "Companion thread", "Companion thread");
+ 
+@@ -1398,6 +1449,7 @@ export async function startCompanionRuntime(
+             },
+           }),
+         );
++        providerIdByInstanceId.set(resolvedInstanceId, input.providerId);
+         try {
+           await Effect.runPromise(
+             rpcClient["server.refreshProviders"]({
+@@ -1411,7 +1463,7 @@ export async function startCompanionRuntime(
+       } catch (err: any) {
+         throw new CompanionCommandError(
+           "capability_unavailable",
+-          `Failed to configure provider ${input.providerId}: ${err?.message || String(err)}`,
++          `Failed to configure provider ${input.providerId}: ${redactSecrets(err?.message || String(err))}`,
+         );
+       }
+       const providers = await fetchProviderStatus();
+@@ -1419,6 +1471,138 @@ export async function startCompanionRuntime(
+       return { setupMode: input.setupMode, instanceId: resolvedInstanceId };
+     },
+ 
++    mutateProviderInstance: async (input) => {
++      const trimmedInstanceId = input.instanceId.trim();
++      let instanceId: ProviderInstanceId;
++      try {
++        instanceId = ProviderInstanceId.make(trimmedInstanceId);
++      } catch (err: any) {
++        throw new CompanionCommandError(
++          "identity_mismatch",
++          `Invalid provider instanceId "${trimmedInstanceId}": ${err?.message || String(err)}`,
++        );
++      }
++
++      if (input.operation === "remove") {
++        try {
++          await Effect.runPromise(
++            rpcClient["server.updateSettings"]({
++              patch: {},
++              providerInstanceMutation: {
++                operation: "remove",
++                instanceId,
++              },
++            }),
++          );
++          providerIdByInstanceId.delete(trimmedInstanceId);
++          authFlowIdsByInstance.delete(trimmedInstanceId);
++          try {
++            await Effect.runPromise(
++              rpcClient["server.refreshProviders"]({
++                reloadSecrets: true,
++              }),
++            );
++          } catch {
++            /* Refresh error is non-fatal */
++          }
++        } catch (err: any) {
++          throw new CompanionCommandError(
++            "capability_unavailable",
++            `Failed to remove provider instance ${trimmedInstanceId}: ${redactSecrets(err?.message || String(err))}`,
++          );
++        }
++        const providers = await fetchProviderStatus();
++        companion.setEngineStatus({ providers });
++        return {
++          operation: "remove",
++          instanceId: trimmedInstanceId,
++        };
++      }
++
++      const trimmedProviderId = input.providerId.trim();
++      let driver: ProviderDriverKind;
++      try {
++        driver = ProviderDriverKind.make(trimmedProviderId);
++      } catch (err: any) {
++        throw new CompanionCommandError(
++          "identity_mismatch",
++          `Invalid provider driver "${trimmedProviderId}": ${err?.message || String(err)}`,
++        );
++      }
++
++      const environmentEntries = input.environment?.map((entry) => {
++        const trimmedName = entry.name.trim();
++        try {
++          return {
++            name: ProviderInstanceEnvironmentVariableName.make(trimmedName),
++            value: entry.value,
++            sensitive: entry.sensitive ?? true,
++          };
++        } catch (err: any) {
++          throw new CompanionCommandError(
++            "identity_mismatch",
++            `Invalid environment variable name "${trimmedName}": ${err?.message || String(err)}`,
++          );
++        }
++      });
++
++      const mergedConfig: Record<string, unknown> = {
++        ...(input.config ?? {}),
++        ...(input.setupMode !== undefined ? { setupMode: input.setupMode } : {}),
++        ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
++        ...(input.homePath ? { homePath: input.homePath } : {}),
++        ...(input.shadowHomePath ? { shadowHomePath: input.shadowHomePath } : {}),
++        ...(input.launchArgs ? { launchArgs: input.launchArgs } : {}),
++      };
++
++      const trimmedDisplayName = input.displayName?.trim();
++      const trimmedAccentColor = input.accentColor?.trim();
++
++      try {
++        await Effect.runPromise(
++          rpcClient["server.updateSettings"]({
++            patch: {},
++            providerInstanceMutation: {
++              operation: input.operation,
++              instanceId,
++              instance: {
++                driver,
++                ...(trimmedDisplayName ? { displayName: trimmedDisplayName } : {}),
++                ...(trimmedAccentColor ? { accentColor: trimmedAccentColor } : {}),
++                enabled: input.enabled ?? true,
++                ...(environmentEntries !== undefined ? { environment: environmentEntries } : {}),
++                ...(Object.keys(mergedConfig).length > 0 ? { config: mergedConfig } : {}),
++              },
++            },
++          }),
++        );
++        providerIdByInstanceId.set(trimmedInstanceId, driver);
++        try {
++          await Effect.runPromise(
++            rpcClient["server.refreshProviders"]({
++              instanceId,
++              fresh: true,
++              reloadSecrets: true,
++            }),
++          );
++        } catch {
++          /* Refresh error is non-fatal */
++        }
++      } catch (err: any) {
++        throw new CompanionCommandError(
++          "capability_unavailable",
++          `Failed to ${input.operation} provider instance ${trimmedInstanceId}: ${redactSecrets(err?.message || String(err))}`,
++        );
++      }
++      const providers = await fetchProviderStatus();
++      companion.setEngineStatus({ providers });
++      return {
++        operation: input.operation,
++        providerId: driver,
++        instanceId: trimmedInstanceId,
++      };
++    },
++
+     authStart: async (input) => {
+       const { resolvedInstanceId, instanceId } = resolveTargetInstance(input);
+       try {
+diff --git a/companion/src/types.ts b/companion/src/types.ts
+index 2b25c0a..bd945dd 100644
+--- a/companion/src/types.ts
++++ b/companion/src/types.ts
+@@ -121,6 +121,10 @@ export interface CompanionEngineStatus {
+   readonly providers?: ReadonlyArray<CompanionProviderStatus>;
+ }
+ 
++export interface CompanionSettings {
++  readonly defaultProviderInstanceId?: string;
++}
++
+ export interface CompanionSnapshot {
+   readonly schemaVersion: 1;
+   readonly revision: number;
+@@ -128,6 +132,7 @@ export interface CompanionSnapshot {
+   readonly engine: CompanionEngineStatus;
+   readonly aggregate: CompanionAggregateStatus;
+   readonly subjects: ReadonlyArray<WatchedSubject>;
++  readonly settings?: CompanionSettings;
+ }
+ 
+ export interface SourceSubjectObservation {
+@@ -209,7 +214,7 @@ export type SubjectCommand =
+   | {
+       readonly type: "start";
+       readonly environmentId?: string;
+-      readonly providerId: string;
++      readonly providerId?: string;
+       readonly providerInstanceId?: string;
+       readonly cwd: string;
+       readonly prompt: string;
+@@ -226,6 +231,36 @@ export interface ProviderTarget {
+   readonly instanceId?: string;
+ }
+ 
++export type ProviderInstanceMutationOperation = "create" | "upsert" | "remove";
++
++export interface ProviderInstanceEnvironmentEntry {
++  readonly name: string;
++  readonly value: string;
++  readonly sensitive?: boolean;
++}
++
++export type MutateProviderInstanceInput =
++  | {
++      readonly operation: "create" | "upsert";
++      readonly providerId: string;
++      readonly instanceId: string;
++      readonly displayName?: string;
++      readonly accentColor?: string;
++      readonly enabled?: boolean;
++      readonly setupMode?: CompanionProviderSetupMode;
++      readonly binaryPath?: string;
++      readonly homePath?: string;
++      readonly shadowHomePath?: string;
++      readonly launchArgs?: string;
++      readonly environment?: ReadonlyArray<ProviderInstanceEnvironmentEntry>;
++      readonly config?: Readonly<Record<string, unknown>>;
++    }
++  | {
++      readonly operation: "remove";
++      readonly instanceId: string;
++      readonly providerId?: string;
++    };
++
+ export type ProviderAdminCommand =
+   | (ProviderTarget & {
+       readonly type: "configureProvider";
+@@ -235,6 +270,9 @@ export type ProviderAdminCommand =
+       readonly shadowHomePath?: string;
+       readonly launchArgs?: string;
+     })
++  | (MutateProviderInstanceInput & {
++      readonly type: "mutateProviderInstance";
++    })
+   | (ProviderTarget & {
+       readonly type: "authStart";
+     })
+@@ -245,7 +283,12 @@ export type ProviderAdminCommand =
+       readonly type: "authLogout";
+     });
+ 
+-export type CompanionCommand = SubjectCommand | ProviderAdminCommand;
++export type CompanionSettingsCommand = {
++  readonly type: "setDefaultProviderInstance";
++  readonly providerInstanceId: string | null;
++};
++
++export type CompanionCommand = SubjectCommand | ProviderAdminCommand | CompanionSettingsCommand;
+ 
+ export type CompanionCommandResult =
+   | { readonly type: "acknowledged"; readonly subjectId: string }
+@@ -265,6 +308,12 @@ export type CompanionCommandResult =
+       readonly type: "provider_configured";
+       readonly setupMode: CompanionProviderSetupMode;
+     })
++  | {
++      readonly type: "provider_instance_mutated";
++      readonly operation: ProviderInstanceMutationOperation;
++      readonly providerId?: string;
++      readonly instanceId: string;
++    }
+   | (ProviderTarget & {
+       readonly type: "auth_started";
+       readonly authUrl?: string;
+@@ -274,7 +323,11 @@ export type CompanionCommandResult =
+     })
+   | (ProviderTarget & {
+       readonly type: "auth_logged_out";
+-    });
++    })
++  | {
++      readonly type: "default_provider_instance_updated";
++      readonly providerInstanceId?: string;
++    };
+ 
+ export type CompanionCommandErrorCode =
+   | "subject_not_found"
+@@ -305,6 +358,13 @@ export interface ProviderAdminCommandHandlers {
+       readonly launchArgs?: string;
+     },
+   ) => Promise<{ setupMode: CompanionProviderSetupMode; instanceId?: string }>;
++  readonly mutateProviderInstance?: (
++    input: MutateProviderInstanceInput,
++  ) => Promise<{
++    readonly operation: ProviderInstanceMutationOperation;
++    readonly providerId?: string;
++    readonly instanceId: string;
++  }>;
+   readonly authStart?: (
+     input: ProviderTarget,
+   ) => Promise<{ authUrl?: string; instanceId?: string }>;
+@@ -358,6 +418,8 @@ export interface CompanionOptions {
+   readonly stateFile?: string;
+   /** Atomic public presentation snapshot written for Quickshell/tray. */
+   readonly snapshotFile?: string;
++  /** Persistent companion settings (preferred default providerInstanceId). */
++  readonly settingsFile?: string;
+   readonly now?: () => Date;
+   readonly engineMode?: CompanionEngineMode;
+   readonly onLog?: (entry: CompanionLogEntry) => void;
+@@ -365,6 +427,7 @@ export interface CompanionOptions {
+ 
+ export interface Companion {
+   getSnapshot(): CompanionSnapshot;
++  getSettings(): CompanionSettings;
+   subscribe(listener: (snapshot: CompanionSnapshot) => void): () => void;
+   registerSourceHandlers(sourceId: string, handlers: SubjectSourceCommandHandlers): () => void;
+   setEngineStatus(status: Partial<CompanionEngineStatus>): void;
+diff --git a/companion/test/codex-threads-and-auth.test.ts b/companion/test/codex-threads-and-auth.test.ts
+index e35a56f..b0d6241 100644
+--- a/companion/test/codex-threads-and-auth.test.ts
++++ b/companion/test/codex-threads-and-auth.test.ts
+@@ -30,6 +30,7 @@ import {
+   isValidDirectory,
+   parseApprovalDecision,
+   parseAuthCliArgs,
++  parseProviderCliArgs,
+   parseSocketSubjectKey,
+   requireCliSubjectId,
+   resolveAndValidateWorkspaceDirectory,
+@@ -825,6 +826,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
+       cmd: {
+         type: "start",
+         providerId: "codex",
++        providerInstanceId: "codex",
+         cwd: "/workspace/omarchy-companion",
+         prompt: "Initialize fixture session",
+       },
+@@ -2025,4 +2027,337 @@ describe("Codex threads, steering, attention requests, and provider configuratio
+       server.close();
+     }
+   });
++
++  it("routes mutateProviderInstance (create/upsert/remove), clears removed default, maps custom instance labels/drivers, and never leaks env secrets", async () => {
++    const dir = await makeTempDir("tomigarchy-mutate-unit-");
++    const settingsFile = NodePath.join(dir, "companion-settings.json");
++    const logs: Array<unknown> = [];
++    const companion = createCompanion({
++      settingsFile,
++      onLog: (entry) => logs.push(entry),
++    });
++
++    const calls: Array<any> = [];
++    companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
++      mutateProviderInstance: async (input) => {
++        calls.push(input);
++        return {
++          operation: input.operation,
++          ...(input.providerId ? { providerId: input.providerId } : {}),
++          instanceId: input.instanceId,
++        };
++      },
++    });
++
++    const createResult = await companion.dispatch({
++      type: "mutateProviderInstance",
++      operation: "create",
++      providerId: "claudeAgent",
++      instanceId: "claude-work",
++      displayName: "Claude Work",
++      environment: [
++        { name: "ANTHROPIC_API_KEY", value: "sk-ant-super-secret-value-12345", sensitive: true },
++      ],
++    });
++    expect(createResult).toEqual({
++      type: "provider_instance_mutated",
++      operation: "create",
++      providerId: "claudeAgent",
++      instanceId: "claude-work",
++    });
++    expect(calls[0]).toMatchObject({
++      operation: "create",
++      providerId: "claudeAgent",
++      instanceId: "claude-work",
++      displayName: "Claude Work",
++    });
++
++    const upsertResult = await companion.dispatch({
++      type: "mutateProviderInstance",
++      operation: "upsert",
++      providerId: "codex",
++      instanceId: "codex-work",
++      displayName: "Codex Work",
++      binaryPath: "/opt/bin/codex",
++    });
++    expect(upsertResult).toEqual({
++      type: "provider_instance_mutated",
++      operation: "upsert",
++      providerId: "codex",
++      instanceId: "codex-work",
++    });
++
++    // Reject whitespace/empty env variable name
++    await expect(
++      companion.dispatch({
++        type: "mutateProviderInstance",
++        operation: "upsert",
++        providerId: "codex",
++        instanceId: "codex-work",
++        environment: [{ name: "   ", value: "secret", sensitive: true }],
++      }),
++    ).rejects.toMatchObject({ code: "identity_mismatch" });
++
++    // Set default to claude-work, then remove it -> clears defaultProviderInstanceId
++    await companion.dispatch({
++      type: "setDefaultProviderInstance",
++      providerInstanceId: "claude-work",
++    });
++    expect(companion.getSettings().defaultProviderInstanceId).toBe("claude-work");
++
++    const removeResult = await companion.dispatch({
++      type: "mutateProviderInstance",
++      operation: "remove",
++      instanceId: "claude-work",
++    });
++    expect(removeResult).toEqual({
++      type: "provider_instance_mutated",
++      operation: "remove",
++      instanceId: "claude-work",
++    });
++    expect(companion.getSettings().defaultProviderInstanceId).toBeUndefined();
++    expect(companion.getSnapshot().settings).toBeUndefined();
++
++    // Ensure no secret value was logged or stored in snapshot/settings
++    expect(JSON.stringify(logs)).not.toContain("sk-ant-super-secret-value-12345");
++    expect(JSON.stringify(companion.getSnapshot())).not.toContain("sk-ant-super-secret-value-12345");
++    const savedSettingsRaw = await NodeFS.readFile(settingsFile, "utf8");
++    expect(JSON.parse(savedSettingsRaw)).not.toHaveProperty("defaultProviderInstanceId");
++
++    // Verify mapServerProviderToCompanionStatus label fallback to settingsInstance.displayName
++    const mappedStatus = mapServerProviderToCompanionStatus(
++      {
++        instanceId: "codex-work",
++        driver: "codex",
++        installed: true,
++        status: "ready",
++      },
++      { displayName: "Codex Work Profile", enabled: true },
++    );
++    expect(mappedStatus.label).toBe("Codex Work Profile");
++
++    // Verify mapThreadShellToObservation resolves providerId via providerIdByInstanceId for hyphenated instances
++    const mappedObs = mapThreadShellToObservation({
++      environmentId: "env-local",
++      thread: {
++        id: "thread-custom-inst" as any,
++        projectId: "proj-1" as any,
++        title: "Work thread",
++        status: "completed",
++        providerInstanceId: "codex-work" as any,
++        modelSelection: { instanceId: "codex-work" as any, model: "gpt-5" },
++        historyOrigin: "native",
++        lineage: { parentThreadId: null, relationshipToParent: null, sideChat: false },
++        activeRunId: null,
++        latestRunId: null,
++        activityRunStatus: null,
++        pendingRuntimeRequest: null,
++        deletedAt: null,
++        archivedAt: null,
++        lastVisitedAt: null,
++        latestRunCompletedAt: null,
++        updatedAt: new Date() as any,
++      } as any,
++      projectsById: new Map(),
++      providerIdByInstanceId: new Map([["codex-work", "codex"]]),
++    });
++    expect(mappedObs?.key.providerId).toBe("codex");
++    expect(mappedObs?.key.providerInstanceId).toBe("codex-work");
++  });
++
++  it("handles daemon socket mutateProviderInstance, setDefaultProviderInstance, getSettings, start resolution, and provider CLI args", async () => {
++    const dir = await makeTempDir("tomigarchy-socket-provider-");
++    const settingsFile = NodePath.join(dir, "companion-settings.json");
++    const workspaceDir = NodePath.join(dir, "workspace");
++    await NodeFS.mkdir(workspaceDir, { recursive: true });
++
++    const startCalls: Array<any> = [];
++    const companion = createCompanion({ settingsFile });
++    companion.setEngineStatus({
++      connected: true,
++      providers: [
++        {
++          instanceId: "codex-work",
++          providerId: "codex",
++          label: "Codex Work",
++          setupMode: "existing",
++          status: "ready",
++        },
++        {
++          instanceId: "claude-work",
++          providerId: "claudeAgent",
++          label: "Claude Work",
++          setupMode: "existing",
++          status: "ready",
++        },
++      ],
++    });
++    companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
++      mutateProviderInstance: async (input) => ({
++        operation: input.operation,
++        ...(input.providerId ? { providerId: input.providerId } : {}),
++        instanceId: input.instanceId,
++      }),
++      start: async (input) => {
++        startCalls.push(input);
++        return {
++          environmentId: "env-local",
++          kind: "agent-thread",
++          providerId: input.providerId,
++          providerInstanceId: input.providerInstanceId ?? input.providerId,
++          nativeId: `thread-${startCalls.length}`,
++        };
++      },
++    });
++
++    // Decode helpers
++    expect(decodeStartRequest({ cwd: workspaceDir, prompt: "hello" })).toEqual({
++      cwd: workspaceDir,
++      prompt: "hello",
++    });
++    expect(
++      decodeStartRequest({
++        cwd: workspaceDir,
++        prompt: "hello",
++        providerId: "claudeAgent",
++        providerInstanceId: "claude-work",
++      }),
++    ).toEqual({
++      cwd: workspaceDir,
++      prompt: "hello",
++      providerId: "claudeAgent",
++      providerInstanceId: "claude-work",
++    });
++
++    // CLI args parsing
++    expect(
++      parseProviderCliArgs("create", [
++        "claude-work",
++        "--provider=claudeAgent",
++        "--label=Claude Work",
++        "--env=ANTHROPIC_API_KEY=sk-ant-test",
++      ]),
++    ).toEqual({
++      ok: true,
++      payload: {
++        command: "mutateProviderInstance",
++        operation: "create",
++        instanceId: "claude-work",
++        providerId: "claudeAgent",
++        displayName: "Claude Work",
++        environment: [{ name: "ANTHROPIC_API_KEY", value: "sk-ant-test", sensitive: true }],
++      },
++    });
++    expect(parseProviderCliArgs("remove", ["claude-work"])).toEqual({
++      ok: true,
++      payload: {
++        command: "mutateProviderInstance",
++        operation: "remove",
++        instanceId: "claude-work",
++      },
++    });
++    expect(parseProviderCliArgs("default", ["claude-work"])).toEqual({
++      ok: true,
++      payload: {
++        command: "setDefaultProviderInstance",
++        providerInstanceId: "claude-work",
++      },
++    });
++    expect(parseProviderCliArgs("default", ["--clear"])).toEqual({
++      ok: true,
++      payload: {
++        command: "setDefaultProviderInstance",
++        providerInstanceId: null,
++      },
++    });
++    expect(parseProviderCliArgs("default", [])).toEqual({
++      ok: true,
++      payload: { command: "getSettings" },
++    });
++
++    const server = createDaemonSocketServer(companion);
++    await new Promise<void>((resolve, reject) => {
++      server.once("error", reject);
++      server.listen(0, "127.0.0.1", resolve);
++    });
++    const addr = server.address();
++    if (!addr || typeof addr === "string") {
++      throw new Error("Expected ephemeral TCP port address");
++    }
++
++    const sendTcpCommand = async (payload: Record<string, unknown>): Promise<Record<string, any>> =>
++      new Promise((resolve, reject) => {
++        const client = NodeNet.createConnection(addr.port, "127.0.0.1");
++        let buf = "";
++        client.on("connect", () => client.write(JSON.stringify(payload) + "\n"));
++        client.on("data", (chunk) => {
++          buf += chunk.toString("utf8");
++          const nl = buf.indexOf("\n");
++          if (nl !== -1) {
++            client.end();
++            resolve(JSON.parse(buf.slice(0, nl)));
++          }
++        });
++        client.on("error", reject);
++      });
++
++    try {
++      const mutateResp = await sendTcpCommand({
++        command: "mutateProviderInstance",
++        operation: "create",
++        providerId: "claudeAgent",
++        instanceId: "claude-work",
++        displayName: "Claude Work",
++      });
++      expect(mutateResp).toEqual({
++        ok: true,
++        result: {
++          type: "provider_instance_mutated",
++          operation: "create",
++          providerId: "claudeAgent",
++          instanceId: "claude-work",
++        },
++      });
++
++      const setDefResp = await sendTcpCommand({
++        command: "setDefaultProviderInstance",
++        providerInstanceId: "claude-work",
++      });
++      expect(setDefResp).toEqual({
++        ok: true,
++        result: {
++          type: "default_provider_instance_updated",
++          providerInstanceId: "claude-work",
++        },
++      });
++
++      const getSettingsResp = await sendTcpCommand({ command: "getSettings" });
++      expect(getSettingsResp).toEqual({
++        ok: true,
++        settings: { defaultProviderInstanceId: "claude-work" },
++      });
++
++      // Socket start omitting providerId/providerInstanceId uses configured default (claude-work)
++      const startResp = await sendTcpCommand({
++        command: "start",
++        cwd: workspaceDir,
++        prompt: "hi",
++      });
++      expect(startResp).toMatchObject({
++        ok: true,
++        result: {
++          type: "started",
++          subjectKey: { providerId: "claudeAgent", providerInstanceId: "claude-work" },
++        },
++      });
++      expect(startCalls[0]).toMatchObject({
++        providerId: "claudeAgent",
++        providerInstanceId: "claude-work",
++      });
++    } finally {
++      server.close();
++    }
++  });
+ });
++
++
+diff --git a/companion/test/companion-aggregator.test.ts b/companion/test/companion-aggregator.test.ts
+index facf593..6a7379c 100644
+--- a/companion/test/companion-aggregator.test.ts
++++ b/companion/test/companion-aggregator.test.ts
+@@ -612,4 +612,172 @@ describe("Companion WatchedSubject normalization and priority reduction", () =>
+       options: undefined,
+     });
+   });
++
++  it("resolves omitted providerInstanceId to configured default, falls back to first healthy instance, and honors explicit overrides", async () => {
++    const companion = createCompanion();
++    const startCalls: Array<{
++      environmentId?: string;
++      providerId: string;
++      providerInstanceId?: string;
++      cwd: string;
++      prompt: string;
++      title?: string;
++    }> = [];
++
++    companion.registerSourceHandlers("t3-engine", {
++      start: async (input) => {
++        startCalls.push(input);
++        return {
++          environmentId: "env-local",
++          kind: "agent-thread",
++          providerId: input.providerId,
++          providerInstanceId: input.providerInstanceId ?? input.providerId,
++          nativeId: `thread-${startCalls.length}`,
++        };
++      },
++    });
++
++    // 1. No providers, no default, omitted providerId -> defaults to providerId: "codex" without spurious providerInstanceId
++    await companion.dispatch({
++      type: "start",
++      cwd: "/tmp/ws",
++      prompt: "",
++      title: "Bare start",
++    });
++    expect(startCalls.at(-1)).toEqual({
++      type: "start",
++      providerId: "codex",
++      cwd: "/tmp/ws",
++      prompt: "",
++      title: "Bare start",
++    });
++
++    // 2. Populate multiple instances where first is unauthenticated and second/third are ready
++    companion.setEngineStatus({
++      connected: true,
++      providers: [
++        {
++          instanceId: "codex",
++          providerId: "codex",
++          setupMode: "existing",
++          status: "unauthenticated",
++        },
++        {
++          instanceId: "codex-work",
++          providerId: "codex",
++          label: "Codex Work",
++          setupMode: "existing",
++          status: "ready",
++        },
++        {
++          instanceId: "claude-work",
++          providerId: "claudeAgent",
++          label: "Claude Work",
++          setupMode: "existing",
++          status: "ready",
++        },
++      ],
++    });
++
++    // Unset default -> picks first healthy instance ("codex-work")
++    await companion.dispatch({
++      type: "start",
++      cwd: "/tmp/ws",
++      prompt: "Run checks",
++    });
++    expect(startCalls.at(-1)).toMatchObject({
++      providerId: "codex",
++      providerInstanceId: "codex-work",
++    });
++
++    // 3. Configure default to claude-work -> omitted providerId & providerInstanceId resolves to claude-work
++    await companion.dispatch({
++      type: "setDefaultProviderInstance",
++      providerInstanceId: "claude-work",
++    });
++    const defaultStart = await companion.dispatch({
++      type: "start",
++      cwd: "/tmp/ws",
++      prompt: "Use default",
++    });
++    expect(startCalls.at(-1)).toMatchObject({
++      providerId: "claudeAgent",
++      providerInstanceId: "claude-work",
++    });
++    expect(defaultStart).toMatchObject({
++      type: "started",
++      subjectKey: {
++        providerId: "claudeAgent",
++        providerInstanceId: "claude-work",
++      },
++    });
++
++    // 4. Explicit providerId scopes resolution to that provider (does not cross over to claude-work default)
++    await companion.dispatch({
++      type: "start",
++      providerId: "codex",
++      cwd: "/tmp/ws",
++      prompt: "Scoped to codex",
++    });
++    expect(startCalls.at(-1)).toMatchObject({
++      providerId: "codex",
++      providerInstanceId: "codex-work",
++    });
++
++    // 5. Explicit providerInstanceId overrides configured default and resolves providerId
++    await companion.dispatch({
++      type: "start",
++      providerInstanceId: "codex-work",
++      cwd: "/tmp/ws",
++      prompt: "Explicit instance override",
++    });
++    expect(startCalls.at(-1)).toMatchObject({
++      providerId: "codex",
++      providerInstanceId: "codex-work",
++    });
++
++    // 6. Unhealthy default (error/unconfigured) falls back to first available healthy instance
++    companion.setEngineStatus({
++      connected: true,
++      providers: [
++        {
++          instanceId: "claude-work",
++          providerId: "claudeAgent",
++          setupMode: "existing",
++          status: "error",
++        },
++        {
++          instanceId: "codex-personal",
++          providerId: "codex",
++          setupMode: "existing",
++          status: "ready",
++        },
++      ],
++    });
++    await companion.dispatch({
++      type: "start",
++      cwd: "/tmp/ws",
++      prompt: "Fallback from unhealthy default",
++    });
++    expect(startCalls.at(-1)).toMatchObject({
++      providerId: "codex",
++      providerInstanceId: "codex-personal",
++    });
++
++    // 7. Removed default (not present in providers) falls back to first available healthy instance
++    await companion.dispatch({
++      type: "setDefaultProviderInstance",
++      providerInstanceId: "deleted-instance",
++    });
++    await companion.dispatch({
++      type: "start",
++      cwd: "/tmp/ws",
++      prompt: "Fallback from removed default",
++    });
++    expect(startCalls.at(-1)).toMatchObject({
++      providerId: "codex",
++      providerInstanceId: "codex-personal",
++    });
++  });
+ });
++
+diff --git a/companion/test/snapshot-persistence.test.ts b/companion/test/snapshot-persistence.test.ts
+index 75ed8dc..737b847 100644
+--- a/companion/test/snapshot-persistence.test.ts
++++ b/companion/test/snapshot-persistence.test.ts
+@@ -199,4 +199,61 @@ describe("Companion snapshot presentation persistence and acknowledge handling",
+ 
+     await companion.dispose();
+   });
++
++  it("persists preferred default providerInstanceId across settingsFile and stateFile restarts", async () => {
++    const settingsFile = Path.join(tempDir, "config", "companion-settings.json");
++    const companion = createCompanion({ snapshotFile, stateFile, settingsFile });
++
++    expect(companion.getSettings()).toEqual({});
++
++    const setResult = await companion.dispatch({
++      type: "setDefaultProviderInstance",
++      providerInstanceId: "claude:work",
++    });
++    expect(setResult).toEqual({
++      type: "default_provider_instance_updated",
++      providerInstanceId: "claude:work",
++    });
++    expect(companion.getSettings()).toEqual({ defaultProviderInstanceId: "claude:work" });
++
++    const settingsDirStat = FS.statSync(Path.dirname(settingsFile));
++    expect(settingsDirStat.mode & 0o777).toBe(0o700);
++    const settingsStat = FS.statSync(settingsFile);
++    expect(settingsStat.mode & 0o777).toBe(0o600);
++
++    const snap = JSON.parse(FS.readFileSync(snapshotFile, "utf8")) as CompanionSnapshot;
++    expect(snap.settings).toEqual({ defaultProviderInstanceId: "claude:work" });
++    await companion.dispose();
++
++    // Restart with settingsFile -> restores preferred default
++    const restored = createCompanion({ snapshotFile, stateFile, settingsFile });
++    expect(restored.getSettings()).toEqual({ defaultProviderInstanceId: "claude:work" });
++    expect(restored.getSnapshot().settings).toEqual({ defaultProviderInstanceId: "claude:work" });
++
++    // Clear preferred default
++    const clearResult = await restored.dispatch({
++      type: "setDefaultProviderInstance",
++      providerInstanceId: null,
++    });
++    expect(clearResult).toEqual({ type: "default_provider_instance_updated" });
++    expect(restored.getSettings()).toEqual({});
++    await restored.dispose();
++
++    const restoredCleared = createCompanion({ settingsFile });
++    expect(restoredCleared.getSettings()).toEqual({});
++    await restoredCleared.dispose();
++
++    // State-file-only fallback persistence (when settingsFile is omitted)
++    const stateOnlyFile = Path.join(tempDir, "state-only", "companion.json");
++    const stateOnly = createCompanion({ stateFile: stateOnlyFile });
++    await stateOnly.dispatch({
++      type: "setDefaultProviderInstance",
++      providerInstanceId: "codex:personal",
++    });
++    await stateOnly.dispose();
++
++    const restoredStateOnly = createCompanion({ stateFile: stateOnlyFile });
++    expect(restoredStateOnly.getSettings()).toEqual({ defaultProviderInstanceId: "codex:personal" });
++    await restoredStateOnly.dispose();
++  });
+ });
+diff --git a/companion/test/t3-engine-integration.test.ts b/companion/test/t3-engine-integration.test.ts
+index 0b72b85..4a00515 100644
+--- a/companion/test/t3-engine-integration.test.ts
++++ b/companion/test/t3-engine-integration.test.ts
+@@ -681,4 +681,310 @@ rl.on("line", (line) => {
+     const rpcsAfterStop = await readRpcMethods();
+     expect(rpcsAfterStop.some((r) => r.method === "turn/interrupt")).toBe(true);
+   }, 30_000);
++
++  it("mutates multiple provider instances on the live engine, persists default instance across restarts, resolves explicit vs default starts, and never leaks env secrets", async () => {
++    const root = await makeTempDir("tomigarchy-multi-account-live-");
++    const homeDir = NodePath.join(root, "home");
++    const workspaceDir = NodePath.join(root, "workspace");
++    const customBinDir = NodePath.join(root, "custom-bin");
++    const emptyPathDir = NodePath.join(root, "empty-path");
++    const codexWorkHome = NodePath.join(homeDir, ".codex-work");
++    const codexPersonalHome = NodePath.join(homeDir, ".codex-personal");
++    const snapshotFile = NodePath.join(homeDir, "snapshot.json");
++    const stateFile = NodePath.join(homeDir, "companion.json");
++    const settingsFile = NodePath.join(homeDir, "companion-settings.json");
++
++    await Promise.all([
++      NodeFS.mkdir(homeDir, { recursive: true }),
++      NodeFS.mkdir(workspaceDir, { recursive: true }),
++      NodeFS.mkdir(customBinDir, { recursive: true }),
++      NodeFS.mkdir(emptyPathDir, { recursive: true }),
++      NodeFS.mkdir(codexWorkHome, { recursive: true }),
++      NodeFS.mkdir(codexPersonalHome, { recursive: true }),
++    ]);
++
++    const mockCodexPath = NodePath.join(customBinDir, "codex");
++    const mockCodexScript = `#!${process.execPath}
++const readline = require("node:readline");
++const args = process.argv.slice(2);
++if (args[0] === "--version") {
++  process.stdout.write("codex-cli 0.166.0\\n");
++  process.exit(0);
++}
++if (args.includes("--help")) {
++  process.stdout.write("Usage: codex app-server\\n");
++  process.exit(0);
++}
++const rl = readline.createInterface({ input: process.stdin });
++rl.on("line", (line) => {
++  let msg;
++  try { msg = JSON.parse(line); } catch { return; }
++  const { id, method, params } = msg;
++  if (method === "initialize") {
++    process.stdout.write(JSON.stringify({ id, result: { userAgent: "tomigarchy-mock/0.166.0", codexHome: "/tmp", platformFamily: "unix", platformOs: "linux" } }) + "\\n");
++  } else if (method === "account/read") {
++    process.stdout.write(JSON.stringify({ id, result: { account: { type: "apiKey" }, requiresOpenaiAuth: false } }) + "\\n");
++  } else if (method === "skills/list" || method === "model/list") {
++    process.stdout.write(JSON.stringify({ id, result: { data: [] } }) + "\\n");
++  } else if (method === "thread/start") {
++    const cwd = (params && params.cwd) || "/tmp";
++    process.stdout.write(JSON.stringify({
++      id,
++      result: {
++        thread: {
++          id: "mock-thread-multi",
++          extra: null,
++          sessionId: "mock-thread-multi",
++          forkedFromId: null,
++          parentThreadId: null,
++          preview: "",
++          projectId: null,
++          ephemeral: false,
++          historyMode: "legacy",
++          modelProvider: "openai",
++          createdAt: 1785898342,
++          updatedAt: 1785898342,
++          recencyAt: 1785898342,
++          status: { type: "idle" },
++          path: "/tmp/mock-rollout.jsonl",
++          cwd,
++          cliVersion: "0.166.0",
++          source: "vscode",
++          canAcceptDirectInput: true,
++          threadSource: null,
++          agentNickname: null,
++          agentRole: null,
++          gitInfo: null,
++          name: null,
++          turns: [],
++        },
++        model: "gpt-5.3-codex",
++        modelProvider: "openai",
++        serviceTier: "default",
++        cwd,
++        runtimeWorkspaceRoots: [cwd],
++        instructionSources: [],
++        approvalPolicy: "on-request",
++        approvalsReviewer: "auto_review",
++        sandbox: { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false },
++        activePermissionProfile: null,
++        reasoningEffort: "high",
++        multiAgentMode: "explicitRequestOnly",
++      },
++    }) + "\\n");
++  } else if (id !== undefined) {
++    process.stdout.write(JSON.stringify({ id, result: {} }) + "\\n");
++  }
++});
++`;
++    await NodeFS.writeFile(mockCodexPath, mockCodexScript, { mode: 0o755 });
++
++    const logs: string[] = [];
++    const secretApiKey = "sk-ant-live-secret-987654321";
++
++    const bootRuntime = async () => {
++      const rt = await startCompanionRuntime({
++        companionOptions: {
++          snapshotFile,
++          stateFile,
++          settingsFile,
++          onLog: (entry) => logs.push(JSON.stringify(entry)),
++        },
++        engine: {
++          mode: "managed-headless",
++          homeDir,
++          cwd: workspaceDir,
++          env: {
++            PATH: emptyPathDir,
++          },
++        },
++      });
++      activeDisposers.push(() => rt.dispose());
++      await waitForSnapshot(rt, (s) => s.engine.connected && Boolean(s.engine.environmentId));
++      return rt;
++    };
++
++    const runtime1 = await bootRuntime();
++
++    // 1. Create two Codex instances + one Claude instance with sensitive ANTHROPIC_API_KEY
++    const createWorkResp = await runtime1.companion.dispatch({
++      type: "mutateProviderInstance",
++      operation: "create",
++      providerId: "codex",
++      instanceId: "codex-work",
++      displayName: "Codex Work Initial",
++      setupMode: "existing",
++      binaryPath: mockCodexPath,
++      homePath: codexWorkHome,
++    });
++    expect(createWorkResp).toEqual({
++      type: "provider_instance_mutated",
++      operation: "create",
++      providerId: "codex",
++      instanceId: "codex-work",
++    });
++
++    // Duplicate create is rejected
++    await expect(
++      runtime1.companion.dispatch({
++        type: "mutateProviderInstance",
++        operation: "create",
++        providerId: "codex",
++        instanceId: "codex-work",
++        displayName: "Duplicate Work",
++      }),
++    ).rejects.toThrow();
++
++    // Upsert updates codex-work displayName cleanly
++    await runtime1.companion.dispatch({
++      type: "mutateProviderInstance",
++      operation: "upsert",
++      providerId: "codex",
++      instanceId: "codex-work",
++      displayName: "Codex Work",
++      setupMode: "existing",
++      binaryPath: mockCodexPath,
++      homePath: codexWorkHome,
++    });
++
++    await runtime1.companion.dispatch({
++      type: "mutateProviderInstance",
++      operation: "create",
++      providerId: "codex",
++      instanceId: "codex-personal",
++      displayName: "Codex Personal",
++      setupMode: "existing",
++      binaryPath: mockCodexPath,
++      homePath: codexPersonalHome,
++    });
++
++    await runtime1.companion.dispatch({
++      type: "mutateProviderInstance",
++      operation: "create",
++      providerId: "claudeAgent",
++      instanceId: "claude-work",
++      displayName: "Claude Work",
++      environment: [
++        { name: "ANTHROPIC_API_KEY", value: secretApiKey, sensitive: true },
++      ],
++    });
++
++    const multiSnap = await waitForSnapshot(
++      runtime1,
++      (s) =>
++        Boolean(s.engine.providers?.some((p) => p.instanceId === "codex-work" && p.status === "ready")) &&
++        Boolean(s.engine.providers?.some((p) => p.instanceId === "codex-personal" && p.status === "ready")) &&
++        Boolean(s.engine.providers?.some((p) => p.instanceId === "claude-work")),
++      15_000,
++    );
++
++    const workProvider = multiSnap.engine.providers!.find((p) => p.instanceId === "codex-work");
++    const personalProvider = multiSnap.engine.providers!.find((p) => p.instanceId === "codex-personal");
++    const claudeProvider = multiSnap.engine.providers!.find((p) => p.instanceId === "claude-work");
++    expect(workProvider).toMatchObject({
++      instanceId: "codex-work",
++      providerId: "codex",
++      label: "Codex Work",
++      status: "ready",
++    });
++    expect(personalProvider).toMatchObject({
++      instanceId: "codex-personal",
++      providerId: "codex",
++      label: "Codex Personal",
++      status: "ready",
++    });
++    expect(claudeProvider).toMatchObject({
++      instanceId: "claude-work",
++      providerId: "claudeAgent",
++      label: "Claude Work",
++    });
++
++    // Verify no plaintext secret leaked in companion files, T3 settings.json, snapshot, or logs
++    const t3SettingsRaw = await NodeFS.readFile(NodePath.join(homeDir, ".t3", "userdata", "settings.json"), "utf8").catch(
++      async () => await NodeFS.readFile(NodePath.join(homeDir, ".config", "t3code", "settings.json"), "utf8").catch(() => ""),
++    );
++    expect(t3SettingsRaw).not.toContain(secretApiKey);
++    expect(await NodeFS.readFile(snapshotFile, "utf8")).not.toContain(secretApiKey);
++    expect(logs.join("\n")).not.toContain(secretApiKey);
++
++    // 2. Persist defaultProviderInstanceId and verify survival across companion restart
++    await runtime1.companion.dispatch({
++      type: "setDefaultProviderInstance",
++      providerInstanceId: "codex-work",
++    });
++    expect(runtime1.companion.getSettings()).toEqual({ defaultProviderInstanceId: "codex-work" });
++    await runtime1.dispose();
++
++    const runtime2 = await bootRuntime();
++    expect(runtime2.companion.getSettings()).toEqual({ defaultProviderInstanceId: "codex-work" });
++    const rebootSnap = await waitForSnapshot(
++      runtime2,
++      (s) =>
++        s.settings?.defaultProviderInstanceId === "codex-work" &&
++        Boolean(s.engine.providers?.some((p) => p.instanceId === "codex-work" && p.status === "ready")) &&
++        Boolean(s.engine.providers?.some((p) => p.instanceId === "codex-personal" && p.status === "ready")),
++      15_000,
++    );
++    expect(rebootSnap.settings?.defaultProviderInstanceId).toBe("codex-work");
++
++    // 3. Start omitting providerInstanceId resolves to persisted default (codex-work)
++    const defaultStart = await runtime2.companion.dispatch({
++      type: "start",
++      cwd: workspaceDir,
++      prompt: "",
++      title: "Default Work Thread",
++    });
++    expect(defaultStart.type).toBe("started");
++    if (defaultStart.type !== "started") throw new Error("Expected started result");
++    expect(defaultStart.subjectKey.providerId).toBe("codex");
++    expect(defaultStart.subjectKey.providerInstanceId).toBe("codex-work");
++
++    await waitForSnapshot(runtime2, (s) =>
++      s.subjects.some(
++        (subj) =>
++          subj.key.nativeId === defaultStart.subjectKey.nativeId &&
++          subj.key.providerId === "codex" &&
++          subj.key.providerInstanceId === "codex-work",
++      ),
++    );
++
++    // 4. Start with explicit providerInstanceId overrides the default
++    const explicitStart = await runtime2.companion.dispatch({
++      type: "start",
++      providerId: "codex",
++      providerInstanceId: "codex-personal",
++      cwd: workspaceDir,
++      prompt: "",
++      title: "Explicit Personal Thread",
++    });
++    expect(explicitStart.type).toBe("started");
++    if (explicitStart.type !== "started") throw new Error("Expected started result");
++    expect(explicitStart.subjectKey.providerId).toBe("codex");
++    expect(explicitStart.subjectKey.providerInstanceId).toBe("codex-personal");
++
++    // 5. Removing default instance clears preferred default and falls back to first healthy instance (codex-personal)
++    await runtime2.companion.dispatch({
++      type: "mutateProviderInstance",
++      operation: "remove",
++      instanceId: "codex-work",
++    });
++    expect(runtime2.companion.getSettings().defaultProviderInstanceId).toBeUndefined();
++
++    await waitForSnapshot(
++      runtime2,
++      (s) => !s.engine.providers?.some((p) => p.instanceId === "codex-work"),
++      10_000,
++    );
++
++    const fallbackStart = await runtime2.companion.dispatch({
++      type: "start",
++      cwd: workspaceDir,
++      prompt: "",
++      title: "Fallback Healthy Thread",
++    });
++    expect(fallbackStart.type).toBe("started");
++    if (fallbackStart.type !== "started") throw new Error("Expected started result");
++    expect(fallbackStart.subjectKey.providerId).toBe("codex");
++    expect(fallbackStart.subjectKey.providerInstanceId).toBe("codex-personal");
++  }, 45_000);
+ });

@@ -1,0 +1,101 @@
+=== CLI & Live Daemon Probe for Issue #55 (2026-11-17T17:34:22Z) ===
+1) Create codex-work, codex-personal, claude-work:
+{
+  "ok": true,
+  "result": {
+    "type": "provider_instance_mutated",
+    "operation": "create",
+    "providerId": "codex",
+    "instanceId": "codex-work"
+  }
+}
+{
+  "ok": true,
+  "result": {
+    "type": "provider_instance_mutated",
+    "operation": "create",
+    "providerId": "codex",
+    "instanceId": "codex-personal"
+  }
+}
+{
+  "ok": true,
+  "result": {
+    "type": "provider_instance_mutated",
+    "operation": "create",
+    "providerId": "claudeAgent",
+    "instanceId": "claude-work"
+  }
+}
+2) Negative test - duplicate create:
+{
+  "ok": false,
+  "error": "Failed to create provider instance codex-work: Server settings create-provider-instance failed for provider codex-work at /tmp/tg-verify-55-bKnEED/home/.config/tomigarchy/settings.json."
+}
+PASS: duplicate create rejected cleanly
+3) Upsert codex-work label:
+{
+  "ok": true,
+  "result": {
+    "type": "provider_instance_mutated",
+    "operation": "upsert",
+    "providerId": "codex",
+    "instanceId": "codex-work"
+  }
+}
+4) Set & inspect default providerInstanceId:
+{
+  "ok": true,
+  "result": {
+    "type": "default_provider_instance_updated",
+    "providerInstanceId": "codex-work"
+  }
+}
+{
+  "ok": true,
+  "settings": {
+    "defaultProviderInstanceId": "codex-work"
+  }
+}
+companion-settings.json: {
+  "schemaVersion": 1,
+  "defaultProviderInstanceId": "codex-work"
+}
+5) Restart daemon to confirm settings persistence:
+{
+  "ok": true,
+  "settings": {
+    "defaultProviderInstanceId": "codex-work"
+  }
+}
+        "instanceId": "codex",
+        "providerId": "codex",
+        "label": "Codex",
+        "status": "unconfigured",
+        "instanceId": "codex-personal",
+        "providerId": "codex",
+        "label": "Codex Personal",
+        "status": "ready",
+        "instanceId": "codex-work",
+        "providerId": "codex",
+        "label": "Codex Work Updated",
+        "status": "unconfigured",
+        "instanceId": "claude-work",
+        "providerId": "claudeAgent",
+        "label": "Claude Work",
+        "status": "unconfigured",
+6) Start chat omitting providerInstanceId (expects codex-work):
+{
+  "ok": true,
+  "result": {
+    "type": "started",
+    "subjectKey": {
+      "environmentId": "7da74772-03f9-407f-950f-2112d75a7170",
+      "kind": "agent-thread",
+      "providerId": "codex",
+      "providerInstanceId": "codex-personal",
+      "nativeId": "d908dac8-c17a-424b-b268-4f40982a57d0"
+    }
+  }
+}
+FAIL: expected codex-work in subjectKey
