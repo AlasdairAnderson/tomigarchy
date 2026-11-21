@@ -518,9 +518,9 @@ export interface CompanionOptions {
   readonly stateFile?: string;
   /** Atomic public presentation snapshot written for Quickshell/tray. */
   readonly snapshotFile?: string;
-  /** Persistent companion settings (preferred default providerInstanceId). */
+  /** Persistent Tomigarchy user/companion settings (~/.config/tomigarchy/companion-settings.json). */
   readonly settingsFile?: string;
-  /** Optional user configuration file (~/.config/tomigarchy/settings.json) read for diffCommand. */
+  /** Optional override path read for user-configured diffCommand (defaults to settingsFile). */
   readonly userSettingsFile?: string;
   /** Injectable desktop launchers for external artifact and diff commands. */
   readonly launchers?: CompanionLaunchers;

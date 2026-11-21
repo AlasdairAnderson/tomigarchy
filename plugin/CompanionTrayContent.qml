@@ -167,7 +167,7 @@ FocusScope {
     property string subjectId: ""
     property bool showOpenDiffAction: false
     readonly property var detailData: detailState && detailState.detail ? detailState.detail : null
-    readonly property var artifactsList: detailData && Array.isArray(detailData.artifacts) ? detailData.artifacts : []
+    readonly property var artifactsList: Loader.toList(detailData && detailData.artifacts)
 
     width: parent ? parent.width : 0
     implicitHeight: visible ? (detailCol.implicitHeight + Style.space(12)) : 0
@@ -1919,9 +1919,7 @@ FocusScope {
                 entryItem.modelData.toolType === "command" ||
                 entryItem.modelData.toolType === "file_change"
               )
-              readonly property var entryArtifacts: Array.isArray(entryItem.modelData.artifacts)
-                ? entryItem.modelData.artifacts
-                : []
+              readonly property var entryArtifacts: Loader.toList(entryItem.modelData && entryItem.modelData.artifacts)
               readonly property var detailTarget: ({
                 subjectId: root.effectiveSelectedChatId,
                 itemId: entryItem.modelData.id || "",

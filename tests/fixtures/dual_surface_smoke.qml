@@ -889,9 +889,9 @@ ShellRoot {
             console.error("SMOKE FAIL: full command/diff must not be expanded before user clicks Inspect");
             harness.passed = false;
           }
-          // Issue #60: Artifact chip from history entry is visible and triggers open-artifact
-          if (hasFixtureEnv && joined.indexOf("src/helper.ts") === -1) {
-            console.error("SMOKE FAIL: workspace artifact chip src/helper.ts missing in chat view");
+          // Issue #60: Rendered ArtifactChip ("↗ src/helper.ts") from history entry is visible on collapsed tool row
+          if (hasFixtureEnv && joined.indexOf("↗ src/helper.ts") === -1) {
+            console.error("SMOKE FAIL: workspace artifact chip '↗ src/helper.ts' missing in collapsed chat view");
             harness.passed = false;
           }
 

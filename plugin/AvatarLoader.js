@@ -456,15 +456,30 @@ function withUpdatedDraft(draftsMap, subjectId, text) {
   return next;
 }
 
+// Converts JS arrays and Qt6 QML QVariantList/sequence objects (where Array.isArray returns false) to a plain JS array.
+function toList(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === "object" && typeof raw.length === "number" && raw.length >= 0) {
+    var out = [];
+    for (var i = 0; i < raw.length; i++) {
+      out.push(raw[i]);
+    }
+    return out;
+  }
+  return [];
+}
+
 function isNonEmptyDiffCommand(raw) {
   if (typeof raw === "string") {
     return raw.trim().length > 0;
   }
-  if (Array.isArray(raw)) {
+  if (raw && typeof raw === "object" && (Array.isArray(raw) || typeof raw.length === "number")) {
+    var parts = toList(raw);
     var hasNonEmpty = false;
-    for (var i = 0; i < raw.length; i++) {
-      if (typeof raw[i] !== "string") return false;
-      if (raw[i].trim().length > 0) hasNonEmpty = true;
+    for (var i = 0; i < parts.length; i++) {
+      if (typeof parts[i] !== "string") return false;
+      if (parts[i].trim().length > 0) hasNonEmpty = true;
     }
     return hasNonEmpty;
   }

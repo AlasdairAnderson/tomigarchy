@@ -435,12 +435,27 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
 
   const persistSettings = () => {
     if (!options.settingsFile) return;
+    let existing: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(FS.readFileSync(options.settingsFile, "utf8"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        existing = parsed as Record<string, unknown>;
+      }
+    } catch {
+      /* Missing or unreadable settings file; start fresh. */
+    }
+    const nextPayload: Record<string, unknown> = {
+      ...existing,
+      schemaVersion: 1,
+    };
+    if (companionSettings.defaultProviderInstanceId !== undefined) {
+      nextPayload.defaultProviderInstanceId = companionSettings.defaultProviderInstanceId;
+    } else {
+      delete nextPayload.defaultProviderInstanceId;
+    }
     atomicWriteJsonFile(
       options.settingsFile,
-      {
-        schemaVersion: 1,
-        ...companionSettings,
-      },
+      nextPayload,
       "Could not persist companion settings",
     );
   };
@@ -1470,7 +1485,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         input.subjectKey,
         "open external diff",
       );
-      const diffCommand = readDiffCommandFromUserConfig(options.userSettingsFile);
+      const diffCommand = readDiffCommandFromUserConfig(
+        options.userSettingsFile ?? options.settingsFile,
+      );
       if (!diffCommand) {
         throw new CompanionCommandError(
           "capability_unavailable",

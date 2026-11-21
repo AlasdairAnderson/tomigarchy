@@ -334,6 +334,7 @@ if grep -q "COMPANION PLUGIN DUAL-SURFACE SMOKE PASS" "$TEST_DIR/log"; then
     exit 1
   fi
   if grep -qiE "Older prompt message|Unsent draft for failed chat|reporter=verbose|helperV2|export const ok" "$TEST_DIR/home/.local/state/tomigarchy/snapshot.json" || \
+     ( [[ -f "$TEST_DIR/home/.config/tomigarchy/companion-settings.json" ]] && grep -qiE "Older prompt message|Unsent draft for failed chat|Draft A keep me|reporter=verbose|helperV2|export const ok" "$TEST_DIR/home/.config/tomigarchy/companion-settings.json" ) || \
      ( [[ -f "$TEST_DIR/home/.config/tomigarchy/settings.json" ]] && grep -qiE "Older prompt message|Unsent draft for failed chat|Draft A keep me|reporter=verbose|helperV2|export const ok" "$TEST_DIR/home/.config/tomigarchy/settings.json" ); then
     echo "=== Privacy failure: history, drafts, or raw diffs/commands leaked to disk ==="
     exit 1

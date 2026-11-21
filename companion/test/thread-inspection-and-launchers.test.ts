@@ -550,7 +550,12 @@ describe("Thread inspection detail, external artifact launcher, and configurable
     const homeDir = Path.join(root, "home");
     const workspaceDir = Path.join(root, "workspace");
     const binDir = Path.join(root, "bin");
-    const userSettingsFile = Path.join(root, "settings.json");
+    const companionSettingsFile = Path.join(
+      homeDir,
+      ".config",
+      "tomigarchy",
+      "companion-settings.json",
+    );
     const snapshotFile = Path.join(root, "snapshot.json");
     await NodeFS.mkdir(homeDir, { recursive: true });
     await NodeFS.mkdir(Path.join(workspaceDir, "src"), { recursive: true });
@@ -706,7 +711,6 @@ rl.on("line", (line) => {
     const runtime = await startCompanionRuntime({
       companionOptions: {
         snapshotFile,
-        userSettingsFile,
         launchers: {
           openArtifact: (filePath, cwd) => {
             openedArtifacts.push({ filePath, workspaceDir: cwd });
@@ -861,15 +865,21 @@ rl.on("line", (line) => {
       },
     ]);
 
-    // External diff rejects while unconfigured, launches inside workspaceDir once configured
+    // External diff rejects while unconfigured, launches inside workspaceDir once configured in companion-settings.json
+    // (kept separate from T3 Engine's schema-enforced settings.json and preserved across setDefaultProviderInstance)
     await expect(runtime.companion.openDiff({ subjectKey: key })).rejects.toMatchObject({
       code: "capability_unavailable",
     });
+    await NodeFS.mkdir(Path.dirname(companionSettingsFile), { recursive: true });
     await NodeFS.writeFile(
-      userSettingsFile,
+      companionSettingsFile,
       JSON.stringify({ diffCommand: "git difftool" }),
       "utf8",
     );
+    await runtime.companion.dispatch({
+      type: "setDefaultProviderInstance",
+      providerInstanceId: "codex",
+    });
     await runtime.companion.openDiff({ subjectKey: key });
     expect(launchedDiffs).toEqual([
       { command: "git difftool", workspaceDir: FS.realpathSync(workspaceDir) },

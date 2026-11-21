@@ -69,7 +69,8 @@ export function resolveXdgPaths(): {
   const snapshotPath = Path.join(stateDir, "snapshot.json");
   const statePath = Path.join(stateDir, "companion.json");
   const companionSettingsPath = Path.join(configDir, "companion-settings.json");
-  const userSettingsPath = Path.join(configDir, "settings.json");
+  // Keep Tomigarchy's user/plugin settings separate from T3 Engine's schema-enforced settings.json
+  const userSettingsPath = companionSettingsPath;
   const socketPath = Path.join(runtimeDir, "companion.sock");
   const userAvatarsDir = Path.join(dataDir, "avatars");
 

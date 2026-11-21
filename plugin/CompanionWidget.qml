@@ -20,7 +20,7 @@ Panel {
 
   readonly property string snapshotPath: xdgStateHome + "/tomigarchy/snapshot.json"
   readonly property string userAvatarsDir: xdgDataHome + "/tomigarchy/avatars"
-  readonly property string settingsPath: xdgConfigHome + "/tomigarchy/settings.json"
+  readonly property string settingsPath: xdgConfigHome + "/tomigarchy/companion-settings.json"
 
   // Resolved directory of this plugin component
   readonly property string pluginSourceDir: {
