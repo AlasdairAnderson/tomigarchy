@@ -917,12 +917,144 @@ ShellRoot {
           console.error("SMOKE FAIL: completion refresh lost while latest history fetch was in flight");
           harness.passed = false;
         }
+        // --- Cycle 7 (Issue #61): New chat (Same as last vs Blank) + Historical search/resume ---
+        console.log("Cycle 7: Testing Issue #61 New chat (Same as last vs Blank) and historical search/resume...");
+        w.goBackToMenu();
+        var newChatBtnMouse = harness.findByObjectName(harness.issue56Tray, "newChatMouseArea");
+        if (!newChatBtnMouse) {
+          console.error("SMOKE FAIL: missing newChatMouseArea for Issue #61");
+          harness.passed = false;
+          if (harness.issue56Tray) harness.issue56Tray.destroy();
+          interactionWindow.hide();
+          w.destroy();
+          harness.finishSmoke();
+          return;
+        }
+        newChatBtnMouse.clicked(null);
+        harness.issue56Phase = 5;
+        harness.issue56Retries = 0;
+        issue56Timer.interval = 80;
+        issue56Timer.restart();
+        return;
+      }
+      if (harness.issue56Phase === 5) {
+        // Wait for new-chat-context to populate lastLaunchConfig and historicalSearchResults
+        if ((!w.lastLaunchConfig || !w.historicalSearchResults || w.historicalSearchResults.length < 2) && harness.issue56Retries++ < 25) {
+          issue56Timer.restart();
+          return;
+        }
+        if (!w.lastLaunchConfig || w.lastLaunchConfig.cwd !== "/tmp/projects/tomigarchy" || w.lastLaunchConfig.model !== "claude-opus-5-5") {
+          console.error("SMOKE FAIL: new-chat-context did not populate lastLaunchConfig");
+          harness.passed = false;
+        }
+        var summaryNode = harness.findByObjectName(harness.issue56Tray, "lastLaunchSummaryText");
+        if (!summaryNode || summaryNode.text.indexOf("tomigarchy") === -1 || summaryNode.text.indexOf("Claude (Work)") === -1 || summaryNode.text.indexOf("claude-opus-5-5") === -1) {
+          console.error("SMOKE FAIL: Same as last summary must display last project, provider, and model; got: " + (summaryNode ? summaryNode.text : "<missing>"));
+          harness.passed = false;
+        }
+        var wsInput = harness.findByObjectName(harness.issue56Tray, "newChatWorkspaceInput");
+        var modelInputNode = harness.findByObjectName(harness.issue56Tray, "newChatModelInput");
+        var promptInputNode = harness.findByObjectName(harness.issue56Tray, "newChatPromptInput");
+        var launchMouse = harness.findByObjectName(harness.issue56Tray, "newChatLaunchMouseArea");
+        if (!wsInput || !wsInput.visible || wsInput.text !== "/tmp/projects/tomigarchy") {
+          console.error("SMOKE FAIL: Same as last must prefill workspaceInput; got: " + (wsInput ? wsInput.text : "<missing>"));
+          harness.passed = false;
+        }
+        if (!modelInputNode || !modelInputNode.visible || modelInputNode.text !== "claude-opus-5-5") {
+          console.error("SMOKE FAIL: Same as last must prefill modelInput; got: " + (modelInputNode ? modelInputNode.text : "<missing>"));
+          harness.passed = false;
+        }
+        // Check vocabulary inside New chat drawer
+        var drawerTexts = [];
+        harness.collectTextNodes(harness.issue56Tray, drawerTexts);
+        var drawerJoined = drawerTexts.map(function(t) { return t.text; }).join("\n").toLowerCase();
+        if (drawerJoined.indexOf("thread") !== -1 || drawerJoined.indexOf("session") !== -1 || drawerJoined.indexOf("pet") !== -1) {
+          console.error("SMOKE FAIL: retired vocabulary found in New chat drawer: " + drawerJoined);
+          harness.passed = false;
+        }
+        // Launch Same-as-last chat
+        if (promptInputNode && launchMouse) {
+          promptInputNode.text = "Continue work";
+          launchMouse.clicked(null);
+        }
+
+        // Reopen New chat drawer, switch to Blank mode, verify workspace/model hidden, and launch Blank chat
+        var reopenMouse = harness.findByObjectName(harness.issue56Tray, "newChatMouseArea");
+        if (reopenMouse) reopenMouse.clicked(null);
+        var blankModeMouse = harness.findByObjectName(harness.issue56Tray, "newChatModeBlankMouseArea");
+        if (!blankModeMouse) {
+          console.error("SMOKE FAIL: missing newChatModeBlankMouseArea");
+          harness.passed = false;
+        } else {
+          blankModeMouse.clicked(null);
+          if (wsInput && wsInput.visible) {
+            console.error("SMOKE FAIL: Blank mode must hide workspaceInput");
+            harness.passed = false;
+          }
+          var blankHint = harness.findByObjectName(harness.issue56Tray, "blankModeHintText");
+          if (!blankHint || !blankHint.visible) {
+            console.error("SMOKE FAIL: Blank mode must show scratch workspace hint");
+            harness.passed = false;
+          }
+          if (promptInputNode && launchMouse) {
+            promptInputNode.text = "Quick blank question";
+            launchMouse.clicked(null);
+          }
+        }
+
+        // Reopen New chat drawer and search historical chats for "billing"
+        if (reopenMouse) reopenMouse.clicked(null);
+        var histSearch = harness.findByObjectName(harness.issue56Tray, "historicalSearchInput");
+        if (!histSearch) {
+          console.error("SMOKE FAIL: missing historicalSearchInput");
+          harness.passed = false;
+        } else {
+          histSearch.text = "billing";
+          histSearch.triggerSubmit();
+        }
+        harness.issue56Phase = 6;
+        harness.issue56Retries = 0;
+        issue56Timer.interval = 80;
+        issue56Timer.restart();
+        return;
+      }
+      if (harness.issue56Phase === 6) {
+        if ((!w.historicalSearchResults || w.historicalSearchResults.length !== 1 || w.historicalSearchResults[0].id !== "env:agent-thread:claudeAgent:claude:work:hist-billing") && harness.issue56Retries++ < 25) {
+          issue56Timer.restart();
+          return;
+        }
+        if (!w.historicalSearchResults || w.historicalSearchResults.length !== 1) {
+          console.error("SMOKE FAIL: historical search for 'billing' did not filter to 1 matching result");
+          harness.passed = false;
+        }
+        var resumeHistMouse = harness.findByObjectName(harness.issue56Tray, "resumeHistoricalMouseArea_0");
+        if (!resumeHistMouse) {
+          console.error("SMOKE FAIL: missing resumeHistoricalMouseArea_0");
+          harness.passed = false;
+        } else {
+          resumeHistMouse.clicked(null);
+          if (!harness.issue56Tray.inConversationView || w.selectedChatId !== "env:agent-thread:claudeAgent:claude:work:hist-billing") {
+            console.error("SMOKE FAIL: resuming historical chat must open it in the active chat view; got selectedChatId=" + w.selectedChatId);
+            harness.passed = false;
+          }
+        }
         if (harness.issue56Tray) harness.issue56Tray.destroy();
         interactionWindow.hide();
         w.destroy();
         harness.finishSmoke();
       }
     }
+  }
+
+  function findByObjectName(rootItem, name) {
+    if (!rootItem) return null;
+    if (rootItem.objectName === name) return rootItem;
+    var kids = rootItem.children || [];
+    for (var i = 0; i < kids.length; i++) {
+      var found = findByObjectName(kids[i], name);
+      if (found) return found;
+    }
+    return null;
   }
 
   function findComposer(item) {

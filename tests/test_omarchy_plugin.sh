@@ -79,6 +79,71 @@ if [[ "\${1:-}" == "companion" ]]; then
 fi
 SUBCMD="\${1:-}"
 shift || true
+if [[ "\$SUBCMD" == "new-chat-context" || "\$SUBCMD" == "historical" || "\$SUBCMD" == "search-historical" ]]; then
+  QUERY=""
+  for arg in "\$@"; do
+    case "\$arg" in
+      --query=*) QUERY="\${arg#--query=}" ;;
+    esac
+  done
+  node - "\$SUBCMD" "\$QUERY" <<'HIST_JSON'
+const subcmd = process.argv[2];
+const query = (process.argv[3] || "").trim().toLowerCase();
+const allHistorical = [
+  {
+    id: "env:agent-thread:claudeAgent:claude:work:hist-billing",
+    key: { environmentId: "env", kind: "agent-thread", providerId: "claudeAgent", providerInstanceId: "claude:work", nativeId: "hist-billing" },
+    title: "Stripe billing webhook fix",
+    workspaceLabel: "payments-api",
+    providerId: "claudeAgent",
+    providerInstanceId: "claude:work",
+    observedAt: "2026-11-21T08:00:00.000Z",
+    canResume: true
+  },
+  {
+    id: "env:agent-thread:codex:main:thread-historical",
+    key: { environmentId: "env", kind: "agent-thread", providerId: "codex", providerInstanceId: "main", nativeId: "thread-historical" },
+    title: "Historical Archived Chat",
+    workspaceLabel: "tomigarchy",
+    providerId: "codex",
+    providerInstanceId: "main",
+    observedAt: "2026-11-20T12:00:00.000Z",
+    canResume: true
+  }
+];
+const filtered = query
+  ? allHistorical.filter((t) => t.title.toLowerCase().includes(query) || (t.workspaceLabel || "").toLowerCase().includes(query))
+  : allHistorical;
+if (subcmd === "new-chat-context") {
+  console.log(JSON.stringify({
+    ok: true,
+    context: {
+      lastLaunch: {
+        cwd: "/tmp/projects/tomigarchy",
+        projectTitle: "tomigarchy",
+        providerId: "claudeAgent",
+        providerInstanceId: "claude:work",
+        model: "claude-opus-5-5",
+        updatedAt: "2026-11-21T09:00:00.000Z"
+      },
+      defaultProviderInstanceId: "codex:main",
+      scratchWorkspaceDir: "/tmp/tomigarchy-scratch",
+      historicalThreads: filtered
+    }
+  }));
+} else {
+  console.log(JSON.stringify({
+    ok: true,
+    historical: {
+      threads: filtered,
+      total: filtered.length,
+      query
+    }
+  }));
+}
+HIST_JSON
+  exit 0
+fi
 if [[ "\$SUBCMD" == "history" ]]; then
   SUBJECT_ID="\${1:-}"
   shift || true
@@ -320,6 +385,36 @@ if grep -q "COMPANION PLUGIN DUAL-SURFACE SMOKE PASS" "$TEST_DIR/log"; then
   fi
   if ! grep -q -- "--cursor=page-older-1" "$TEST_DIR/cli_calls.log"; then
     echo "=== Missing expected older-turns cursor CLI invocation ==="
+    cat "$TEST_DIR/cli_calls.log"
+    exit 1
+  fi
+  if ! grep -q "companion new-chat-context" "$TEST_DIR/cli_calls.log"; then
+    echo "=== Missing expected new-chat-context CLI invocation ==="
+    cat "$TEST_DIR/cli_calls.log"
+    exit 1
+  fi
+  if ! grep -q "companion start --same-as-last" "$TEST_DIR/cli_calls.log"; then
+    echo "=== Missing expected Same-as-last start CLI invocation ==="
+    cat "$TEST_DIR/cli_calls.log"
+    exit 1
+  fi
+  if ! grep -q "companion start --blank --prompt=Quick blank question" "$TEST_DIR/cli_calls.log"; then
+    echo "=== Missing expected Blank start CLI invocation ==="
+    cat "$TEST_DIR/cli_calls.log"
+    exit 1
+  fi
+  if grep -E "companion start --blank.*--workspace=" "$TEST_DIR/cli_calls.log"; then
+    echo "=== Blank start must never pass --workspace= ==="
+    cat "$TEST_DIR/cli_calls.log"
+    exit 1
+  fi
+  if ! grep -q "companion historical --query=billing" "$TEST_DIR/cli_calls.log"; then
+    echo "=== Missing expected historical search CLI invocation ==="
+    cat "$TEST_DIR/cli_calls.log"
+    exit 1
+  fi
+  if ! grep -q "companion resume env:agent-thread:claudeAgent:claude:work:hist-billing" "$TEST_DIR/cli_calls.log"; then
+    echo "=== Missing expected historical resume CLI invocation ==="
     cat "$TEST_DIR/cli_calls.log"
     exit 1
   fi

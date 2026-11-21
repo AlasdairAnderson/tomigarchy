@@ -121,6 +121,16 @@ export interface CompanionEngineStatus {
   readonly providers?: ReadonlyArray<CompanionProviderStatus>;
 }
 
+export interface LastLaunchConfig {
+  readonly cwd: string;
+  readonly projectTitle?: string;
+  readonly providerId: string;
+  readonly providerInstanceId?: string;
+  readonly model?: string;
+  readonly runtimeMode?: CompanionRuntimeMode;
+  readonly updatedAt: string;
+}
+
 export interface CompanionSettings {
   readonly defaultProviderInstanceId?: string;
 }
@@ -202,11 +212,19 @@ export function isCompanionRuntimeMode(value: string): value is CompanionRuntime
   return (COMPANION_RUNTIME_MODES as ReadonlyArray<string>).includes(value);
 }
 
+export const START_THREAD_MODES = ["same-as-last", "blank", "custom"] as const;
+export type StartThreadMode = (typeof START_THREAD_MODES)[number];
+
+export function isStartThreadMode(value: string): value is StartThreadMode {
+  return (START_THREAD_MODES as ReadonlyArray<string>).includes(value);
+}
+
 export interface StartThreadInput {
   readonly environmentId?: string;
+  readonly mode?: StartThreadMode;
   readonly providerId?: string;
   readonly providerInstanceId?: string;
-  readonly cwd: string;
+  readonly cwd?: string;
   readonly prompt: string;
   readonly title?: string;
   readonly runtimeMode?: CompanionRuntimeMode;
@@ -429,6 +447,35 @@ export interface GetThreadHistoryInput {
   readonly cursor?: string;
 }
 
+export interface HistoricalThreadSummary {
+  readonly id: string;
+  readonly key: SubjectKey;
+  readonly title: string;
+  readonly workspaceLabel?: string;
+  readonly providerId: string;
+  readonly providerInstanceId: string;
+  readonly observedAt?: string;
+  readonly canResume: boolean;
+}
+
+export interface SearchHistoricalThreadsInput {
+  readonly query?: string;
+  readonly limit?: number;
+}
+
+export interface HistoricalThreadsResult {
+  readonly threads: ReadonlyArray<HistoricalThreadSummary>;
+  readonly total: number;
+  readonly query: string;
+}
+
+export interface NewChatContext {
+  readonly lastLaunch?: LastLaunchConfig;
+  readonly defaultProviderInstanceId?: string;
+  readonly scratchWorkspaceDir: string;
+  readonly historicalThreads: ReadonlyArray<HistoricalThreadSummary>;
+}
+
 export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandlers {
   readonly prompt?: (
     subjectKey: SubjectKey,
@@ -451,13 +498,18 @@ export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandle
     readonly answers?: Readonly<Record<string, unknown>>;
   }) => Promise<void>;
   readonly start?: (
-    input: StartThreadInput & { readonly providerId: string },
+    input: StartThreadInput & { readonly cwd: string; readonly providerId: string },
   ) => Promise<SubjectKey>;
   readonly resume?: (input: {
     readonly subjectKey: SubjectKey;
     readonly prompt?: string;
   }) => Promise<void>;
   readonly getHistory?: (input: GetThreadHistoryInput) => Promise<ThreadHistoryPage>;
+  readonly resolveDefaultModel?: (input: {
+    readonly providerId: string;
+    readonly providerInstanceId?: string;
+  }) => string | undefined;
+  readonly resolveProjectTitle?: (cwd: string) => string | undefined;
 }
 
 export interface CompanionLogEntry {
@@ -471,8 +523,10 @@ export interface CompanionOptions {
   readonly stateFile?: string;
   /** Atomic public presentation snapshot written for Quickshell/tray. */
   readonly snapshotFile?: string;
-  /** Persistent companion settings (preferred default providerInstanceId). */
+  /** Persistent companion settings (preferred default providerInstanceId & last launch). */
   readonly settingsFile?: string;
+  /** Dedicated Tomigarchy-managed scratch workspace directory for Blank chats. */
+  readonly scratchWorkspaceDir?: string;
   readonly now?: () => Date;
   readonly engineMode?: CompanionEngineMode;
   readonly onLog?: (entry: CompanionLogEntry) => void;
@@ -481,6 +535,10 @@ export interface CompanionOptions {
 export interface Companion {
   getSnapshot(): CompanionSnapshot;
   getSettings(): CompanionSettings;
+  getLastLaunchConfig(): LastLaunchConfig | undefined;
+  getScratchWorkspaceDir(): string;
+  searchHistoricalThreads(input?: SearchHistoricalThreadsInput): HistoricalThreadsResult;
+  getNewChatContext(input?: SearchHistoricalThreadsInput): NewChatContext;
   subscribe(listener: (snapshot: CompanionSnapshot) => void): () => void;
   registerSourceHandlers(sourceId: string, handlers: SubjectSourceCommandHandlers): () => void;
   setEngineStatus(status: Partial<CompanionEngineStatus>): void;

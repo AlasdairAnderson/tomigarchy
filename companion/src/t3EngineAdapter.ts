@@ -1102,16 +1102,18 @@ export async function startCompanionRuntime(
   let origin: string;
   let bearerToken: string;
   let stateFile: string;
+  let scratchWorkspaceDir: string;
   let settingsFile: string | undefined;
 
   if (engineCfg.mode === "external-local") {
     origin = normalizeHttpOrigin(engineCfg.endpoint);
     const originHash = NodeCrypto.createHash("sha256").update(origin).digest("hex").slice(0, 16);
-    stateFile = NodePath.join(
+    const stateDir = NodePath.join(
       process.env.XDG_STATE_HOME ?? NodePath.join(NodeOS.homedir(), ".local", "state"),
       "tomigarchy",
-      `companion-${originHash}.json`,
     );
+    stateFile = NodePath.join(stateDir, `companion-${originHash}.json`);
+    scratchWorkspaceDir = NodePath.join(stateDir, "scratch");
     if (!options.companionOptions?.stateFile && !options.companionOptions?.settingsFile) {
       settingsFile = NodePath.join(
         process.env.XDG_CONFIG_HOME ?? NodePath.join(NodeOS.homedir(), ".config"),
@@ -1192,6 +1194,7 @@ export async function startCompanionRuntime(
     };
 
     stateFile = NodePath.join(serverConfig.stateDir, "companion.json");
+    scratchWorkspaceDir = NodePath.join(serverConfig.stateDir, "scratch");
     settingsFile = NodePath.join(NodePath.dirname(serverConfig.settingsPath), "companion-settings.json");
     await NodeFS.rm(serverConfig.serverRuntimeStatePath, { force: true });
 
@@ -1216,6 +1219,7 @@ export async function startCompanionRuntime(
     options.companion ??
     createCompanion({
       stateFile,
+      scratchWorkspaceDir,
       ...(settingsFile !== undefined ? { settingsFile } : {}),
       ...options.companionOptions,
       engineMode: mode,
@@ -1285,6 +1289,7 @@ export async function startCompanionRuntime(
   }
 
   const projectsById = new Map<string, OrchestrationProjectShell>();
+  const projectIdByWorkspaceRoot = new Map<string, ProjectId>();
   const threadsById = new Map<string, OrchestrationV2ThreadShell>();
   const questionsByRequestId = new Map<string, ReadonlyArray<any>>();
   const approvalDetailsByRequestId = new Map<string, PendingApprovalDetails>();
@@ -1470,6 +1475,7 @@ export async function startCompanionRuntime(
       if (item.resolvedRepositoryIdentityRoots !== undefined) {
         for (const project of item.snapshot.projects) {
           projectsById.set(project.id, project);
+          projectIdByWorkspaceRoot.set(NodePath.resolve(project.workspaceRoot), project.id);
         }
         return;
       }
@@ -1477,10 +1483,12 @@ export async function startCompanionRuntime(
       lastEngineSequence = item.snapshot.snapshotSequence;
       adapterSequence = 1;
       projectsById.clear();
+      projectIdByWorkspaceRoot.clear();
       threadsById.clear();
 
       for (const proj of item.snapshot.projects) {
         projectsById.set(proj.id, proj);
+        projectIdByWorkspaceRoot.set(NodePath.resolve(proj.workspaceRoot), proj.id);
       }
       for (const thread of item.snapshot.threads) {
         if (thread.deletedAt === null && thread.archivedAt === null) {
@@ -1533,7 +1541,12 @@ export async function startCompanionRuntime(
     if (item.kind === "project.updated" || item.kind === "project.removed") {
       if (item.kind === "project.updated") {
         projectsById.set(item.project.id, item.project);
+        projectIdByWorkspaceRoot.set(NodePath.resolve(item.project.workspaceRoot), item.project.id);
       } else {
+        const removed = projectsById.get(item.projectId);
+        if (removed) {
+          projectIdByWorkspaceRoot.delete(NodePath.resolve(removed.workspaceRoot));
+        }
         projectsById.delete(item.projectId);
       }
       return;
@@ -1642,7 +1655,10 @@ export async function startCompanionRuntime(
     ),
   );
 
-  const ensureProjectForCwd = async (cwd: string): Promise<ProjectId> => {
+  const ensureProjectForCwd = async (
+    cwd: string,
+    projectOptions?: { readonly title?: string },
+  ): Promise<ProjectId> => {
     const dirCheck = resolveAndValidateWorkspaceDirectory(cwd);
     if (!dirCheck.ok) {
       throw new CompanionCommandError("capability_unavailable", dirCheck.error);
@@ -1650,12 +1666,17 @@ export async function startCompanionRuntime(
     const normalizedCwd = dirCheck.path;
     for (const existing of projectsById.values()) {
       if (NodePath.resolve(existing.workspaceRoot) === normalizedCwd) {
+        projectIdByWorkspaceRoot.set(normalizedCwd, existing.id);
         return existing.id;
       }
     }
+    const cachedId = projectIdByWorkspaceRoot.get(normalizedCwd);
+    if (cachedId) {
+      return cachedId;
+    }
     const projectId = ProjectId.make(NodeCrypto.randomUUID());
     const title = sanitizeDisplayLabel(
-      NodePath.basename(normalizedCwd) || "workspace",
+      projectOptions?.title ?? (NodePath.basename(normalizedCwd) || "workspace"),
       "workspace",
     );
     await Effect.runPromise(
@@ -1667,6 +1688,7 @@ export async function startCompanionRuntime(
         workspaceRoot: normalizedCwd,
       }),
     );
+    projectIdByWorkspaceRoot.set(normalizedCwd, projectId);
     return projectId;
   };
 
@@ -1907,6 +1929,23 @@ export async function startCompanionRuntime(
   };
 
   const unregisterHandlers = companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
+    resolveDefaultModel: ({ providerId, providerInstanceId }) =>
+      resolveDefaultModelForProvider({
+        providerId,
+        ...(providerInstanceId !== undefined ? { instanceId: providerInstanceId } : {}),
+        providerModelsByInstanceId,
+      }),
+
+    resolveProjectTitle: (cwd) => {
+      const normalizedCwd = resolveWorkspacePath(cwd);
+      for (const project of projectsById.values()) {
+        if (NodePath.resolve(project.workspaceRoot) === normalizedCwd) {
+          return project.title;
+        }
+      }
+      return undefined;
+    },
+
     start: async (input) => {
       const { resolvedInstanceId, instanceId } = resolveTargetInstance({
         providerId: input.providerId,
@@ -1933,9 +1972,16 @@ export async function startCompanionRuntime(
           `Unsupported provider "${effectiveProviderId}" for starting threads.`,
         );
       }
-      const projectId = await ensureProjectForCwd(input.cwd);
+      const isBlankMode = input.mode === "blank";
+      const projectId = await ensureProjectForCwd(
+        input.cwd,
+        isBlankMode ? { title: "Scratch" } : undefined,
+      );
       const threadId = ThreadId.make(NodeCrypto.randomUUID());
-      const title = sanitizeDisplayLabel(input.title ?? "Companion thread", "Companion thread");
+      const defaultTitle = isBlankMode
+        ? input.prompt.trim() || "Blank chat"
+        : "Companion thread";
+      const title = sanitizeDisplayLabel(input.title ?? defaultTitle, defaultTitle);
       const model = resolveDefaultModelForProvider({
         providerId: effectiveProviderId,
         instanceId: resolvedInstanceId,

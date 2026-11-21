@@ -1,4 +1,5 @@
 import * as FS from "node:fs";
+import * as OS from "node:os";
 import * as Path from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -12,6 +13,7 @@ import {
 } from "./privacy.ts";
 import {
   CompanionCommandError,
+  isCompanionRuntimeMode,
   type AttentionKind,
   type AttentionRequest,
   type Companion,
@@ -24,8 +26,13 @@ import {
   type CompanionSettings,
   type CompanionSnapshot,
   type GetThreadHistoryInput,
+  type HistoricalThreadSummary,
+  type HistoricalThreadsResult,
   type HistoryEntryKind,
+  type LastLaunchConfig,
+  type NewChatContext,
   type ProviderTarget,
+  type SearchHistoricalThreadsInput,
   type SourceEventInput,
   type SourceSnapshotInput,
   type SourceSubjectObservation,
@@ -327,12 +334,87 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     connected: true,
   };
   let companionSettings: CompanionSettings = {};
+  let lastLaunchConfig: LastLaunchConfig | undefined;
   let revision = 0;
+
+  const resolveScratchWorkspaceDir = (): string => {
+    if (options.scratchWorkspaceDir && options.scratchWorkspaceDir.trim().length > 0) {
+      return Path.resolve(options.scratchWorkspaceDir.trim());
+    }
+    if (options.stateFile) {
+      return Path.join(Path.dirname(Path.resolve(options.stateFile)), "scratch");
+    }
+    if (options.snapshotFile) {
+      return Path.join(Path.dirname(Path.resolve(options.snapshotFile)), "scratch");
+    }
+    const stateHome = process.env.XDG_STATE_HOME ?? Path.join(OS.homedir(), ".local", "state");
+    return Path.join(stateHome, "tomigarchy", "scratch");
+  };
+
+  const scratchWorkspaceDir = resolveScratchWorkspaceDir();
+
+  const ensureScratchWorkspaceDir = (): string => {
+    const resolved = Path.resolve(scratchWorkspaceDir);
+    const homeDir = Path.resolve(process.env.HOME ?? OS.homedir());
+    if (resolved === homeDir || resolved === Path.parse(resolved).root) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Refusing to use unsafe scratch workspace directory: ${resolved}`,
+      );
+    }
+    FS.mkdirSync(resolved, { recursive: true, mode: 0o700 });
+    if (!FS.statSync(resolved).isDirectory()) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Scratch workspace path is not a directory: ${resolved}`,
+      );
+    }
+    return resolved;
+  };
+
+  const normalizeLastLaunchConfig = (raw: unknown): LastLaunchConfig | undefined => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+    const candidate = raw as Record<string, unknown>;
+    const cwd = typeof candidate.cwd === "string" ? candidate.cwd.trim() : "";
+    const providerId = typeof candidate.providerId === "string" ? candidate.providerId.trim() : "";
+    if (!cwd || !providerId) return undefined;
+    const projectTitle = sanitizeOptionalLabel(
+      typeof candidate.projectTitle === "string" ? candidate.projectTitle : undefined,
+    );
+    const providerInstanceId =
+      typeof candidate.providerInstanceId === "string" && candidate.providerInstanceId.trim().length > 0
+        ? candidate.providerInstanceId.trim()
+        : undefined;
+    const model =
+      typeof candidate.model === "string" && candidate.model.trim().length > 0
+        ? candidate.model.trim()
+        : undefined;
+    const runtimeMode =
+      typeof candidate.runtimeMode === "string" && isCompanionRuntimeMode(candidate.runtimeMode)
+        ? candidate.runtimeMode
+        : undefined;
+    const updatedAt =
+      typeof candidate.updatedAt === "string" && candidate.updatedAt.trim().length > 0
+        ? candidate.updatedAt.trim()
+        : now().toISOString();
+    return {
+      cwd,
+      ...(projectTitle !== undefined ? { projectTitle } : {}),
+      providerId,
+      ...(providerInstanceId !== undefined ? { providerInstanceId } : {}),
+      ...(model !== undefined ? { model } : {}),
+      ...(runtimeMode !== undefined ? { runtimeMode } : {}),
+      updatedAt,
+    };
+  };
 
   const normalizeCompanionSettings = (raw: unknown): CompanionSettings => {
     if (!raw || typeof raw !== "object") return {};
-    const candidate = (raw as { defaultProviderInstanceId?: unknown }).defaultProviderInstanceId;
-    const trimmed = typeof candidate === "string" ? candidate.trim() : "";
+    const record = raw as { defaultProviderInstanceId?: unknown };
+    const trimmed =
+      typeof record.defaultProviderInstanceId === "string"
+        ? record.defaultProviderInstanceId.trim()
+        : "";
     return trimmed.length > 0 ? { defaultProviderInstanceId: trimmed } : {};
   };
 
@@ -361,7 +443,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       aggregate: reduceAggregateStatus(subjects, engineStatus.connected),
       subjects,
       ...(companionSettings.defaultProviderInstanceId !== undefined
-        ? { settings: companionSettings }
+        ? { settings: { defaultProviderInstanceId: companionSettings.defaultProviderInstanceId } }
         : {}),
     };
   };
@@ -396,6 +478,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       {
         schemaVersion: 1,
         ...companionSettings,
+        ...(lastLaunchConfig !== undefined ? { lastLaunch: lastLaunchConfig } : {}),
       },
       "Could not persist companion settings",
     );
@@ -409,6 +492,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         schemaVersion: 1,
         revision,
         settings: companionSettings,
+        ...(lastLaunchConfig !== undefined ? { lastLaunch: lastLaunchConfig } : {}),
         records: Array.from(records.values(), (record) => ({
           ...record,
           completedTurnIds: Array.from(record.completedTurnIds),
@@ -583,6 +667,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         schemaVersion: number;
         revision: number;
         settings?: unknown;
+        lastLaunch?: unknown;
         records: Array<
           Omit<StoredSubjectRecord, "completedTurnIds"> & { completedTurnIds: string[] }
         >;
@@ -609,6 +694,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       if (saved.settings !== undefined) {
         companionSettings = normalizeCompanionSettings(saved.settings);
       }
+      if (saved.lastLaunch !== undefined) {
+        lastLaunchConfig = normalizeLastLaunchConfig(saved.lastLaunch);
+      }
       revision = saved.revision;
       engineStatus = { ...engineStatus, connected: false };
       currentSnapshot = buildSnapshot(revision);
@@ -623,11 +711,15 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     try {
       const savedSettings = JSON.parse(FS.readFileSync(options.settingsFile, "utf8")) as {
         schemaVersion?: unknown;
+        lastLaunch?: unknown;
       };
       if (savedSettings.schemaVersion !== undefined && savedSettings.schemaVersion !== 1) {
         throw new Error("Invalid companion settings");
       }
       companionSettings = normalizeCompanionSettings(savedSettings);
+      if (savedSettings.lastLaunch !== undefined) {
+        lastLaunchConfig = normalizeLastLaunchConfig(savedSettings.lastLaunch);
+      }
       currentSnapshot = buildSnapshot(revision);
     } catch {
       emitLog("warn", "Could not restore companion settings");
@@ -636,6 +728,56 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
 
   persistSnapshot();
 
+  const searchHistoricalThreadsImpl = (
+    input: SearchHistoricalThreadsInput = {},
+  ): HistoricalThreadsResult => {
+    const query = typeof input.query === "string" ? input.query.trim() : "";
+    const loweredQuery = query.toLowerCase();
+    const rawLimit = input.limit;
+    const limit =
+      typeof rawLimit === "number" && Number.isFinite(rawLimit) && rawLimit > 0
+        ? Math.min(Math.floor(rawLimit), 100)
+        : 20;
+
+    const candidates: Array<{ summary: HistoricalThreadSummary; sortTime: number }> = [];
+    for (const record of records.values()) {
+      const subject = record.subject;
+      if (subject.coverage !== "historical") continue;
+      if (loweredQuery.length > 0) {
+        const titleMatch = subject.title.toLowerCase().includes(loweredQuery);
+        const workspaceMatch = (subject.workspaceLabel ?? "").toLowerCase().includes(loweredQuery);
+        if (!titleMatch && !workspaceMatch) continue;
+      }
+      const parsedTime = subject.observedAt ? Date.parse(subject.observedAt) : NaN;
+      const sortTime = Number.isFinite(parsedTime) ? parsedTime : 0;
+      const workspaceLabel = sanitizeOptionalLabel(subject.workspaceLabel);
+      const summary: HistoricalThreadSummary = {
+        id: subject.id,
+        key: subject.key,
+        title: sanitizeDisplayLabel(subject.title, "Untitled"),
+        ...(workspaceLabel !== undefined ? { workspaceLabel } : {}),
+        providerId: subject.key.providerId,
+        providerInstanceId: subject.key.providerInstanceId,
+        ...(subject.observedAt !== undefined ? { observedAt: subject.observedAt } : {}),
+        canResume: subject.capabilities.includes("resume"),
+      };
+      candidates.push({ summary, sortTime });
+    }
+
+    candidates.sort((a, b) => {
+      if (b.sortTime !== a.sortTime) return b.sortTime - a.sortTime;
+      const titleCmp = a.summary.title.localeCompare(b.summary.title);
+      if (titleCmp !== 0) return titleCmp;
+      return a.summary.id.localeCompare(b.summary.id);
+    });
+
+    return {
+      threads: candidates.slice(0, limit).map((c) => c.summary),
+      total: candidates.length,
+      query,
+    };
+  };
+
   return {
     getSnapshot() {
       return currentSnapshot;
@@ -643,6 +785,32 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
 
     getSettings() {
       return companionSettings;
+    },
+
+    getLastLaunchConfig() {
+      return lastLaunchConfig;
+    },
+
+    getScratchWorkspaceDir() {
+      return scratchWorkspaceDir;
+    },
+
+    searchHistoricalThreads(input) {
+      return searchHistoricalThreadsImpl(input);
+    },
+
+    getNewChatContext(input) {
+      const historical = searchHistoricalThreadsImpl(input);
+      return {
+        ...(lastLaunchConfig !== undefined
+          ? { lastLaunch: lastLaunchConfig }
+          : {}),
+        ...(companionSettings.defaultProviderInstanceId !== undefined
+          ? { defaultProviderInstanceId: companionSettings.defaultProviderInstanceId }
+          : {}),
+        scratchWorkspaceDir,
+        historicalThreads: historical.threads,
+      };
     },
 
     subscribe(listener) {
@@ -849,7 +1017,10 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           );
         }
         const trimmed = typeof rawId === "string" ? rawId.trim() : "";
-        companionSettings = trimmed ? { defaultProviderInstanceId: trimmed } : {};
+        const { defaultProviderInstanceId: _prevDefault, ...restSettings } = companionSettings;
+        companionSettings = trimmed
+          ? { ...restSettings, defaultProviderInstanceId: trimmed }
+          : { ...restSettings };
         persistSettings();
         publish();
         return {
@@ -952,16 +1123,105 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           "Cannot start a managed thread while the engine is disconnected.",
           "No connected engine handler supports starting threads.",
         );
-        const resolvedTarget = resolveStartTarget(command);
-        const { providerInstanceId: _omittedInstanceId, ...baseStartCommand } = command;
+        const engineHandlers = handlersBySource.get("t3-engine");
+        const startMode = command.mode ?? "custom";
+        const lastLaunch = lastLaunchConfig;
+
+        let effectiveCwd: string;
+        let effectiveProviderId = command.providerId;
+        let effectiveProviderInstanceId = command.providerInstanceId;
+        let effectiveModel = command.model?.trim() || undefined;
+        let effectiveRuntimeMode = command.runtimeMode;
+
+        if (startMode === "blank") {
+          effectiveCwd = ensureScratchWorkspaceDir();
+        } else if (startMode === "same-as-last") {
+          const explicitCwd = typeof command.cwd === "string" ? command.cwd.trim() : "";
+          const chosenCwd = explicitCwd || lastLaunch?.cwd || "";
+          if (!chosenCwd) {
+            throw new CompanionCommandError(
+              "capability_unavailable",
+              "No previous chat launch configuration exists; specify a workspace directory or use blank mode.",
+            );
+          }
+          effectiveCwd = chosenCwd;
+
+          const explicitProvider =
+            typeof command.providerId === "string" && command.providerId.trim().length > 0;
+          const explicitInstance =
+            typeof command.providerInstanceId === "string" &&
+            command.providerInstanceId.trim().length > 0;
+
+          if (!explicitProvider && !explicitInstance && lastLaunch) {
+            effectiveProviderId = lastLaunch.providerId;
+            if (lastLaunch.providerInstanceId !== undefined) {
+              effectiveProviderInstanceId = lastLaunch.providerInstanceId;
+            }
+          }
+
+          const switchingProvider =
+            (explicitProvider &&
+              lastLaunch !== undefined &&
+              command.providerId!.trim() !== lastLaunch.providerId) ||
+            (explicitInstance &&
+              lastLaunch?.providerInstanceId !== undefined &&
+              command.providerInstanceId!.trim() !== lastLaunch.providerInstanceId);
+
+          if (!effectiveModel && !switchingProvider && lastLaunch?.model) {
+            effectiveModel = lastLaunch.model;
+          }
+          if (effectiveRuntimeMode === undefined && lastLaunch?.runtimeMode) {
+            effectiveRuntimeMode = lastLaunch.runtimeMode;
+          }
+        } else {
+          const explicitCwd = typeof command.cwd === "string" ? command.cwd.trim() : "";
+          if (!explicitCwd) {
+            throw new CompanionCommandError(
+              "capability_unavailable",
+              "Workspace directory (cwd) is required to start a custom chat.",
+            );
+          }
+          effectiveCwd = explicitCwd;
+        }
+
+        const resolvedTarget = resolveStartTarget({
+          ...command,
+          ...(effectiveProviderId !== undefined ? { providerId: effectiveProviderId } : {}),
+          ...(effectiveProviderInstanceId !== undefined
+            ? { providerInstanceId: effectiveProviderInstanceId }
+            : {}),
+        });
+
+        const resolvedModel =
+          effectiveModel ??
+          engineHandlers?.resolveDefaultModel?.({
+            providerId: resolvedTarget.providerId,
+            ...(resolvedTarget.providerInstanceId !== undefined
+              ? { providerInstanceId: resolvedTarget.providerInstanceId }
+              : {}),
+          });
+
+        const {
+          providerInstanceId: _omittedInstanceId,
+          cwd: _omittedCwd,
+          model: _omittedModel,
+          runtimeMode: _omittedRuntimeMode,
+          mode: _omittedMode,
+          ...baseStartCommand
+        } = command;
         const resolvedCommand = {
           ...baseStartCommand,
+          ...(command.mode !== undefined ? { mode: command.mode } : {}),
+          cwd: effectiveCwd,
           providerId: resolvedTarget.providerId,
           ...(resolvedTarget.providerInstanceId !== undefined
             ? { providerInstanceId: resolvedTarget.providerInstanceId }
             : {}),
+          ...(resolvedModel !== undefined ? { model: resolvedModel } : {}),
+          ...(effectiveRuntimeMode !== undefined ? { runtimeMode: effectiveRuntimeMode } : {}),
         };
         emitLog("info", "Starting managed thread", {
+          mode: startMode,
           providerId: resolvedCommand.providerId,
           ...(resolvedCommand.providerInstanceId !== undefined
             ? { providerInstanceId: resolvedCommand.providerInstanceId }
@@ -970,6 +1230,27 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           prompt: resolvedCommand.prompt,
         });
         const subjectKey = await handler(resolvedCommand);
+
+        if (startMode !== "blank") {
+          const projectTitle = sanitizeOptionalLabel(
+            engineHandlers?.resolveProjectTitle?.(effectiveCwd) ??
+              (Path.basename(effectiveCwd) || "workspace"),
+          );
+          lastLaunchConfig = {
+            cwd: effectiveCwd,
+            ...(projectTitle !== undefined ? { projectTitle } : {}),
+            providerId: resolvedTarget.providerId,
+            ...(resolvedTarget.providerInstanceId !== undefined
+              ? { providerInstanceId: resolvedTarget.providerInstanceId }
+              : {}),
+            ...(resolvedModel !== undefined ? { model: resolvedModel } : {}),
+            ...(effectiveRuntimeMode !== undefined ? { runtimeMode: effectiveRuntimeMode } : {}),
+            updatedAt: now().toISOString(),
+          };
+          persistSettings();
+          persist();
+        }
+
         return { type: "started", subjectKey };
       }
 
@@ -1040,7 +1321,8 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           result.operation === "remove" &&
           companionSettings.defaultProviderInstanceId === result.instanceId
         ) {
-          companionSettings = {};
+          const { defaultProviderInstanceId: _removedDefault, ...restSettings } = companionSettings;
+          companionSettings = { ...restSettings };
           persistSettings();
           publish();
         }
