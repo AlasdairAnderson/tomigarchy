@@ -1,0 +1,12 @@
+NATIVE PASS avatars pointer navigation {"tab": "avatars", "detached": false, "subject": "", "sound": true, "terminal": "native-terminal-check", "petScreen": "VERIFY-2", "drawer": false, "alert": false, "conversation": false}
+NATIVE PASS native typing and settings reload {"tab": "settings", "detached": false, "subject": "", "sound": true, "terminal": "native-final-check", "petScreen": "VERIFY-2", "drawer": false, "alert": false, "conversation": false}
+NATIVE PASS docked chat and back {"tab": "chats", "detached": false, "subject": "", "sound": true, "terminal": "native-final-check", "petScreen": "VERIFY-2", "drawer": false, "alert": false, "conversation": false}
+NATIVE PASS new chat drawer {"tab": "chats", "detached": false, "subject": "", "sound": true, "terminal": "native-final-check", "petScreen": "VERIFY-2", "drawer": false, "alert": false, "conversation": false}
+NATIVE PASS native two-display switch {"tab": "chats", "detached": true, "subject": "", "sound": true, "terminal": "native-final-check", "petScreen": "VERIFY-1", "drawer": false, "alert": false, "conversation": false}
+NATIVE PASS detached chat and back {"tab": "chats", "detached": true, "subject": "", "sound": true, "terminal": "native-final-check", "petScreen": "VERIFY-1", "drawer": false, "alert": false, "conversation": false}
+NATIVE PASS detached alert routes to docked settings {"tab": "settings", "detached": false, "subject": "", "sound": true, "terminal": "native-final-check", "petScreen": "VERIFY-1", "drawer": false, "alert": true, "conversation": false}
+Traceback (most recent call last):
+  File "/home/kingbooty/.t3/worktrees/tomigarchy/t3-8969fb9f-3ef242e7c408ce97/.scratch/verification/issue-65/autonomous-desktop/native-journey.py", line 37, in <module>
+    s=click('fixtureHealthy');s=click('tabMouseArea_chats');assert not s['alert']
+                                                                   ^^^^^^^^^^^^^^
+AssertionError

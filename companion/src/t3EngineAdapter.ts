@@ -19,6 +19,7 @@ import {
   MessageId,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
+  type ServerConfig as EngineServerConfig,
   type OrchestrationProjectShell,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
@@ -34,6 +35,7 @@ import {
 import type { WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -375,21 +377,15 @@ export function mapServerProviderToCompanionStatus(
   let isRateLimited = false;
   let rateLimitResetAt: string | undefined = undefined;
 
-  if (provider.rateLimitResetAt) {
+  const exhausted = exhaustedUsageWindow(provider, Date.now());
+  if (exhausted) {
+    isRateLimited = true;
+    rateLimitResetAt = exhausted.resetsAt ?? undefined;
+  } else if (provider.rateLimitResetAt && Date.parse(provider.rateLimitResetAt) > Date.now()) {
     isRateLimited = true;
     rateLimitResetAt = String(provider.rateLimitResetAt);
-  } else if (provider.usageLimits?.windows && Array.isArray(provider.usageLimits.windows)) {
-    const exhausted = provider.usageLimits.windows.find(
-      (w: any) =>
-        (w.usedPercent ?? 0) >= 100 &&
-        (!w.resetsAt || !Number.isFinite(Date.parse(w.resetsAt)) || Date.parse(w.resetsAt) > Date.now()),
-    );
-    if (exhausted) {
-      isRateLimited = true;
-      if (exhausted.resetsAt) {
-        rateLimitResetAt = String(exhausted.resetsAt);
-      }
-    }
+  } else if (provider.status === "warning" && /rate.?limit|quota/i.test(provider.message ?? "")) {
+    isRateLimited = true;
   }
 
   let status: CompanionProviderStatusKind = "ready";
@@ -459,7 +455,7 @@ export function mapServerProviderToCompanionStatus(
       : provider.subscriptionSharing !== undefined
         ? { subscriptionSharing: provider.subscriptionSharing }
         : {}),
-    ...(rateLimitResetAt ? { rateLimitResetAt } : {}),
+    ...(status === "rate_limited" && rateLimitResetAt ? { rateLimitResetAt } : {}),
   };
 }
 
@@ -963,6 +959,48 @@ export function mapTurnItemsToHistoryEntries(input: {
 
   return entries;
 }
+// Instance IDs are opaque; resolve their driver from engine records, never from a prefix.
+export function resolveProviderAdminTarget(
+  input: { readonly providerId?: string; readonly instanceId?: string },
+  providers: ReadonlyArray<Pick<CompanionProviderStatus, "instanceId" | "providerId">>,
+): { providerId: string; instanceId?: string } {
+  const existing = input.instanceId
+    ? providers.find((provider) => provider.instanceId === input.instanceId)
+    : undefined;
+  if (existing && input.providerId && input.providerId !== existing.providerId) {
+    throw new CompanionCommandError(
+      "identity_mismatch",
+      `Provider ${input.providerId} does not match instance ${input.instanceId}.`,
+    );
+  }
+  const providerId = input.providerId || existing?.providerId;
+  if (input.instanceId && !providerId) {
+    throw new CompanionCommandError(
+      "identity_mismatch",
+      `Unknown provider instance ${input.instanceId}; specify providerId explicitly.`,
+    );
+  }
+  return {
+    providerId: providerId || "codex",
+    ...(input.instanceId ? { instanceId: input.instanceId } : {}),
+  };
+}
+
+function mapServerProvidersToCompanionStatuses(
+  config: Pick<EngineServerConfig, "providers" | "settings"> | undefined,
+): ReadonlyArray<CompanionProviderStatus> {
+  if (!config) return [];
+  const instances = config.settings.providerInstances;
+  const reported = config.providers;
+  if (reported.length > 0) {
+    return reported.map((provider) => mapServerProviderToCompanionStatus(provider, instances[provider.instanceId]));
+  }
+  return Object.entries(instances).map(([instanceId, instance]) => mapServerProviderToCompanionStatus({
+    instanceId, driver: instance.driver, displayName: instance.displayName,
+    installed: true, enabled: instance.enabled !== false,
+    status: instance.enabled === false ? "unconfigured" : "ready",
+  }, instance));
+}
 
 async function waitForRuntimeOrigin(
   runtimeStatePath: string,
@@ -1255,8 +1293,6 @@ export async function startCompanionRuntime(
   const providerIdByInstanceId = new Map<string, string>();
   const knownEngineDrivers = new Set<string>(SUPPORTED_START_PROVIDERS);
   const providerModelsByInstanceId = new Map<string, ReadonlyArray<ProviderModelDescriptor>>();
-  let latestProviderInstancesSettings: Record<string, any> = {};
-  let latestRawProviders: ReadonlyArray<any> = [];
   let epoch = Date.now();
   let lastEngineSequence = 0;
   let adapterSequence = 0;
@@ -1348,116 +1384,80 @@ export async function startCompanionRuntime(
     }
   };
 
-  const projectProvidersSnapshot = (
-    rawProviders: ReadonlyArray<any>,
-    providerInstancesSettings: Record<string, any>,
-  ): ReadonlyArray<CompanionProviderStatus> => {
-    const nextProviderIds = new Map<string, string>();
-    const nextProviderModels = new Map<string, ReadonlyArray<ProviderModelDescriptor>>();
-    const recordMappedProviders = (mapped: ReadonlyArray<CompanionProviderStatus>) => {
-      for (const item of mapped) {
-        nextProviderIds.set(item.instanceId, item.providerId);
-        knownEngineDrivers.add(item.providerId);
-      }
-      providerIdByInstanceId.clear();
-      for (const [k, v] of nextProviderIds) {
-        providerIdByInstanceId.set(k, v);
-      }
-      providerModelsByInstanceId.clear();
-      for (const [k, v] of nextProviderModels) {
-        providerModelsByInstanceId.set(k, v);
-      }
-      return mapped;
-    };
+  let providerConfig: Pick<EngineServerConfig, "providers" | "settings"> | undefined;
+  let providerConfigVersion = 0;
+  let quotaResetTimer: ReturnType<typeof setTimeout> | undefined;
 
-    for (const [instId, inst] of Object.entries<any>(providerInstancesSettings)) {
-      if (inst?.driver) {
-        nextProviderIds.set(instId, String(inst.driver));
-        knownEngineDrivers.add(String(inst.driver));
-      }
+  const publishProviderStatus = (): void => {
+    if (quotaResetTimer) clearTimeout(quotaResetTimer);
+    quotaResetTimer = undefined;
+    if (disposed || !providerConfig) return;
+    const providers = mapServerProvidersToCompanionStatuses(providerConfig);
+    const currentProviders = companion.getSnapshot().engine.providers;
+    if (!currentProviders || JSON.stringify(providers) !== JSON.stringify(currentProviders)) {
+      companion.setEngineStatus({ providers });
     }
-    if (Array.isArray(rawProviders) && rawProviders.length > 0) {
-      const mapped = rawProviders.map((p: any) => {
-        const instanceKey = String(p.instanceId ?? p.id ?? p.driver ?? p.providerId ?? "");
-        if (instanceKey && Array.isArray(p.models)) {
-          const models = p.models
-            .filter((m: any) => typeof m?.slug === "string" && m.slug.trim().length > 0)
-            .map((m: any) => ({
-              slug: String(m.slug).trim(),
+    // Re-evaluate cached windows at their reset boundary even if the engine emits no event.
+    const resets = providers.flatMap((provider) => {
+      const at = provider.rateLimitResetAt ? Date.parse(provider.rateLimitResetAt) : NaN;
+      return Number.isFinite(at) ? [at] : [];
+    });
+    if (resets.length > 0) {
+      const delay = Math.max(1, Math.min(Math.min(...resets) - Date.now(), 2_147_483_647));
+      quotaResetTimer = setTimeout(publishProviderStatus, delay);
+      quotaResetTimer.unref();
+    }
+  };
+
+  const updateProviderConfig = (config: NonNullable<typeof providerConfig>): void => {
+    providerConfig = config;
+    providerConfigVersion += 1;
+    providerIdByInstanceId.clear();
+    providerModelsByInstanceId.clear();
+    for (const [id, instance] of Object.entries(config.settings.providerInstances)) {
+      providerIdByInstanceId.set(id, instance.driver);
+      knownEngineDrivers.add(instance.driver);
+    }
+    for (const provider of config.providers) {
+      const instanceKey = String(provider.instanceId);
+      providerIdByInstanceId.set(instanceKey, provider.driver);
+      knownEngineDrivers.add(provider.driver);
+      const rawModels = (
+        provider as { readonly models?: ReadonlyArray<{ readonly slug?: unknown; readonly isDefault?: unknown }> }
+      ).models;
+      if (Array.isArray(rawModels)) {
+        const models: ProviderModelDescriptor[] = [];
+        for (const m of rawModels) {
+          if (typeof m?.slug === "string" && m.slug.trim().length > 0) {
+            models.push({
+              slug: m.slug.trim(),
               ...(m.isDefault === true ? { isDefault: true } : {}),
-            }));
-          if (models.length > 0) {
-            nextProviderModels.set(instanceKey, models);
+            });
           }
         }
-        return mapServerProviderToCompanionStatus(p, providerInstancesSettings[p.instanceId]);
-      });
-      return recordMappedProviders(mapped);
+        if (models.length > 0) {
+          providerModelsByInstanceId.set(instanceKey, models);
+        }
+      }
     }
-    const settingKeys = Object.keys(providerInstancesSettings);
-    if (settingKeys.length > 0) {
-      const mapped = settingKeys.map((instId) => {
-        const inst = providerInstancesSettings[instId];
-        return mapServerProviderToCompanionStatus(
-          {
-            instanceId: instId,
-            driver: inst.driver ?? inferProviderId(instId),
-            displayName: inst.displayName,
-            installed: true,
-            enabled: inst.enabled !== false,
-            status: inst.enabled === false ? "unconfigured" : "ready",
-          },
-          inst,
-        );
-      });
-      return recordMappedProviders(mapped);
-    }
-    return recordMappedProviders([]);
+    publishProviderStatus();
   };
 
-  const fetchProviderStatus = async (): Promise<ReadonlyArray<CompanionProviderStatus>> => {
+  const resolveProviderInstanceId = (input: { providerId?: string; instanceId?: string }) =>
+    ProviderInstanceId.make(input.instanceId ?? input.providerId ?? "codex");
+
+  const refreshProviderStatus = async (): Promise<void> => {
+    const version = providerConfigVersion;
     try {
-      const config: any = await Effect.runPromise(rpcClient["server.getConfig"]({}));
-      latestProviderInstancesSettings = config.settings?.providerInstances ?? {};
-      latestRawProviders = Array.isArray(config.providers) ? config.providers : [];
-      return projectProvidersSnapshot(latestRawProviders, latestProviderInstancesSettings);
+      const config = await Effect.runPromise(rpcClient["server.getConfig"]({}));
+      // An in-flight admin refresh must not replace a newer stream update or revive disposal.
+      if (!disposed && version === providerConfigVersion) updateProviderConfig(config);
     } catch {
-      return [];
+      // Keep the last observed providers; the engine streams own connection state.
     }
   };
 
-  await fetchProviderStatus();
-
-  const configStreamFiber = Effect.runFork(
-    rpcClient["subscribeServerConfig"]({}).pipe(
-      Stream.runForEach((event: any) =>
-        Effect.sync(() => {
-          if (disposed) return;
-          if (event?.type === "snapshot" && event.config) {
-            latestProviderInstancesSettings = event.config.settings?.providerInstances ?? {};
-            latestRawProviders = Array.isArray(event.config.providers) ? event.config.providers : [];
-          } else if (event?.type === "providerStatuses" && Array.isArray(event.payload?.providers)) {
-            latestRawProviders = event.payload.providers;
-          } else if (event?.type === "settingsUpdated" && event.payload?.settings) {
-            latestProviderInstancesSettings = event.payload.settings.providerInstances ?? {};
-          } else {
-            return;
-          }
-          const providers = projectProvidersSnapshot(
-            latestRawProviders,
-            latestProviderInstancesSettings,
-          );
-          if (
-            JSON.stringify(providers) !==
-            JSON.stringify(companion.getSnapshot().engine.providers ?? [])
-          ) {
-            companion.setEngineStatus({ providers });
-          }
-        }),
-      ),
-      Effect.catchCause(() => Effect.void),
-    ),
-  );
+  await refreshProviderStatus();
 
   const handleStreamItem = (item: OrchestrationV2ShellStreamItem) => {
     if (item.kind === "synchronized") {
@@ -1515,16 +1515,6 @@ export async function startCompanionRuntime(
         endpoint: origin,
         environmentId,
         diagnostic: "Connected",
-      });
-      fetchProviderStatus().then((providers) => {
-        companion.setEngineStatus({
-          mode,
-          connected: true,
-          endpoint: origin,
-          environmentId,
-          diagnostic: "Connected",
-          providers,
-        });
       });
       companion.ingestSourceSnapshot({
         sourceId: T3_ENGINE_SOURCE_ID,
@@ -1631,6 +1621,24 @@ export async function startCompanionRuntime(
           }
         }),
       ),
+    ),
+  );
+
+  const providerStreamFiber = Effect.runFork(
+    rpcClient["subscribeServerConfig"]({}).pipe(
+      Stream.runForEach((event) => Effect.sync(() => {
+        if (disposed) return;
+        if (event.type === "snapshot") {
+          updateProviderConfig(event.config);
+        } else if (providerConfig && event.type === "providerStatuses") {
+          updateProviderConfig({ ...providerConfig, providers: event.payload.providers });
+        } else if (providerConfig && event.type === "settingsUpdated") {
+          updateProviderConfig({ ...providerConfig, settings: event.payload.settings });
+        }
+      })),
+      Effect.catchCause(() => Effect.sync(() => {
+        if (!disposed) companion.setEngineStatus({ diagnostic: "Provider status stream ended" });
+      })),
     ),
   );
 
@@ -1802,8 +1810,7 @@ export async function startCompanionRuntime(
           `Failed to remove provider instance ${trimmedInstanceId}: ${redactSecrets(err?.message || String(err))}`,
         );
       }
-      const providers = await fetchProviderStatus();
-      companion.setEngineStatus({ providers });
+      await refreshProviderStatus();
       return {
         operation: "remove",
         instanceId: trimmedInstanceId,
@@ -1891,8 +1898,7 @@ export async function startCompanionRuntime(
         `Failed to ${input.operation} provider instance ${trimmedInstanceId}: ${redactSecrets(err?.message || String(err))}`,
       );
     }
-    const providers = await fetchProviderStatus();
-    companion.setEngineStatus({ providers });
+    await refreshProviderStatus();
     return {
       operation: input.operation,
       providerId: driver,
@@ -2139,19 +2145,61 @@ export async function startCompanionRuntime(
     },
 
     configureProvider: async (input) => {
-      const { resolvedInstanceId } = resolveTargetInstance(input);
-      await applyProviderInstanceMutation({
-        operation: "upsert",
-        providerId: input.providerId,
-        instanceId: resolvedInstanceId,
-        enabled: true,
-        setupMode: input.setupMode,
-        ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
-        ...(input.homePath ? { homePath: input.homePath } : {}),
-        ...(input.shadowHomePath ? { shadowHomePath: input.shadowHomePath } : {}),
-        ...(input.launchArgs ? { launchArgs: input.launchArgs } : {}),
-      });
-      return { setupMode: input.setupMode, instanceId: resolvedInstanceId };
+      const instanceId = resolveProviderInstanceId(input);
+      try {
+        const config = await Effect.runPromise(rpcClient["server.getConfig"]({}));
+        const { providerId } = resolveProviderAdminTarget(input, [
+          ...Object.entries(config.settings.providerInstances).map(([id, instance]) => ({
+            instanceId: id,
+            providerId: instance.driver,
+          })),
+          ...config.providers.map((provider) => ({
+            instanceId: String(provider.instanceId),
+            providerId: provider.driver,
+          })),
+        ]);
+        const existing = config.settings.providerInstances[instanceId];
+        const existingConfig = existing?.config;
+        await Effect.runPromise(
+          rpcClient["server.updateSettings"]({
+            patch: {},
+            providerInstanceMutation: {
+              operation: "upsert",
+              instanceId,
+              instance: {
+                ...(existing ?? { enabled: true }),
+                driver: providerId as any,
+                config: {
+                  ...(typeof existingConfig === "object" && existingConfig !== null
+                    && !Array.isArray(existingConfig) ? existingConfig : {}),
+                  setupMode: input.setupMode,
+                  ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
+                  ...(input.homePath ? { homePath: input.homePath } : {}),
+                  ...(input.shadowHomePath ? { shadowHomePath: input.shadowHomePath } : {}),
+                  ...(input.launchArgs ? { launchArgs: input.launchArgs } : {}),
+                },
+              },
+            },
+          }),
+        );
+        try {
+          await Effect.runPromise(
+            rpcClient["server.refreshProviders"]({
+              instanceId,
+              fresh: true,
+            }),
+          );
+        } catch {
+          /* Refresh error is non-fatal */
+        }
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Failed to configure provider ${input.providerId}: ${err?.message || String(err)}`,
+        );
+      }
+      await refreshProviderStatus();
+      return { setupMode: input.setupMode, instanceId: String(instanceId) };
     },
 
     mutateProviderInstance: applyProviderInstanceMutation,
@@ -2178,12 +2226,8 @@ export async function startCompanionRuntime(
             launchDesktopBrowser(authUrl);
           }
         }
-        const providers = await fetchProviderStatus();
-        companion.setEngineStatus({ providers });
-        return {
-          ...(authUrl !== undefined ? { authUrl } : {}),
-          instanceId: resolvedInstanceId,
-        };
+        await refreshProviderStatus();
+        return { ...(authUrl !== undefined ? { authUrl } : {}), instanceId: resolvedInstanceId };
       } catch (err: any) {
         throw new CompanionCommandError(
           "capability_unavailable",
@@ -2205,8 +2249,7 @@ export async function startCompanionRuntime(
           );
           authFlowIdsByInstance.delete(resolvedInstanceId);
         }
-        const providers = await fetchProviderStatus();
-        companion.setEngineStatus({ providers });
+        await refreshProviderStatus();
       } catch (err: any) {
         throw new CompanionCommandError(
           "capability_unavailable",
@@ -2222,8 +2265,7 @@ export async function startCompanionRuntime(
           rpcClient["provider.auth.logout"]({ instanceId }),
         );
         authFlowIdsByInstance.delete(resolvedInstanceId);
-        const providers = await fetchProviderStatus();
-        companion.setEngineStatus({ providers });
+        await refreshProviderStatus();
       } catch (err: any) {
         throw new CompanionCommandError(
           "capability_unavailable",
@@ -2350,7 +2392,8 @@ export async function startCompanionRuntime(
   } catch (error) {
     disposed = true;
     unregisterHandlers();
-    await Effect.runPromise(Fiber.interrupt(configStreamFiber));
+    if (quotaResetTimer) clearTimeout(quotaResetTimer);
+    await Effect.runPromise(Fiber.interrupt(providerStreamFiber));
     await Effect.runPromise(Fiber.interrupt(streamFiber));
     await Effect.runPromise(Scope.close(clientScope, Exit.void));
     await cleanupManagedServer();
@@ -2365,7 +2408,8 @@ export async function startCompanionRuntime(
       if (disposed) return;
       disposed = true;
       unregisterHandlers();
-      await Effect.runPromise(Fiber.interrupt(configStreamFiber));
+      if (quotaResetTimer) clearTimeout(quotaResetTimer);
+      await Effect.runPromise(Fiber.interrupt(providerStreamFiber));
       await Effect.runPromise(Fiber.interrupt(streamFiber));
       await Effect.runPromise(Scope.close(clientScope, Exit.void));
       await cleanupManagedServer();

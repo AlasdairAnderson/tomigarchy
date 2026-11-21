@@ -456,3 +456,157 @@ function withUpdatedDraft(draftsMap, subjectId, text) {
   return next;
 }
 
+
+
+function providerAlertKind(provider) {
+  if (!provider || typeof provider !== "object") return "";
+  var status = String(provider.status || "").toLowerCase();
+  if (status === "rate_limited") {
+    return "rate_limited";
+  }
+  if (status === "unauthenticated") {
+    return "unauthenticated";
+  }
+  if (status === "error") {
+    return "error";
+  }
+  return "";
+}
+
+function isProviderAlert(provider) {
+  return providerAlertKind(provider) !== "";
+}
+
+function unhealthyProviders(providers) {
+  if (!Array.isArray(providers)) return [];
+  var out = [];
+  for (var i = 0; i < providers.length; i++) {
+    if (isProviderAlert(providers[i])) {
+      out.push(providers[i]);
+    }
+  }
+  return out;
+}
+
+function providerAlertSummary(providers) {
+  var list = unhealthyProviders(providers);
+  if (list.length === 0) return "";
+  if (list.length === 1) {
+    var p = list[0];
+    var label = p.label ? String(p.label) : formatProviderName(p.providerId || "Provider");
+    if (!p.label && p.accountLabel) label += " (" + p.accountLabel + ")";
+    var kind = providerAlertKind(p);
+    var suffixByKind = {
+      rate_limited: " rate-limited — Open Settings",
+      unauthenticated: " unauthenticated — Open Settings",
+      error: " error — Open Settings"
+    };
+    return label + (suffixByKind[kind] || " error — Open Settings");
+  }
+  return list.length + " providers need attention — Open Settings";
+}
+
+function capitalizeWord(word) {
+  var s = String(word || "").trim();
+  if (!s) return "";
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function formatProviderName(providerId) {
+  var raw = String(providerId || "").trim();
+  var lower = raw.toLowerCase();
+  if (lower === "claudeagent" || lower === "claude") return "Claude";
+  if (lower === "codex") return "Codex";
+  return capitalizeWord(raw);
+}
+
+function formatProviderBadge(providerId, providerInstanceId) {
+  var pName = formatProviderName(providerId);
+  var iid = String(providerInstanceId || "").trim();
+  if (!pName && !iid) return "";
+  if (!iid) return pName;
+  var profile = iid;
+  var colonIdx = iid.indexOf(":");
+  if (colonIdx !== -1) {
+    var prefix = iid.slice(0, colonIdx).trim();
+    if (!pName && prefix) {
+      pName = formatProviderName(prefix);
+    }
+    profile = iid.slice(colonIdx + 1).trim();
+  }
+  if (!profile || profile.toLowerCase() === String(providerId || "").trim().toLowerCase() || profile.toLowerCase() === pName.toLowerCase()) {
+    return pName;
+  }
+  var parts = profile.split(/[-_]+/);
+  var formattedParts = [];
+  for (var i = 0; i < parts.length; i++) {
+    var part = capitalizeWord(parts[i]);
+    if (part) formattedParts.push(part);
+  }
+  var profileLabel = formattedParts.join(" ") || capitalizeWord(profile);
+  return pName ? (pName + " (" + profileLabel + ")") : profileLabel;
+}
+
+function findSubjectById(subjects, subjectId) {
+  if (!Array.isArray(subjects) || !subjectId) return null;
+  for (var i = 0; i < subjects.length; i++) {
+    if (subjects[i] && subjects[i].id === subjectId) {
+      return subjects[i];
+    }
+  }
+  return null;
+}
+
+function resolveEffectiveTab(detached, requestedTab) {
+  if (detached) return "chats";
+  if (requestedTab === "avatars" || requestedTab === "settings" || requestedTab === "chats") {
+    return requestedTab;
+  }
+  return "chats";
+}
+
+function filterLiveAttention(attentionList) {
+  if (!Array.isArray(attentionList)) return [];
+  var out = [];
+  for (var i = 0; i < attentionList.length; i++) {
+    var item = attentionList[i];
+    if (item && item.live) {
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+function collectLiveAttentionIds(snapshot) {
+  var ids = [];
+  if (!snapshot || !Array.isArray(snapshot.subjects)) return ids;
+  for (var i = 0; i < snapshot.subjects.length; i++) {
+    var subj = snapshot.subjects[i];
+    if (!subj || !Array.isArray(subj.attention)) continue;
+    var live = filterLiveAttention(subj.attention);
+    for (var j = 0; j < live.length; j++) {
+      if (live[j].requestId) {
+        ids.push(String(live[j].requestId));
+      }
+    }
+  }
+  return ids;
+}
+
+function findNewLiveAttentionIds(prevIds, nextIds) {
+  if (!Array.isArray(nextIds) || nextIds.length === 0) return [];
+  var prevSet = {};
+  if (Array.isArray(prevIds)) {
+    for (var i = 0; i < prevIds.length; i++) {
+      prevSet[String(prevIds[i])] = true;
+    }
+  }
+  var added = [];
+  for (var j = 0; j < nextIds.length; j++) {
+    var id = String(nextIds[j]);
+    if (!prevSet[id]) {
+      added.push(id);
+    }
+  }
+  return added;
+}

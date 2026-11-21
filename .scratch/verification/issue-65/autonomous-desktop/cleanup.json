@@ -1,0 +1,11 @@
+{
+  "isolated_compositor_stopped": true,
+  "isolated_runtime_removed": true,
+  "host_outputs_after": [
+    {
+      "name": "eDP-1",
+      "width": 2256,
+      "height": 1504
+    }
+  ]
+}

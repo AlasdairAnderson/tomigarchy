@@ -1937,7 +1937,6 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       ok: true,
       payload: {
         command: "configureProvider",
-        providerId: "codex",
         instanceId: "codex-alt",
         setupMode: "managed",
       },
@@ -2241,4 +2240,140 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       await companion.dispose();
     }
   });
+});
+
+describe("issue 65 provider contracts", () => {
+  it("dispatches generalized ProviderAdminCommand payloads for non-codex providers per ADR-0006", async () => {
+    const companion = createCompanion();
+    companion.setEngineStatus({ connected: true, mode: "managed-headless" });
+
+    const seen: any[] = [];
+    companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
+      configureProvider: async (input) => {
+        seen.push({ type: "configureProvider", ...input });
+        return { setupMode: input.setupMode };
+      },
+      authStart: async (input) => {
+        seen.push({ type: "authStart", ...input });
+        return { authUrl: "https://example.test/oauth" };
+      },
+      authCancel: async (input) => {
+        seen.push({ type: "authCancel", ...input });
+      },
+      authLogout: async (input) => {
+        seen.push({ type: "authLogout", ...input });
+      },
+    });
+
+    await expect(
+      companion.dispatch({
+        type: "configureProvider",
+        providerId: "claudeAgent",
+        instanceId: "claude:work",
+        setupMode: "managed",
+      }),
+    ).resolves.toEqual({
+      type: "provider_configured",
+      providerId: "claudeAgent",
+      instanceId: "claude:work",
+      setupMode: "managed",
+    });
+    await expect(
+      companion.dispatch({
+        type: "authStart",
+        providerId: "claudeAgent",
+        instanceId: "claude:work",
+      }),
+    ).resolves.toEqual({
+      type: "auth_started",
+      providerId: "claudeAgent",
+      instanceId: "claude:work",
+      authUrl: "https://example.test/oauth",
+    });
+    await expect(
+      companion.dispatch({
+        type: "authCancel",
+        providerId: "claudeAgent",
+        instanceId: "claude:work",
+      }),
+    ).resolves.toEqual({
+      type: "auth_cancelled",
+      providerId: "claudeAgent",
+      instanceId: "claude:work",
+    });
+    await expect(
+      companion.dispatch({
+        type: "authLogout",
+        providerId: "claudeAgent",
+        instanceId: "claude:work",
+      }),
+    ).resolves.toEqual({
+      type: "auth_logged_out",
+      providerId: "claudeAgent",
+      instanceId: "claude:work",
+    });
+
+    expect(seen).toEqual([
+      {
+        type: "configureProvider",
+        providerId: "claudeAgent",
+        instanceId: "claude:work",
+        setupMode: "managed",
+      },
+      {
+        type: "authStart",
+        providerId: "claudeAgent",
+        instanceId: "claude:work",
+      },
+      {
+        type: "authCancel",
+        providerId: "claudeAgent",
+        instanceId: "claude:work",
+      },
+      {
+        type: "authLogout",
+        providerId: "claudeAgent",
+        instanceId: "claude:work",
+      },
+    ]);
+  });
+
+  it("preserves ADR-0006 §4 CompanionProviderStatus multi-instance and rate-limit fields in snapshots", () => {
+    const companion = createCompanion();
+    companion.setEngineStatus({
+      connected: true,
+      mode: "managed-headless",
+      providers: [
+        {
+          instanceId: "claude:work",
+          providerId: "claudeAgent",
+          label: "Claude (Work)",
+          setupMode: "managed",
+          status: "rate_limited",
+          authMethod: "oauth",
+          accountLabel: "work@example.com",
+          message: "Usage limit reached",
+          rateLimitResetAt: "2026-11-17T14:00:00Z",
+          subscriptionSharing: true,
+        },
+      ],
+    });
+
+    const snapshot = companion.getSnapshot();
+    expect(snapshot.engine.providers).toEqual([
+      {
+        instanceId: "claude:work",
+        providerId: "claudeAgent",
+        label: "Claude (Work)",
+        setupMode: "managed",
+        status: "rate_limited",
+        authMethod: "oauth",
+        accountLabel: "work@example.com",
+        message: "Usage limit reached",
+        rateLimitResetAt: "2026-11-17T14:00:00Z",
+        subscriptionSharing: true,
+      },
+    ]);
+  });
+
 });

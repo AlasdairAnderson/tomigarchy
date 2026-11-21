@@ -98,6 +98,7 @@ env HOME="$SANDBOX_DIR/home" XDG_CONFIG_HOME="$SANDBOX_DIR/home/.config" \
   XDG_STATE_HOME="$SANDBOX_DIR/quickshell-state" XDG_DATA_HOME="$SANDBOX_DIR/home/.local/share" \
   XDG_CACHE_HOME="$SANDBOX_DIR/cache" XDG_RUNTIME_DIR="$SANDBOX_DIR/runtime" \
   WAYLAND_DISPLAY="$HOST_WAYLAND" QT_QPA_PLATFORM=wayland QT_QPA_PLATFORMTHEME=none \
+  TOMIGARCHY_DISABLE_AUDIO=1 \
   timeout 15 quickshell -p "$PLUGIN_TEST_DIR" --no-color > "$SANDBOX_DIR/quickshell.log" 2>&1 || qs_status=$?
 
 cat "$SANDBOX_DIR/quickshell.log"

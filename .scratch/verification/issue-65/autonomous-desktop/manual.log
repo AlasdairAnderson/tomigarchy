@@ -1,0 +1,15 @@
+  INFO: Launching config: "/tmp/tg-manual-65-bojzwlan/qml/shell.qml"
+  INFO: Shell ID: "f16f616e17a5180147992feee49246fb" Path ID "f16f616e17a5180147992feee49246fb"
+  INFO: Saving logs to "/tmp/tg-manual-65-bojzwlan/runtime/quickshell/by-id/oc882efftot/log.qslog"
+  WARN: Unable to find hyprland socket. Cannot connect to hyprland.
+ DEBUG qml: MANUAL FIXTURE READY; screens=2
+  INFO: Configuration Loaded
+ DEBUG qml: MANUAL FIXTURE READY; screens=2
+  INFO: Reloading configuration...
+ DEBUG qml: MANUAL FIXTURE READY; screens=2
+  INFO: Configuration Loaded
+  INFO: Reloading configuration...
+ DEBUG qml: MANUAL FIXTURE READY; screens=2
+  INFO: Configuration Loaded
+ DEBUG qml: MANUAL FIXTURE READY; screens=2
+ DEBUG qml: MANUAL FIXTURE READY; screens=2

@@ -1,0 +1,13 @@
+{
+  "config": "/tmp/tg-manual-65-bojzwlan/qml",
+  "env": {
+    "HOME": "/tmp/tg-manual-65-bojzwlan/home",
+    "XDG_CONFIG_HOME": "/tmp/tg-manual-65-bojzwlan/home/.config",
+    "XDG_STATE_HOME": "/tmp/tg-manual-65-bojzwlan/home/.local/state",
+    "XDG_DATA_HOME": "/tmp/tg-manual-65-bojzwlan/home/.local/share",
+    "XDG_CACHE_HOME": "/tmp/tg-manual-65-bojzwlan/home/.cache",
+    "XDG_RUNTIME_DIR": "/tmp/tg-manual-65-bojzwlan/runtime",
+    "WAYLAND_DISPLAY": "/tmp/t65-z184sq58/r/wayland-1"
+  },
+  "settings": "/tmp/tg-manual-65-bojzwlan/home/.config/tomigarchy/settings.json"
+}

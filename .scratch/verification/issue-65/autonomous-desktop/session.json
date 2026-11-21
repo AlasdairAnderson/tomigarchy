@@ -1,0 +1,14 @@
+{
+  "base": "/tmp/t65-z184sq58",
+  "pid": 3740984,
+  "env": {
+    "HOME": "/tmp/t65-z184sq58/home",
+    "XDG_CONFIG_HOME": "/tmp/t65-z184sq58/home/.config",
+    "XDG_DATA_HOME": "/tmp/t65-z184sq58/home/.local/share",
+    "XDG_STATE_HOME": "/tmp/t65-z184sq58/home/.local/state",
+    "XDG_CACHE_HOME": "/tmp/t65-z184sq58/home/.cache",
+    "XDG_RUNTIME_DIR": "/tmp/t65-z184sq58/r",
+    "HYPRLAND_INSTANCE_SIGNATURE": "efb50993780079460b0cbed1363e2166a2de1d9f_1795202557_932646501",
+    "WAYLAND_DISPLAY": "/tmp/t65-z184sq58/r/wayland-1"
+  }
+}

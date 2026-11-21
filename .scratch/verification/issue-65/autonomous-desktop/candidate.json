@@ -1,0 +1,15 @@
+{
+  "head": "3b031c9abb55855fff648f802d1140d749c9d757",
+  "base": "452e77861513434197c0d8592217a3bb874e83b5",
+  "candidate_sha256": "64d2d971ed6a884d21e4fa2dd7616386e324ec5a09dcb7742207acd3fb29e71a",
+  "time_utc": "2026-11-20T19:34:21.917696+00:00",
+  "fix_files": [
+    "plugin/CompanionSurfaceToggleButton.qml",
+    "tests/fixtures/dual_surface_smoke.qml"
+  ],
+  "pending_review": "one-line implicitWidth repair plus smoke assertion",
+  "native_journeys": "PASS",
+  "full_test_suite": "PASS",
+  "typecheck": "PASS",
+  "isolated_desktop_cleaned": true
+}

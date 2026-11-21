@@ -866,7 +866,7 @@ rl.on("line", (line) => {
       instanceId: "codex-work",
       setupMode: "existing",
     });
-    expect(await readWorkProfile()).toEqual({ ...originalWorkProfile, displayName: "Codex Work", enabled: true });
+    expect(await readWorkProfile()).toEqual({ ...originalWorkProfile, displayName: "Codex Work" });
     const probes = (await NodeFS.readFile(probeLog, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
     expect(probes).toContainEqual({ home: codexWorkHome, hasWorkCredential: true });
 

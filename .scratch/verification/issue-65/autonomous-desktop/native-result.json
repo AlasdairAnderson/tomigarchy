@@ -1,0 +1,120 @@
+{
+  "verdict": "PASS",
+  "boundaries": "Native Wayland pointer and virtual keyboard; read-only fixture IPC; controlled provider snapshots; no live agent commands",
+  "final_state": {
+    "detached": false,
+    "tab": "chats",
+    "subject": "",
+    "sound": true,
+    "terminal": "native-final-check",
+    "petScreen": "VERIFY-2",
+    "screens": 2,
+    "drawer": false,
+    "alert": false,
+    "conversation": false,
+    "targets": {
+      "fixtureHealthy": {
+        "x": 80,
+        "y": 118,
+        "width": 80,
+        "height": 24
+      },
+      "label": {
+        "x": 80,
+        "y": 146,
+        "width": 57.953125,
+        "height": 14
+      },
+      "fixtureError": {
+        "x": 164.6328125,
+        "y": 118,
+        "width": 81.265625,
+        "height": 24
+      },
+      "fixtureLimited": {
+        "x": 249.265625,
+        "y": 118,
+        "width": 80,
+        "height": 24
+      },
+      "fixtureTheme": {
+        "x": 335.265625,
+        "y": 118,
+        "width": 84,
+        "height": 24
+      },
+      "fixtureReload": {
+        "x": 423.7578125,
+        "y": 118,
+        "width": 84.984375,
+        "height": 24
+      },
+      "fixtureQuit": {
+        "x": 80,
+        "y": 146,
+        "width": 80,
+        "height": 24
+      },
+      "dockedTabBar": {
+        "x": 290,
+        "y": 236,
+        "width": 500,
+        "height": 32
+      },
+      "tabMouseArea_chats": {
+        "x": 124,
+        "y": 236,
+        "width": 162,
+        "height": 26
+      },
+      "tabMouseArea_avatars": {
+        "x": 290,
+        "y": 236,
+        "width": 162,
+        "height": 26
+      },
+      "tabMouseArea_settings": {
+        "x": 456,
+        "y": 236,
+        "width": 162,
+        "height": 26
+      },
+      "compactHeader": {
+        "x": 290,
+        "y": 283,
+        "width": 500,
+        "height": 42
+      },
+      "compactHeaderActions": {
+        "x": 290,
+        "y": 293,
+        "width": 500,
+        "height": 22
+      },
+      "newChatButton": {
+        "x": 76,
+        "y": 293,
+        "width": 72,
+        "height": 22
+      },
+      "newChatMouseArea": {
+        "x": 76,
+        "y": 293,
+        "width": 72,
+        "height": 22
+      },
+      "surfaceToggleButton": {
+        "x": 175,
+        "y": 293,
+        "width": 114,
+        "height": 22
+      },
+      "chatCardOpenMouseArea": {
+        "x": 290,
+        "y": 367,
+        "width": 500,
+        "height": 106
+      }
+    }
+  }
+}
