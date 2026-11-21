@@ -2,6 +2,9 @@
 set -euo pipefail
 
 REPO_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+if [[ "${TOMIGARCHY_SANDBOX:-0}" != "1" ]]; then
+  exec "$REPO_DIR/scripts/sandbox/tomigarchy-sandbox.sh" run -- "$0" "$@"
+fi
 OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
 
 echo "=== 1. Validating plugin manifest ==="

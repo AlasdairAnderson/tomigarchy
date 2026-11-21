@@ -14,3 +14,8 @@ See `docs/agents/triage-labels.md`.
 
 Single-context layout: root `CONTEXT.md` and `docs/adr/`.
 See `docs/agents/domain.md`.
+
+### Verification
+
+All runtime, UI, and end-to-end verification MUST run inside the **Verification Sandbox** (`scripts/sandbox/tomigarchy-sandbox.sh`), never against the host Wayland display, live companion daemon, or host provider credentials.
+See `docs/agents/verification.md`.

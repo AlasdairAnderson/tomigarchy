@@ -13,7 +13,9 @@
     "test:plugin": "./tests/test_omarchy_plugin.sh",
     "test:packaging": "./tests/test_packaging_and_service.sh",
     "test:smoke": "./tests/test_live_smoke.sh",
+    "test:e2e": "./tests/test_e2e_sandbox.sh",
     "test:python": "python3 -m unittest discover -s tests -v",
+    "sandbox": "./scripts/sandbox/tomigarchy-sandbox.sh",
     "start:engine": "node vendor/t3code/apps/server/src/bin.ts"
   }
 }

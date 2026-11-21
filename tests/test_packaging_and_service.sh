@@ -2,10 +2,12 @@
 set -euo pipefail
 
 REPO_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+if [[ "${TOMIGARCHY_SANDBOX:-0}" != "1" ]]; then
+  exec "$REPO_DIR/scripts/sandbox/tomigarchy-sandbox.sh" run -- "$0" "$@"
+fi
 
 HOST_WAYLAND="${WAYLAND_DISPLAY:-wayland-1}"
 [[ $HOST_WAYLAND == /* ]] || HOST_WAYLAND="${XDG_RUNTIME_DIR:-/run/user/$UID}/$HOST_WAYLAND"
-HOST_XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$UID}"
 
 echo "=== 1. Testing systemd unit validity with systemd-analyze ==="
 if command -v systemd-analyze >/dev/null 2>&1; then
@@ -69,14 +71,22 @@ echo "  ✓ Unified CLI entrypoint responds to help and canonical commands"
 [[ ! -e "$HOME/.local/bin/tomigarchy" ]] || { echo "FAIL: tomigarchy binary link not removed on uninstall"; exit 1; }
 echo "  ✓ Plugin uninstaller cleanly removes all registered components including avatar assets"
 
-echo "=== 3. Testing systemctl --user service lifecycle CLI ==="
-if XDG_RUNTIME_DIR="$HOST_XDG_RUNTIME_DIR" systemctl --user status >/dev/null 2>&1; then
-  # Test tomigarchy service subcommand routing to systemctl
-  XDG_RUNTIME_DIR="$HOST_XDG_RUNTIME_DIR" "$REPO_DIR/bin/tomigarchy" service status >/dev/null 2>&1 || true
-  echo "  ✓ tomigarchy service lifecycle command routes to systemctl --user"
-else
-  echo "  (systemd user bus inactive, skipping live service check)"
-fi
+echo "=== 3. Testing systemctl --user service lifecycle CLI (sandboxed mock, never touches host bus) ==="
+MOCK_SYS_BIN="$SANDBOX_DIR/mock-sys-bin"
+mkdir -p "$MOCK_SYS_BIN"
+cat > "$MOCK_SYS_BIN/systemctl" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" > "$SANDBOX_DIR/systemctl_args.log"
+exit 0
+EOF
+chmod +x "$MOCK_SYS_BIN/systemctl"
+PATH="$MOCK_SYS_BIN:$PATH" "$REPO_DIR/bin/tomigarchy" service status
+grep -qx -- "--user status tomigarchy-companion.service" "$SANDBOX_DIR/systemctl_args.log" || {
+  echo "FAIL: tomigarchy service status did not route expected systemctl --user args"
+  cat "$SANDBOX_DIR/systemctl_args.log" 2>/dev/null || true
+  exit 1
+}
+echo "  ✓ tomigarchy service lifecycle command routes to systemctl --user (isolated)"
 
 echo "=== 4. Testing companion daemon lifecycle, socket binding, and SIGTERM ==="
 DAEMON_DIR=$(mktemp -d /tmp/tg-d-XXXXXX)
