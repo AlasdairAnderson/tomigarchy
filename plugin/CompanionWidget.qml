@@ -559,10 +559,6 @@ Panel {
     fetchChatHistory(root.selectedChatId, "", false)
   }
 
-  function reloadUserSettings() {
-    settingsView.reload()
-  }
-
   function toggleDetail(target) {
     if (!target || !target.subjectId) return
     var key = Loader.detailCacheKey(target)

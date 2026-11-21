@@ -542,6 +542,49 @@ ShellRoot {
     w.historyBySubjectId = histMap;
   }
 
+  function verifyActiveMenuAndCycling(w, tray, attnId, runId, hasFixtureEnv) {
+    // Return to menu view & verify hidden idle-ack / historical chats are excluded
+    w.goBackToMenu();
+    var menuTexts = [];
+    harness.collectTextNodes(tray, menuTexts);
+    var menuJoined = menuTexts.map(function(t) { return t.text; }).join("\n");
+    if (menuJoined.indexOf("Idle Acknowledged Chat") !== -1 || menuJoined.indexOf("Historical Archived Chat") !== -1) {
+      console.error("SMOKE FAIL: active menu must hide idle acknowledged and historical chats");
+      harness.passed = false;
+    }
+    if (menuJoined.indexOf("ACTIVE CHATS") === -1) {
+      console.error("SMOKE FAIL: menu must label active list as ACTIVE CHATS");
+      harness.passed = false;
+    }
+
+    var titles = ["Implementing active chat history UX", "Failed Unread Chat", "Unread Completed Chat", "Running Background Chat"];
+    var lastPosition = -1;
+    for (var t = 0; t < titles.length; t++) {
+      var position = menuJoined.indexOf(titles[t]);
+      if (position <= lastPosition) {
+        console.error("SMOKE FAIL: rendered active-chat menu priority order incorrect");
+        harness.passed = false;
+      }
+      lastPosition = position;
+    }
+
+    w.openChat(attnId);
+    // Wrap around backwards: attnId -> runId
+    w.cycleActiveChat(-1);
+    if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
+    if (w.selectedChatId !== runId) {
+      console.error("SMOKE FAIL: wrap-around backward expected " + runId + ", got " + w.selectedChatId);
+      harness.passed = false;
+    }
+    // Wrap around forwards: runId -> attnId
+    w.cycleActiveChat(1);
+    if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
+    if (w.selectedChatId !== attnId) {
+      console.error("SMOKE FAIL: wrap-around forward expected " + attnId + ", got " + w.selectedChatId);
+      harness.passed = false;
+    }
+  }
+
   Timer {
     id: issue56Timer
     repeat: false
@@ -864,48 +907,7 @@ ShellRoot {
             return;
           }
 
-          // Return to menu view & verify hidden idle-ack / historical chats are excluded
-          w.goBackToMenu();
-          var menuTexts = [];
-          harness.collectTextNodes(tray, menuTexts);
-          var menuJoined = menuTexts.map(function(t) { return t.text; }).join("\n");
-          if (menuJoined.indexOf("Idle Acknowledged Chat") !== -1 || menuJoined.indexOf("Historical Archived Chat") !== -1) {
-            console.error("SMOKE FAIL: active menu must hide idle acknowledged and historical chats");
-            harness.passed = false;
-          }
-          if (menuJoined.indexOf("ACTIVE CHATS") === -1) {
-            console.error("SMOKE FAIL: menu must label active list as ACTIVE CHATS");
-            harness.passed = false;
-          }
-
-          var titles = ["Implementing active chat history UX", "Failed Unread Chat", "Unread Completed Chat", "Running Background Chat"];
-          var lastPosition = -1;
-          for (var t = 0; t < titles.length; t++) {
-            var position = menuJoined.indexOf(titles[t]);
-            if (position <= lastPosition) {
-              console.error("SMOKE FAIL: rendered active-chat menu priority order incorrect");
-              harness.passed = false;
-            }
-            lastPosition = position;
-          }
-        }
-
-        // Exercise wrap-around only now, so the delayed running-chat fetch begins
-        // immediately before the completion-refresh regression below.
-        w.openChat(attnId);
-        // Wrap around backwards: attnId -> runId
-        w.cycleActiveChat(-1);
-        if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
-        if (w.selectedChatId !== runId) {
-          console.error("SMOKE FAIL: wrap-around backward expected " + runId + ", got " + w.selectedChatId);
-          harness.passed = false;
-        }
-        // Wrap around forwards: runId -> attnId
-        w.cycleActiveChat(1);
-        if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
-        if (w.selectedChatId !== attnId) {
-          console.error("SMOKE FAIL: wrap-around forward expected " + attnId + ", got " + w.selectedChatId);
-          harness.passed = false;
+          harness.verifyActiveMenuAndCycling(w, tray, attnId, runId, hasFixtureEnv);
         }
 
         if (harness.issue56Tray) harness.issue56Tray.destroy();
@@ -1028,42 +1030,8 @@ ShellRoot {
           harness.passed = false;
         }
 
-        // Return to menu view & verify hidden idle-ack / historical chats are excluded
-        w.goBackToMenu();
-        var menuTexts2 = [];
-        harness.collectTextNodes(harness.issue56Tray, menuTexts2);
-        var menuJoined2 = menuTexts2.map(function(t) { return t.text; }).join("\n");
-        if (menuJoined2.indexOf("Idle Acknowledged Chat") !== -1 || menuJoined2.indexOf("Historical Archived Chat") !== -1) {
-          console.error("SMOKE FAIL: active menu must hide idle acknowledged and historical chats");
-          harness.passed = false;
-        }
-        if (menuJoined2.indexOf("ACTIVE CHATS") === -1) {
-          console.error("SMOKE FAIL: menu must label active list as ACTIVE CHATS");
-          harness.passed = false;
-        }
-        var titles2 = ["Implementing active chat history UX", "Failed Unread Chat", "Unread Completed Chat", "Running Background Chat"];
-        var lastPos2 = -1;
-        for (var t2 = 0; t2 < titles2.length; t2++) {
-          var pos2 = menuJoined2.indexOf(titles2[t2]);
-          if (pos2 <= lastPos2) {
-            console.error("SMOKE FAIL: rendered active-chat menu priority order incorrect");
-            harness.passed = false;
-          }
-          lastPos2 = pos2;
-        }
-
-        // Exercise wrap-around and delayed running-chat completion refresh regression
-        w.openChat(attnId);
-        w.cycleActiveChat(-1);
-        if (w.selectedChatId !== runId) {
-          console.error("SMOKE FAIL: wrap-around backward expected " + runId + ", got " + w.selectedChatId);
-          harness.passed = false;
-        }
-        w.cycleActiveChat(1);
-        if (w.selectedChatId !== attnId) {
-          console.error("SMOKE FAIL: wrap-around forward expected " + attnId + ", got " + w.selectedChatId);
-          harness.passed = false;
-        }
+        // Verify active menu priority order and wrap-around cycling, then run delayed running-chat completion refresh regression
+        harness.verifyActiveMenuAndCycling(w, harness.issue56Tray, attnId, runId, hasFixtureEnv);
         w.openChat(runId);
         harness.issue56Phase = 4;
         harness.issue56Retries = 0;

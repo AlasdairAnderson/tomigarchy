@@ -1,3 +1,4 @@
+import * as ChildProcess from "node:child_process";
 import * as FS from "node:fs";
 import * as Net from "node:net";
 import * as NodeFS from "node:fs/promises";
@@ -8,10 +9,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import {
   createCompanion,
   createDaemonSocketServer,
-  extractThreadInspectionDetail,
   formatSubjectKey,
-  mapTurnItemsToHistoryEntries,
-  resolveCheckpointDiffQuery,
   sendSocketCommand,
   startCompanionRuntime,
   type CompanionRuntime,
@@ -547,123 +545,7 @@ describe("Thread inspection detail, external artifact launcher, and configurable
     expect(FS.readdirSync(Path.join(workspaceDir, "docs"))).toEqual(["notes.md"]);
   });
 
-  it("extracts linked approval commands, file diffs, and workspace-relative artifacts from T3 turn items", () => {
-    const workspaceDir = "/home/user/project";
-    const items = [
-      {
-        id: "item-cmd-1",
-        type: "command_execution",
-        runId: "run-1",
-        nativeItemRef: { driver: "codex", nativeId: "native-cmd-1", strength: "strong" },
-        input: "npm run build\ncurl -H 'Authorization: Bearer secret-abc-123' https://api.local",
-        output: "Compiled 4 files",
-        status: "waiting",
-      },
-      {
-        id: "item-appr-1",
-        type: "approval_request",
-        runId: "run-1",
-        requestId: "req-appr-1",
-        requestKind: "command",
-        nativeItemRef: { driver: "codex", nativeId: "native-cmd-1", strength: "strong" },
-        prompt: "Approve build and curl command?",
-        status: "waiting",
-      },
-      {
-        id: "item-fc-1",
-        type: "file_change",
-        runId: "run-1",
-        fileName: "/home/user/project/src/auth.ts",
-        additions: 3,
-        deletions: 1,
-        diffStr: "--- a/src/auth.ts\n+++ b/src/auth.ts\n@@ -1 +1,2 @@\n+const token = 'sk-proj-secret1234567890';",
-        changes: [
-          { operation: "update", path: "/home/user/project/src/auth.ts" },
-          { operation: "update", path: "/etc/shadow" },
-        ],
-        status: "completed",
-      },
-    ];
-
-    const history = mapTurnItemsToHistoryEntries({
-      items,
-      pendingRequestId: "req-appr-1",
-      workspaceDir,
-    });
-    expect(history).toHaveLength(3);
-    expect(history[0]!.hasDetail).toBe(true);
-    expect(history[1]!.hasDetail).toBe(true);
-    expect(history[2]!.hasDetail).toBe(true);
-    expect(history[2]!.artifacts).toEqual([{ path: "src/auth.ts", operation: "update" }]);
-
-    const apprDetail = extractThreadInspectionDetail({
-      subjectId: formatSubjectKey(subjectKey),
-      items,
-      workspaceDir,
-      requestId: "req-appr-1",
-    });
-    expect(apprDetail).not.toBeNull();
-    expect(apprDetail!.kind).toBe("attention_request");
-    expect(apprDetail!.command).toContain("npm run build\n");
-    expect(apprDetail!.command).not.toContain("secret-abc-123");
-    expect(apprDetail!.command).toContain("[REDACTED]");
-    expect(apprDetail!.output).toBe("Compiled 4 files");
-
-    const fcDetail = extractThreadInspectionDetail({
-      subjectId: formatSubjectKey(subjectKey),
-      items,
-      workspaceDir,
-      itemId: "item-fc-1",
-    });
-    expect(fcDetail).not.toBeNull();
-    expect(fcDetail!.kind).toBe("file_change");
-    expect(fcDetail!.diff).toContain("+++ b/src/auth.ts");
-    expect(fcDetail!.diff).not.toContain("sk-proj-secret1234567890");
-    expect(fcDetail!.artifacts).toEqual([{ path: "src/auth.ts", operation: "update" }]);
-  });
-
-  it("never falls back to an earlier turn checkpoint diff when inspecting an active uncheckpointed turn", () => {
-    const checkpoints = [{ id: "cp-1", runId: "turn-1", appRunOrdinal: 1 }];
-    const items = [
-      { id: "item-fc-old", type: "file_change", runId: "turn-1", fileName: "src/old.ts" },
-      { id: "item-fc-new", type: "file_change", runId: "turn-2", fileName: "src/new.ts" },
-      {
-        id: "item-appr-new",
-        type: "approval_request",
-        runId: "turn-2",
-        requestId: "req-turn-2",
-        requestKind: "file-change",
-      },
-      { id: "item-cp-1", type: "checkpoint", runId: "turn-1", checkpointId: "cp-1", files: [] },
-    ];
-
-    // Active uncheckpointed turn-2 must NOT return turn-1's checkpoint diff
-    expect(
-      resolveCheckpointDiffQuery({ checkpoints, items, turnId: "turn-2" }),
-    ).toBeNull();
-    expect(
-      resolveCheckpointDiffQuery({ checkpoints, items, itemId: "item-fc-new", turnId: "turn-2" }),
-    ).toBeNull();
-    expect(
-      resolveCheckpointDiffQuery({ checkpoints, items, requestId: "req-turn-2" }),
-    ).toBeNull();
-
-    // Matching checkpointed turn-1 and checkpoint item DO resolve to turn-1
-    expect(
-      resolveCheckpointDiffQuery({ checkpoints, items, turnId: "turn-1" }),
-    ).toEqual({ kind: "turn", fromTurnCount: 0, toTurnCount: 1 });
-    expect(
-      resolveCheckpointDiffQuery({ checkpoints, items, itemId: "item-cp-1" }),
-    ).toEqual({ kind: "turn", fromTurnCount: 0, toTurnCount: 1 });
-
-    // Thread-wide query (no target filters) resolves to full thread diff
-    expect(resolveCheckpointDiffQuery({ checkpoints, items })).toEqual({
-      kind: "full",
-      toTurnCount: 1,
-    });
-  });
-
-  it("inspects full approval commands and diffs and launches artifacts/diffs against a live headless T3 engine without writing diffs to disk", async () => {
+  it("inspects full approval commands, turn checkpoints, and diffs without leaking earlier checkpoints or writing diffs to disk against a live headless T3 engine", async () => {
     const root = await makeTempDir("tomigarchy-live-inspect-");
     const homeDir = Path.join(root, "home");
     const workspaceDir = Path.join(root, "workspace");
@@ -675,16 +557,24 @@ describe("Thread inspection detail, external artifact launcher, and configurable
     await NodeFS.mkdir(binDir, { recursive: true });
 
     const realFilePath = Path.join(workspaceDir, "src", "feature.ts");
-    await NodeFS.writeFile(realFilePath, "export const v = 2;\n", "utf8");
+    await NodeFS.writeFile(realFilePath, "export const v = 1;\n", "utf8");
+    const gitOpts = { cwd: workspaceDir, stdio: "ignore" as const };
+    ChildProcess.execFileSync("git", ["init", "-q"], gitOpts);
+    ChildProcess.execFileSync("git", ["config", "user.email", "test@tomigarchy.local"], gitOpts);
+    ChildProcess.execFileSync("git", ["config", "user.name", "Tomigarchy Test"], gitOpts);
+    ChildProcess.execFileSync("git", ["add", "src/feature.ts"], gitOpts);
+    ChildProcess.execFileSync("git", ["commit", "-q", "-m", "initial"], gitOpts);
 
     const mockCodexPath = Path.join(binDir, "codex");
     const mockCodexScript = `#!${process.execPath}
+const fs = require("node:fs");
 const readline = require("node:readline");
 const args = process.argv.slice(2);
 if (args[0] === "--version") { process.stdout.write("codex-cli 0.166.0\\n"); process.exit(0); }
 if (args.includes("--help")) { process.stdout.write("Usage: codex app-server\\n"); process.exit(0); }
 const write = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
 let activeThreadId = "codex-inspect-thread-1";
+let turnCount = 0;
 const rl = readline.createInterface({ input: process.stdin });
 rl.on("line", (line) => {
   let msg;
@@ -717,13 +607,58 @@ rl.on("line", (line) => {
     return;
   }
   if (method === "turn/start") {
-    const turnId = "mock-turn-inspect-1";
+    turnCount += 1;
+    const turnId = "mock-turn-inspect-" + turnCount;
     const turn = { id: turnId, items: [], itemsView: "notLoaded", status: "inProgress", error: null, startedAt: 1785898342, completedAt: null, durationMs: null };
     write({ id, result: { turn: { ...turn, startedAt: null } } });
     write({ jsonrpc: "2.0", method: "thread/status/changed", params: { threadId: activeThreadId, status: { type: "active", activeFlags: [] } } });
     write({ jsonrpc: "2.0", method: "turn/started", params: { threadId: activeThreadId, turn } });
 
-    // Emit a completed fileChange item with multi-line diff and secret token
+    if (turnCount === 1) {
+      // Turn 1: modify real git file, emit fileChange with secret + out-of-workspace path, then complete so T3 captures Checkpoint 1
+      fs.writeFileSync(${JSON.stringify(realFilePath)}, "export const v = 2;\\n", "utf8");
+      write({
+        jsonrpc: "2.0",
+        method: "item/completed",
+        params: {
+          threadId: activeThreadId,
+          turnId,
+          completedAtMs: Date.now(),
+          item: {
+            type: "fileChange",
+            id: "fc-live-1",
+            status: "completed",
+            changes: [
+              {
+                path: ${JSON.stringify(realFilePath)},
+                kind: { type: "update" },
+                diff: "--- a/src/feature.ts\\n+++ b/src/feature.ts\\n@@ -1 +1,2 @@\\n-export const v = 1;\\n+export const v = 2;\\n+// key=sk-proj-liveinspectsecret123456"
+              },
+              {
+                path: "/etc/shadow",
+                kind: { type: "update" },
+                diff: ""
+              }
+            ]
+          }
+        }
+      });
+      write({
+        jsonrpc: "2.0",
+        method: "item/completed",
+        params: {
+          threadId: activeThreadId,
+          turnId,
+          completedAtMs: Date.now(),
+          item: { type: "agentMessage", id: "msg-live-1", text: "Updated feature v2." }
+        }
+      });
+      write({ jsonrpc: "2.0", method: "turn/completed", params: { threadId: activeThreadId, turn: { ...turn, status: "completed", completedAt: 1785898343, durationMs: 100 } } });
+      write({ jsonrpc: "2.0", method: "thread/status/changed", params: { threadId: activeThreadId, status: { type: "idle" } } });
+      return;
+    }
+
+    // Turn 2 (active, uncheckpointed): emit an uncheckpointed fileChange (no inline diff) + pending command approval with secret
     write({
       jsonrpc: "2.0",
       method: "item/completed",
@@ -733,20 +668,18 @@ rl.on("line", (line) => {
         completedAtMs: Date.now(),
         item: {
           type: "fileChange",
-          id: "fc-live-1",
+          id: "fc-live-2",
           status: "completed",
           changes: [
             {
-              path: ${JSON.stringify(realFilePath)},
+              path: ${JSON.stringify(Path.join(workspaceDir, "src", "pending.ts"))},
               kind: { type: "update" },
-              diff: "--- a/src/feature.ts\\n+++ b/src/feature.ts\\n@@ -1 +1,2 @@\\n-export const v = 1;\\n+export const v = 2;\\n+// key=sk-proj-liveinspectsecret123456"
+              diff: ""
             }
           ]
         }
       }
     });
-
-    // Request command execution approval with a multi-line secret-containing command
     write({
       jsonrpc: "2.0",
       id: "srv-req-1",
@@ -803,15 +736,35 @@ rl.on("line", (line) => {
       homePath: codexHomeDir,
     });
 
+    // Turn 1: runs to completion and produces a real git checkpoint
     const started = await runtime.companion.dispatch({
       type: "start",
       providerId: "codex",
       cwd: workspaceDir,
-      prompt: "Update feature and deploy",
+      prompt: "Update feature to v2",
       title: "Live inspection thread",
     });
     if (started.type !== "started") throw new Error("Expected started result");
     const key = started.subjectKey;
+
+    await waitForSnapshot(
+      runtime,
+      (s) =>
+        s.subjects.some(
+          (subj) =>
+            subj.key.nativeId === key.nativeId &&
+            subj.execution === "idle" &&
+            subj.unreadOutcome !== undefined,
+        ),
+      15_000,
+    );
+
+    // Turn 2: active, uncheckpointed turn that blocks on command approval
+    await runtime.companion.dispatch({
+      type: "prompt",
+      subjectKey: key,
+      text: "Deploy feature",
+    });
 
     const attnSnapshot = await waitForSnapshot(
       runtime,
@@ -826,16 +779,26 @@ rl.on("line", (line) => {
     const liveSubject = attnSnapshot.subjects.find((subj) => subj.key.nativeId === key.nativeId)!;
     const liveApproval = liveSubject.attention.find((a) => a.live && a.kind === "approval")!;
 
-    // History returns compact 1-line entries with hasDetail & workspace-relative artifacts
+    // History returns compact 1-line entries with hasDetail & workspace-relative artifacts (out-of-workspace /etc/shadow excluded)
     const history = await runtime.companion.getHistory({ subjectKey: key });
-    const fileEntry = history.entries.find(
-      (e) => e.kind === "tool_activity" && e.toolType === "file_change",
+    const turn1FileEntry = history.entries.find(
+      (e) =>
+        e.kind === "tool_activity" &&
+        e.toolType === "file_change" &&
+        e.artifacts?.some((a) => a.path === "src/feature.ts"),
     );
-    expect(fileEntry).toBeDefined();
-    expect(fileEntry!.hasDetail).toBe(true);
-    expect(fileEntry!.artifacts).toEqual([{ path: "src/feature.ts", operation: "update" }]);
+    const turn2FileEntry = history.entries.find(
+      (e) =>
+        e.kind === "tool_activity" &&
+        e.toolType === "file_change" &&
+        e.artifacts?.some((a) => a.path === "src/pending.ts"),
+    );
+    expect(turn1FileEntry).toBeDefined();
+    expect(turn1FileEntry!.hasDetail).toBe(true);
+    expect(turn1FileEntry!.artifacts).toEqual([{ path: "src/feature.ts", operation: "update" }]);
+    expect(turn2FileEntry).toBeDefined();
 
-    // Expand approval request on demand -> full multi-line command with secret redacted
+    // Expand approval request on demand -> full multi-line command with secret redacted, and NO fallback to Turn 1's checkpoint diff
     const approvalDetail = await runtime.companion.getDetail({
       subjectKey: key,
       requestId: liveApproval.requestId,
@@ -845,11 +808,42 @@ rl.on("line", (line) => {
     expect(approvalDetail.command).toContain("\n");
     expect(approvalDetail.command).not.toContain("live-approval-secret-777");
     expect(approvalDetail.command).toContain("[REDACTED]");
+    expect(approvalDetail.diff).toBeUndefined();
 
-    // Expand file change item on demand -> full multi-line diff with secret redacted
+    // Active uncheckpointed Turn 2 file-change item (no inline diff) MUST NOT fall back to Turn 1's checkpoint diff
+    const turn2FileDetail = await runtime.companion.getDetail({
+      subjectKey: key,
+      itemId: turn2FileEntry!.id,
+      ...(turn2FileEntry!.turnId ? { turnId: turn2FileEntry!.turnId } : {}),
+    });
+    expect(turn2FileDetail.kind).toBe("file_change");
+    expect(turn2FileDetail.diff).toBeUndefined();
+
+    // Active uncheckpointed Turn 2 summary MUST NOT include Turn 1's checkpoint diff
+    expect(turn1FileEntry!.turnId).toBeTruthy();
+    expect(turn2FileEntry!.turnId).toBeTruthy();
+    expect(turn2FileEntry!.turnId).not.toBe(turn1FileEntry!.turnId);
+    const turn2Detail = await runtime.companion.getDetail({
+      subjectKey: key,
+      turnId: turn2FileEntry!.turnId!,
+    });
+    expect(turn2Detail.diff ?? "").not.toContain("export const v = 2;");
+
+    // Completed checkpointed Turn 1 DOES resolve its checkpoint/turn diff
+    const turn1Detail = await runtime.companion.getDetail({
+      subjectKey: key,
+      turnId: turn1FileEntry!.turnId!,
+    });
+    expect(turn1Detail.diff).toContain("export const v = 2;");
+
+    // Thread-wide inspection resolves full thread diff from checkpoints
+    const fullThreadDetail = await runtime.companion.getDetail({ subjectKey: key });
+    expect(fullThreadDetail.diff).toContain("export const v = 2;");
+
+    // Expand Turn 1 file change item on demand -> full multi-line diff with secret redacted & /etc/shadow excluded
     const fileDetail = await runtime.companion.getDetail({
       subjectKey: key,
-      itemId: fileEntry!.id,
+      itemId: turn1FileEntry!.id,
     });
     expect(fileDetail.kind).toBe("file_change");
     expect(fileDetail.diff).toContain("+++ b/src/feature.ts");
