@@ -1485,9 +1485,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         input.subjectKey,
         "open external diff",
       );
-      const diffCommand = readDiffCommandFromUserConfig(
-        options.userSettingsFile ?? options.settingsFile,
-      );
+      const diffCommand = readDiffCommandFromUserConfig(options.settingsFile);
       if (!diffCommand) {
         throw new CompanionCommandError(
           "capability_unavailable",

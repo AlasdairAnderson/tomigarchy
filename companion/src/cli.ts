@@ -50,7 +50,6 @@ export function resolveXdgPaths(): {
   snapshotPath: string;
   statePath: string;
   companionSettingsPath: string;
-  userSettingsPath: string;
   socketPath: string;
   userAvatarsDir: string;
   bundledAvatarsDir: string;
@@ -68,9 +67,8 @@ export function resolveXdgPaths(): {
 
   const snapshotPath = Path.join(stateDir, "snapshot.json");
   const statePath = Path.join(stateDir, "companion.json");
+  // Kept separate from T3 Engine's schema-enforced settings.json
   const companionSettingsPath = Path.join(configDir, "companion-settings.json");
-  // Keep Tomigarchy's user/plugin settings separate from T3 Engine's schema-enforced settings.json
-  const userSettingsPath = companionSettingsPath;
   const socketPath = Path.join(runtimeDir, "companion.sock");
   const userAvatarsDir = Path.join(dataDir, "avatars");
 
@@ -89,7 +87,6 @@ export function resolveXdgPaths(): {
     snapshotPath,
     statePath,
     companionSettingsPath,
-    userSettingsPath,
     socketPath,
     userAvatarsDir,
     bundledAvatarsDir,
@@ -877,7 +874,6 @@ export async function runDaemon(): Promise<void> {
         stateFile: paths.statePath,
         snapshotFile: paths.snapshotPath,
         settingsFile: paths.companionSettingsPath,
-        userSettingsFile: paths.userSettingsPath,
       },
     });
     companion = runtime.companion;
@@ -887,7 +883,6 @@ export async function runDaemon(): Promise<void> {
       stateFile: paths.statePath,
       snapshotFile: paths.snapshotPath,
       settingsFile: paths.companionSettingsPath,
-      userSettingsFile: paths.userSettingsPath,
     });
   }
 

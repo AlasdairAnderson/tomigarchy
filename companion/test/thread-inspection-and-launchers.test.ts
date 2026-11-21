@@ -280,7 +280,6 @@ describe("Thread inspection detail, external artifact launcher, and configurable
   it("reads optional diffCommand from user config, launches directly in workspace when configured, and rejects when unconfigured", async () => {
     const dir = await makeTempDir("tomigarchy-diff-launch-");
     const workspaceDir = Path.join(dir, "workspace");
-    const userSettingsFile = Path.join(dir, "settings.json");
     const companionSettingsFile = Path.join(dir, "companion-settings.json");
     const snapshotFile = Path.join(dir, "snapshot.json");
     await NodeFS.mkdir(workspaceDir, { recursive: true });
@@ -288,7 +287,6 @@ describe("Thread inspection detail, external artifact launcher, and configurable
     const launchedDiffs: Array<{ command: DiffCommandSpec; workspaceDir: string }> = [];
     const companion = createCompanion({
       settingsFile: companionSettingsFile,
-      userSettingsFile,
       snapshotFile,
       launchers: {
         openDiff: (command, cwd) => {
@@ -324,9 +322,9 @@ describe("Thread inspection detail, external artifact launcher, and configurable
       code: "capability_unavailable",
     });
 
-    // Configured via user settings.json (read dynamically without restart)
+    // Configured via companion-settings.json (read dynamically without restart)
     await NodeFS.writeFile(
-      userSettingsFile,
+      companionSettingsFile,
       JSON.stringify({ avatarPack: "starter", diffCommand: "meld ." }),
       "utf8",
     );
@@ -339,9 +337,9 @@ describe("Thread inspection detail, external artifact launcher, and configurable
       { command: "meld .", workspaceDir: FS.realpathSync(workspaceDir) },
     ]);
 
-    // Array diffCommand in settings.json works and never leaks to snapshot.json
+    // Array diffCommand in companion-settings.json works and never leaks to snapshot.json
     await NodeFS.writeFile(
-      userSettingsFile,
+      companionSettingsFile,
       JSON.stringify({
         avatarPack: "starter",
         diffCommand: ["kitty", "-e", "lazygit", "--token=sk-proj-1234567890abcdef"],
@@ -359,9 +357,9 @@ describe("Thread inspection detail, external artifact launcher, and configurable
     expect(diskSnapshot).not.toContain("sk-proj-1234567890abcdef");
     expect(diskSnapshot).not.toContain("diffCommand");
 
-    // Removing diffCommand from settings.json immediately disables openDiff
+    // Removing diffCommand from companion-settings.json immediately disables openDiff
     await NodeFS.writeFile(
-      userSettingsFile,
+      companionSettingsFile,
       JSON.stringify({ avatarPack: "starter" }),
       "utf8",
     );
@@ -378,7 +376,6 @@ describe("Thread inspection detail, external artifact launcher, and configurable
     const workspaceDir = Path.join(dir, "workspace");
     const snapshotFile = Path.join(dir, "snapshot.json");
     const settingsFile = Path.join(dir, "companion-settings.json");
-    const userSettingsFile = Path.join(dir, "settings.json");
     const markerDir = Path.join(dir, "markers");
     await NodeFS.mkdir(Path.join(workspaceDir, "docs"), { recursive: true });
     await NodeFS.mkdir(markerDir, { recursive: true });
@@ -408,7 +405,6 @@ describe("Thread inspection detail, external artifact launcher, and configurable
     const companion = createCompanion({
       snapshotFile,
       settingsFile,
-      userSettingsFile,
     });
     companion.ingestSourceSnapshot({
       sourceId: "t3-engine",
@@ -490,9 +486,9 @@ describe("Thread inspection detail, external artifact launcher, and configurable
     });
     expect(unconfDiffResp.ok).toBe(false);
 
-    // 4. Configure diffCommand in user settings.json -> openDiff runs inside workspaceDir
+    // 4. Configure diffCommand in companion-settings.json -> openDiff runs inside workspaceDir
     await NodeFS.writeFile(
-      userSettingsFile,
+      settingsFile,
       JSON.stringify({ diffCommand: `printf '%s\\n' "$PWD" > "${diffLog}"` }),
       "utf8",
     );
@@ -508,8 +504,8 @@ describe("Thread inspection detail, external artifact launcher, and configurable
     expect(FS.existsSync(diffLog)).toBe(true);
     expect(FS.readFileSync(diffLog, "utf8").trim()).toBe(FS.realpathSync(workspaceDir));
 
-    // Removing diffCommand from settings.json immediately disables openDiff
-    await NodeFS.writeFile(userSettingsFile, JSON.stringify({}), "utf8");
+    // Removing diffCommand from companion-settings.json immediately disables openDiff
+    await NodeFS.writeFile(settingsFile, JSON.stringify({}), "utf8");
     const removedDiffResp = await sendSocketCommand(socketPath, {
       command: "openDiff",
       subjectId: formatSubjectKey(subjectKey),
@@ -518,7 +514,7 @@ describe("Thread inspection detail, external artifact launcher, and configurable
 
     // Non-existent binary in diffCommand or artifact opener returns an error instead of silently succeeding
     await NodeFS.writeFile(
-      userSettingsFile,
+      settingsFile,
       JSON.stringify({ diffCommand: ["/nonexistent-tomigarchy-diff-binary-xyz"] }),
       "utf8",
     );

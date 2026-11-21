@@ -520,8 +520,6 @@ export interface CompanionOptions {
   readonly snapshotFile?: string;
   /** Persistent Tomigarchy user/companion settings (~/.config/tomigarchy/companion-settings.json). */
   readonly settingsFile?: string;
-  /** Optional override path read for user-configured diffCommand (defaults to settingsFile). */
-  readonly userSettingsFile?: string;
   /** Injectable desktop launchers for external artifact and diff commands. */
   readonly launchers?: CompanionLaunchers;
   readonly now?: () => Date;

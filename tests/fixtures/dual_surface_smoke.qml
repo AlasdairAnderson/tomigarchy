@@ -937,7 +937,7 @@ ShellRoot {
           harness.passed = false;
         }
 
-        // Configure diffCommand in settings.json via atomic rename (matching real editors)
+        // Configure diffCommand in companion-settings.json via atomic rename (matching real editors)
         // and verify openChat() picks it up without explicit reloadUserSettings()
         var cfgProc = Qt.createQmlObject('import Quickshell.Io; Process {}', harness);
         cfgProc.command = [
@@ -964,7 +964,7 @@ ShellRoot {
           return;
         }
         if (!w.hasDiffCommand) {
-          console.error("SMOKE FAIL: hasDiffCommand did not turn true after configuring diffCommand in settings.json");
+          console.error("SMOKE FAIL: hasDiffCommand did not turn true after configuring diffCommand in companion-settings.json");
           harness.passed = false;
         }
         var diffTexts = [];
@@ -975,7 +975,7 @@ ShellRoot {
           harness.passed = false;
         }
         w.openDiff(attnId);
-        // Verify performSaveSettings preserves diffCommand in settings.json, then verify removing diffCommand hides Open diff again
+        // Verify performSaveSettings preserves diffCommand in companion-settings.json, then verify removing diffCommand hides Open diff again
         w.performSaveSettings();
         harness.issue56Phase = 7;
         harness.issue56Retries = 0;
@@ -985,7 +985,7 @@ ShellRoot {
       }
 
       if (harness.issue56Phase === 7) {
-        // Confirm diffCommand survived performSaveSettings, then clear diffCommand from settings.json and verify Open diff hides
+        // Confirm diffCommand survived performSaveSettings, then clear diffCommand from companion-settings.json and verify Open diff hides
         if (!w.hasDiffCommand) {
           console.error("SMOKE FAIL: diffCommand lost after performSaveSettings");
           harness.passed = false;
@@ -999,7 +999,7 @@ ShellRoot {
         clearProc.onExited.connect(function(code) {
           clearProc.destroy();
           if (code !== 0) {
-            console.error("SMOKE FAIL: settings.json did not preserve diffCommand across performSaveSettings");
+            console.error("SMOKE FAIL: companion-settings.json did not preserve diffCommand across performSaveSettings");
             harness.passed = false;
           }
           w.openChat(attnId);
@@ -1019,14 +1019,14 @@ ShellRoot {
           return;
         }
         if (w.hasDiffCommand) {
-          console.error("SMOKE FAIL: hasDiffCommand stayed true after removing diffCommand from settings.json");
+          console.error("SMOKE FAIL: hasDiffCommand stayed true after removing diffCommand from companion-settings.json");
           harness.passed = false;
         }
         var afterClearTexts = [];
         harness.collectTextNodes(harness.issue56Tray, afterClearTexts);
         var afterClearJoined = afterClearTexts.map(function(e) { return e.text; }).join("\n");
         if (afterClearJoined.indexOf("Open diff") !== -1) {
-          console.error("SMOKE FAIL: Open diff button remained visible after removing diffCommand from settings.json");
+          console.error("SMOKE FAIL: Open diff button remained visible after removing diffCommand from companion-settings.json");
           harness.passed = false;
         }
 

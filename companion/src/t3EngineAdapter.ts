@@ -732,6 +732,40 @@ function unwrapTurnItem(rawRow: any): any {
   return rawRow && typeof rawRow === "object" && "item" in rawRow ? rawRow.item : rawRow;
 }
 
+interface UnwrappedTurnItem {
+  readonly id: string;
+  readonly item: any;
+}
+
+function unwrapTurnItems(items: ReadonlyArray<any>): ReadonlyArray<UnwrappedTurnItem> {
+  return items
+    .map((rawRow, idx) => {
+      const item = unwrapTurnItem(rawRow);
+      if (!item || typeof item !== "object" || typeof item.type !== "string") return null;
+      const id = String(rawRow?.sourceItemId ?? item.id ?? `entry-${idx}`);
+      return { id, item };
+    })
+    .filter((entry): entry is UnwrappedTurnItem => entry !== null);
+}
+
+function findTurnItemById(
+  unwrapped: ReadonlyArray<UnwrappedTurnItem>,
+  itemId: string,
+): UnwrappedTurnItem | undefined {
+  return unwrapped.find(({ id, item }) => id === itemId || item.id === itemId);
+}
+
+function findAttentionTurnItemByRequestId(
+  unwrapped: ReadonlyArray<UnwrappedTurnItem>,
+  requestId: string,
+): UnwrappedTurnItem | undefined {
+  return unwrapped.find(
+    ({ id, item }) =>
+      (item.type === "approval_request" || item.type === "user_input_request") &&
+      (item.requestId === requestId || item.id === requestId || id === requestId),
+  );
+}
+
 type CheckpointDiffQuery =
   | { readonly kind: "turn"; readonly fromTurnCount: number; readonly toTurnCount: number }
   | { readonly kind: "full"; readonly toTurnCount: number }
@@ -769,12 +803,10 @@ function resolveCheckpointDiffQuery(
     return matchedCp ? checkpointTurnQuery(matchedCp) : null;
   };
 
+  const unwrapped = unwrapTurnItems(input.items);
+
   if (input.itemId) {
-    const rawMatch = input.items.find((rawRow) => {
-      const inner = unwrapTurnItem(rawRow);
-      return rawRow?.sourceItemId === input.itemId || inner?.id === input.itemId;
-    });
-    const inner = unwrapTurnItem(rawMatch);
+    const inner = findTurnItemById(unwrapped, input.itemId)?.item;
     if (inner?.type === "checkpoint") {
       const matchedCp = input.checkpoints.find(
         (c) =>
@@ -792,11 +824,7 @@ function resolveCheckpointDiffQuery(
   }
 
   if (input.requestId) {
-    const rawMatch = input.items.find((rawRow) => {
-      const inner = unwrapTurnItem(rawRow);
-      return inner?.requestId === input.requestId || inner?.id === input.requestId;
-    });
-    const inner = unwrapTurnItem(rawMatch);
+    const inner = findAttentionTurnItemByRequestId(unwrapped, input.requestId)?.item;
     return queryByRunId(inner?.runId);
   }
 
@@ -862,14 +890,7 @@ function extractThreadInspectionDetail(
     readonly fallbackDiff?: string | undefined;
   },
 ): ThreadInspectionDetail | null {
-  const unwrapped = input.items
-    .map((rawRow, idx) => {
-      const item = unwrapTurnItem(rawRow);
-      if (!item || typeof item !== "object" || typeof item.type !== "string") return null;
-      const id = String(rawRow?.sourceItemId ?? item.id ?? `entry-${idx}`);
-      return { id, item };
-    })
-    .filter((entry): entry is { id: string; item: any } => entry !== null);
+  const unwrapped = unwrapTurnItems(input.items);
 
   const finalizeDetail = (draft: {
     readonly kind: InspectionDetailKind;
@@ -1012,17 +1033,13 @@ function extractThreadInspectionDetail(
   };
 
   if (input.requestId) {
-    const match = unwrapped.find(
-      ({ id, item }) =>
-        (item.type === "approval_request" || item.type === "user_input_request") &&
-        (item.requestId === input.requestId || item.id === input.requestId || id === input.requestId),
-    );
+    const match = findAttentionTurnItemByRequestId(unwrapped, input.requestId);
     if (!match) return null;
     return buildAttentionDetail(match);
   }
 
   if (input.itemId) {
-    const match = unwrapped.find(({ id, item }) => id === input.itemId || item.id === input.itemId);
+    const match = findTurnItemById(unwrapped, input.itemId);
     if (!match) return null;
     const { id, item } = match;
     const turnId = typeof item.runId === "string" && item.runId ? item.runId : input.turnId;
