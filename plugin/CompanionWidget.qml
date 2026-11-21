@@ -562,15 +562,11 @@ Panel {
   function toggleDetail(target) {
     if (!target || !target.subjectId) return
     var key = Loader.detailCacheKey(target)
-    var nextExpanded = cloneObj(root.expandedDetailKeys)
-    if (nextExpanded[key] === true) {
-      delete nextExpanded[key]
-      root.expandedDetailKeys = nextExpanded
-      return
-    }
-    nextExpanded[key] = true
+    var nextExpanded = Loader.withToggledKey(root.expandedDetailKeys, key)
     root.expandedDetailKeys = nextExpanded
-    fetchDetail(target)
+    if (nextExpanded[key] === true) {
+      fetchDetail(target)
+    }
   }
 
   function fetchDetail(target) {

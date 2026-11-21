@@ -51,7 +51,12 @@ import * as Stream from "effect/Stream";
 import { resolveServerConfig } from "../../vendor/t3code/apps/server/src/cli/config.ts";
 import * as ServerConfig from "../../vendor/t3code/apps/server/src/config.ts";
 import { runServer } from "../../vendor/t3code/apps/server/src/server.ts";
-import { createCompanion, formatSubjectKey, normalizeAnswerMap } from "./companion.ts";
+import {
+  createCompanion,
+  formatSubjectKey,
+  normalizeAnswerMap,
+  sanitizeInspectionDetail,
+} from "./companion.ts";
 import { normalizeWorkspaceRelativePath, sanitizeThreadArtifacts } from "./launchers.ts";
 import { inferProviderId } from "./providerIdentity.ts";
 import { redactSecrets, sanitizeDisplayLabel } from "./privacy.ts";
@@ -878,19 +883,25 @@ function extractThreadInspectionDetail(
     readonly output?: string | undefined;
     readonly diff?: string | undefined;
     readonly artifacts: ReadonlyArray<ThreadArtifact>;
-  }): ThreadInspectionDetail => ({
-    subjectId: input.subjectId,
-    kind: draft.kind,
-    ...(draft.itemId ? { itemId: draft.itemId } : {}),
-    ...(draft.requestId ? { requestId: draft.requestId } : {}),
-    ...(draft.turnId ? { turnId: draft.turnId } : {}),
-    summary: sanitizeDisplayLabel(draft.summaryRaw, draft.summaryFallback),
-    ...(draft.prompt ? { prompt: redactSecrets(draft.prompt) } : {}),
-    ...(draft.command ? { command: redactSecrets(draft.command) } : {}),
-    ...(draft.output ? { output: redactSecrets(draft.output) } : {}),
-    ...(draft.diff ? { diff: redactSecrets(draft.diff) } : {}),
-    artifacts: draft.artifacts,
-  });
+  }): ThreadInspectionDetail =>
+    sanitizeInspectionDetail(
+      {
+        subjectId: input.subjectId,
+        kind: draft.kind,
+        ...(draft.itemId ? { itemId: draft.itemId } : {}),
+        ...(draft.requestId ? { requestId: draft.requestId } : {}),
+        ...(draft.turnId ? { turnId: draft.turnId } : {}),
+        summary: draft.summaryRaw,
+        ...(draft.prompt ? { prompt: draft.prompt } : {}),
+        ...(draft.command ? { command: draft.command } : {}),
+        ...(draft.output ? { output: draft.output } : {}),
+        ...(draft.diff ? { diff: draft.diff } : {}),
+        artifacts: draft.artifacts,
+      },
+      input.subjectId,
+      draft.summaryFallback,
+      input.workspaceDir,
+    );
 
   const buildAttentionDetail = (target: { id: string; item: any }): ThreadInspectionDetail => {
     const item = target.item;

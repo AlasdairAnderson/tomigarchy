@@ -331,16 +331,18 @@ function sanitizeHistoryEntry(
   };
 }
 
-function sanitizeInspectionDetail(
+export function sanitizeInspectionDetail(
   detail: ThreadInspectionDetail,
   subjectId: string,
+  summaryFallback = "Details",
+  workspaceDir?: string,
 ): ThreadInspectionDetail {
-  const summary = sanitizeDisplayLabel(detail.summary, "Details");
+  const summary = sanitizeDisplayLabel(detail.summary, summaryFallback);
   const prompt = detail.prompt !== undefined ? redactSecrets(detail.prompt) : undefined;
   const command = detail.command !== undefined ? redactSecrets(detail.command) : undefined;
   const output = detail.output !== undefined ? redactSecrets(detail.output) : undefined;
   const diff = detail.diff !== undefined ? redactSecrets(detail.diff) : undefined;
-  const artifacts = sanitizeThreadArtifacts(detail.artifacts);
+  const artifacts = sanitizeThreadArtifacts(detail.artifacts, workspaceDir);
   return {
     subjectId,
     kind: detail.kind,

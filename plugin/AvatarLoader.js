@@ -483,6 +483,22 @@ function detailCacheKey(target) {
     "|turn:" + String(target.turnId || "");
 }
 
+function withToggledKey(existingMap, key) {
+  var next = {};
+  if (existingMap && typeof existingMap === "object") {
+    var keys = Object.keys(existingMap);
+    for (var i = 0; i < keys.length; i++) {
+      next[keys[i]] = existingMap[keys[i]];
+    }
+  }
+  if (next[key] === true) {
+    delete next[key];
+  } else {
+    next[key] = true;
+  }
+  return next;
+}
+
 function mergeSettingsPayload(existingSettings, updates) {
   var out = {};
   if (existingSettings && typeof existingSettings === "object" && !Array.isArray(existingSettings)) {

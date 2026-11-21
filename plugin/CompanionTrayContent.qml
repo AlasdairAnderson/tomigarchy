@@ -684,17 +684,7 @@ FocusScope {
       return
     }
     var key = Loader.detailCacheKey(target)
-    var next = {}
-    var keys = Object.keys(root.localExpandedDetailKeys || {})
-    for (var i = 0; i < keys.length; i++) {
-      next[keys[i]] = root.localExpandedDetailKeys[keys[i]]
-    }
-    if (next[key] === true) {
-      delete next[key]
-    } else {
-      next[key] = true
-    }
-    root.localExpandedDetailKeys = next
+    root.localExpandedDetailKeys = Loader.withToggledKey(root.localExpandedDetailKeys, key)
   }
 
   function openArtifact(subjectId, relativePath) {
