@@ -88,6 +88,7 @@ export {
   type SubjectKey,
   type SubjectSourceCommandHandlers,
   type ThreadArtifact,
+  type ThreadDetailTarget,
   type ThreadHistoryEntry,
   type ThreadHistoryPage,
   type ThreadInspectionDetail,

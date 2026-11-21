@@ -76,6 +76,7 @@ import {
   type SubjectFreshness,
   type SubjectKey,
   type ThreadArtifact,
+  type ThreadDetailTarget,
   type ThreadHistoryEntry,
   type ThreadInspectionDetail,
 } from "./types.ts";
@@ -678,6 +679,10 @@ function extractArtifactsFromTurnItem(
   return extractItemPayload(item, workspaceDir).artifacts;
 }
 
+function unwrapTurnItem(rawRow: any): any {
+  return rawRow && typeof rawRow === "object" && "item" in rawRow ? rawRow.item : rawRow;
+}
+
 export type CheckpointDiffQuery =
   | { readonly kind: "turn"; readonly fromTurnCount: number; readonly toTurnCount: number }
   | { readonly kind: "full"; readonly toTurnCount: number }
@@ -687,13 +692,12 @@ export type CheckpointDiffQuery =
  * Determines which checkpoint diff RPC (if any) matches the requested inspection target.
  * Never falls back to an earlier turn's checkpoint when a specific turnId has no checkpoint yet.
  */
-export function resolveCheckpointDiffQuery(input: {
-  readonly checkpoints: ReadonlyArray<any>;
-  readonly items: ReadonlyArray<any>;
-  readonly itemId?: string | undefined;
-  readonly requestId?: string | undefined;
-  readonly turnId?: string | undefined;
-}): CheckpointDiffQuery {
+export function resolveCheckpointDiffQuery(
+  input: ThreadDetailTarget & {
+    readonly checkpoints: ReadonlyArray<any>;
+    readonly items: ReadonlyArray<any>;
+  },
+): CheckpointDiffQuery {
   if (!Array.isArray(input.checkpoints) || input.checkpoints.length === 0) {
     return null;
   }
@@ -712,10 +716,10 @@ export function resolveCheckpointDiffQuery(input: {
 
   if (input.itemId) {
     const rawMatch = input.items.find((rawRow) => {
-      const inner = rawRow && typeof rawRow === "object" && "item" in rawRow ? rawRow.item : rawRow;
+      const inner = unwrapTurnItem(rawRow);
       return rawRow?.sourceItemId === input.itemId || inner?.id === input.itemId;
     });
-    const inner = rawMatch && typeof rawMatch === "object" && "item" in rawMatch ? rawMatch.item : rawMatch;
+    const inner = unwrapTurnItem(rawMatch);
     if (inner?.type === "checkpoint") {
       const matchedCp = input.checkpoints.find(
         (c) =>
@@ -738,10 +742,10 @@ export function resolveCheckpointDiffQuery(input: {
 
   if (input.requestId) {
     const rawMatch = input.items.find((rawRow) => {
-      const inner = rawRow && typeof rawRow === "object" && "item" in rawRow ? rawRow.item : rawRow;
+      const inner = unwrapTurnItem(rawRow);
       return inner?.requestId === input.requestId || inner?.id === input.requestId;
     });
-    const inner = rawMatch && typeof rawMatch === "object" && "item" in rawMatch ? rawMatch.item : rawMatch;
+    const inner = unwrapTurnItem(rawMatch);
     if (!inner?.runId) return null;
     const matchedCp = input.checkpoints.find((c) => c?.runId === inner.runId);
     return matchedCp ? checkpointTurnQuery(matchedCp) : null;
@@ -801,18 +805,17 @@ function stringifyToolValue(value: unknown): string | undefined {
   }
 }
 
-export function extractThreadInspectionDetail(input: {
-  readonly subjectId: string;
-  readonly items: ReadonlyArray<any>;
-  readonly workspaceDir?: string | undefined;
-  readonly itemId?: string | undefined;
-  readonly requestId?: string | undefined;
-  readonly turnId?: string | undefined;
-  readonly fallbackDiff?: string | undefined;
-}): ThreadInspectionDetail | null {
+export function extractThreadInspectionDetail(
+  input: ThreadDetailTarget & {
+    readonly subjectId: string;
+    readonly items: ReadonlyArray<any>;
+    readonly workspaceDir?: string | undefined;
+    readonly fallbackDiff?: string | undefined;
+  },
+): ThreadInspectionDetail | null {
   const unwrapped = input.items
     .map((rawRow, idx) => {
-      const item = rawRow && typeof rawRow === "object" && "item" in rawRow ? rawRow.item : rawRow;
+      const item = unwrapTurnItem(rawRow);
       if (!item || typeof item !== "object" || typeof item.type !== "string") return null;
       const id = String(rawRow?.sourceItemId ?? item.id ?? `entry-${idx}`);
       return { id, item };
@@ -1043,7 +1046,7 @@ export function mapTurnItemsToHistoryEntries(input: {
   const entries: ThreadHistoryEntry[] = [];
   for (let idx = 0; idx < input.items.length; idx += 1) {
     const rawRow = input.items[idx];
-    const item = rawRow && typeof rawRow === "object" && "item" in rawRow ? rawRow.item : rawRow;
+    const item = unwrapTurnItem(rawRow);
     if (!item || typeof item !== "object" || typeof item.type !== "string") continue;
 
     const id = String(rawRow?.sourceItemId ?? item.id ?? `entry-${idx}`);
@@ -2641,7 +2644,7 @@ export async function startCompanionRuntime(
       const seenItemIds = new Set<string>();
       const dedupedItems: any[] = [];
       for (const rawRow of rawItems) {
-        const inner = rawRow && typeof rawRow === "object" && "item" in rawRow ? rawRow.item : rawRow;
+        const inner = unwrapTurnItem(rawRow);
         if (!inner || typeof inner !== "object") continue;
         const keyId = String(rawRow?.sourceItemId ?? inner.id ?? "");
         if (keyId && seenItemIds.has(keyId)) continue;
@@ -2695,7 +2698,7 @@ export async function startCompanionRuntime(
       if (!detail) {
         throw new CompanionCommandError(
           "capability_unavailable",
-          "Requested inspection target was not found on this thread.",
+          "Requested inspection target was not found.",
         );
       }
       return detail;

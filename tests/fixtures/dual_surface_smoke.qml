@@ -935,16 +935,17 @@ ShellRoot {
           harness.passed = false;
         }
 
-        // Configure diffCommand in settings.json and verify Open diff becomes visible and invokes CLI
+        // Configure diffCommand in settings.json via atomic rename (matching real editors)
+        // and verify openChat() picks it up without explicit reloadUserSettings()
         var cfgProc = Qt.createQmlObject('import Quickshell.Io; Process {}', harness);
         cfgProc.command = [
           "bash", "-c",
-          "mkdir -m 700 -p \"$(dirname \"$1\")\" && printf '%s\\n' '{\"avatarPack\":\"starter-sentinel\",\"diffCommand\":\"meld .\"}' > \"$1\"",
+          "mkdir -m 700 -p \"$(dirname \"$1\")\" && printf '%s\\n' '{\"avatarPack\":\"starter-sentinel\",\"diffCommand\":\"meld .\"}' > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"",
           "cfg", w.settingsPath
         ];
         cfgProc.onExited.connect(function() {
           cfgProc.destroy();
-          w.reloadUserSettings();
+          w.openChat(attnId);
           harness.issue56Phase = 6;
           harness.issue56Retries = 0;
           issue56Timer.interval = 80;
@@ -956,7 +957,6 @@ ShellRoot {
 
       if (harness.issue56Phase === 6) {
         if (!w.hasDiffCommand && harness.issue56Retries++ < 30) {
-          w.reloadUserSettings();
           issue56Timer.interval = 80;
           issue56Timer.restart();
           return;
@@ -991,7 +991,7 @@ ShellRoot {
         var clearProc = Qt.createQmlObject('import Quickshell.Io; Process {}', harness);
         clearProc.command = [
           "bash", "-c",
-          "grep -q '\"diffCommand\"' \"$1\" && printf '%s\\n' '{\"avatarPack\":\"starter-sentinel\"}' > \"$1\"",
+          "grep -q '\"diffCommand\"' \"$1\" && printf '%s\\n' '{\"avatarPack\":\"starter-sentinel\"}' > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"",
           "clear-cfg", w.settingsPath
         ];
         clearProc.onExited.connect(function(code) {
@@ -1000,7 +1000,7 @@ ShellRoot {
             console.error("SMOKE FAIL: settings.json did not preserve diffCommand across performSaveSettings");
             harness.passed = false;
           }
-          w.reloadUserSettings();
+          w.openChat(attnId);
           harness.issue56Phase = 8;
           harness.issue56Retries = 0;
           issue56Timer.interval = 80;
@@ -1012,7 +1012,6 @@ ShellRoot {
 
       if (harness.issue56Phase === 8) {
         if (w.hasDiffCommand && harness.issue56Retries++ < 30) {
-          w.reloadUserSettings();
           issue56Timer.interval = 80;
           issue56Timer.restart();
           return;

@@ -3,7 +3,7 @@ import * as FS from "node:fs";
 import * as Path from "node:path";
 
 import { sanitizeOptionalLabel } from "./privacy.ts";
-import type { DiffCommandSpec, ThreadArtifact } from "./types.ts";
+import { CompanionCommandError, type DiffCommandSpec, type ThreadArtifact } from "./types.ts";
 
 /**
  * Normalizes a candidate file path into a safe workspace-relative POSIX path.
@@ -110,30 +110,66 @@ export function readDiffCommandFromUserConfig(
   }
 }
 
-export function launchDesktopArtifact(filePath: string, workspaceDir: string): void {
-  const opener = process.env.TOMIGARCHY_ARTIFACT_OPENER?.trim() || "xdg-open";
-  const child = ChildProcess.spawn(opener, [filePath], {
-    cwd: workspaceDir,
-    detached: true,
-    stdio: "ignore",
+function spawnDetachedVerified(
+  bin: string,
+  args: ReadonlyArray<string>,
+  workspaceDir: string,
+  actionLabel: string,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let child: ChildProcess.ChildProcess;
+    try {
+      child = ChildProcess.spawn(bin, [...args], {
+        cwd: workspaceDir,
+        detached: true,
+        stdio: "ignore",
+      });
+    } catch (err: any) {
+      reject(
+        new CompanionCommandError(
+          "capability_unavailable",
+          `Failed to ${actionLabel}: ${err?.message || String(err)}`,
+        ),
+      );
+      return;
+    }
+
+    child.once("spawn", () => {
+      if (settled) return;
+      settled = true;
+      child.unref();
+      resolve();
+    });
+
+    child.once("error", (err) => {
+      if (settled) return;
+      settled = true;
+      reject(
+        new CompanionCommandError(
+          "capability_unavailable",
+          `Failed to ${actionLabel}: ${err?.message || String(err)}`,
+        ),
+      );
+    });
   });
-  child.on("error", () => {});
-  child.unref();
 }
 
-export function launchExternalDiffCommand(command: DiffCommandSpec, workspaceDir: string): void {
-  const child =
-    typeof command === "string"
-      ? ChildProcess.spawn("/bin/sh", ["-c", command], {
-          cwd: workspaceDir,
-          detached: true,
-          stdio: "ignore",
-        })
-      : ChildProcess.spawn(command[0]!, command.slice(1), {
-          cwd: workspaceDir,
-          detached: true,
-          stdio: "ignore",
-        });
-  child.on("error", () => {});
-  child.unref();
+export function launchDesktopArtifact(filePath: string, workspaceDir: string): Promise<void> {
+  const opener = process.env.TOMIGARCHY_ARTIFACT_OPENER?.trim() || "xdg-open";
+  return spawnDetachedVerified(opener, [filePath], workspaceDir, "open workspace artifact");
+}
+
+export function launchExternalDiffCommand(
+  command: DiffCommandSpec,
+  workspaceDir: string,
+): Promise<void> {
+  return typeof command === "string"
+    ? spawnDetachedVerified("/bin/sh", ["-c", command], workspaceDir, "launch external diff command")
+    : spawnDetachedVerified(
+        command[0]!,
+        command.slice(1),
+        workspaceDir,
+        "launch external diff command",
+      );
 }

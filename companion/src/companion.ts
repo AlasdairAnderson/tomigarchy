@@ -675,10 +675,10 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     }
   }
 
-  const resolveVerifiedWorkspaceDir = async (
+  const requireConnectedSubject = (
     subjectKey: SubjectKey,
     actionLabel: string,
-  ): Promise<{ readonly subjectId: string; readonly realWorkspaceDir: string }> => {
+  ): { readonly subjectId: string; readonly record: StoredSubjectRecord } => {
     const subjectId = formatSubjectKey(subjectKey);
     const record = records.get(subjectId);
     if (!record) {
@@ -693,6 +693,14 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         `Cannot ${actionLabel} while the engine is disconnected.`,
       );
     }
+    return { subjectId, record };
+  };
+
+  const resolveVerifiedWorkspaceDir = async (
+    subjectKey: SubjectKey,
+    actionLabel: string,
+  ): Promise<{ readonly subjectId: string; readonly realWorkspaceDir: string }> => {
+    const { subjectId, record } = requireConnectedSubject(subjectKey, actionLabel);
     const handlers = handlersBySource.get(record.sourceId);
     if (!handlers?.resolveWorkspaceDir) {
       throw new CompanionCommandError(
@@ -1374,20 +1382,10 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     },
 
     async getHistory(input: GetThreadHistoryInput): Promise<ThreadHistoryPage> {
-      const subjectId = formatSubjectKey(input.subjectKey);
-      const record = records.get(subjectId);
-      if (!record) {
-        throw new CompanionCommandError(
-          "subject_not_found",
-          `Watched subject not found: ${subjectId}`,
-        );
-      }
-      if (record.sourceId === "t3-engine" && !engineStatus.connected) {
-        throw new CompanionCommandError(
-          "engine_unavailable",
-          "Cannot fetch conversation history while the engine is disconnected.",
-        );
-      }
+      const { subjectId, record } = requireConnectedSubject(
+        input.subjectKey,
+        "fetch conversation history",
+      );
       const handlers = handlersBySource.get(record.sourceId);
       if (!handlers?.getHistory) {
         throw new CompanionCommandError(
@@ -1406,20 +1404,10 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     },
 
     async getDetail(input: GetThreadDetailInput): Promise<ThreadInspectionDetail> {
-      const subjectId = formatSubjectKey(input.subjectKey);
-      const record = records.get(subjectId);
-      if (!record) {
-        throw new CompanionCommandError(
-          "subject_not_found",
-          `Watched subject not found: ${subjectId}`,
-        );
-      }
-      if (record.sourceId === "t3-engine" && !engineStatus.connected) {
-        throw new CompanionCommandError(
-          "engine_unavailable",
-          "Cannot fetch inspection details while the engine is disconnected.",
-        );
-      }
+      const { subjectId, record } = requireConnectedSubject(
+        input.subjectKey,
+        "fetch inspection details",
+      );
       const handlers = handlersBySource.get(record.sourceId);
       if (!handlers?.getDetail) {
         throw new CompanionCommandError(

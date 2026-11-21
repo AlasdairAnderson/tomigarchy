@@ -408,11 +408,14 @@ export interface ThreadInspectionDetail {
   readonly artifacts: ReadonlyArray<ThreadArtifact>;
 }
 
-export interface GetThreadDetailInput {
-  readonly subjectKey: SubjectKey;
+export interface ThreadDetailTarget {
   readonly itemId?: string;
   readonly requestId?: string;
   readonly turnId?: string;
+}
+
+export interface GetThreadDetailInput extends ThreadDetailTarget {
+  readonly subjectKey: SubjectKey;
 }
 
 export interface OpenArtifactInput {

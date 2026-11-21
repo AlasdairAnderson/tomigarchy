@@ -518,6 +518,27 @@ describe("Thread inspection detail, external artifact launcher, and configurable
     });
     expect(removedDiffResp.ok).toBe(false);
 
+    // Non-existent binary in diffCommand or artifact opener returns an error instead of silently succeeding
+    await NodeFS.writeFile(
+      userSettingsFile,
+      JSON.stringify({ diffCommand: ["/nonexistent-tomigarchy-diff-binary-xyz"] }),
+      "utf8",
+    );
+    const badDiffResp = await sendSocketCommand(socketPath, {
+      command: "openDiff",
+      subjectId: formatSubjectKey(subjectKey),
+    });
+    expect(badDiffResp.ok).toBe(false);
+
+    process.env.TOMIGARCHY_ARTIFACT_OPENER = "/nonexistent-tomigarchy-opener-xyz";
+    const badOpenerResp = await sendSocketCommand(socketPath, {
+      command: "openArtifact",
+      subjectId: formatSubjectKey(subjectKey),
+      path: "docs/notes.md",
+    });
+    expect(badOpenerResp.ok).toBe(false);
+    process.env.TOMIGARCHY_ARTIFACT_OPENER = fakeOpener;
+
     // Verify zero raw diffs or commands leaked to snapshot.json and zero temp files added to workspace
     const diskSnapshot = FS.readFileSync(snapshotFile, "utf8");
     expect(diskSnapshot).not.toContain("+World");

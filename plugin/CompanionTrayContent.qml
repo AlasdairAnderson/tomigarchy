@@ -87,6 +87,80 @@ FocusScope {
     }
   }
 
+  component DetailCodeBlock: Column {
+    id: codeBlock
+    property string heading: ""
+    property string content: ""
+    property color textColor: Commons.Color.foreground
+    property color boxColor: Qt.rgba(0, 0, 0, 0.25)
+    property bool showOpenDiffAction: false
+    property string subjectId: ""
+
+    visible: Boolean(codeBlock.content)
+    width: parent ? parent.width : 0
+    spacing: Style.space(2)
+
+    Row {
+      width: parent.width
+      spacing: Style.space(6)
+
+      Text {
+        text: codeBlock.heading
+        color: Commons.Color.muted
+        font.family: root.uiFont
+        font.pixelSize: Style.font.caption
+        font.bold: true
+        anchors.verticalCenter: parent.verticalCenter
+      }
+
+      Rectangle {
+        visible: codeBlock.showOpenDiffAction && root.hasDiffCommand
+        height: Style.space(18)
+        width: codeBlockDiffTxt.implicitWidth + Style.space(10)
+        radius: Style.space(3)
+        color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.18)
+        border.width: 1
+        border.color: Commons.Color.accent
+
+        Text {
+          id: codeBlockDiffTxt
+          anchors.centerIn: parent
+          text: "Open diff"
+          color: Commons.Color.accent
+          font.family: root.uiFont
+          font.pixelSize: Style.font.caption
+          font.bold: true
+        }
+
+        MouseArea {
+          anchors.fill: parent
+          cursorShape: Qt.PointingHandCursor
+          onClicked: root.openDiff(codeBlock.subjectId)
+        }
+      }
+    }
+
+    Rectangle {
+      width: parent.width
+      implicitHeight: codeBlockTxt.implicitHeight + Style.space(8)
+      radius: Style.space(4)
+      color: codeBlock.boxColor
+
+      Text {
+        id: codeBlockTxt
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: Style.space(4)
+        text: codeBlock.content
+        color: codeBlock.textColor
+        font.family: root.monoFont
+        font.pixelSize: Style.font.caption
+        wrapMode: Text.WrapAnywhere
+      }
+    }
+  }
+
   component InspectionDetailPanel: Rectangle {
     id: detailPanel
     property var detailState: null
@@ -151,138 +225,23 @@ FocusScope {
         }
       }
 
-      Column {
-        visible: Boolean(detailPanel.detailData && detailPanel.detailData.command)
-        width: parent.width
-        spacing: Style.space(2)
-
-        Text {
-          text: "COMMAND"
-          color: Commons.Color.muted
-          font.family: root.uiFont
-          font.pixelSize: Style.font.caption
-          font.bold: true
-        }
-
-        Rectangle {
-          width: parent.width
-          implicitHeight: cmdText.implicitHeight + Style.space(8)
-          radius: Style.space(4)
-          color: Qt.rgba(0, 0, 0, 0.25)
-
-          Text {
-            id: cmdText
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.margins: Style.space(4)
-            text: detailPanel.detailData && detailPanel.detailData.command ? detailPanel.detailData.command : ""
-            color: Commons.Color.foreground
-            font.family: root.monoFont
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.WrapAnywhere
-          }
-        }
+      DetailCodeBlock {
+        heading: "COMMAND"
+        content: detailPanel.detailData && detailPanel.detailData.command ? detailPanel.detailData.command : ""
       }
 
-      Column {
-        visible: Boolean(detailPanel.detailData && detailPanel.detailData.diff)
-        width: parent.width
-        spacing: Style.space(2)
-
-        Row {
-          width: parent.width
-          spacing: Style.space(6)
-
-          Text {
-            text: "DIFF"
-            color: Commons.Color.muted
-            font.family: root.uiFont
-            font.pixelSize: Style.font.caption
-            font.bold: true
-            anchors.verticalCenter: parent.verticalCenter
-          }
-
-          Rectangle {
-            visible: detailPanel.showOpenDiffAction && root.hasDiffCommand
-            height: Style.space(18)
-            width: detailDiffBtnTxt.implicitWidth + Style.space(10)
-            radius: Style.space(3)
-            color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.18)
-            border.width: 1
-            border.color: Commons.Color.accent
-
-            Text {
-              id: detailDiffBtnTxt
-              anchors.centerIn: parent
-              text: "Open diff"
-              color: Commons.Color.accent
-              font.family: root.uiFont
-              font.pixelSize: Style.font.caption
-              font.bold: true
-            }
-
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
-              onClicked: root.openDiff(detailPanel.subjectId)
-            }
-          }
-        }
-
-        Rectangle {
-          width: parent.width
-          implicitHeight: diffText.implicitHeight + Style.space(8)
-          radius: Style.space(4)
-          color: Qt.rgba(0, 0, 0, 0.25)
-
-          Text {
-            id: diffText
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.margins: Style.space(4)
-            text: detailPanel.detailData && detailPanel.detailData.diff ? detailPanel.detailData.diff : ""
-            color: Commons.Color.foreground
-            font.family: root.monoFont
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.WrapAnywhere
-          }
-        }
+      DetailCodeBlock {
+        heading: "DIFF"
+        content: detailPanel.detailData && detailPanel.detailData.diff ? detailPanel.detailData.diff : ""
+        showOpenDiffAction: detailPanel.showOpenDiffAction
+        subjectId: detailPanel.subjectId
       }
 
-      Column {
-        visible: Boolean(detailPanel.detailData && detailPanel.detailData.output)
-        width: parent.width
-        spacing: Style.space(2)
-
-        Text {
-          text: "OUTPUT"
-          color: Commons.Color.muted
-          font.family: root.uiFont
-          font.pixelSize: Style.font.caption
-          font.bold: true
-        }
-
-        Rectangle {
-          width: parent.width
-          implicitHeight: outText.implicitHeight + Style.space(8)
-          radius: Style.space(4)
-          color: Qt.rgba(0, 0, 0, 0.2)
-
-          Text {
-            id: outText
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.margins: Style.space(4)
-            text: detailPanel.detailData && detailPanel.detailData.output ? detailPanel.detailData.output : ""
-            color: Commons.Color.muted
-            font.family: root.monoFont
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.WrapAnywhere
-          }
-        }
+      DetailCodeBlock {
+        heading: "OUTPUT"
+        content: detailPanel.detailData && detailPanel.detailData.output ? detailPanel.detailData.output : ""
+        textColor: Commons.Color.muted
+        boxColor: Qt.rgba(0, 0, 0, 0.2)
       }
 
       Column {

@@ -18,6 +18,7 @@ import type {
   CompanionCommandResult,
   CompanionProviderSetupMode,
   CompanionSnapshot,
+  GetThreadDetailInput,
   MutateProviderInstanceInput,
   PromptDeliveryMode,
   ProviderInstanceEnvironmentEntry,
@@ -240,12 +241,7 @@ export function decodeGetHistoryRequest(req: Record<string, unknown>): {
   };
 }
 
-export function decodeGetDetailRequest(req: Record<string, unknown>): {
-  subjectKey: SubjectKey;
-  itemId?: string;
-  requestId?: string;
-  turnId?: string;
-} {
+export function decodeGetDetailRequest(req: Record<string, unknown>): GetThreadDetailInput {
   const subjectKey = parseSubjectKeyFromRequest(req);
   const itemId = typeof req.itemId === "string" ? req.itemId.trim() : "";
   const requestId = typeof req.requestId === "string" ? req.requestId.trim() : "";

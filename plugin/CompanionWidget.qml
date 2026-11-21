@@ -126,7 +126,10 @@ Panel {
     interval: 3000
     running: true
     repeat: true
-    onTriggered: snapshotView.reload()
+    onTriggered: {
+      snapshotView.reload()
+      settingsView.reload()
+    }
   }
 
   function handleSnapshotMissing() {
@@ -352,6 +355,7 @@ Panel {
     proc.command = ["bash", "-c", script, root.settingsPath, updatesPayload, fallbackPayload]
     proc.onExited.connect(function(code) {
       proc.destroy()
+      settingsView.reload()
     })
     proc.running = true
   }
@@ -443,6 +447,7 @@ Panel {
   function openChat(subjectId) {
     var id = subjectId ? String(subjectId) : ""
     root.selectedChatId = id
+    settingsView.reload()
     if (id !== "") {
       fetchChatHistory(id, "", false)
     }
@@ -556,20 +561,6 @@ Panel {
 
   function reloadUserSettings() {
     settingsView.reload()
-  }
-
-  function isDetailExpanded(target) {
-    if (!target || !target.subjectId || !root.expandedDetailKeys) return false
-    var key = Loader.detailCacheKey(target)
-    return root.expandedDetailKeys[key] === true
-  }
-
-  function getDetailState(target) {
-    if (!target || !target.subjectId || !root.detailsByKey) {
-      return { loading: false, error: "", detail: null }
-    }
-    var key = Loader.detailCacheKey(target)
-    return root.detailsByKey[key] || { loading: false, error: "", detail: null }
   }
 
   function toggleDetail(target) {
