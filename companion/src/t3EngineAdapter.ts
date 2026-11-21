@@ -52,13 +52,9 @@ import { resolveServerConfig } from "../../vendor/t3code/apps/server/src/cli/con
 import * as ServerConfig from "../../vendor/t3code/apps/server/src/config.ts";
 import { runServer } from "../../vendor/t3code/apps/server/src/server.ts";
 import { createCompanion, formatSubjectKey, normalizeAnswerMap } from "./companion.ts";
+import { normalizeWorkspaceRelativePath, sanitizeThreadArtifacts } from "./launchers.ts";
 import { inferProviderId } from "./providerIdentity.ts";
-import {
-  normalizeWorkspaceRelativePath,
-  redactSecrets,
-  sanitizeDisplayLabel,
-  sanitizeThreadArtifacts,
-} from "./privacy.ts";
+import { redactSecrets, sanitizeDisplayLabel } from "./privacy.ts";
 import {
   type AttentionRequest,
   type Companion,
@@ -584,47 +580,179 @@ function resolveThreadWorkspaceDir(
   return NodePath.resolve(candidate);
 }
 
+interface ExtractedItemPayload {
+  readonly command?: string;
+  readonly output?: string;
+  readonly diff?: string;
+  readonly artifacts: ReadonlyArray<ThreadArtifact>;
+}
+
+const INSPECTABLE_TOOL_ITEM_TYPES: ReadonlySet<string> = new Set([
+  "command_execution",
+  "file_change",
+  "checkpoint",
+  "dynamic_tool",
+]);
+
+function extractItemPayload(item: any, workspaceDir?: string): ExtractedItemPayload {
+  if (!item || typeof item !== "object" || typeof item.type !== "string") {
+    return { artifacts: [] };
+  }
+  switch (item.type) {
+    case "command_execution": {
+      const command =
+        typeof item.input === "string" && item.input.trim().length > 0 ? item.input : undefined;
+      const output =
+        typeof item.output === "string" && item.output.trim().length > 0 ? item.output : undefined;
+      return {
+        ...(command !== undefined ? { command } : {}),
+        ...(output !== undefined ? { output } : {}),
+        artifacts: [],
+      };
+    }
+    case "file_change": {
+      const rawArtifacts: ThreadArtifact[] = [];
+      if (Array.isArray(item.changes) && item.changes.length > 0) {
+        for (const change of item.changes) {
+          if (change && typeof change.path === "string") {
+            rawArtifacts.push({
+              path: change.path,
+              ...(typeof change.operation === "string" ? { operation: change.operation } : {}),
+            });
+          }
+        }
+      }
+      if (typeof item.fileName === "string") {
+        rawArtifacts.push({
+          path: item.fileName,
+          ...(typeof item.additions === "number" ? { additions: item.additions } : {}),
+          ...(typeof item.deletions === "number" ? { deletions: item.deletions } : {}),
+        });
+      }
+      const diff = extractFileChangeDiff(item, workspaceDir);
+      return {
+        ...(diff !== undefined ? { diff } : {}),
+        artifacts: sanitizeThreadArtifacts(rawArtifacts, workspaceDir),
+      };
+    }
+    case "checkpoint": {
+      const rawArtifacts: ThreadArtifact[] = [];
+      if (Array.isArray(item.files)) {
+        for (const file of item.files) {
+          if (file && typeof file.path === "string") {
+            rawArtifacts.push({
+              path: file.path,
+              ...(typeof file.kind === "string" ? { operation: file.kind } : {}),
+              ...(typeof file.additions === "number" ? { additions: file.additions } : {}),
+              ...(typeof file.deletions === "number" ? { deletions: file.deletions } : {}),
+            });
+          }
+        }
+      }
+      return {
+        artifacts: sanitizeThreadArtifacts(rawArtifacts, workspaceDir),
+      };
+    }
+    case "dynamic_tool": {
+      const rawArtifacts: ThreadArtifact[] =
+        typeof item.viewedImagePath === "string"
+          ? [{ path: item.viewedImagePath, operation: "view" }]
+          : [];
+      const command = stringifyToolValue(item.input);
+      const output = stringifyToolValue(item.output);
+      return {
+        ...(command !== undefined ? { command } : {}),
+        ...(output !== undefined ? { output } : {}),
+        artifacts: sanitizeThreadArtifacts(rawArtifacts, workspaceDir),
+      };
+    }
+    default:
+      return { artifacts: [] };
+  }
+}
+
 function extractArtifactsFromTurnItem(
   item: any,
   workspaceDir?: string,
 ): ReadonlyArray<ThreadArtifact> {
-  if (!item || typeof item !== "object") return [];
-  const raw: ThreadArtifact[] = [];
+  return extractItemPayload(item, workspaceDir).artifacts;
+}
 
-  if (item.type === "file_change") {
-    if (Array.isArray(item.changes) && item.changes.length > 0) {
-      for (const change of item.changes) {
-        if (change && typeof change.path === "string") {
-          raw.push({
-            path: change.path,
-            ...(typeof change.operation === "string" ? { operation: change.operation } : {}),
-          });
-        }
-      }
-    }
-    if (typeof item.fileName === "string") {
-      raw.push({
-        path: item.fileName,
-        ...(typeof item.additions === "number" ? { additions: item.additions } : {}),
-        ...(typeof item.deletions === "number" ? { deletions: item.deletions } : {}),
-      });
-    }
-  } else if (item.type === "checkpoint" && Array.isArray(item.files)) {
-    for (const file of item.files) {
-      if (file && typeof file.path === "string") {
-        raw.push({
-          path: file.path,
-          ...(typeof file.kind === "string" ? { operation: file.kind } : {}),
-          ...(typeof file.additions === "number" ? { additions: file.additions } : {}),
-          ...(typeof file.deletions === "number" ? { deletions: file.deletions } : {}),
-        });
-      }
-    }
-  } else if (item.type === "dynamic_tool" && typeof item.viewedImagePath === "string") {
-    raw.push({ path: item.viewedImagePath, operation: "view" });
+export type CheckpointDiffQuery =
+  | { readonly kind: "turn"; readonly fromTurnCount: number; readonly toTurnCount: number }
+  | { readonly kind: "full"; readonly toTurnCount: number }
+  | null;
+
+/**
+ * Determines which checkpoint diff RPC (if any) matches the requested inspection target.
+ * Never falls back to an earlier turn's checkpoint when a specific turnId has no checkpoint yet.
+ */
+export function resolveCheckpointDiffQuery(input: {
+  readonly checkpoints: ReadonlyArray<any>;
+  readonly items: ReadonlyArray<any>;
+  readonly itemId?: string | undefined;
+  readonly requestId?: string | undefined;
+  readonly turnId?: string | undefined;
+}): CheckpointDiffQuery {
+  if (!Array.isArray(input.checkpoints) || input.checkpoints.length === 0) {
+    return null;
   }
 
-  return sanitizeThreadArtifacts(raw, workspaceDir);
+  const checkpointTurnQuery = (cp: any): CheckpointDiffQuery => {
+    const ordinal = cp?.appRunOrdinal;
+    if (typeof ordinal !== "number" || !Number.isInteger(ordinal) || ordinal < 1) {
+      return null;
+    }
+    return {
+      kind: "turn",
+      fromTurnCount: Math.max(0, ordinal - 1),
+      toTurnCount: ordinal,
+    };
+  };
+
+  if (input.itemId) {
+    const rawMatch = input.items.find((rawRow) => {
+      const inner = rawRow && typeof rawRow === "object" && "item" in rawRow ? rawRow.item : rawRow;
+      return rawRow?.sourceItemId === input.itemId || inner?.id === input.itemId;
+    });
+    const inner = rawMatch && typeof rawMatch === "object" && "item" in rawMatch ? rawMatch.item : rawMatch;
+    if (inner?.type === "checkpoint") {
+      const matchedCp = input.checkpoints.find(
+        (c) =>
+          (inner.checkpointId && c?.id === inner.checkpointId) ||
+          (inner.runId && c?.runId === inner.runId),
+      );
+      return matchedCp ? checkpointTurnQuery(matchedCp) : null;
+    }
+    // For a specific non-checkpoint item (e.g. file_change/command/approval), only match its exact runId if present
+    const targetRunId = inner?.runId ?? input.turnId;
+    if (!targetRunId) return null;
+    const matchedCp = input.checkpoints.find((c) => c?.runId === targetRunId);
+    return matchedCp ? checkpointTurnQuery(matchedCp) : null;
+  }
+
+  if (input.turnId) {
+    const matchedCp = input.checkpoints.find((c) => c?.runId === input.turnId);
+    return matchedCp ? checkpointTurnQuery(matchedCp) : null;
+  }
+
+  if (input.requestId) {
+    const rawMatch = input.items.find((rawRow) => {
+      const inner = rawRow && typeof rawRow === "object" && "item" in rawRow ? rawRow.item : rawRow;
+      return inner?.requestId === input.requestId || inner?.id === input.requestId;
+    });
+    const inner = rawMatch && typeof rawMatch === "object" && "item" in rawMatch ? rawMatch.item : rawMatch;
+    if (!inner?.runId) return null;
+    const matchedCp = input.checkpoints.find((c) => c?.runId === inner.runId);
+    return matchedCp ? checkpointTurnQuery(matchedCp) : null;
+  }
+
+  const latestCp = input.checkpoints[input.checkpoints.length - 1];
+  const latestOrdinal = latestCp?.appRunOrdinal;
+  if (typeof latestOrdinal !== "number" || !Number.isInteger(latestOrdinal) || latestOrdinal < 1) {
+    return null;
+  }
+  return { kind: "full", toTurnCount: latestOrdinal };
 }
 
 function formatOldNewDiff(
@@ -723,12 +851,7 @@ export function extractThreadInspectionDetail(input: {
     const operation = typeof item.requestKind === "string" ? item.requestKind : "permission";
     const nativeId = item.nativeItemRef?.nativeId;
     const linked = unwrapped.filter(({ id, item: candidate }) => {
-      if (id === target.id) return false;
-      if (
-        candidate.type !== "command_execution" &&
-        candidate.type !== "file_change" &&
-        candidate.type !== "dynamic_tool"
-      ) {
+      if (id === target.id || !INSPECTABLE_TOOL_ITEM_TYPES.has(candidate.type)) {
         return false;
       }
       if (nativeId && candidate.nativeItemRef?.nativeId === nativeId) return true;
@@ -743,24 +866,11 @@ export function extractThreadInspectionDetail(input: {
     const rawArtifacts: ThreadArtifact[] = [];
 
     for (const { item: sib } of linked) {
-      if (sib.type === "command_execution") {
-        if (typeof sib.input === "string" && sib.input.trim().length > 0) {
-          linkedCommands.push(sib.input);
-        }
-        if (typeof sib.output === "string" && sib.output.trim().length > 0) {
-          linkedOutputs.push(sib.output);
-        }
-      } else if (sib.type === "file_change") {
-        const diff = extractFileChangeDiff(sib, input.workspaceDir);
-        if (diff) linkedDiffs.push(diff);
-        rawArtifacts.push(...extractArtifactsFromTurnItem(sib, input.workspaceDir));
-      } else if (sib.type === "dynamic_tool") {
-        rawArtifacts.push(...extractArtifactsFromTurnItem(sib, input.workspaceDir));
-        const toolIn = stringifyToolValue(sib.input);
-        if (toolIn) linkedCommands.push(toolIn);
-        const toolOut = stringifyToolValue(sib.output);
-        if (toolOut) linkedOutputs.push(toolOut);
-      }
+      const payload = extractItemPayload(sib, input.workspaceDir);
+      if (payload.command) linkedCommands.push(payload.command);
+      if (payload.output) linkedOutputs.push(payload.output);
+      if (payload.diff) linkedDiffs.push(payload.diff);
+      rawArtifacts.push(...payload.artifacts);
     }
 
     const rawPromptParts: string[] = [];
@@ -837,65 +947,43 @@ export function extractThreadInspectionDetail(input: {
     if (item.type === "approval_request" || item.type === "user_input_request") {
       return buildAttentionDetail(match);
     }
-    if (item.type === "command_execution") {
-      const cmd = typeof item.input === "string" ? item.input : "";
-      const out = typeof item.output === "string" && item.output.length > 0 ? item.output : undefined;
-      return {
-        subjectId: input.subjectId,
-        kind: "command_execution",
-        itemId: id,
-        ...(turnId ? { turnId } : {}),
-        summary: sanitizeDisplayLabel(item.title || cmd || "Command execution", "Command execution"),
-        ...(cmd ? { command: redactSecrets(cmd) } : {}),
-        ...(out ? { output: redactSecrets(out) } : {}),
-        artifacts: [],
-      };
+    if (!INSPECTABLE_TOOL_ITEM_TYPES.has(item.type)) {
+      return null;
     }
-    if (item.type === "file_change") {
-      const artifacts = extractArtifactsFromTurnItem(item, input.workspaceDir);
-      const diffText = extractFileChangeDiff(item, input.workspaceDir) ?? input.fallbackDiff;
-      const labelTarget = artifacts[0]?.path ?? (typeof item.fileName === "string" ? item.fileName : "file");
-      return {
-        subjectId: input.subjectId,
-        kind: "file_change",
-        itemId: id,
-        ...(turnId ? { turnId } : {}),
-        summary: sanitizeDisplayLabel(`Edited ${labelTarget}`, "Edited file"),
-        ...(diffText ? { diff: redactSecrets(diffText) } : {}),
-        artifacts,
-      };
-    }
-    if (item.type === "checkpoint") {
-      const artifacts = extractArtifactsFromTurnItem(item, input.workspaceDir);
-      return {
-        subjectId: input.subjectId,
-        kind: "turn_change",
-        itemId: id,
-        ...(turnId ? { turnId } : {}),
-        summary: sanitizeDisplayLabel(
-          artifacts.length > 0 ? `Changed ${artifacts.length} file${artifacts.length === 1 ? "" : "s"}` : "Turn changes",
-          "Turn changes",
-        ),
-        ...(input.fallbackDiff ? { diff: redactSecrets(input.fallbackDiff) } : {}),
-        artifacts,
-      };
-    }
-    if (item.type === "dynamic_tool") {
-      const artifacts = extractArtifactsFromTurnItem(item, input.workspaceDir);
-      const toolInput = stringifyToolValue(item.input);
-      const toolOutput = stringifyToolValue(item.output);
-      return {
-        subjectId: input.subjectId,
-        kind: "artifact",
-        itemId: id,
-        ...(turnId ? { turnId } : {}),
-        summary: sanitizeDisplayLabel(item.toolName || item.title || "Tool activity", "Tool activity"),
-        ...(toolInput ? { command: redactSecrets(toolInput) } : {}),
-        ...(toolOutput ? { output: redactSecrets(toolOutput) } : {}),
-        artifacts,
-      };
-    }
-    return null;
+
+    const payload = extractItemPayload(item, input.workspaceDir);
+    const kindByType: Record<string, InspectionDetailKind> = {
+      command_execution: "command_execution",
+      file_change: "file_change",
+      checkpoint: "turn_change",
+      dynamic_tool: "artifact",
+    };
+    const detailKind = kindByType[item.type] ?? "artifact";
+    const diffText =
+      payload.diff ??
+      (item.type === "file_change" || item.type === "checkpoint" ? input.fallbackDiff : undefined);
+    const summaryRaw =
+      item.type === "command_execution"
+        ? item.title || payload.command || "Command execution"
+        : item.type === "file_change"
+          ? `Edited ${payload.artifacts[0]?.path ?? (typeof item.fileName === "string" ? item.fileName : "file")}`
+          : item.type === "checkpoint"
+            ? payload.artifacts.length > 0
+              ? `Changed ${payload.artifacts.length} file${payload.artifacts.length === 1 ? "" : "s"}`
+              : "Turn changes"
+            : item.toolName || item.title || "Tool activity";
+
+    return {
+      subjectId: input.subjectId,
+      kind: detailKind,
+      itemId: id,
+      ...(turnId ? { turnId } : {}),
+      summary: sanitizeDisplayLabel(summaryRaw, "Details"),
+      ...(payload.command ? { command: redactSecrets(payload.command) } : {}),
+      ...(payload.output ? { output: redactSecrets(payload.output) } : {}),
+      ...(diffText ? { diff: redactSecrets(diffText) } : {}),
+      artifacts: payload.artifacts,
+    };
   }
 
   // Turn-wide or thread-wide change inspection
@@ -907,17 +995,11 @@ export function extractThreadInspectionDetail(input: {
   const rawArtifacts: ThreadArtifact[] = [];
 
   for (const { item } of scoped) {
-    if (item.type === "file_change") {
-      const diff = extractFileChangeDiff(item, input.workspaceDir);
-      if (diff) diffs.push(diff);
-      rawArtifacts.push(...extractArtifactsFromTurnItem(item, input.workspaceDir));
-    } else if (item.type === "checkpoint") {
-      rawArtifacts.push(...extractArtifactsFromTurnItem(item, input.workspaceDir));
-    } else if (item.type === "dynamic_tool") {
-      rawArtifacts.push(...extractArtifactsFromTurnItem(item, input.workspaceDir));
-    } else if (item.type === "command_execution" && typeof item.input === "string" && item.input.trim()) {
-      commands.push(item.input);
-    }
+    if (!INSPECTABLE_TOOL_ITEM_TYPES.has(item.type)) continue;
+    const payload = extractItemPayload(item, input.workspaceDir);
+    if (payload.diff) diffs.push(payload.diff);
+    if (item.type === "command_execution" && payload.command) commands.push(payload.command);
+    rawArtifacts.push(...payload.artifacts);
   }
 
   const artifacts = sanitizeThreadArtifacts(rawArtifacts, input.workspaceDir);
@@ -2569,30 +2651,32 @@ export async function startCompanionRuntime(
 
       let fallbackDiff: string | undefined;
       const checkpoints: any[] = Array.isArray(projection?.checkpoints) ? projection.checkpoints : [];
-      if (checkpoints.length > 0) {
+      const diffQuery = resolveCheckpointDiffQuery({
+        checkpoints,
+        items: dedupedItems,
+        ...(input.itemId !== undefined ? { itemId: input.itemId } : {}),
+        ...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
+        ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
+      });
+      if (diffQuery !== null) {
         try {
-          const targetCheckpoint = input.turnId
-            ? checkpoints.find((c: any) => c.runId === input.turnId)
-            : checkpoints[checkpoints.length - 1];
-          const toTurnCount = targetCheckpoint?.appRunOrdinal ?? checkpoints.length;
-          if (typeof toTurnCount === "number" && toTurnCount >= 1) {
-            const diffResult: any = input.turnId
+          const diffResult: any =
+            diffQuery.kind === "turn"
               ? await Effect.runPromise(
                   rpcClient["orchestration.getTurnDiff"]({
                     threadId,
-                    fromTurnCount: Math.max(0, toTurnCount - 1),
-                    toTurnCount,
+                    fromTurnCount: diffQuery.fromTurnCount,
+                    toTurnCount: diffQuery.toTurnCount,
                   }),
                 )
               : await Effect.runPromise(
                   rpcClient["orchestration.getFullThreadDiff"]({
                     threadId,
-                    toTurnCount,
+                    toTurnCount: diffQuery.toTurnCount,
                   }),
                 );
-            if (typeof diffResult?.diff === "string" && diffResult.diff.trim().length > 0) {
-              fallbackDiff = diffResult.diff;
-            }
+          if (typeof diffResult?.diff === "string" && diffResult.diff.trim().length > 0) {
+            fallbackDiff = diffResult.diff;
           }
         } catch {
           /* Checkpoint diff unavailable (e.g. non-git workspace); fall back to inline item diffs */

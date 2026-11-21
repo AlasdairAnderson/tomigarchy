@@ -338,11 +338,6 @@ if grep -q "COMPANION PLUGIN DUAL-SURFACE SMOKE PASS" "$TEST_DIR/log"; then
     echo "=== Privacy failure: history, drafts, or raw diffs/commands leaked to disk ==="
     exit 1
   fi
-  if [[ -f "$TEST_DIR/home/.config/tomigarchy/settings.json" ]] && ! grep -q '"diffCommand"' "$TEST_DIR/home/.config/tomigarchy/settings.json"; then
-    echo "=== Settings regression: diffCommand was not preserved in settings.json ==="
-    cat "$TEST_DIR/home/.config/tomigarchy/settings.json"
-    exit 1
-  fi
   if grep -rniE "t3 code|t3code|t3\.code" "$REPO_DIR/plugin/"; then
     echo "=== Policy failure: UI plugin must contain zero links or references to T3 Code App ==="
     exit 1

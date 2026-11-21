@@ -43,7 +43,7 @@ Panel {
   property var expandedDetailKeys: ({})
   property var userSettings: ({})
   readonly property var activeChats: Loader.getActiveChats(root.snapshot)
-  readonly property bool hasDiffCommand: Loader.hasConfiguredDiffCommand(root.userSettings, root.snapshot)
+  readonly property bool hasDiffCommand: Loader.hasConfiguredDiffCommand(root.userSettings)
 
   // Avatar pack inventory
   property var availablePacks: []
@@ -332,19 +332,24 @@ Panel {
   }
 
   function performSaveSettings() {
-    // Enforce 0700 dir and 0600 file permissions matching ADR-0004 while preserving user keys (e.g. diffCommand)
-    var merged = Loader.mergeSettingsPayload(root.userSettings, {
+    // Enforce 0700 dir and 0600 file permissions matching ADR-0004 while preserving user keys on disk (e.g. diffCommand)
+    var updates = {
       avatarPack: root.selectedAvatarId,
       detached: root.detached,
       petX: root.petX,
       petY: root.petY,
       petScreenName: root.petScreen && root.petScreen.name ? root.petScreen.name : ""
-    })
+    }
+    var merged = Loader.mergeSettingsPayload(root.userSettings, updates)
     root.userSettings = merged
-    var payload = JSON.stringify(merged)
+    var updatesPayload = JSON.stringify(updates)
+    var fallbackPayload = JSON.stringify(merged)
     var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    var script = "mkdir -m 700 -p \"$(dirname \"$0\")\" 2>/dev/null && (umask 077 && printf '%s\\n' \"$1\" > \"$0\")"
-    proc.command = ["bash", "-c", script, root.settingsPath, payload]
+    var script = 'mkdir -m 700 -p "$(dirname "$0")" 2>/dev/null && ' +
+      'if command -v node >/dev/null 2>&1; then ' +
+      'node -e \'const fs=require("node:fs");const p=process.argv[1],u=JSON.parse(process.argv[2]);let c={};try{const d=JSON.parse(fs.readFileSync(p,"utf8"));if(d&&typeof d==="object"&&!Array.isArray(d))c=d;}catch{}const m=Object.assign({},c,u);const t=p+"."+process.pid+".tmp";fs.writeFileSync(t,JSON.stringify(m)+"\\n",{mode:0o600});fs.renameSync(t,p);\' "$0" "$1"; ' +
+      'else (umask 077 && printf \'%s\\n\' "$2" > "$0"); fi'
+    proc.command = ["bash", "-c", script, root.settingsPath, updatesPayload, fallbackPayload]
     proc.onExited.connect(function(code) {
       proc.destroy()
     })
@@ -553,23 +558,23 @@ Panel {
     settingsView.reload()
   }
 
-  function isDetailExpanded(subjectId, itemId, requestId, turnId) {
-    if (!subjectId || !root.expandedDetailKeys) return false
-    var key = Loader.detailCacheKey(subjectId, itemId, requestId, turnId)
+  function isDetailExpanded(target) {
+    if (!target || !target.subjectId || !root.expandedDetailKeys) return false
+    var key = Loader.detailCacheKey(target)
     return root.expandedDetailKeys[key] === true
   }
 
-  function getDetailState(subjectId, itemId, requestId, turnId) {
-    if (!subjectId || !root.detailsByKey) {
+  function getDetailState(target) {
+    if (!target || !target.subjectId || !root.detailsByKey) {
       return { loading: false, error: "", detail: null }
     }
-    var key = Loader.detailCacheKey(subjectId, itemId, requestId, turnId)
+    var key = Loader.detailCacheKey(target)
     return root.detailsByKey[key] || { loading: false, error: "", detail: null }
   }
 
-  function toggleDetail(subjectId, itemId, requestId, turnId) {
-    if (!subjectId) return
-    var key = Loader.detailCacheKey(subjectId, itemId, requestId, turnId)
+  function toggleDetail(target) {
+    if (!target || !target.subjectId) return
+    var key = Loader.detailCacheKey(target)
     var nextExpanded = cloneObj(root.expandedDetailKeys)
     if (nextExpanded[key] === true) {
       delete nextExpanded[key]
@@ -578,12 +583,12 @@ Panel {
     }
     nextExpanded[key] = true
     root.expandedDetailKeys = nextExpanded
-    fetchDetail(subjectId, itemId, requestId, turnId)
+    fetchDetail(target)
   }
 
-  function fetchDetail(subjectId, itemId, requestId, turnId) {
-    if (!subjectId) return
-    var key = Loader.detailCacheKey(subjectId, itemId, requestId, turnId)
+  function fetchDetail(target) {
+    if (!target || !target.subjectId) return
+    var key = Loader.detailCacheKey(target)
     var curMap = cloneObj(root.detailsByKey)
     var existing = curMap[key] || { loading: false, error: "", detail: null }
     if (existing.loading) return
@@ -595,15 +600,15 @@ Panel {
     }
     root.detailsByKey = curMap
 
-    var args = ["detail", subjectId]
-    if (itemId && String(itemId).trim() !== "") {
-      args.push("--item-id=" + String(itemId).trim())
+    var args = ["detail", String(target.subjectId)]
+    if (target.itemId && String(target.itemId).trim() !== "") {
+      args.push("--item-id=" + String(target.itemId).trim())
     }
-    if (requestId && String(requestId).trim() !== "") {
-      args.push("--request-id=" + String(requestId).trim())
+    if (target.requestId && String(target.requestId).trim() !== "") {
+      args.push("--request-id=" + String(target.requestId).trim())
     }
-    if (turnId && String(turnId).trim() !== "") {
-      args.push("--turn-id=" + String(turnId).trim())
+    if (target.turnId && String(target.turnId).trim() !== "") {
+      args.push("--turn-id=" + String(target.turnId).trim())
     }
 
     var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)

@@ -23,7 +23,7 @@ FocusScope {
   readonly property bool detached: controller ? controller.detached : false
   readonly property string uiFont: controller && controller.bar ? controller.bar.fontFamily : Style.font.family
   readonly property string monoFont: Style.font && Style.font.mono ? Style.font.mono : "monospace"
-  readonly property bool hasDiffCommand: controller ? Boolean(controller.hasDiffCommand) : Loader.hasConfiguredDiffCommand(null, root.snapshot)
+  readonly property bool hasDiffCommand: controller ? Boolean(controller.hasDiffCommand) : false
   readonly property var detailsByKey: controller ? controller.detailsByKey : localDetailsByKey
   readonly property var expandedDetailKeys: controller ? controller.expandedDetailKeys : localExpandedDetailKeys
 
@@ -48,6 +48,43 @@ FocusScope {
       next.push(inputItem)
     }
     root.focusedTextInputs = next
+  }
+
+  component ArtifactChip: Rectangle {
+    id: artifactChip
+    property string subjectId: ""
+    property string artifactPath: ""
+    property bool compact: false
+    objectName: "artifactOpenBtn"
+
+    height: compact ? Style.space(18) : Style.space(20)
+    width: Math.min(parent ? parent.width : Style.space(200), artifactChipTxt.implicitWidth + (compact ? Style.space(10) : Style.space(12)))
+    radius: compact ? Style.space(3) : Style.space(4)
+    color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, compact ? 0.12 : 0.14)
+    border.width: 1
+    border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, compact ? 0.3 : 0.35)
+
+    Text {
+      id: artifactChipTxt
+      anchors.centerIn: parent
+      width: Math.min(implicitWidth, parent.width - Style.space(8))
+      text: "↗ " + artifactChip.artifactPath
+      color: Commons.Color.accent
+      font.family: root.uiFont
+      font.pixelSize: Style.font.caption
+      elide: Text.ElideMiddle
+      maximumLineCount: 1
+    }
+
+    MouseArea {
+      anchors.fill: parent
+      cursorShape: Qt.PointingHandCursor
+      onClicked: {
+        if (artifactChip.artifactPath) {
+          root.openArtifact(artifactChip.subjectId, artifactChip.artifactPath)
+        }
+      }
+    }
   }
 
   component InspectionDetailPanel: Rectangle {
@@ -268,37 +305,10 @@ FocusScope {
           Repeater {
             model: detailPanel.artifactsList
 
-            Rectangle {
-              id: detailArtifactChip
+            ArtifactChip {
               required property var modelData
-              height: Style.space(20)
-              width: Math.min(parent.width, detailArtifactTxt.implicitWidth + Style.space(12))
-              radius: Style.space(4)
-              color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.14)
-              border.width: 1
-              border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.35)
-
-              Text {
-                id: detailArtifactTxt
-                anchors.centerIn: parent
-                width: Math.min(implicitWidth, parent.width - Style.space(8))
-                text: "↗ " + (detailArtifactChip.modelData ? detailArtifactChip.modelData.path : "")
-                color: Commons.Color.accent
-                font.family: root.uiFont
-                font.pixelSize: Style.font.caption
-                elide: Text.ElideMiddle
-                maximumLineCount: 1
-              }
-
-              MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                  if (detailArtifactChip.modelData && detailArtifactChip.modelData.path) {
-                    root.openArtifact(detailPanel.subjectId, detailArtifactChip.modelData.path)
-                  }
-                }
-              }
+              subjectId: detailPanel.subjectId
+              artifactPath: modelData ? modelData.path : ""
             }
           }
         }
@@ -315,18 +325,14 @@ FocusScope {
     readonly property bool isLive: Boolean(attnData && attnData.live === true)
     readonly property string targetRequestId: attnData && attnData.requestId ? String(attnData.requestId) : ""
     readonly property string targetTurnId: attnData && attnData.turnId ? String(attnData.turnId) : ""
-    readonly property bool expanded: root.isDetailExpanded(
-      root.effectiveSelectedChatId,
-      attnCard.entryItemId,
-      attnCard.targetRequestId,
-      attnCard.targetTurnId
-    )
-    readonly property var detailState: root.getDetailState(
-      root.effectiveSelectedChatId,
-      attnCard.entryItemId,
-      attnCard.targetRequestId,
-      attnCard.targetTurnId
-    )
+    readonly property var detailTarget: ({
+      subjectId: root.effectiveSelectedChatId,
+      itemId: attnCard.entryItemId,
+      requestId: attnCard.targetRequestId,
+      turnId: attnCard.targetTurnId
+    })
+    readonly property bool expanded: root.isDetailExpanded(attnCard.detailTarget)
+    readonly property var detailState: root.getDetailState(attnCard.detailTarget)
 
     width: parent ? parent.width : 0
     implicitHeight: visible ? (attnCol.implicitHeight + Style.space(12)) : 0
@@ -428,12 +434,7 @@ FocusScope {
           MouseArea {
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
-            onClicked: root.toggleDetail(
-              root.effectiveSelectedChatId,
-              attnCard.entryItemId,
-              attnCard.targetRequestId,
-              attnCard.targetTurnId
-            )
+            onClicked: root.toggleDetail(attnCard.detailTarget)
           }
         }
       }
@@ -702,28 +703,28 @@ FocusScope {
     }
   }
 
-  function isDetailExpanded(subjectId, itemId, requestId, turnId) {
-    if (!subjectId) return false
+  function isDetailExpanded(target) {
+    if (!target || !target.subjectId) return false
     var map = root.expandedDetailKeys
     if (!map) return false
-    var key = Loader.detailCacheKey(subjectId, itemId, requestId, turnId)
+    var key = Loader.detailCacheKey(target)
     return map[key] === true
   }
 
-  function getDetailState(subjectId, itemId, requestId, turnId) {
-    if (!subjectId) return { loading: false, error: "", detail: null }
+  function getDetailState(target) {
+    if (!target || !target.subjectId) return { loading: false, error: "", detail: null }
     var map = root.detailsByKey
-    var key = Loader.detailCacheKey(subjectId, itemId, requestId, turnId)
+    var key = Loader.detailCacheKey(target)
     return (map && map[key]) ? map[key] : { loading: false, error: "", detail: null }
   }
 
-  function toggleDetail(subjectId, itemId, requestId, turnId) {
-    if (!subjectId) return
+  function toggleDetail(target) {
+    if (!target || !target.subjectId) return
     if (controller && typeof controller.toggleDetail === "function") {
-      controller.toggleDetail(subjectId, itemId, requestId, turnId)
+      controller.toggleDetail(target)
       return
     }
-    var key = Loader.detailCacheKey(subjectId, itemId, requestId, turnId)
+    var key = Loader.detailCacheKey(target)
     var next = {}
     var keys = Object.keys(root.localExpandedDetailKeys || {})
     for (var i = 0; i < keys.length; i++) {
@@ -1972,18 +1973,14 @@ FocusScope {
               readonly property var entryArtifacts: Array.isArray(entryItem.modelData.artifacts)
                 ? entryItem.modelData.artifacts
                 : []
-              readonly property bool expanded: root.isDetailExpanded(
-                root.effectiveSelectedChatId,
-                entryItem.modelData.id || "",
-                "",
-                entryItem.modelData.turnId || ""
-              )
-              readonly property var detailState: root.getDetailState(
-                root.effectiveSelectedChatId,
-                entryItem.modelData.id || "",
-                "",
-                entryItem.modelData.turnId || ""
-              )
+              readonly property var detailTarget: ({
+                subjectId: root.effectiveSelectedChatId,
+                itemId: entryItem.modelData.id || "",
+                requestId: "",
+                turnId: entryItem.modelData.turnId || ""
+              })
+              readonly property bool expanded: root.isDetailExpanded(toolRow.detailTarget)
+              readonly property var detailState: root.getDetailState(toolRow.detailTarget)
 
               Rectangle {
                 width: parent.width
@@ -2055,12 +2052,7 @@ FocusScope {
                     MouseArea {
                       anchors.fill: parent
                       cursorShape: Qt.PointingHandCursor
-                      onClicked: root.toggleDetail(
-                        root.effectiveSelectedChatId,
-                        entryItem.modelData.id || "",
-                        "",
-                        entryItem.modelData.turnId || ""
-                      )
+                      onClicked: root.toggleDetail(toolRow.detailTarget)
                     }
                   }
                 }
@@ -2075,38 +2067,11 @@ FocusScope {
                 Repeater {
                   model: toolRow.entryArtifacts
 
-                  Rectangle {
-                    id: inlineArtifactChip
-                    objectName: "artifactOpenBtn"
+                  ArtifactChip {
                     required property var modelData
-                    height: Style.space(18)
-                    width: Math.min(parent.width, inlineArtifactTxt.implicitWidth + Style.space(10))
-                    radius: Style.space(3)
-                    color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.12)
-                    border.width: 1
-                    border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.3)
-
-                    Text {
-                      id: inlineArtifactTxt
-                      anchors.centerIn: parent
-                      width: Math.min(implicitWidth, parent.width - Style.space(8))
-                      text: "↗ " + (inlineArtifactChip.modelData ? inlineArtifactChip.modelData.path : "")
-                      color: Commons.Color.accent
-                      font.family: root.uiFont
-                      font.pixelSize: Style.font.caption
-                      elide: Text.ElideMiddle
-                      maximumLineCount: 1
-                    }
-
-                    MouseArea {
-                      anchors.fill: parent
-                      cursorShape: Qt.PointingHandCursor
-                      onClicked: {
-                        if (inlineArtifactChip.modelData && inlineArtifactChip.modelData.path) {
-                          root.openArtifact(root.effectiveSelectedChatId, inlineArtifactChip.modelData.path)
-                        }
-                      }
-                    }
+                    subjectId: root.effectiveSelectedChatId
+                    artifactPath: modelData ? modelData.path : ""
+                    compact: true
                   }
                 }
               }

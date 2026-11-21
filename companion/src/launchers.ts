@@ -1,0 +1,139 @@
+import * as ChildProcess from "node:child_process";
+import * as FS from "node:fs";
+import * as Path from "node:path";
+
+import { sanitizeOptionalLabel } from "./privacy.ts";
+import type { DiffCommandSpec, ThreadArtifact } from "./types.ts";
+
+/**
+ * Normalizes a candidate file path into a safe workspace-relative POSIX path.
+ * Rejects URLs, absolute paths outside workspaceDir, NUL bytes, and `..` traversal.
+ */
+export function normalizeWorkspaceRelativePath(
+  rawPath: string | undefined | null,
+  workspaceDir?: string,
+): string | undefined {
+  if (typeof rawPath !== "string") return undefined;
+  const trimmed = rawPath.trim();
+  if (trimmed.length === 0 || trimmed.includes("\0") || /[\r\n]/u.test(trimmed)) {
+    return undefined;
+  }
+  if (trimmed.includes("://") || /^[a-zA-Z]:/u.test(trimmed)) {
+    return undefined;
+  }
+
+  let candidate = trimmed;
+  if (Path.isAbsolute(candidate) || candidate.startsWith("\\")) {
+    if (!workspaceDir) return undefined;
+    const resolvedRoot = Path.resolve(workspaceDir);
+    const resolvedTarget = Path.resolve(candidate);
+    const rel = Path.relative(resolvedRoot, resolvedTarget);
+    if (!rel || rel === "." || rel.startsWith("..") || Path.isAbsolute(rel)) {
+      return undefined;
+    }
+    candidate = rel;
+  }
+
+  const posixNormalized = Path.posix
+    .normalize(candidate.replace(/\\/gu, "/"))
+    .replace(/^\.\//u, "")
+    .replace(/\/+$/u, "");
+
+  if (
+    posixNormalized.length === 0 ||
+    posixNormalized === "." ||
+    posixNormalized === ".." ||
+    posixNormalized.startsWith("../") ||
+    posixNormalized.startsWith("/")
+  ) {
+    return undefined;
+  }
+  return posixNormalized;
+}
+
+export function sanitizeThreadArtifacts(
+  artifacts: ReadonlyArray<ThreadArtifact> | undefined,
+  workspaceDir?: string,
+): ReadonlyArray<ThreadArtifact> {
+  if (!Array.isArray(artifacts) || artifacts.length === 0) return [];
+  const seen = new Set<string>();
+  const out: ThreadArtifact[] = [];
+  for (const item of artifacts) {
+    if (!item || typeof item.path !== "string") continue;
+    const normalized = normalizeWorkspaceRelativePath(item.path, workspaceDir);
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    const operation = sanitizeOptionalLabel(item.operation);
+    out.push({
+      path: normalized,
+      ...(operation !== undefined ? { operation } : {}),
+      ...(typeof item.additions === "number" && Number.isFinite(item.additions)
+        ? { additions: Math.max(0, Math.floor(item.additions)) }
+        : {}),
+      ...(typeof item.deletions === "number" && Number.isFinite(item.deletions)
+        ? { deletions: Math.max(0, Math.floor(item.deletions)) }
+        : {}),
+    });
+  }
+  return out;
+}
+
+export function normalizeDiffCommand(raw: unknown): DiffCommandSpec | undefined {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  if (Array.isArray(raw)) {
+    const parts: string[] = [];
+    for (const part of raw) {
+      if (typeof part !== "string") return undefined;
+      const trimmed = part.trim();
+      if (trimmed.length === 0) continue;
+      parts.push(trimmed);
+    }
+    return parts.length > 0 ? parts : undefined;
+  }
+  return undefined;
+}
+
+export function readDiffCommandFromUserConfig(
+  userSettingsFile: string | undefined,
+): DiffCommandSpec | undefined {
+  if (!userSettingsFile || !FS.existsSync(userSettingsFile)) return undefined;
+  try {
+    const parsed = JSON.parse(FS.readFileSync(userSettingsFile, "utf8")) as {
+      diffCommand?: unknown;
+    };
+    return normalizeDiffCommand(parsed?.diffCommand);
+  } catch {
+    return undefined;
+  }
+}
+
+export function launchDesktopArtifact(filePath: string, workspaceDir: string): void {
+  const opener = process.env.TOMIGARCHY_ARTIFACT_OPENER?.trim() || "xdg-open";
+  const child = ChildProcess.spawn(opener, [filePath], {
+    cwd: workspaceDir,
+    detached: true,
+    stdio: "ignore",
+  });
+  child.on("error", () => {});
+  child.unref();
+}
+
+export function launchExternalDiffCommand(command: DiffCommandSpec, workspaceDir: string): void {
+  const child =
+    typeof command === "string"
+      ? ChildProcess.spawn("/bin/sh", ["-c", command], {
+          cwd: workspaceDir,
+          detached: true,
+          stdio: "ignore",
+        })
+      : ChildProcess.spawn(command[0]!, command.slice(1), {
+          cwd: workspaceDir,
+          detached: true,
+          stdio: "ignore",
+        });
+  child.on("error", () => {});
+  child.unref();
+}

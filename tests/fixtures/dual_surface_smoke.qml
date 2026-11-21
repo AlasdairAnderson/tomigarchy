@@ -557,6 +557,11 @@ ShellRoot {
 
       if (harness.issue56Phase === 1) {
         if (!hasFixtureEnv) {
+          w.snapshotChanged.connect(function() {
+            if (!w.snapshot || w.snapshot.revision !== 99) {
+              harness.seedFallbackIssue56State(w);
+            }
+          });
           harness.seedFallbackIssue56State(w);
           harness.issue56Phase = 3;
           issue56Timer.interval = 20;
@@ -849,8 +854,8 @@ ShellRoot {
 
           if (hasFixtureEnv) {
             // Expand attention request + file change turn item on demand into memory
-            w.toggleDetail(attnId, "h-new-3", "req-1", "turn-1");
-            w.toggleDetail(attnId, "h-old-2", "", "");
+            w.toggleDetail({ subjectId: attnId, itemId: "h-new-3", requestId: "req-1", turnId: "turn-1" });
+            w.toggleDetail({ subjectId: attnId, itemId: "h-old-2", requestId: "", turnId: "" });
             w.openArtifact(attnId, "src/helper.ts");
             harness.issue56Phase = 5;
             harness.issue56Retries = 0;
@@ -968,8 +973,61 @@ ShellRoot {
           harness.passed = false;
         }
         w.openDiff(attnId);
-        // Verify performSaveSettings preserves diffCommand in settings.json
+        // Verify performSaveSettings preserves diffCommand in settings.json, then verify removing diffCommand hides Open diff again
         w.performSaveSettings();
+        harness.issue56Phase = 7;
+        harness.issue56Retries = 0;
+        issue56Timer.interval = 120;
+        issue56Timer.restart();
+        return;
+      }
+
+      if (harness.issue56Phase === 7) {
+        // Confirm diffCommand survived performSaveSettings, then clear diffCommand from settings.json and verify Open diff hides
+        if (!w.hasDiffCommand) {
+          console.error("SMOKE FAIL: diffCommand lost after performSaveSettings");
+          harness.passed = false;
+        }
+        var clearProc = Qt.createQmlObject('import Quickshell.Io; Process {}', harness);
+        clearProc.command = [
+          "bash", "-c",
+          "grep -q '\"diffCommand\"' \"$1\" && printf '%s\\n' '{\"avatarPack\":\"starter-sentinel\"}' > \"$1\"",
+          "clear-cfg", w.settingsPath
+        ];
+        clearProc.onExited.connect(function(code) {
+          clearProc.destroy();
+          if (code !== 0) {
+            console.error("SMOKE FAIL: settings.json did not preserve diffCommand across performSaveSettings");
+            harness.passed = false;
+          }
+          w.reloadUserSettings();
+          harness.issue56Phase = 8;
+          harness.issue56Retries = 0;
+          issue56Timer.interval = 80;
+          issue56Timer.restart();
+        });
+        clearProc.running = true;
+        return;
+      }
+
+      if (harness.issue56Phase === 8) {
+        if (w.hasDiffCommand && harness.issue56Retries++ < 30) {
+          w.reloadUserSettings();
+          issue56Timer.interval = 80;
+          issue56Timer.restart();
+          return;
+        }
+        if (w.hasDiffCommand) {
+          console.error("SMOKE FAIL: hasDiffCommand stayed true after removing diffCommand from settings.json");
+          harness.passed = false;
+        }
+        var afterClearTexts = [];
+        harness.collectTextNodes(harness.issue56Tray, afterClearTexts);
+        var afterClearJoined = afterClearTexts.map(function(e) { return e.text; }).join("\n");
+        if (afterClearJoined.indexOf("Open diff") !== -1) {
+          console.error("SMOKE FAIL: Open diff button remained visible after removing diffCommand from settings.json");
+          harness.passed = false;
+        }
 
         // Return to menu view & verify hidden idle-ack / historical chats are excluded
         w.goBackToMenu();

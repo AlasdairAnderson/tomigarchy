@@ -79,7 +79,6 @@ Commands:
     companion detail <subjectId> ...      Inspect full redacted command/diff details in memory
     companion open-artifact <id> <path>   Open a workspace file with the desktop default opener
     companion open-diff <subjectId>       Launch configured external diff command in workspace
-    companion config diff-command [cmd]   Get, set, or clear the external diff command
     companion auth <status|setup|login>   Manage provider authentication
     companion avatars                     List available bundled and user avatar packs
   service <start|stop|restart|status|enable|disable>

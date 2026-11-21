@@ -11,6 +11,7 @@ import {
   extractThreadInspectionDetail,
   formatSubjectKey,
   mapTurnItemsToHistoryEntries,
+  resolveCheckpointDiffQuery,
   sendSocketCommand,
   startCompanionRuntime,
   type CompanionRuntime,
@@ -320,8 +321,7 @@ describe("Thread inspection detail, external artifact launcher, and configurable
       resolveWorkspaceDir: async () => workspaceDir,
     });
 
-    // Unconfigured: snapshot says not configured, openDiff fails cleanly
-    expect(companion.getSnapshot().settings?.diffCommandConfigured).not.toBe(true);
+    // Unconfigured: openDiff fails cleanly and snapshot has no diffCommand leak
     await expect(companion.openDiff({ subjectKey })).rejects.toMatchObject({
       code: "capability_unavailable",
     });
@@ -341,38 +341,38 @@ describe("Thread inspection detail, external artifact launcher, and configurable
       { command: "meld .", workspaceDir: FS.realpathSync(workspaceDir) },
     ]);
 
-    // Configured via setDiffCommand persists to companion-settings.json and sets diffCommandConfigured in snapshot without leaking raw command
-    const setRes = await companion.dispatch({
-      type: "setDiffCommand",
-      diffCommand: "kitty -e lazygit --token=sk-proj-1234567890abcdef",
-    });
-    expect(setRes).toEqual({ type: "diff_command_updated", configured: true });
-    expect(companion.getSnapshot().settings?.diffCommandConfigured).toBe(true);
-    const diskSnapshot = FS.readFileSync(snapshotFile, "utf8");
-    expect(diskSnapshot).not.toContain("lazygit");
-    expect(diskSnapshot).not.toContain("sk-proj-1234567890abcdef");
-
+    // Array diffCommand in settings.json works and never leaks to snapshot.json
+    await NodeFS.writeFile(
+      userSettingsFile,
+      JSON.stringify({
+        avatarPack: "starter",
+        diffCommand: ["kitty", "-e", "lazygit", "--token=sk-proj-1234567890abcdef"],
+      }),
+      "utf8",
+    );
     await companion.openDiff({ subjectKey });
     expect(launchedDiffs).toHaveLength(2);
     expect(launchedDiffs[1]).toEqual({
-      command: "kitty -e lazygit --token=sk-proj-1234567890abcdef",
+      command: ["kitty", "-e", "lazygit", "--token=sk-proj-1234567890abcdef"],
       workspaceDir: FS.realpathSync(workspaceDir),
     });
+    const diskSnapshot = FS.readFileSync(snapshotFile, "utf8");
+    expect(diskSnapshot).not.toContain("lazygit");
+    expect(diskSnapshot).not.toContain("sk-proj-1234567890abcdef");
+    expect(diskSnapshot).not.toContain("diffCommand");
 
-    // Clear companion diffCommand and remove user settings.json -> unconfigured again
-    await NodeFS.rm(userSettingsFile, { force: true });
-    const clearRes = await companion.dispatch({
-      type: "setDiffCommand",
-      diffCommand: null,
-    });
-    expect(clearRes).toEqual({ type: "diff_command_updated", configured: false });
-    expect(companion.getSnapshot().settings?.diffCommandConfigured).not.toBe(true);
+    // Removing diffCommand from settings.json immediately disables openDiff
+    await NodeFS.writeFile(
+      userSettingsFile,
+      JSON.stringify({ avatarPack: "starter" }),
+      "utf8",
+    );
     await expect(companion.openDiff({ subjectKey })).rejects.toMatchObject({
       code: "capability_unavailable",
     });
   });
 
-  it("serves getDetail, openArtifact, openDiff, and setDiffCommand over the daemon Unix socket with real workspace execution", async () => {
+  it("serves getDetail, openArtifact, and openDiff over the daemon Unix socket with real workspace execution", async () => {
     const dir = await makeTempDir("tomigarchy-inspect-socket-");
     const sockDir = await NodeFS.mkdtemp("/tmp/tg-insp-");
     tempDirs.push(sockDir);
@@ -492,12 +492,12 @@ describe("Thread inspection detail, external artifact launcher, and configurable
     });
     expect(unconfDiffResp.ok).toBe(false);
 
-    // 4. setDiffCommand configures external diff launcher -> openDiff runs inside workspaceDir
-    const setDiffResp = await sendSocketCommand(socketPath, {
-      command: "setDiffCommand",
-      diffCommand: `printf '%s\\n' "$PWD" > "${diffLog}"`,
-    });
-    expect(setDiffResp.ok).toBe(true);
+    // 4. Configure diffCommand in user settings.json -> openDiff runs inside workspaceDir
+    await NodeFS.writeFile(
+      userSettingsFile,
+      JSON.stringify({ diffCommand: `printf '%s\\n' "$PWD" > "${diffLog}"` }),
+      "utf8",
+    );
 
     const openDiffResp = await sendSocketCommand(socketPath, {
       command: "openDiff",
@@ -509,6 +509,14 @@ describe("Thread inspection detail, external artifact launcher, and configurable
     }
     expect(FS.existsSync(diffLog)).toBe(true);
     expect(FS.readFileSync(diffLog, "utf8").trim()).toBe(FS.realpathSync(workspaceDir));
+
+    // Removing diffCommand from settings.json immediately disables openDiff
+    await NodeFS.writeFile(userSettingsFile, JSON.stringify({}), "utf8");
+    const removedDiffResp = await sendSocketCommand(socketPath, {
+      command: "openDiff",
+      subjectId: formatSubjectKey(subjectKey),
+    });
+    expect(removedDiffResp.ok).toBe(false);
 
     // Verify zero raw diffs or commands leaked to snapshot.json and zero temp files added to workspace
     const diskSnapshot = FS.readFileSync(snapshotFile, "utf8");
@@ -591,6 +599,47 @@ describe("Thread inspection detail, external artifact launcher, and configurable
     expect(fcDetail!.diff).toContain("+++ b/src/auth.ts");
     expect(fcDetail!.diff).not.toContain("sk-proj-secret1234567890");
     expect(fcDetail!.artifacts).toEqual([{ path: "src/auth.ts", operation: "update" }]);
+  });
+
+  it("never falls back to an earlier turn checkpoint diff when inspecting an active uncheckpointed turn", () => {
+    const checkpoints = [{ id: "cp-1", runId: "turn-1", appRunOrdinal: 1 }];
+    const items = [
+      { id: "item-fc-old", type: "file_change", runId: "turn-1", fileName: "src/old.ts" },
+      { id: "item-fc-new", type: "file_change", runId: "turn-2", fileName: "src/new.ts" },
+      {
+        id: "item-appr-new",
+        type: "approval_request",
+        runId: "turn-2",
+        requestId: "req-turn-2",
+        requestKind: "file-change",
+      },
+      { id: "item-cp-1", type: "checkpoint", runId: "turn-1", checkpointId: "cp-1", files: [] },
+    ];
+
+    // Active uncheckpointed turn-2 must NOT return turn-1's checkpoint diff
+    expect(
+      resolveCheckpointDiffQuery({ checkpoints, items, turnId: "turn-2" }),
+    ).toBeNull();
+    expect(
+      resolveCheckpointDiffQuery({ checkpoints, items, itemId: "item-fc-new", turnId: "turn-2" }),
+    ).toBeNull();
+    expect(
+      resolveCheckpointDiffQuery({ checkpoints, items, requestId: "req-turn-2" }),
+    ).toBeNull();
+
+    // Matching checkpointed turn-1 and checkpoint item DO resolve to turn-1
+    expect(
+      resolveCheckpointDiffQuery({ checkpoints, items, turnId: "turn-1" }),
+    ).toEqual({ kind: "turn", fromTurnCount: 0, toTurnCount: 1 });
+    expect(
+      resolveCheckpointDiffQuery({ checkpoints, items, itemId: "item-cp-1" }),
+    ).toEqual({ kind: "turn", fromTurnCount: 0, toTurnCount: 1 });
+
+    // Thread-wide query (no target filters) resolves to full thread diff
+    expect(resolveCheckpointDiffQuery({ checkpoints, items })).toEqual({
+      kind: "full",
+      toTurnCount: 1,
+    });
   });
 
   it("inspects full approval commands and diffs and launches artifacts/diffs against a live headless T3 engine without writing diffs to disk", async () => {

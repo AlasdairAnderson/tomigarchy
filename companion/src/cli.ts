@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 
 import { discoverAvatarPacks } from "./avatarPack.ts";
 import { createCompanion, formatSubjectKey, normalizeAnswerMap, parseSubjectIdToKey } from "./companion.ts";
-import { normalizeDiffCommand } from "./privacy.ts";
 import {
   isValidDirectory,
   resolveAndValidateWorkspaceDirectory,
@@ -19,7 +18,6 @@ import type {
   CompanionCommandResult,
   CompanionProviderSetupMode,
   CompanionSnapshot,
-  DiffCommandSpec,
   MutateProviderInstanceInput,
   PromptDeliveryMode,
   ProviderInstanceEnvironmentEntry,
@@ -280,19 +278,6 @@ export function decodeOpenDiffRequest(req: Record<string, unknown>): {
 } {
   const subjectKey = parseSubjectKeyFromRequest(req);
   return { subjectKey };
-}
-
-export function decodeSetDiffCommandRequest(req: Record<string, unknown>): {
-  diffCommand: DiffCommandSpec | null;
-} {
-  if (req.diffCommand === null || req.clear === true) {
-    return { diffCommand: null };
-  }
-  const normalized = normalizeDiffCommand(req.diffCommand);
-  if (!normalized) {
-    throw new Error("invalid_diff_command");
-  }
-  return { diffCommand: normalized };
 }
 
 function readTrimmedString(value: unknown): string {
@@ -831,14 +816,6 @@ export function createDaemonSocketServer(companion: ReturnType<typeof createComp
               providerInstanceId: decoded.providerInstanceId,
             });
           });
-        } else if (req.command === "setDiffCommand") {
-          await handleDispatch(() => {
-            const decoded = decodeSetDiffCommandRequest(req);
-            return companion.dispatch({
-              type: "setDiffCommand",
-              diffCommand: decoded.diffCommand,
-            });
-          });
         } else if (
           req.command === "authStart" ||
           req.command === "authCancel" ||
@@ -1248,34 +1225,6 @@ export async function runCli(args: string[]): Promise<void> {
       break;
     }
 
-    case "config": {
-      const sub = args[1] || "";
-      if (sub !== "diff-command") {
-        console.error("Usage: tomigarchy [companion] config diff-command [<command>|--clear]");
-        process.exit(1);
-      }
-      const rest = args.slice(2);
-      if (rest.length === 0) {
-        await executeSocketCommand(paths.socketPath, { command: "getSettings" });
-      } else if (rest.includes("--clear")) {
-        await executeSocketCommand(paths.socketPath, {
-          command: "setDiffCommand",
-          diffCommand: null,
-        });
-      } else {
-        const diffCommand = rest.join(" ").trim();
-        if (!diffCommand) {
-          console.error("Usage: tomigarchy [companion] config diff-command [<command>|--clear]");
-          process.exit(1);
-        }
-        await executeSocketCommand(paths.socketPath, {
-          command: "setDiffCommand",
-          diffCommand,
-        });
-      }
-      break;
-    }
-
     case "auth": {
       const parsed = parseAuthCliArgs(args[1] || "status", args.slice(2));
       if (!parsed.ok) {
@@ -1323,7 +1272,6 @@ Commands:
   detail <subjectId> [--item-id=ID] [--request-id=ID] [--turn-id=ID] Fetch full redacted inspection detail in memory
   open-artifact <subjectId> <relPath>     Open a real workspace artifact via the desktop default opener
   open-diff <subjectId>                   Launch the configured external diff command in the thread workspace
-  config diff-command [<cmd>|--clear]     Get, set, or clear the external diff command
   auth status                             Show provider and authentication status
   auth setup <cli|chatgpt|--managed|--existing> [--provider=ID] [--instance=ID] Configure provider auth mode
   auth login [--provider=ID] [--instance=ID]  Start provider OAuth sign-in flow

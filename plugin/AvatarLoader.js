@@ -471,21 +471,16 @@ function isNonEmptyDiffCommand(raw) {
   return false;
 }
 
-function hasConfiguredDiffCommand(userSettings, snapshot) {
-  if (userSettings && typeof userSettings === "object" && isNonEmptyDiffCommand(userSettings.diffCommand)) {
-    return true;
-  }
-  if (snapshot && snapshot.settings && snapshot.settings.diffCommandConfigured === true) {
-    return true;
-  }
-  return false;
+function hasConfiguredDiffCommand(userSettings) {
+  return Boolean(userSettings && typeof userSettings === "object" && isNonEmptyDiffCommand(userSettings.diffCommand));
 }
 
-function detailCacheKey(subjectId, itemId, requestId, turnId) {
-  return String(subjectId || "") +
-    "|item:" + String(itemId || "") +
-    "|req:" + String(requestId || "") +
-    "|turn:" + String(turnId || "");
+function detailCacheKey(target) {
+  if (!target || typeof target !== "object") return "";
+  return String(target.subjectId || "") +
+    "|item:" + String(target.itemId || "") +
+    "|req:" + String(target.requestId || "") +
+    "|turn:" + String(target.turnId || "");
 }
 
 function mergeSettingsPayload(existingSettings, updates) {

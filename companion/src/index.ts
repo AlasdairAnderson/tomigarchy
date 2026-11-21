@@ -1,18 +1,21 @@
 export {
   createCompanion,
   formatSubjectKey,
-  launchDesktopArtifact,
-  launchExternalDiffCommand,
   normalizeAnswerMap,
   parseSubjectIdToKey,
 } from "./companion.ts";
 export {
+  launchDesktopArtifact,
+  launchExternalDiffCommand,
   normalizeDiffCommand,
   normalizeWorkspaceRelativePath,
+  readDiffCommandFromUserConfig,
+  sanitizeThreadArtifacts,
+} from "./launchers.ts";
+export {
   redactSecrets,
   sanitizeDisplayLabel,
   sanitizeEndpointUrl,
-  sanitizeThreadArtifacts,
 } from "./privacy.ts";
 export {
   PERMISSION_REQUEST_KINDS,
@@ -25,9 +28,11 @@ export {
   mapThreadShellToObservation,
   mapTurnItemsToHistoryEntries,
   resolveAndValidateWorkspaceDirectory,
+  resolveCheckpointDiffQuery,
   resolveWorkspacePath,
   startCompanionRuntime,
   validateWorkspaceDirectory,
+  type CheckpointDiffQuery,
   type CompanionRuntime,
   type ExternalLocalEngineConfig,
   type ManagedHeadlessEngineConfig,
@@ -57,7 +62,6 @@ export {
   type CompanionSettings,
   type CompanionSettingsCommand,
   type CompanionSnapshot,
-  type CompanionSnapshotSettings,
   type DiffCommandSpec,
   type MutateProviderInstanceInput,
   type GetThreadDetailInput,
@@ -119,7 +123,6 @@ export {
   decodeProviderTarget,
   decodeResumeRequest,
   decodeSetDefaultProviderInstanceRequest,
-  decodeSetDiffCommandRequest,
   decodeStartRequest,
   executeSocketCommand,
   parseApprovalDecision,

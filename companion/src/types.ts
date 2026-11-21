@@ -125,12 +125,6 @@ export type DiffCommandSpec = string | ReadonlyArray<string>;
 
 export interface CompanionSettings {
   readonly defaultProviderInstanceId?: string;
-  readonly diffCommand?: DiffCommandSpec;
-}
-
-export interface CompanionSnapshotSettings {
-  readonly defaultProviderInstanceId?: string;
-  readonly diffCommandConfigured?: boolean;
 }
 
 export interface CompanionSnapshot {
@@ -140,7 +134,7 @@ export interface CompanionSnapshot {
   readonly engine: CompanionEngineStatus;
   readonly aggregate: CompanionAggregateStatus;
   readonly subjects: ReadonlyArray<WatchedSubject>;
-  readonly settings?: CompanionSnapshotSettings;
+  readonly settings?: CompanionSettings;
 }
 
 export interface SourceSubjectObservation {
@@ -290,15 +284,10 @@ export type ProviderAdminCommand =
       readonly type: "authLogout";
     });
 
-export type CompanionSettingsCommand =
-  | {
-      readonly type: "setDefaultProviderInstance";
-      readonly providerInstanceId: string | null;
-    }
-  | {
-      readonly type: "setDiffCommand";
-      readonly diffCommand: DiffCommandSpec | null;
-    };
+export type CompanionSettingsCommand = {
+  readonly type: "setDefaultProviderInstance";
+  readonly providerInstanceId: string | null;
+};
 
 export type CompanionCommand = SubjectCommand | ProviderAdminCommand | CompanionSettingsCommand;
 
@@ -339,10 +328,6 @@ export type CompanionCommandResult =
   | {
       readonly type: "default_provider_instance_updated";
       readonly providerInstanceId?: string;
-    }
-  | {
-      readonly type: "diff_command_updated";
-      readonly configured: boolean;
     };
 
 export type CompanionCommandErrorCode =
@@ -530,9 +515,9 @@ export interface CompanionOptions {
   readonly stateFile?: string;
   /** Atomic public presentation snapshot written for Quickshell/tray. */
   readonly snapshotFile?: string;
-  /** Persistent companion settings (preferred default providerInstanceId, diffCommand). */
+  /** Persistent companion settings (preferred default providerInstanceId). */
   readonly settingsFile?: string;
-  /** Optional user UI settings file (~/.config/tomigarchy/settings.json) checked for diffCommand. */
+  /** Optional user configuration file (~/.config/tomigarchy/settings.json) read for diffCommand. */
   readonly userSettingsFile?: string;
   /** Injectable desktop launchers for external artifact and diff commands. */
   readonly launchers?: CompanionLaunchers;

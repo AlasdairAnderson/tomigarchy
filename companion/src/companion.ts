@@ -1,18 +1,21 @@
-import * as ChildProcess from "node:child_process";
 import * as FS from "node:fs";
 import * as Path from "node:path";
 import { randomUUID } from "node:crypto";
 
+import {
+  launchDesktopArtifact,
+  launchExternalDiffCommand,
+  normalizeWorkspaceRelativePath,
+  readDiffCommandFromUserConfig,
+  sanitizeThreadArtifacts,
+} from "./launchers.ts";
 import { inferProviderId } from "./providerIdentity.ts";
 import {
-  normalizeDiffCommand,
-  normalizeWorkspaceRelativePath,
   redactSecrets,
   sanitizeDisplayLabel,
   sanitizeEndpointUrl,
   sanitizeLogFields,
   sanitizeOptionalLabel,
-  sanitizeThreadArtifacts,
 } from "./privacy.ts";
 import {
   CompanionCommandError,
@@ -27,8 +30,6 @@ import {
   type CompanionPriorityState,
   type CompanionSettings,
   type CompanionSnapshot,
-  type CompanionSnapshotSettings,
-  type DiffCommandSpec,
   type GetThreadDetailInput,
   type GetThreadHistoryInput,
   type HistoryEntryKind,
@@ -354,44 +355,6 @@ function sanitizeInspectionDetail(
   };
 }
 
-export function launchDesktopArtifact(filePath: string, workspaceDir: string): void {
-  const opener = process.env.TOMIGARCHY_ARTIFACT_OPENER?.trim() || "xdg-open";
-  const child = ChildProcess.spawn(opener, [filePath], {
-    cwd: workspaceDir,
-    detached: true,
-    stdio: "ignore",
-  });
-  child.on("error", () => {});
-  child.unref();
-}
-
-export function launchExternalDiffCommand(command: DiffCommandSpec, workspaceDir: string): void {
-  const child =
-    typeof command === "string"
-      ? ChildProcess.spawn("/bin/sh", ["-c", command], {
-          cwd: workspaceDir,
-          detached: true,
-          stdio: "ignore",
-        })
-      : ChildProcess.spawn(command[0]!, command.slice(1), {
-          cwd: workspaceDir,
-          detached: true,
-          stdio: "ignore",
-        });
-  child.on("error", () => {});
-  child.unref();
-}
-
-function readDiffCommandFromJsonFile(filePath: string | undefined): DiffCommandSpec | undefined {
-  if (!filePath || !FS.existsSync(filePath)) return undefined;
-  try {
-    const parsed = JSON.parse(FS.readFileSync(filePath, "utf8")) as { diffCommand?: unknown };
-    return normalizeDiffCommand(parsed?.diffCommand);
-  } catch {
-    return undefined;
-  }
-}
-
 export function createCompanion(options: CompanionOptions = {}): Companion {
   const now = options.now ?? (() => new Date());
   const records = new Map<string, StoredSubjectRecord>();
@@ -409,20 +372,10 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
 
   const normalizeCompanionSettings = (raw: unknown): CompanionSettings => {
     if (!raw || typeof raw !== "object") return {};
-    const record = raw as { defaultProviderInstanceId?: unknown; diffCommand?: unknown };
-    const trimmed =
-      typeof record.defaultProviderInstanceId === "string"
-        ? record.defaultProviderInstanceId.trim()
-        : "";
-    const diffCommand = normalizeDiffCommand(record.diffCommand);
-    return {
-      ...(trimmed.length > 0 ? { defaultProviderInstanceId: trimmed } : {}),
-      ...(diffCommand !== undefined ? { diffCommand } : {}),
-    };
+    const candidate = (raw as { defaultProviderInstanceId?: unknown }).defaultProviderInstanceId;
+    const trimmed = typeof candidate === "string" ? candidate.trim() : "";
+    return trimmed.length > 0 ? { defaultProviderInstanceId: trimmed } : {};
   };
-
-  const resolveConfiguredDiffCommand = (): DiffCommandSpec | undefined =>
-    companionSettings.diffCommand ?? readDiffCommandFromJsonFile(options.userSettingsFile);
 
   const emitLog = (
     level: "info" | "warn" | "error",
@@ -441,16 +394,6 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
 
   const buildSnapshot = (nextRevision: number): CompanionSnapshot => {
     const subjects = Array.from(records.values(), (entry) => entry.subject);
-    const diffCommandConfigured = resolveConfiguredDiffCommand() !== undefined;
-    const snapshotSettings: CompanionSnapshotSettings = {
-      ...(companionSettings.defaultProviderInstanceId !== undefined
-        ? { defaultProviderInstanceId: companionSettings.defaultProviderInstanceId }
-        : {}),
-      ...(diffCommandConfigured ? { diffCommandConfigured: true } : {}),
-    };
-    const hasSnapshotSettings =
-      snapshotSettings.defaultProviderInstanceId !== undefined ||
-      snapshotSettings.diffCommandConfigured === true;
     return {
       schemaVersion: 1,
       revision: nextRevision,
@@ -458,7 +401,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       engine: engineStatus,
       aggregate: reduceAggregateStatus(subjects, engineStatus.connected),
       subjects,
-      ...(hasSnapshotSettings ? { settings: snapshotSettings } : {}),
+      ...(companionSettings.defaultProviderInstanceId !== undefined
+        ? { settings: companionSettings }
+        : {}),
     };
   };
 
@@ -730,6 +675,53 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     }
   }
 
+  const resolveVerifiedWorkspaceDir = async (
+    subjectKey: SubjectKey,
+    actionLabel: string,
+  ): Promise<{ readonly subjectId: string; readonly realWorkspaceDir: string }> => {
+    const subjectId = formatSubjectKey(subjectKey);
+    const record = records.get(subjectId);
+    if (!record) {
+      throw new CompanionCommandError(
+        "subject_not_found",
+        `Watched subject not found: ${subjectId}`,
+      );
+    }
+    if (record.sourceId === "t3-engine" && !engineStatus.connected) {
+      throw new CompanionCommandError(
+        "engine_unavailable",
+        `Cannot ${actionLabel} while the engine is disconnected.`,
+      );
+    }
+    const handlers = handlersBySource.get(record.sourceId);
+    if (!handlers?.resolveWorkspaceDir) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Source adapter '${record.sourceId}' does not expose a workspace directory.`,
+      );
+    }
+    const workspaceDir = await handlers.resolveWorkspaceDir(subjectKey);
+    if (!workspaceDir) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Workspace directory is unavailable for subject ${subjectId}.`,
+      );
+    }
+    let realWorkspaceDir: string;
+    try {
+      realWorkspaceDir = FS.realpathSync(workspaceDir);
+      if (!FS.statSync(realWorkspaceDir).isDirectory()) {
+        throw new Error("not_directory");
+      }
+    } catch {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Workspace directory does not exist for subject ${subjectId}.`,
+      );
+    }
+    return { subjectId, realWorkspaceDir };
+  };
+
   persistSnapshot();
 
   return {
@@ -945,47 +937,12 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           );
         }
         const trimmed = typeof rawId === "string" ? rawId.trim() : "";
-        companionSettings = {
-          ...(trimmed ? { defaultProviderInstanceId: trimmed } : {}),
-          ...(companionSettings.diffCommand !== undefined
-            ? { diffCommand: companionSettings.diffCommand }
-            : {}),
-        };
+        companionSettings = trimmed ? { defaultProviderInstanceId: trimmed } : {};
         persistSettings();
         publish();
         return {
           type: "default_provider_instance_updated",
           ...(trimmed ? { providerInstanceId: trimmed } : {}),
-        };
-      }
-
-      if (command.type === "setDiffCommand") {
-        if (command.diffCommand !== null) {
-          const normalized = normalizeDiffCommand(command.diffCommand);
-          if (!normalized) {
-            throw new CompanionCommandError(
-              "identity_mismatch",
-              "Configured diff command cannot be empty.",
-            );
-          }
-          companionSettings = {
-            ...(companionSettings.defaultProviderInstanceId !== undefined
-              ? { defaultProviderInstanceId: companionSettings.defaultProviderInstanceId }
-              : {}),
-            diffCommand: normalized,
-          };
-        } else {
-          companionSettings = {
-            ...(companionSettings.defaultProviderInstanceId !== undefined
-              ? { defaultProviderInstanceId: companionSettings.defaultProviderInstanceId }
-              : {}),
-          };
-        }
-        persistSettings();
-        publish();
-        return {
-          type: "diff_command_updated",
-          configured: resolveConfiguredDiffCommand() !== undefined,
         };
       }
 
@@ -1165,11 +1122,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           result.operation === "remove" &&
           companionSettings.defaultProviderInstanceId === result.instanceId
         ) {
-          companionSettings = {
-            ...(companionSettings.diffCommand !== undefined
-              ? { diffCommand: companionSettings.diffCommand }
-              : {}),
-          };
+          companionSettings = {};
           persistSettings();
           publish();
         }
@@ -1479,20 +1432,6 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     },
 
     async openArtifact(input: OpenArtifactInput): Promise<OpenArtifactResult> {
-      const subjectId = formatSubjectKey(input.subjectKey);
-      const record = records.get(subjectId);
-      if (!record) {
-        throw new CompanionCommandError(
-          "subject_not_found",
-          `Watched subject not found: ${subjectId}`,
-        );
-      }
-      if (record.sourceId === "t3-engine" && !engineStatus.connected) {
-        throw new CompanionCommandError(
-          "engine_unavailable",
-          "Cannot open workspace artifacts while the engine is disconnected.",
-        );
-      }
       const normalizedRelPath = normalizeWorkspaceRelativePath(input.path);
       if (!normalizedRelPath) {
         throw new CompanionCommandError(
@@ -1500,32 +1439,10 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           "Artifact path must be a safe workspace-relative path.",
         );
       }
-      const handlers = handlersBySource.get(record.sourceId);
-      if (!handlers?.resolveWorkspaceDir) {
-        throw new CompanionCommandError(
-          "capability_unavailable",
-          `Source adapter '${record.sourceId}' does not expose a workspace directory.`,
-        );
-      }
-      const workspaceDir = await handlers.resolveWorkspaceDir(input.subjectKey);
-      if (!workspaceDir) {
-        throw new CompanionCommandError(
-          "capability_unavailable",
-          `Workspace directory is unavailable for subject ${subjectId}.`,
-        );
-      }
-      let realWorkspaceDir: string;
-      try {
-        realWorkspaceDir = FS.realpathSync(workspaceDir);
-        if (!FS.statSync(realWorkspaceDir).isDirectory()) {
-          throw new Error("not_directory");
-        }
-      } catch {
-        throw new CompanionCommandError(
-          "capability_unavailable",
-          `Workspace directory does not exist for subject ${subjectId}.`,
-        );
-      }
+      const { subjectId, realWorkspaceDir } = await resolveVerifiedWorkspaceDir(
+        input.subjectKey,
+        "open workspace artifacts",
+      );
 
       const candidatePath = Path.resolve(realWorkspaceDir, normalizedRelPath);
       let realTargetPath: string;
@@ -1564,51 +1481,15 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     },
 
     async openDiff(input: OpenDiffInput): Promise<OpenDiffResult> {
-      const subjectId = formatSubjectKey(input.subjectKey);
-      const record = records.get(subjectId);
-      if (!record) {
-        throw new CompanionCommandError(
-          "subject_not_found",
-          `Watched subject not found: ${subjectId}`,
-        );
-      }
-      if (record.sourceId === "t3-engine" && !engineStatus.connected) {
-        throw new CompanionCommandError(
-          "engine_unavailable",
-          "Cannot open external diff while the engine is disconnected.",
-        );
-      }
-      const diffCommand = resolveConfiguredDiffCommand();
+      const { subjectId, realWorkspaceDir } = await resolveVerifiedWorkspaceDir(
+        input.subjectKey,
+        "open external diff",
+      );
+      const diffCommand = readDiffCommandFromUserConfig(options.userSettingsFile);
       if (!diffCommand) {
         throw new CompanionCommandError(
           "capability_unavailable",
           "No external diff command is configured.",
-        );
-      }
-      const handlers = handlersBySource.get(record.sourceId);
-      if (!handlers?.resolveWorkspaceDir) {
-        throw new CompanionCommandError(
-          "capability_unavailable",
-          `Source adapter '${record.sourceId}' does not expose a workspace directory.`,
-        );
-      }
-      const workspaceDir = await handlers.resolveWorkspaceDir(input.subjectKey);
-      if (!workspaceDir) {
-        throw new CompanionCommandError(
-          "capability_unavailable",
-          `Workspace directory is unavailable for subject ${subjectId}.`,
-        );
-      }
-      let realWorkspaceDir: string;
-      try {
-        realWorkspaceDir = FS.realpathSync(workspaceDir);
-        if (!FS.statSync(realWorkspaceDir).isDirectory()) {
-          throw new Error("not_directory");
-        }
-      } catch {
-        throw new CompanionCommandError(
-          "capability_unavailable",
-          `Workspace directory does not exist for subject ${subjectId}.`,
         );
       }
 
