@@ -597,24 +597,14 @@ const INSPECTABLE_TOOL_ITEM_TYPES: ReadonlySet<string> = new Set([
   "dynamic_tool",
 ]);
 
-function extractItemPayload(item: any, workspaceDir?: string): ExtractedItemPayload {
+function extractArtifactsFromTurnItem(
+  item: any,
+  workspaceDir?: string,
+): ReadonlyArray<ThreadArtifact> {
   if (!item || typeof item !== "object" || typeof item.type !== "string") {
-    return { detailKind: "artifact", summaryRaw: "Tool activity", artifacts: [] };
+    return [];
   }
   switch (item.type) {
-    case "command_execution": {
-      const command =
-        typeof item.input === "string" && item.input.trim().length > 0 ? item.input : undefined;
-      const output =
-        typeof item.output === "string" && item.output.trim().length > 0 ? item.output : undefined;
-      return {
-        detailKind: "command_execution",
-        summaryRaw: item.title || command || "Command execution",
-        ...(command !== undefined ? { command } : {}),
-        ...(output !== undefined ? { output } : {}),
-        artifacts: [],
-      };
-    }
     case "file_change": {
       const rawArtifacts: ThreadArtifact[] = [];
       if (Array.isArray(item.changes) && item.changes.length > 0) {
@@ -634,14 +624,7 @@ function extractItemPayload(item: any, workspaceDir?: string): ExtractedItemPayl
           ...(typeof item.deletions === "number" ? { deletions: item.deletions } : {}),
         });
       }
-      const artifacts = sanitizeThreadArtifacts(rawArtifacts, workspaceDir);
-      const diff = extractFileChangeDiff(item, workspaceDir);
-      return {
-        detailKind: "file_change",
-        summaryRaw: `Edited ${artifacts[0]?.path ?? (typeof item.fileName === "string" ? item.fileName : "file")}`,
-        ...(diff !== undefined ? { diff } : {}),
-        artifacts,
-      };
+      return sanitizeThreadArtifacts(rawArtifacts, workspaceDir);
     }
     case "checkpoint": {
       const rawArtifacts: ThreadArtifact[] = [];
@@ -657,7 +640,49 @@ function extractItemPayload(item: any, workspaceDir?: string): ExtractedItemPayl
           }
         }
       }
-      const artifacts = sanitizeThreadArtifacts(rawArtifacts, workspaceDir);
+      return sanitizeThreadArtifacts(rawArtifacts, workspaceDir);
+    }
+    case "dynamic_tool": {
+      const rawArtifacts: ThreadArtifact[] =
+        typeof item.viewedImagePath === "string"
+          ? [{ path: item.viewedImagePath, operation: "view" }]
+          : [];
+      return sanitizeThreadArtifacts(rawArtifacts, workspaceDir);
+    }
+    default:
+      return [];
+  }
+}
+
+function extractItemPayload(item: any, workspaceDir?: string): ExtractedItemPayload {
+  if (!item || typeof item !== "object" || typeof item.type !== "string") {
+    return { detailKind: "artifact", summaryRaw: "Tool activity", artifacts: [] };
+  }
+  const artifacts = extractArtifactsFromTurnItem(item, workspaceDir);
+  switch (item.type) {
+    case "command_execution": {
+      const command =
+        typeof item.input === "string" && item.input.trim().length > 0 ? item.input : undefined;
+      const output =
+        typeof item.output === "string" && item.output.trim().length > 0 ? item.output : undefined;
+      return {
+        detailKind: "command_execution",
+        summaryRaw: item.title || command || "Command execution",
+        ...(command !== undefined ? { command } : {}),
+        ...(output !== undefined ? { output } : {}),
+        artifacts,
+      };
+    }
+    case "file_change": {
+      const diff = extractFileChangeDiff(item, workspaceDir);
+      return {
+        detailKind: "file_change",
+        summaryRaw: `Edited ${artifacts[0]?.path ?? (typeof item.fileName === "string" ? item.fileName : "file")}`,
+        ...(diff !== undefined ? { diff } : {}),
+        artifacts,
+      };
+    }
+    case "checkpoint": {
       return {
         detailKind: "turn_change",
         summaryRaw:
@@ -668,10 +693,6 @@ function extractItemPayload(item: any, workspaceDir?: string): ExtractedItemPayl
       };
     }
     case "dynamic_tool": {
-      const rawArtifacts: ThreadArtifact[] =
-        typeof item.viewedImagePath === "string"
-          ? [{ path: item.viewedImagePath, operation: "view" }]
-          : [];
       const command = stringifyToolValue(item.input);
       const output = stringifyToolValue(item.output);
       return {
@@ -679,19 +700,12 @@ function extractItemPayload(item: any, workspaceDir?: string): ExtractedItemPayl
         summaryRaw: item.toolName || item.title || "Tool activity",
         ...(command !== undefined ? { command } : {}),
         ...(output !== undefined ? { output } : {}),
-        artifacts: sanitizeThreadArtifacts(rawArtifacts, workspaceDir),
+        artifacts,
       };
     }
     default:
       return { detailKind: "artifact", summaryRaw: "Tool activity", artifacts: [] };
   }
-}
-
-function extractArtifactsFromTurnItem(
-  item: any,
-  workspaceDir?: string,
-): ReadonlyArray<ThreadArtifact> {
-  return extractItemPayload(item, workspaceDir).artifacts;
 }
 
 function unwrapTurnItem(rawRow: any): any {

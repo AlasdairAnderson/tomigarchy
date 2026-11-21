@@ -7,6 +7,7 @@ import {
   launchExternalDiffCommand,
   normalizeWorkspaceRelativePath,
   readDiffCommandFromUserConfig,
+  relativePathWithinRoot,
   sanitizeThreadArtifacts,
 } from "./launchers.ts";
 import { inferProviderId } from "./providerIdentity.ts";
@@ -1442,13 +1443,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           `Workspace artifact does not exist: ${normalizedRelPath}`,
         );
       }
-      const relFromRealRoot = Path.relative(realWorkspaceDir, realTargetPath);
-      if (
-        !relFromRealRoot ||
-        relFromRealRoot === "." ||
-        relFromRealRoot.startsWith("..") ||
-        Path.isAbsolute(relFromRealRoot)
-      ) {
+      if (!relativePathWithinRoot(realWorkspaceDir, realTargetPath)) {
         throw new CompanionCommandError(
           "capability_unavailable",
           `Artifact path escapes the thread workspace: ${normalizedRelPath}`,

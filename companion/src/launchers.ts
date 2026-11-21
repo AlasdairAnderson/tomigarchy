@@ -6,6 +6,21 @@ import { sanitizeOptionalLabel } from "./privacy.ts";
 import { CompanionCommandError, type DiffCommandSpec, type ThreadArtifact } from "./types.ts";
 
 /**
+ * Returns the relative path from `rootDir` to `targetPath` when `targetPath` is
+ * strictly contained inside `rootDir`, or `undefined` if it equals or escapes `rootDir`.
+ */
+export function relativePathWithinRoot(
+  rootDir: string,
+  targetPath: string,
+): string | undefined {
+  const rel = Path.relative(Path.resolve(rootDir), Path.resolve(targetPath));
+  if (!rel || rel === "." || rel.startsWith("..") || Path.isAbsolute(rel)) {
+    return undefined;
+  }
+  return rel;
+}
+
+/**
  * Normalizes a candidate file path into a safe workspace-relative POSIX path.
  * Rejects URLs, absolute paths outside workspaceDir, NUL bytes, and `..` traversal.
  */
@@ -25,12 +40,8 @@ export function normalizeWorkspaceRelativePath(
   let candidate = trimmed;
   if (Path.isAbsolute(candidate) || candidate.startsWith("\\")) {
     if (!workspaceDir) return undefined;
-    const resolvedRoot = Path.resolve(workspaceDir);
-    const resolvedTarget = Path.resolve(candidate);
-    const rel = Path.relative(resolvedRoot, resolvedTarget);
-    if (!rel || rel === "." || rel.startsWith("..") || Path.isAbsolute(rel)) {
-      return undefined;
-    }
+    const rel = relativePathWithinRoot(workspaceDir, candidate);
+    if (!rel) return undefined;
     candidate = rel;
   }
 
