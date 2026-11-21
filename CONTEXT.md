@@ -63,3 +63,7 @@ The confidence that the last observation still describes current activity: `curr
 
 **Unread Outcome**:
 A reported turn or subject result the user has not yet acknowledged (`completed`, `failed`, or `interrupted`). Acknowledging it does not resolve an attention request.
+
+**Verification Sandbox**:
+An isolated, self-contained runtime for exercising and visually inspecting Tomigarchy end-to-end without affecting the user's live desktop, companion service, or real agent threads.
+_Avoid_: Dev container, VM, test env
