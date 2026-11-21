@@ -34,12 +34,16 @@ Panel {
   property string companionSummary: "Offline · Stale"
   property bool newThreadDrawerOpen: false
 
-  // Issue #56: Strictly in-memory active chat navigation, per-chat drafts, and paginated history
+  // Issue #56 & #60: Strictly in-memory active chat navigation, per-chat drafts, paginated history, and inspection details
   property string selectedChatId: ""
   property var draftsBySubjectId: ({})
   property var historyBySubjectId: ({})
   property var pendingHistoryRefreshBySubject: ({})
+  property var detailsByKey: ({})
+  property var expandedDetailKeys: ({})
+  property var userSettings: ({})
   readonly property var activeChats: Loader.getActiveChats(root.snapshot)
+  readonly property bool hasDiffCommand: Loader.hasConfiguredDiffCommand(root.userSettings, root.snapshot)
 
   // Avatar pack inventory
   property var availablePacks: []
@@ -102,6 +106,8 @@ Panel {
     function configureProvider(setupMode: string): void { root.configureProvider(setupMode) }
     function authLogin(): void { root.authLogin() }
     function authLogout(): void { root.authLogout() }
+    function openArtifact(subjectId: string, path: string): void { root.openArtifact(subjectId, path) }
+    function openDiff(subjectId: string): void { root.openDiff(subjectId) }
   }
 
   // ------------------------------------------------------- State Ingestion
@@ -163,8 +169,13 @@ Panel {
     path: root.settingsPath
     watchChanges: true
     printErrors: false
+    onFileChanged: reload()
+    onLoadFailed: {
+      root.userSettings = ({})
+    }
     onLoaded: {
       var conf = Loader.safeJsonParse(text(), {})
+      root.userSettings = (conf && typeof conf === "object" && !Array.isArray(conf)) ? conf : ({})
       if (conf && conf.avatarPack && conf.avatarPack !== root.selectedAvatarId) {
         root.selectedAvatarId = conf.avatarPack
         root.refreshActiveAvatar()
@@ -321,14 +332,16 @@ Panel {
   }
 
   function performSaveSettings() {
-    // Enforce 0700 dir and 0600 file permissions matching ADR-0004
-    var payload = JSON.stringify({
+    // Enforce 0700 dir and 0600 file permissions matching ADR-0004 while preserving user keys (e.g. diffCommand)
+    var merged = Loader.mergeSettingsPayload(root.userSettings, {
       avatarPack: root.selectedAvatarId,
       detached: root.detached,
       petX: root.petX,
       petY: root.petY,
       petScreenName: root.petScreen && root.petScreen.name ? root.petScreen.name : ""
     })
+    root.userSettings = merged
+    var payload = JSON.stringify(merged)
     var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
     var script = "mkdir -m 700 -p \"$(dirname \"$0\")\" 2>/dev/null && (umask 077 && printf '%s\\n' \"$1\" > \"$0\")"
     proc.command = ["bash", "-c", script, root.settingsPath, payload]
@@ -536,6 +549,101 @@ Panel {
     fetchChatHistory(root.selectedChatId, "", false)
   }
 
+  function reloadUserSettings() {
+    settingsView.reload()
+  }
+
+  function isDetailExpanded(subjectId, itemId, requestId, turnId) {
+    if (!subjectId || !root.expandedDetailKeys) return false
+    var key = Loader.detailCacheKey(subjectId, itemId, requestId, turnId)
+    return root.expandedDetailKeys[key] === true
+  }
+
+  function getDetailState(subjectId, itemId, requestId, turnId) {
+    if (!subjectId || !root.detailsByKey) {
+      return { loading: false, error: "", detail: null }
+    }
+    var key = Loader.detailCacheKey(subjectId, itemId, requestId, turnId)
+    return root.detailsByKey[key] || { loading: false, error: "", detail: null }
+  }
+
+  function toggleDetail(subjectId, itemId, requestId, turnId) {
+    if (!subjectId) return
+    var key = Loader.detailCacheKey(subjectId, itemId, requestId, turnId)
+    var nextExpanded = cloneObj(root.expandedDetailKeys)
+    if (nextExpanded[key] === true) {
+      delete nextExpanded[key]
+      root.expandedDetailKeys = nextExpanded
+      return
+    }
+    nextExpanded[key] = true
+    root.expandedDetailKeys = nextExpanded
+    fetchDetail(subjectId, itemId, requestId, turnId)
+  }
+
+  function fetchDetail(subjectId, itemId, requestId, turnId) {
+    if (!subjectId) return
+    var key = Loader.detailCacheKey(subjectId, itemId, requestId, turnId)
+    var curMap = cloneObj(root.detailsByKey)
+    var existing = curMap[key] || { loading: false, error: "", detail: null }
+    if (existing.loading) return
+
+    curMap[key] = {
+      loading: true,
+      error: "",
+      detail: existing.detail || null
+    }
+    root.detailsByKey = curMap
+
+    var args = ["detail", subjectId]
+    if (itemId && String(itemId).trim() !== "") {
+      args.push("--item-id=" + String(itemId).trim())
+    }
+    if (requestId && String(requestId).trim() !== "") {
+      args.push("--request-id=" + String(requestId).trim())
+    }
+    if (turnId && String(turnId).trim() !== "") {
+      args.push("--turn-id=" + String(turnId).trim())
+    }
+
+    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
+    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
+    proc.stdout = collector
+    proc.command = ["bash", "-c", root.cliRunnerScript, "detail", root.pluginSourceDir].concat(args)
+    proc.onExited.connect(function(code) {
+      var parsed = code === 0 && collector.text ? Loader.safeJsonParse(collector.text, null) : null
+      var nextMap = cloneObj(root.detailsByKey)
+      var prev = nextMap[key] || { loading: false, error: "", detail: null }
+      if (parsed && parsed.ok === true && parsed.detail && typeof parsed.detail === "object") {
+        nextMap[key] = {
+          loading: false,
+          error: "",
+          detail: parsed.detail
+        }
+      } else {
+        var errMsg = parsed && parsed.error ? String(parsed.error) : "Failed to load details"
+        nextMap[key] = {
+          loading: false,
+          error: errMsg,
+          detail: prev.detail || null
+        }
+      }
+      root.detailsByKey = nextMap
+      proc.destroy()
+    })
+    proc.running = true
+  }
+
+  function openArtifact(subjectId, relativePath) {
+    if (!subjectId || !Loader.isSafeRelativePath(relativePath)) return
+    dispatchCli(["open-artifact", subjectId, relativePath])
+  }
+
+  function openDiff(subjectId) {
+    if (!subjectId || !root.hasDiffCommand) return
+    dispatchCli(["open-diff", subjectId])
+  }
+
   function dispatchCli(actionArgs) {
     var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
     proc.command = ["bash", "-c", root.cliRunnerScript, "dispatch", root.pluginSourceDir].concat(actionArgs)
@@ -621,6 +729,7 @@ Panel {
 
   Component.onCompleted: {
     scanUserPacks()
+    settingsView.reload()
     snapshotView.reload()
   }
 

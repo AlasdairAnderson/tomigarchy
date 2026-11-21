@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { discoverAvatarPacks } from "./avatarPack.ts";
 import { createCompanion, formatSubjectKey, normalizeAnswerMap, parseSubjectIdToKey } from "./companion.ts";
+import { normalizeDiffCommand } from "./privacy.ts";
 import {
   isValidDirectory,
   resolveAndValidateWorkspaceDirectory,
@@ -18,6 +19,7 @@ import type {
   CompanionCommandResult,
   CompanionProviderSetupMode,
   CompanionSnapshot,
+  DiffCommandSpec,
   MutateProviderInstanceInput,
   PromptDeliveryMode,
   ProviderInstanceEnvironmentEntry,
@@ -49,6 +51,7 @@ export function resolveXdgPaths(): {
   snapshotPath: string;
   statePath: string;
   companionSettingsPath: string;
+  userSettingsPath: string;
   socketPath: string;
   userAvatarsDir: string;
   bundledAvatarsDir: string;
@@ -67,6 +70,7 @@ export function resolveXdgPaths(): {
   const snapshotPath = Path.join(stateDir, "snapshot.json");
   const statePath = Path.join(stateDir, "companion.json");
   const companionSettingsPath = Path.join(configDir, "companion-settings.json");
+  const userSettingsPath = Path.join(configDir, "settings.json");
   const socketPath = Path.join(runtimeDir, "companion.sock");
   const userAvatarsDir = Path.join(dataDir, "avatars");
 
@@ -85,6 +89,7 @@ export function resolveXdgPaths(): {
     snapshotPath,
     statePath,
     companionSettingsPath,
+    userSettingsPath,
     socketPath,
     userAvatarsDir,
     bundledAvatarsDir,
@@ -235,6 +240,59 @@ export function decodeGetHistoryRequest(req: Record<string, unknown>): {
     subjectKey,
     ...(rawCursor.length > 0 ? { cursor: rawCursor } : {}),
   };
+}
+
+export function decodeGetDetailRequest(req: Record<string, unknown>): {
+  subjectKey: SubjectKey;
+  itemId?: string;
+  requestId?: string;
+  turnId?: string;
+} {
+  const subjectKey = parseSubjectKeyFromRequest(req);
+  const itemId = typeof req.itemId === "string" ? req.itemId.trim() : "";
+  const requestId = typeof req.requestId === "string" ? req.requestId.trim() : "";
+  const turnId = typeof req.turnId === "string" ? req.turnId.trim() : "";
+  return {
+    subjectKey,
+    ...(itemId.length > 0 ? { itemId } : {}),
+    ...(requestId.length > 0 ? { requestId } : {}),
+    ...(turnId.length > 0 ? { turnId } : {}),
+  };
+}
+
+export function decodeOpenArtifactRequest(req: Record<string, unknown>): {
+  subjectKey: SubjectKey;
+  path: string;
+} {
+  const subjectKey = parseSubjectKeyFromRequest(req);
+  const artifactPath = typeof req.path === "string" ? req.path.trim() : "";
+  if (!artifactPath) {
+    throw new Error("missing_artifact_path");
+  }
+  return {
+    subjectKey,
+    path: artifactPath,
+  };
+}
+
+export function decodeOpenDiffRequest(req: Record<string, unknown>): {
+  subjectKey: SubjectKey;
+} {
+  const subjectKey = parseSubjectKeyFromRequest(req);
+  return { subjectKey };
+}
+
+export function decodeSetDiffCommandRequest(req: Record<string, unknown>): {
+  diffCommand: DiffCommandSpec | null;
+} {
+  if (req.diffCommand === null || req.clear === true) {
+    return { diffCommand: null };
+  }
+  const normalized = normalizeDiffCommand(req.diffCommand);
+  if (!normalized) {
+    throw new Error("invalid_diff_command");
+  }
+  return { diffCommand: normalized };
 }
 
 function readTrimmedString(value: unknown): string {
@@ -773,6 +831,14 @@ export function createDaemonSocketServer(companion: ReturnType<typeof createComp
               providerInstanceId: decoded.providerInstanceId,
             });
           });
+        } else if (req.command === "setDiffCommand") {
+          await handleDispatch(() => {
+            const decoded = decodeSetDiffCommandRequest(req);
+            return companion.dispatch({
+              type: "setDiffCommand",
+              diffCommand: decoded.diffCommand,
+            });
+          });
         } else if (
           req.command === "authStart" ||
           req.command === "authCancel" ||
@@ -797,6 +863,20 @@ export function createDaemonSocketServer(companion: ReturnType<typeof createComp
           const decoded = decodeGetHistoryRequest(req);
           const history = await companion.getHistory(decoded);
           socket.write(JSON.stringify({ ok: true, history }) + "\n");
+        } else if (req.command === "getDetail") {
+          const decoded = decodeGetDetailRequest(req);
+          const detail = await companion.getDetail(decoded);
+          socket.write(JSON.stringify({ ok: true, detail }) + "\n");
+        } else if (req.command === "openArtifact") {
+          await handleDispatch(() => {
+            const decoded = decodeOpenArtifactRequest(req);
+            return companion.openArtifact(decoded);
+          });
+        } else if (req.command === "openDiff") {
+          await handleDispatch(() => {
+            const decoded = decodeOpenDiffRequest(req);
+            return companion.openDiff(decoded);
+          });
         } else if (req.command === "status") {
           socket.write(JSON.stringify({ ok: true, engine: companion.getSnapshot().engine }) + "\n");
         } else {
@@ -823,6 +903,7 @@ export async function runDaemon(): Promise<void> {
         stateFile: paths.statePath,
         snapshotFile: paths.snapshotPath,
         settingsFile: paths.companionSettingsPath,
+        userSettingsFile: paths.userSettingsPath,
       },
     });
     companion = runtime.companion;
@@ -832,6 +913,7 @@ export async function runDaemon(): Promise<void> {
       stateFile: paths.statePath,
       snapshotFile: paths.snapshotPath,
       settingsFile: paths.companionSettingsPath,
+      userSettingsFile: paths.userSettingsPath,
     });
   }
 
@@ -1104,6 +1186,96 @@ export async function runCli(args: string[]): Promise<void> {
       break;
     }
 
+    case "detail": {
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy [companion] detail <subjectId> [--item-id=ID] [--request-id=ID] [--turn-id=ID]",
+      );
+      let itemId: string | undefined;
+      let requestId: string | undefined;
+      let turnId: string | undefined;
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (!arg) continue;
+        if (arg.startsWith("--item-id=")) {
+          const val = arg.slice("--item-id=".length).trim();
+          if (val) itemId = val;
+        } else if (arg.startsWith("--request-id=")) {
+          const val = arg.slice("--request-id=".length).trim();
+          if (val) requestId = val;
+        } else if (arg.startsWith("--turn-id=")) {
+          const val = arg.slice("--turn-id=".length).trim();
+          if (val) turnId = val;
+        }
+      }
+      await executeSocketCommand(paths.socketPath, {
+        command: "getDetail",
+        subjectId,
+        ...(itemId !== undefined ? { itemId } : {}),
+        ...(requestId !== undefined ? { requestId } : {}),
+        ...(turnId !== undefined ? { turnId } : {}),
+      });
+      break;
+    }
+
+    case "open-artifact": {
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy [companion] open-artifact <subjectId> <relativePath>",
+      );
+      const artifactPath = args.slice(2).join(" ").trim();
+      if (!artifactPath) {
+        console.error("Usage: tomigarchy [companion] open-artifact <subjectId> <relativePath>");
+        process.exit(1);
+      }
+      await executeSocketCommand(paths.socketPath, {
+        command: "openArtifact",
+        subjectId,
+        path: artifactPath,
+      });
+      break;
+    }
+
+    case "open-diff": {
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy [companion] open-diff <subjectId>",
+      );
+      await executeSocketCommand(paths.socketPath, {
+        command: "openDiff",
+        subjectId,
+      });
+      break;
+    }
+
+    case "config": {
+      const sub = args[1] || "";
+      if (sub !== "diff-command") {
+        console.error("Usage: tomigarchy [companion] config diff-command [<command>|--clear]");
+        process.exit(1);
+      }
+      const rest = args.slice(2);
+      if (rest.length === 0) {
+        await executeSocketCommand(paths.socketPath, { command: "getSettings" });
+      } else if (rest.includes("--clear")) {
+        await executeSocketCommand(paths.socketPath, {
+          command: "setDiffCommand",
+          diffCommand: null,
+        });
+      } else {
+        const diffCommand = rest.join(" ").trim();
+        if (!diffCommand) {
+          console.error("Usage: tomigarchy [companion] config diff-command [<command>|--clear]");
+          process.exit(1);
+        }
+        await executeSocketCommand(paths.socketPath, {
+          command: "setDiffCommand",
+          diffCommand,
+        });
+      }
+      break;
+    }
+
     case "auth": {
       const parsed = parseAuthCliArgs(args[1] || "status", args.slice(2));
       if (!parsed.ok) {
@@ -1148,6 +1320,10 @@ Commands:
   provider remove <id>                    Remove a provider instance
   provider default [<id>|--clear]         Get, set, or clear preferred default provider instance
   history <subjectId> [--cursor=C]        Query bounded thread conversation history
+  detail <subjectId> [--item-id=ID] [--request-id=ID] [--turn-id=ID] Fetch full redacted inspection detail in memory
+  open-artifact <subjectId> <relPath>     Open a real workspace artifact via the desktop default opener
+  open-diff <subjectId>                   Launch the configured external diff command in the thread workspace
+  config diff-command [<cmd>|--clear]     Get, set, or clear the external diff command
   auth status                             Show provider and authentication status
   auth setup <cli|chatgpt|--managed|--existing> [--provider=ID] [--instance=ID] Configure provider auth mode
   auth login [--provider=ID] [--instance=ID]  Start provider OAuth sign-in flow

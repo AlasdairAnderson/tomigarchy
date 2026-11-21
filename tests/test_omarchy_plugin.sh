@@ -69,13 +69,41 @@ if [[ "\$SUBCMD" == "history" ]]; then
   fi
   if [[ "\$CURSOR" == "page-older-1" ]]; then
     cat <<JSON
-{"ok":true,"history":{"subjectId":"\$SUBJECT_ID","entries":[{"id":"h-old-1","kind":"user_message","markdown":"Older prompt message","summary":"Older prompt message"},{"id":"h-old-2","kind":"tool_activity","toolType":"file_change","status":"completed","summary":"Updated helper.ts (+4/-1)"}],"nextCursor":null,"hasMore":false}}
+{"ok":true,"history":{"subjectId":"\$SUBJECT_ID","entries":[{"id":"h-old-1","kind":"user_message","markdown":"Older prompt message","summary":"Older prompt message"},{"id":"h-old-2","kind":"tool_activity","toolType":"file_change","status":"completed","summary":"Updated src/helper.ts (+4/-1)","hasDetail":true,"artifacts":[{"path":"src/helper.ts","operation":"update"}]}],"nextCursor":null,"hasMore":false}}
 JSON
   else
     cat <<JSON
-{"ok":true,"history":{"subjectId":"\$SUBJECT_ID","entries":[{"id":"h-new-1","kind":"user_message","markdown":"Please check tests","summary":"Please check tests"},{"id":"h-new-2","kind":"tool_activity","toolType":"command","status":"completed","summary":"npm test passed in 1.2s"},{"id":"h-new-3","kind":"attention_request","summary":"Run test suite?","attention":{"kind":"approval","requestId":"req-1","turnId":"turn-1","operation":"execute_command","resource":"npm test","prompt":"Run test suite?","live":true,"choices":[{"id":"accept","label":"Accept","style":"accent"},{"id":"decline","label":"Decline","style":"urgent"}]}},{"id":"h-new-4","kind":"assistant_message","markdown":"**Ready!** Waiting on your approval.","summary":"Ready! Waiting on your approval."}],"nextCursor":"page-older-1","hasMore":true}}
+{"ok":true,"history":{"subjectId":"\$SUBJECT_ID","entries":[{"id":"h-new-1","kind":"user_message","markdown":"Please check tests","summary":"Please check tests"},{"id":"h-new-2","kind":"tool_activity","toolType":"command","status":"completed","summary":"npm test passed in 1.2s","hasDetail":true},{"id":"h-new-3","kind":"attention_request","summary":"Run test suite?","hasDetail":true,"attention":{"kind":"approval","requestId":"req-1","turnId":"turn-1","operation":"execute_command","resource":"npm test","prompt":"Run test suite?","live":true,"choices":[{"id":"accept","label":"Accept","style":"accent"},{"id":"decline","label":"Decline","style":"urgent"}]}},{"id":"h-new-4","kind":"assistant_message","markdown":"**Ready!** Waiting on your approval.","summary":"Ready! Waiting on your approval."}],"nextCursor":"page-older-1","hasMore":true}}
 JSON
   fi
+  exit 0
+fi
+if [[ "\$SUBCMD" == "detail" ]]; then
+  SUBJECT_ID="\${1:-}"
+  shift || true
+  ITEM_ID=""
+  REQUEST_ID=""
+  for arg in "\$@"; do
+    case "\$arg" in
+      --item-id=*) ITEM_ID="\${arg#--item-id=}" ;;
+      --request-id=*) REQUEST_ID="\${arg#--request-id=}" ;;
+    esac
+  done
+  if [[ "\$REQUEST_ID" == "req-1" ]]; then
+    cat <<JSON
+{"ok":true,"detail":{"subjectId":"\$SUBJECT_ID","kind":"attention_request","itemId":"h-new-3","requestId":"req-1","turnId":"turn-1","summary":"Run test suite?","command":"set -e\nnpm test -- --reporter=verbose\necho '[REDACTED]'","diff":"--- a/src/helper.ts\n+++ b/src/helper.ts\n@@ -1 +1,2 @@\n+export const ok = true;","artifacts":[{"path":"src/helper.ts","operation":"update"}]}}
+JSON
+  elif [[ "\$ITEM_ID" == "h-old-2" ]]; then
+    cat <<JSON
+{"ok":true,"detail":{"subjectId":"\$SUBJECT_ID","kind":"file_change","itemId":"h-old-2","summary":"Updated src/helper.ts","diff":"--- a/src/helper.ts\n+++ b/src/helper.ts\n@@ -1 +1,2 @@\n+export const helperV2 = true;","artifacts":[{"path":"src/helper.ts","operation":"update"}]}}
+JSON
+  else
+    printf '{"ok":false,"error":"not_found"}\n'
+  fi
+  exit 0
+fi
+if [[ "\$SUBCMD" == "open-artifact" || "\$SUBCMD" == "open-diff" ]]; then
+  printf '{"ok":true}\n'
   exit 0
 fi
 printf '{"ok":true}\n'
@@ -285,9 +313,38 @@ if grep -q "COMPANION PLUGIN DUAL-SURFACE SMOKE PASS" "$TEST_DIR/log"; then
     cat "$TEST_DIR/cli_calls.log"
     exit 1
   fi
-  if grep -qiE "Older prompt message|Unsent draft for failed chat" "$TEST_DIR/home/.local/state/tomigarchy/snapshot.json" || \
-     ( [[ -f "$TEST_DIR/home/.config/tomigarchy/settings.json" ]] && grep -qiE "Older prompt message|Unsent draft for failed chat|Draft A keep me" "$TEST_DIR/home/.config/tomigarchy/settings.json" ); then
-    echo "=== Privacy failure: history or drafts leaked to disk ==="
+  if ! grep -q "companion detail env:agent-thread:codex:main:thread-attention --item-id=h-new-3 --request-id=req-1" "$TEST_DIR/cli_calls.log"; then
+    echo "=== Missing expected attention detail CLI invocation ==="
+    cat "$TEST_DIR/cli_calls.log"
+    exit 1
+  fi
+  if ! grep -q "companion detail env:agent-thread:codex:main:thread-attention --item-id=h-old-2" "$TEST_DIR/cli_calls.log"; then
+    echo "=== Missing expected file-change detail CLI invocation ==="
+    cat "$TEST_DIR/cli_calls.log"
+    exit 1
+  fi
+  if ! grep -q "companion open-artifact env:agent-thread:codex:main:thread-attention src/helper.ts" "$TEST_DIR/cli_calls.log"; then
+    echo "=== Missing expected open-artifact CLI invocation ==="
+    cat "$TEST_DIR/cli_calls.log"
+    exit 1
+  fi
+  if ! grep -q "companion open-diff env:agent-thread:codex:main:thread-attention" "$TEST_DIR/cli_calls.log"; then
+    echo "=== Missing expected open-diff CLI invocation ==="
+    cat "$TEST_DIR/cli_calls.log"
+    exit 1
+  fi
+  if grep -qiE "Older prompt message|Unsent draft for failed chat|reporter=verbose|helperV2|export const ok" "$TEST_DIR/home/.local/state/tomigarchy/snapshot.json" || \
+     ( [[ -f "$TEST_DIR/home/.config/tomigarchy/settings.json" ]] && grep -qiE "Older prompt message|Unsent draft for failed chat|Draft A keep me|reporter=verbose|helperV2|export const ok" "$TEST_DIR/home/.config/tomigarchy/settings.json" ); then
+    echo "=== Privacy failure: history, drafts, or raw diffs/commands leaked to disk ==="
+    exit 1
+  fi
+  if [[ -f "$TEST_DIR/home/.config/tomigarchy/settings.json" ]] && ! grep -q '"diffCommand"' "$TEST_DIR/home/.config/tomigarchy/settings.json"; then
+    echo "=== Settings regression: diffCommand was not preserved in settings.json ==="
+    cat "$TEST_DIR/home/.config/tomigarchy/settings.json"
+    exit 1
+  fi
+  if grep -rniE "t3 code|t3code|t3\.code" "$REPO_DIR/plugin/"; then
+    echo "=== Policy failure: UI plugin must contain zero links or references to T3 Code App ==="
     exit 1
   fi
   echo "=== Plugin Quickshell Smoke Test PASSED ==="

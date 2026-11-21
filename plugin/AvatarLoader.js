@@ -456,3 +456,52 @@ function withUpdatedDraft(draftsMap, subjectId, text) {
   return next;
 }
 
+function isNonEmptyDiffCommand(raw) {
+  if (typeof raw === "string") {
+    return raw.trim().length > 0;
+  }
+  if (Array.isArray(raw)) {
+    var hasNonEmpty = false;
+    for (var i = 0; i < raw.length; i++) {
+      if (typeof raw[i] !== "string") return false;
+      if (raw[i].trim().length > 0) hasNonEmpty = true;
+    }
+    return hasNonEmpty;
+  }
+  return false;
+}
+
+function hasConfiguredDiffCommand(userSettings, snapshot) {
+  if (userSettings && typeof userSettings === "object" && isNonEmptyDiffCommand(userSettings.diffCommand)) {
+    return true;
+  }
+  if (snapshot && snapshot.settings && snapshot.settings.diffCommandConfigured === true) {
+    return true;
+  }
+  return false;
+}
+
+function detailCacheKey(subjectId, itemId, requestId, turnId) {
+  return String(subjectId || "") +
+    "|item:" + String(itemId || "") +
+    "|req:" + String(requestId || "") +
+    "|turn:" + String(turnId || "");
+}
+
+function mergeSettingsPayload(existingSettings, updates) {
+  var out = {};
+  if (existingSettings && typeof existingSettings === "object" && !Array.isArray(existingSettings)) {
+    var existingKeys = Object.keys(existingSettings);
+    for (var i = 0; i < existingKeys.length; i++) {
+      out[existingKeys[i]] = existingSettings[existingKeys[i]];
+    }
+  }
+  if (updates && typeof updates === "object" && !Array.isArray(updates)) {
+    var updateKeys = Object.keys(updates);
+    for (var j = 0; j < updateKeys.length; j++) {
+      out[updateKeys[j]] = updates[updateKeys[j]];
+    }
+  }
+  return out;
+}
+
