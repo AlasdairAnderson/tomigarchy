@@ -892,6 +892,12 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
 
         if (requestedInstanceId) {
           const matched = providers.find((p) => p.instanceId === requestedInstanceId);
+          if (requestedProviderId && matched && matched.providerId !== requestedProviderId) {
+            throw new CompanionCommandError(
+              "identity_mismatch",
+              `Provider instance "${requestedInstanceId}" belongs to "${matched.providerId}", not "${requestedProviderId}".`,
+            );
+          }
           return {
             providerId:
               requestedProviderId ||

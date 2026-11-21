@@ -14,32 +14,28 @@ import {
   startCompanionRuntime,
   validateWorkspaceDirectory,
 } from "./t3EngineAdapter.ts";
-import type {
-  ApprovalDecision,
-  CompanionCommandResult,
-  CompanionProviderSetupMode,
-  CompanionSnapshot,
-  MutateProviderInstanceInput,
-  PromptDeliveryMode,
-  ProviderInstanceEnvironmentEntry,
-  ProviderTarget,
-  SubjectKey,
+import {
+  APPROVAL_DECISIONS,
+  COMPANION_RUNTIME_MODES,
+  isApprovalDecision,
+  isCompanionRuntimeMode,
+  type ApprovalDecision,
+  type CompanionCommandResult,
+  type CompanionProviderSetupMode,
+  type CompanionRuntimeMode,
+  type CompanionSnapshot,
+  type MutateProviderInstanceInput,
+  type PromptDeliveryMode,
+  type ProviderInstanceEnvironmentEntry,
+  type ProviderTarget,
+  type SubjectKey,
 } from "./types.ts";
 
 export { isValidDirectory, parseSubjectIdToKey, resolveAndValidateWorkspaceDirectory };
 
-const APPROVAL_DECISIONS: ReadonlyArray<ApprovalDecision> = [
-  "accept",
-  "acceptForSession",
-  "decline",
-  "cancel",
-];
-
 export function parseApprovalDecision(value: unknown): ApprovalDecision | undefined {
   const decision = value === undefined || value === null || value === "" ? "accept" : String(value);
-  return (APPROVAL_DECISIONS as ReadonlyArray<string>).includes(decision)
-    ? (decision as ApprovalDecision)
-    : undefined;
+  return isApprovalDecision(decision) ? decision : undefined;
 }
 
 export function resolveXdgPaths(): {
@@ -127,6 +123,8 @@ export function decodeStartRequest(req: Record<string, unknown>): {
   title?: string;
   providerId?: string;
   providerInstanceId?: string;
+  runtimeMode?: CompanionRuntimeMode;
+  model?: string;
 } {
   const resolvedCwd = validateWorkspaceDirectory(String(req.cwd || process.cwd()));
   const providerId = readTrimmedString(req.providerId);
@@ -136,12 +134,23 @@ export function decodeStartRequest(req: Record<string, unknown>): {
     }
   }
   const providerInstanceId = readTrimmedString(req.providerInstanceId);
+  let runtimeMode: CompanionRuntimeMode | undefined;
+  if (req.runtimeMode !== undefined && req.runtimeMode !== null && req.runtimeMode !== "") {
+    const rawRuntimeMode = readTrimmedString(req.runtimeMode);
+    if (!isCompanionRuntimeMode(rawRuntimeMode)) {
+      throw new Error("invalid_runtime_mode");
+    }
+    runtimeMode = rawRuntimeMode;
+  }
+  const model = readTrimmedString(req.model);
   return {
     cwd: resolvedCwd,
     prompt: String(req.prompt || ""),
     ...(req.title ? { title: String(req.title) } : {}),
     ...(providerId ? { providerId } : {}),
     ...(providerInstanceId ? { providerInstanceId } : {}),
+    ...(runtimeMode ? { runtimeMode } : {}),
+    ...(model ? { model } : {}),
   };
 }
 
@@ -694,6 +703,8 @@ export function createDaemonSocketServer(companion: ReturnType<typeof createComp
               cwd: decoded.cwd,
               prompt: decoded.prompt,
               ...(decoded.title !== undefined ? { title: decoded.title } : {}),
+              ...(decoded.runtimeMode !== undefined ? { runtimeMode: decoded.runtimeMode } : {}),
+              ...(decoded.model !== undefined ? { model: decoded.model } : {}),
             });
           });
         } else if (req.command === "prompt") {
@@ -918,6 +929,8 @@ export async function runCli(args: string[]): Promise<void> {
       let title: string | undefined;
       let providerId: string | undefined;
       let providerInstanceId: string | undefined;
+      let runtimeMode: CompanionRuntimeMode | undefined;
+      let model: string | undefined;
 
       for (let i = 1; i < args.length; i++) {
         const arg = args[i];
@@ -934,6 +947,18 @@ export async function runCli(args: string[]): Promise<void> {
         } else if (arg.startsWith("--instance=")) {
           const val = arg.slice("--instance=".length).trim();
           if (val) providerInstanceId = val;
+        } else if (arg.startsWith("--runtime-mode=")) {
+          const val = arg.slice("--runtime-mode=".length).trim();
+          if (!isCompanionRuntimeMode(val)) {
+            console.error(
+              `Invalid runtime mode "${val}". Expected one of: ${COMPANION_RUNTIME_MODES.join(", ")}`,
+            );
+            process.exit(1);
+          }
+          runtimeMode = val;
+        } else if (arg.startsWith("--model=")) {
+          const val = arg.slice("--model=".length).trim();
+          if (val) model = val;
         } else if (!prompt) {
           prompt = arg;
         }
@@ -952,6 +977,8 @@ export async function runCli(args: string[]): Promise<void> {
         ...(title !== undefined ? { title } : {}),
         ...(providerId ? { providerId } : {}),
         ...(providerInstanceId ? { providerInstanceId } : {}),
+        ...(runtimeMode ? { runtimeMode } : {}),
+        ...(model ? { model } : {}),
       });
       break;
     }
@@ -1144,7 +1171,7 @@ export async function runCli(args: string[]): Promise<void> {
 Commands:
   serve, daemon                           Run the Tomigarchy daemon in the foreground
   acknowledge <subjectId>                 Acknowledge an unread outcome for a watched chat
-  start [--workspace=DIR] [--prompt=TEXT] [--provider=ID] [--instance=ID] Start a new managed chat
+  start [--workspace=DIR] [--prompt=TEXT] [--provider=ID] [--instance=ID] [--runtime-mode=MODE] [--model=MODEL] Start a new managed chat
   prompt <subjectId> <message>            Send a prompt, steer, or queued follow-up to a managed chat
   stop <subjectId>                        Stop an active run on a running chat
   approve <subjectId> <reqId> <turnId>    Submit an approval decision (accept|acceptForSession|decline|cancel)

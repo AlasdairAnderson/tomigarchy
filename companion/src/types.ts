@@ -178,7 +178,40 @@ export type SourceEventInput =
       readonly subjectKey: SubjectKey;
     };
 
-export type ApprovalDecision = "accept" | "acceptForSession" | "decline" | "cancel";
+export const APPROVAL_DECISIONS = [
+  "accept",
+  "acceptForSession",
+  "decline",
+  "cancel",
+] as const;
+export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number];
+
+export function isApprovalDecision(value: string): value is ApprovalDecision {
+  return (APPROVAL_DECISIONS as ReadonlyArray<string>).includes(value);
+}
+
+export const COMPANION_RUNTIME_MODES = [
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+] as const;
+export type CompanionRuntimeMode = (typeof COMPANION_RUNTIME_MODES)[number];
+
+export function isCompanionRuntimeMode(value: string): value is CompanionRuntimeMode {
+  return (COMPANION_RUNTIME_MODES as ReadonlyArray<string>).includes(value);
+}
+
+export interface StartThreadInput {
+  readonly environmentId?: string;
+  readonly providerId?: string;
+  readonly providerInstanceId?: string;
+  readonly cwd: string;
+  readonly prompt: string;
+  readonly title?: string;
+  readonly runtimeMode?: CompanionRuntimeMode;
+  readonly model?: string;
+}
 
 export type SubjectCommand =
   | {
@@ -211,15 +244,9 @@ export type SubjectCommand =
       readonly questionId?: string;
       readonly answers?: Readonly<Record<string, unknown>>;
     }
-  | {
+  | (StartThreadInput & {
       readonly type: "start";
-      readonly environmentId?: string;
-      readonly providerId?: string;
-      readonly providerInstanceId?: string;
-      readonly cwd: string;
-      readonly prompt: string;
-      readonly title?: string;
-    }
+    })
   | {
       readonly type: "resume";
       readonly subjectKey: SubjectKey;
@@ -423,14 +450,9 @@ export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandle
     readonly questionId?: string;
     readonly answers?: Readonly<Record<string, unknown>>;
   }) => Promise<void>;
-  readonly start?: (input: {
-    readonly environmentId?: string;
-    readonly providerId: string;
-    readonly providerInstanceId?: string;
-    readonly cwd: string;
-    readonly prompt: string;
-    readonly title?: string;
-  }) => Promise<SubjectKey>;
+  readonly start?: (
+    input: StartThreadInput & { readonly providerId: string },
+  ) => Promise<SubjectKey>;
   readonly resume?: (input: {
     readonly subjectKey: SubjectKey;
     readonly prompt?: string;
