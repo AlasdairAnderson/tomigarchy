@@ -161,6 +161,11 @@ export const SUPPORTED_START_PROVIDERS: ReadonlySet<string> = new Set(
   Object.keys(DEFAULT_MODEL_BY_PROVIDER),
 );
 
+export interface ProviderModelDescriptor {
+  readonly slug: string;
+  readonly isDefault?: boolean;
+}
+
 export interface PendingApprovalDetails {
   readonly prompt?: string;
   readonly reason?: string;
@@ -175,24 +180,34 @@ export interface PendingApprovalDetails {
 function normalizeApprovalChoices(
   rawOptions: unknown,
   requestKind?: string,
+  options?: { readonly allowSessionFallback?: boolean },
 ): ReadonlyArray<AttentionChoice> {
   if (Array.isArray(rawOptions) && rawOptions.length > 0) {
-    const seen = new Set<string>();
+    const indexById = new Map<string, number>();
     const mapped: AttentionChoice[] = [];
     for (const opt of rawOptions) {
       const rawDecision = String(opt?.decision ?? opt?.id ?? "").trim();
-      const id = rawDecision === "acceptAlways" ? "acceptForSession" : rawDecision;
-      const label = sanitizeDisplayLabel(opt?.label ?? id, id || "Approve");
-      if (isApprovalDecision(id) && label && !seen.has(id)) {
-        seen.add(id);
+      const isAliasedAlways = rawDecision === "acceptAlways";
+      const id = isAliasedAlways ? "acceptForSession" : rawDecision;
+      const label = isAliasedAlways
+        ? "Approve for Chat"
+        : sanitizeDisplayLabel(opt?.label ?? id, id || "Approve");
+      if (!isApprovalDecision(id) || !label) continue;
+
+      const existingIdx = indexById.get(id);
+      if (existingIdx === undefined) {
+        indexById.set(id, mapped.length);
         mapped.push({ id, label });
+      } else if (rawDecision === "acceptForSession") {
+        // Explicit session-scoped option supersedes an earlier acceptAlways alias.
+        mapped[existingIdx] = { id, label };
       }
     }
     if (mapped.length > 0) {
       return mapped;
     }
   }
-  if (requestKind === "mcp-elicitation") {
+  if (requestKind === "mcp-elicitation" || options?.allowSessionFallback === false) {
     return [
       { id: "accept", label: "Approve" },
       { id: "decline", label: "Deny" },
@@ -217,10 +232,7 @@ export function resolveDefaultModelForProvider(input: {
   readonly providerId: string;
   readonly instanceId?: string;
   readonly requestedModel?: string;
-  readonly providerModelsByInstanceId?: ReadonlyMap<
-    string,
-    ReadonlyArray<{ readonly slug: string; readonly isDefault?: boolean }>
-  >;
+  readonly providerModelsByInstanceId?: ReadonlyMap<string, ReadonlyArray<ProviderModelDescriptor>>;
 }): string {
   const explicit = input.requestedModel?.trim();
   if (explicit) {
@@ -581,7 +593,12 @@ export function mapThreadShellToObservation(input: {
         detailPrompt ||
         detailReason ||
         `Approve ${thread.pendingRuntimeRequest.kind} operation for ${thread.title}?`;
-      choices = normalizeApprovalChoices(rawOptions, thread.pendingRuntimeRequest.kind);
+      const allowSessionFallback =
+        approvalDetailsByRequestId === undefined ||
+        approvalDetailsByRequestId.has(thread.pendingRuntimeRequest.id);
+      choices = normalizeApprovalChoices(rawOptions, thread.pendingRuntimeRequest.kind, {
+        allowSessionFallback,
+      });
     }
 
     attention.push({
@@ -1237,10 +1254,7 @@ export async function startCompanionRuntime(
   const authFlowIdsByInstance = new Map<string, string>();
   const providerIdByInstanceId = new Map<string, string>();
   const knownEngineDrivers = new Set<string>(SUPPORTED_START_PROVIDERS);
-  const providerModelsByInstanceId = new Map<
-    string,
-    ReadonlyArray<{ readonly slug: string; readonly isDefault?: boolean }>
-  >();
+  const providerModelsByInstanceId = new Map<string, ReadonlyArray<ProviderModelDescriptor>>();
   let latestProviderInstancesSettings: Record<string, any> = {};
   let latestRawProviders: ReadonlyArray<any> = [];
   let epoch = Date.now();
@@ -1281,7 +1295,10 @@ export async function startCompanionRuntime(
       const projection: any = await Effect.runPromise(
         rpcClient["orchestration.getThreadProjection"]({ threadId: ThreadId.make(threadId) }),
       );
-      if (disposed) return;
+      const thread = threadsById.get(threadId);
+      if (disposed || !thread || thread.pendingRuntimeRequest?.id !== requestId) {
+        return;
+      }
       const items: any[] = projection?.turnItems ?? [];
       let updated = false;
 
@@ -1311,20 +1328,17 @@ export async function startCompanionRuntime(
       }
 
       if (updated) {
-        const thread = threadsById.get(threadId);
-        if (thread && thread.pendingRuntimeRequest?.id === requestId) {
-          adapterSequence += 1;
-          const mapped = mapThread(thread);
-          if (mapped) {
-            companion.ingestSourceEvent({
-              sourceId: T3_ENGINE_SOURCE_ID,
-              epoch,
-              sequence: adapterSequence,
-              eventId: `request-details-${requestId}-${Date.now()}`,
-              kind: "subject.upsert",
-              subject: mapped,
-            });
-          }
+        adapterSequence += 1;
+        const mapped = mapThread(thread);
+        if (mapped) {
+          companion.ingestSourceEvent({
+            sourceId: T3_ENGINE_SOURCE_ID,
+            epoch,
+            sequence: adapterSequence,
+            eventId: `request-details-${requestId}-${Date.now()}`,
+            kind: "subject.upsert",
+            subject: mapped,
+          });
         }
       }
     } catch {
@@ -1339,10 +1353,7 @@ export async function startCompanionRuntime(
     providerInstancesSettings: Record<string, any>,
   ): ReadonlyArray<CompanionProviderStatus> => {
     const nextProviderIds = new Map<string, string>();
-    const nextProviderModels = new Map<
-      string,
-      ReadonlyArray<{ readonly slug: string; readonly isDefault?: boolean }>
-    >();
+    const nextProviderModels = new Map<string, ReadonlyArray<ProviderModelDescriptor>>();
     const recordMappedProviders = (mapped: ReadonlyArray<CompanionProviderStatus>) => {
       for (const item of mapped) {
         nextProviderIds.set(item.instanceId, item.providerId);
@@ -1401,7 +1412,7 @@ export async function startCompanionRuntime(
       });
       return recordMappedProviders(mapped);
     }
-    return [];
+    return recordMappedProviders([]);
   };
 
   const fetchProviderStatus = async (): Promise<ReadonlyArray<CompanionProviderStatus>> => {
@@ -1436,7 +1447,12 @@ export async function startCompanionRuntime(
             latestRawProviders,
             latestProviderInstancesSettings,
           );
-          companion.setEngineStatus({ providers });
+          if (
+            JSON.stringify(providers) !==
+            JSON.stringify(companion.getSnapshot().engine.providers ?? [])
+          ) {
+            companion.setEngineStatus({ providers });
+          }
         }),
       ),
       Effect.catchCause(() => Effect.void),

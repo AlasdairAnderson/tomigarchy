@@ -29,6 +29,43 @@ afterEach(async () => {
   }
 });
 
+function makeClaudeThreadShell(overrides: Record<string, unknown> = {}): any {
+  return {
+    id: "thread-claude-approval",
+    projectId: "proj-1",
+    title: "Claude Build Fix",
+    providerInstanceId: "claude-work",
+    modelSelection: { instanceId: "claude-work", model: "claude-opus-5-5" },
+    runtimeMode: "approval-required",
+    interactionMode: "default",
+    branch: "main",
+    worktreePath: "/workspace/repo",
+    lineage: { parentThreadId: null, sideChat: false },
+    forkedFrom: null,
+    activeProviderThreadId: "claude-native-1",
+    latestRunId: "run-claude-1",
+    activeRunId: "run-claude-1",
+    activityRunStatus: "waiting",
+    status: "waiting",
+    hasActionableProposedPlan: false,
+    itemCount: 3,
+    visibleItemCount: 3,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    archivedAt: null,
+    deletedAt: null,
+    lastVisitedAt: null,
+    latestRunCompletedAt: null,
+    pendingRuntimeRequest: {
+      id: "req-bash-1",
+      kind: "command",
+      createdAt: new Date(),
+      blocking: true,
+    },
+    ...overrides,
+  };
+}
+
 describe("Claude Code thread lifecycle, model resolution, and session-scoped approvals", () => {
   it("resolves provider-appropriate default models and honors explicit model overrides", () => {
     const claudeDefault = resolveDefaultModelForProvider({
@@ -159,43 +196,21 @@ describe("Claude Code thread lifecycle, model resolution, and session-scoped app
   });
 
   it("enriches Claude tool approvals with prompt, reason, and acceptForSession choices, and honors upstream option restrictions", async () => {
-    const baseThreadShell: any = {
-      id: "thread-claude-approval",
-      projectId: "proj-1",
-      title: "Claude Build Fix",
-      providerInstanceId: "claude-work",
-      modelSelection: { instanceId: "claude-work", model: "claude-opus-5-5" },
-      runtimeMode: "approval-required",
-      interactionMode: "default",
-      branch: "main",
-      worktreePath: "/workspace/repo",
-      lineage: { parentThreadId: null, sideChat: false },
-      forkedFrom: null,
-      activeProviderThreadId: "claude-native-1",
-      latestRunId: "run-claude-1",
-      activeRunId: "run-claude-1",
-      activityRunStatus: "waiting",
-      status: "waiting",
-      hasActionableProposedPlan: false,
-      itemCount: 3,
-      visibleItemCount: 3,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      archivedAt: null,
-      deletedAt: null,
-      lastVisitedAt: null,
-      latestRunCompletedAt: null,
-      pendingRuntimeRequest: {
-        id: "req-bash-1",
-        kind: "command",
-        createdAt: new Date(),
-        blocking: true,
-      },
-    };
+    const baseThreadShell = makeClaudeThreadShell();
     const projectsById = new Map([
       ["proj-1", { id: "proj-1", title: "Tomigarchy" } as any],
     ]);
     const providerIdByInstanceId = new Map([["claude-work", "claudeAgent"]]);
+
+    // Unhydrated live approval omits acceptForSession until upstream options confirm it is allowed
+    const unhydratedObs = mapThreadShellToObservation({
+      environmentId: "env-local",
+      thread: baseThreadShell,
+      projectsById,
+      providerIdByInstanceId,
+      approvalDetailsByRequestId: new Map(),
+    });
+    expect(unhydratedObs!.attention[0]!.choices?.map((c) => c.id)).toEqual(["accept", "decline"]);
 
     // Enriched Bash command approval includes concrete command prompt and acceptForSession choice
     const approvalDetailsByRequestId = new Map([
@@ -257,11 +272,11 @@ describe("Claude Code thread lifecycle, model resolution, and session-scoped app
       { id: "accept", label: "Approve" },
     ]);
 
-    // acceptAlways normalizes to acceptForSession and deduplicates across snapshot & history
+    // acceptAlways normalizes to acceptForSession without keeping permanent labels and deduplicates
     const dedupeOptions = [
       { decision: "accept", label: "Approve" },
-      { decision: "acceptForSession", label: "Approve for Chat" },
       { decision: "acceptAlways", label: "Always Allow" },
+      { decision: "acceptForSession", label: "Approve for Session" },
       { decision: "decline", label: "Deny" },
     ];
     const dedupeObs = mapThreadShellToObservation({
@@ -273,10 +288,33 @@ describe("Claude Code thread lifecycle, model resolution, and session-scoped app
         ["req-bash-1", { prompt: "npm test", options: dedupeOptions }],
       ]),
     });
-    expect(dedupeObs!.attention[0]!.choices?.map((c) => c.id)).toEqual([
-      "accept",
-      "acceptForSession",
-      "decline",
+    expect(dedupeObs!.attention[0]!.choices).toEqual([
+      { id: "accept", label: "Approve" },
+      { id: "acceptForSession", label: "Approve for Session" },
+      { id: "decline", label: "Deny" },
+    ]);
+
+    const aliasOnlyObs = mapThreadShellToObservation({
+      environmentId: "env-local",
+      thread: baseThreadShell,
+      projectsById,
+      providerIdByInstanceId,
+      approvalDetailsByRequestId: new Map([
+        [
+          "req-bash-1",
+          {
+            prompt: "npm test",
+            options: [
+              { decision: "acceptAlways", label: "Always Allow" },
+              { decision: "decline", label: "Deny" },
+            ],
+          },
+        ],
+      ]),
+    });
+    expect(aliasOnlyObs!.attention[0]!.choices).toEqual([
+      { id: "acceptForSession", label: "Approve for Chat" },
+      { id: "decline", label: "Deny" },
     ]);
 
     const historyEntries = mapTurnItemsToHistoryEntries({
@@ -364,39 +402,21 @@ describe("Claude Code thread lifecycle, model resolution, and session-scoped app
 
   it("normalizes Claude AskUserQuestion payloads (id === question, label-only options) into decoupled answer commands", async () => {
     const questionText = "Which test framework should we configure?";
-    const threadShell: any = {
+    const threadShell = makeClaudeThreadShell({
       id: "thread-claude-question",
-      projectId: "proj-1",
       title: "Claude Setup Question",
-      providerInstanceId: "claude-work",
-      modelSelection: { instanceId: "claude-work", model: "claude-opus-5-5" },
-      runtimeMode: "approval-required",
-      interactionMode: "default",
-      branch: "main",
-      worktreePath: "/workspace/repo",
-      lineage: { parentThreadId: null, sideChat: false },
-      forkedFrom: null,
       activeProviderThreadId: "claude-native-2",
       latestRunId: "run-claude-2",
       activeRunId: "run-claude-2",
-      activityRunStatus: "waiting",
-      status: "waiting",
-      hasActionableProposedPlan: false,
       itemCount: 2,
       visibleItemCount: 2,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      archivedAt: null,
-      deletedAt: null,
-      lastVisitedAt: null,
-      latestRunCompletedAt: null,
       pendingRuntimeRequest: {
         id: "req-ask-1",
         kind: "user_input",
         createdAt: new Date(),
         blocking: true,
       },
-    };
+    });
     const questionsByRequestId = new Map([
       [
         "req-ask-1",

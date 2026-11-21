@@ -19,6 +19,7 @@ export {
   type ExternalLocalEngineConfig,
   type ManagedHeadlessEngineConfig,
   type PendingApprovalDetails,
+  type ProviderModelDescriptor,
   type StartCompanionRuntimeOptions,
   type T3EngineConnectionConfig,
 } from "./t3EngineAdapter.ts";
@@ -61,6 +62,7 @@ export {
   type SourceEventInput,
   type SourceSnapshotInput,
   type SourceSubjectObservation,
+  type StartThreadInput,
   type SubjectCapability,
   type SubjectCoverage,
   type SubjectExecution,

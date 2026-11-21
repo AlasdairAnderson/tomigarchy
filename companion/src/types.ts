@@ -202,6 +202,17 @@ export function isCompanionRuntimeMode(value: string): value is CompanionRuntime
   return (COMPANION_RUNTIME_MODES as ReadonlyArray<string>).includes(value);
 }
 
+export interface StartThreadInput {
+  readonly environmentId?: string;
+  readonly providerId?: string;
+  readonly providerInstanceId?: string;
+  readonly cwd: string;
+  readonly prompt: string;
+  readonly title?: string;
+  readonly runtimeMode?: CompanionRuntimeMode;
+  readonly model?: string;
+}
+
 export type SubjectCommand =
   | {
       readonly type: "acknowledge";
@@ -233,17 +244,9 @@ export type SubjectCommand =
       readonly questionId?: string;
       readonly answers?: Readonly<Record<string, unknown>>;
     }
-  | {
+  | (StartThreadInput & {
       readonly type: "start";
-      readonly environmentId?: string;
-      readonly providerId?: string;
-      readonly providerInstanceId?: string;
-      readonly cwd: string;
-      readonly prompt: string;
-      readonly title?: string;
-      readonly runtimeMode?: CompanionRuntimeMode;
-      readonly model?: string;
-    }
+    })
   | {
       readonly type: "resume";
       readonly subjectKey: SubjectKey;
@@ -447,16 +450,9 @@ export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandle
     readonly questionId?: string;
     readonly answers?: Readonly<Record<string, unknown>>;
   }) => Promise<void>;
-  readonly start?: (input: {
-    readonly environmentId?: string;
-    readonly providerId: string;
-    readonly providerInstanceId?: string;
-    readonly cwd: string;
-    readonly prompt: string;
-    readonly title?: string;
-    readonly runtimeMode?: CompanionRuntimeMode;
-    readonly model?: string;
-  }) => Promise<SubjectKey>;
+  readonly start?: (
+    input: StartThreadInput & { readonly providerId: string },
+  ) => Promise<SubjectKey>;
   readonly resume?: (input: {
     readonly subjectKey: SubjectKey;
     readonly prompt?: string;
