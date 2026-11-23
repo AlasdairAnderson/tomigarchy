@@ -1,0 +1,26 @@
+=== 1. Starting real Tomigarchy Daemon + Headless T3 Engine ===
+  ✓ Daemon ready, socket perm=600
+=== 2. Running real 2-turn conversation against headless T3 engine ===
+  ✓ Started live chat: b356cbcf-7446-4691-b166-38850855bf49:agent-thread:codex:codex:67ab5695-1973-4da4-9d9a-53cbc0e32a1e
+  ✓ Turn 2 live approval surfaced: requestId=runtime-request:provider:codex:provider-turn:provider-turn%3Aprovider%3Acodex%3Anative-turn%3Averify-turn-2:native-request:appr-verify-1:f48421f6-a634-4f25-904d-6c47928862f4
+=== 3. Verifying CLI/socket detail inspection, turn isolation, redaction, and launcher guards ===
+  ✓ History mapped Turn 1 (turn-item:provider:codex:native-item:fc-verify-1 / run:thread:67ab5695-1973-4da4-9d9a-53cbc0e32a1e:ordinal:1) and Turn 2 (turn-item:provider:codex:native-item:fc-verify-2 / run:thread:67ab5695-1973-4da4-9d9a-53cbc0e32a1e:ordinal:2); /etc/shadow excluded
+  ✓ CLI detail(requestId): full multi-line command returned, secret redacted, no stale diff
+  ✓ CLI detail(itemId Turn 1): full diff returned, secret redacted
+  ✓ Turn checkpoint isolation verified over real CLI/socket (Turn 1 has diff, active Turn 2 does not)
+  ✓ Traversal, symlink escape, and unconfigured open-diff rejected cleanly with ok=false
+=== 4. Running LIVE Quickshell UI connected directly to the real daemon ===
+ DEBUG qml: LIVE_UI_VERIFY_PASS
+  ✓ Live Quickshell UI passed (compact default -> Inspect expanded w/ redaction -> openArtifact -> dynamic Open diff show/launch/preserve/hide -> zero T3 Code App / forbidden vocab)
+=== 5. Verifying real launcher invocations & zero disk/temp leaks ===
+XDG_OPEN|cwd=/tmp/tg-verify60-s7pbwf/workspace|arg1=/tmp/tg-verify60-s7pbwf/workspace/src/feature.ts
+XDG_OPEN|cwd=/tmp/tg-verify60-s7pbwf/workspace|arg1=/tmp/tg-verify60-s7pbwf/workspace/src/feature.ts
+DIFF_CMD|cwd=/tmp/tg-verify60-s7pbwf/workspace|args=--workspace
+DIFF_CMD|cwd=/tmp/tg-verify60-s7pbwf/workspace|args=--workspace
+DIFF_CMD|cwd=/tmp/tg-verify60-s7pbwf/workspace|args=--workspace
+  ✓ Real xdg-open and real diffCommand launched directly in /tmp/tg-verify60-s7pbwf/workspace
+  ✓ Zero raw diffs, multi-line commands, secrets, or temp files written to disk or workspace
+  ✓ Zero T3 Code App references anywhere in plugin/
+=== 6. Stopping daemon and verifying clean socket removal ===
+  ✓ Daemon exited cleanly and unlinked companion.sock
+=== LIVE END-TO-END ACCEPTANCE VERIFICATION PASSED ===

@@ -456,7 +456,80 @@ function withUpdatedDraft(draftsMap, subjectId, text) {
   return next;
 }
 
+// Converts JS arrays and Qt6 QML QVariantList/sequence objects (where Array.isArray returns false) to a plain JS array.
+function toList(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === "object" && typeof raw.length === "number" && raw.length >= 0) {
+    var out = [];
+    for (var i = 0; i < raw.length; i++) {
+      out.push(raw[i]);
+    }
+    return out;
+  }
+  return [];
+}
 
+function isNonEmptyDiffCommand(raw) {
+  if (typeof raw === "string") {
+    return raw.trim().length > 0;
+  }
+  if (raw && typeof raw === "object" && (Array.isArray(raw) || typeof raw.length === "number")) {
+    var parts = toList(raw);
+    var hasNonEmpty = false;
+    for (var i = 0; i < parts.length; i++) {
+      if (typeof parts[i] !== "string") return false;
+      if (parts[i].trim().length > 0) hasNonEmpty = true;
+    }
+    return hasNonEmpty;
+  }
+  return false;
+}
+
+function hasConfiguredDiffCommand(userSettings) {
+  return Boolean(userSettings && typeof userSettings === "object" && isNonEmptyDiffCommand(userSettings.diffCommand));
+}
+
+function detailCacheKey(target) {
+  if (!target || typeof target !== "object") return "";
+  return String(target.subjectId || "") +
+    "|item:" + String(target.itemId || "") +
+    "|req:" + String(target.requestId || "") +
+    "|turn:" + String(target.turnId || "");
+}
+
+function withToggledKey(existingMap, key) {
+  var next = {};
+  if (existingMap && typeof existingMap === "object") {
+    var keys = Object.keys(existingMap);
+    for (var i = 0; i < keys.length; i++) {
+      next[keys[i]] = existingMap[keys[i]];
+    }
+  }
+  if (next[key] === true) {
+    delete next[key];
+  } else {
+    next[key] = true;
+  }
+  return next;
+}
+
+function mergeSettingsPayload(existingSettings, updates) {
+  var out = {};
+  if (existingSettings && typeof existingSettings === "object" && !Array.isArray(existingSettings)) {
+    var existingKeys = Object.keys(existingSettings);
+    for (var i = 0; i < existingKeys.length; i++) {
+      out[existingKeys[i]] = existingSettings[existingKeys[i]];
+    }
+  }
+  if (updates && typeof updates === "object" && !Array.isArray(updates)) {
+    var updateKeys = Object.keys(updates);
+    for (var j = 0; j < updateKeys.length; j++) {
+      out[updateKeys[j]] = updates[updateKeys[j]];
+    }
+  }
+  return out;
+}
 
 function providerAlertKind(provider) {
   if (!provider || typeof provider !== "object") return "";

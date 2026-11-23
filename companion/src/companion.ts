@@ -2,6 +2,14 @@ import * as FS from "node:fs";
 import * as Path from "node:path";
 import { randomUUID } from "node:crypto";
 
+import {
+  launchDesktopArtifact,
+  launchExternalDiffCommand,
+  normalizeWorkspaceRelativePath,
+  readDiffCommandFromUserConfig,
+  relativePathWithinRoot,
+  sanitizeThreadArtifacts,
+} from "./launchers.ts";
 import { inferProviderId } from "./providerIdentity.ts";
 import {
   redactSecrets,
@@ -23,8 +31,13 @@ import {
   type CompanionPriorityState,
   type CompanionSettings,
   type CompanionSnapshot,
+  type GetThreadDetailInput,
   type GetThreadHistoryInput,
   type HistoryEntryKind,
+  type OpenArtifactInput,
+  type OpenArtifactResult,
+  type OpenDiffInput,
+  type OpenDiffResult,
   type ProviderTarget,
   type SourceEventInput,
   type SourceSnapshotInput,
@@ -38,6 +51,7 @@ import {
   type SubjectSourceCommandHandlers,
   type ThreadHistoryEntry,
   type ThreadHistoryPage,
+  type ThreadInspectionDetail,
   type UnreadOutcome,
   type WatchedSubject,
   type PromptDeliveryMode,
@@ -301,6 +315,7 @@ function sanitizeHistoryEntry(
     entry.attention !== undefined
       ? sanitizeAttentionRequest(entry.attention, isCurrent)
       : undefined;
+  const artifacts = sanitizeThreadArtifacts(entry.artifacts);
   return {
     id: entry.id,
     kind: entry.kind,
@@ -311,6 +326,35 @@ function sanitizeHistoryEntry(
     summary,
     ...(markdown !== undefined ? { markdown } : {}),
     ...(attention !== undefined ? { attention } : {}),
+    ...(entry.hasDetail === true ? { hasDetail: true } : {}),
+    ...(artifacts.length > 0 ? { artifacts } : {}),
+  };
+}
+
+export function sanitizeInspectionDetail(
+  detail: ThreadInspectionDetail,
+  subjectId: string,
+  summaryFallback = "Details",
+  workspaceDir?: string,
+): ThreadInspectionDetail {
+  const summary = sanitizeDisplayLabel(detail.summary, summaryFallback);
+  const prompt = detail.prompt !== undefined ? redactSecrets(detail.prompt) : undefined;
+  const command = detail.command !== undefined ? redactSecrets(detail.command) : undefined;
+  const output = detail.output !== undefined ? redactSecrets(detail.output) : undefined;
+  const diff = detail.diff !== undefined ? redactSecrets(detail.diff) : undefined;
+  const artifacts = sanitizeThreadArtifacts(detail.artifacts, workspaceDir);
+  return {
+    subjectId,
+    kind: detail.kind,
+    ...(detail.itemId !== undefined ? { itemId: detail.itemId } : {}),
+    ...(detail.requestId !== undefined ? { requestId: detail.requestId } : {}),
+    ...(detail.turnId !== undefined ? { turnId: detail.turnId } : {}),
+    summary,
+    ...(prompt !== undefined ? { prompt } : {}),
+    ...(command !== undefined ? { command } : {}),
+    ...(output !== undefined ? { output } : {}),
+    ...(diff !== undefined ? { diff } : {}),
+    artifacts,
   };
 }
 
@@ -391,12 +435,27 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
 
   const persistSettings = () => {
     if (!options.settingsFile) return;
+    let existing: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(FS.readFileSync(options.settingsFile, "utf8"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        existing = parsed as Record<string, unknown>;
+      }
+    } catch {
+      /* Missing or unreadable settings file; start fresh. */
+    }
+    const nextPayload: Record<string, unknown> = {
+      ...existing,
+      schemaVersion: 1,
+    };
+    if (companionSettings.defaultProviderInstanceId !== undefined) {
+      nextPayload.defaultProviderInstanceId = companionSettings.defaultProviderInstanceId;
+    } else {
+      delete nextPayload.defaultProviderInstanceId;
+    }
     atomicWriteJsonFile(
       options.settingsFile,
-      {
-        schemaVersion: 1,
-        ...companionSettings,
-      },
+      nextPayload,
       "Could not persist companion settings",
     );
   };
@@ -633,6 +692,61 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       emitLog("warn", "Could not restore companion settings");
     }
   }
+
+  const requireConnectedSubject = (
+    subjectKey: SubjectKey,
+    actionLabel: string,
+  ): { readonly subjectId: string; readonly record: StoredSubjectRecord } => {
+    const subjectId = formatSubjectKey(subjectKey);
+    const record = records.get(subjectId);
+    if (!record) {
+      throw new CompanionCommandError(
+        "subject_not_found",
+        `Watched subject not found: ${subjectId}`,
+      );
+    }
+    if (record.sourceId === "t3-engine" && !engineStatus.connected) {
+      throw new CompanionCommandError(
+        "engine_unavailable",
+        `Cannot ${actionLabel} while the engine is disconnected.`,
+      );
+    }
+    return { subjectId, record };
+  };
+
+  const resolveVerifiedWorkspaceDir = async (
+    subjectKey: SubjectKey,
+    actionLabel: string,
+  ): Promise<{ readonly subjectId: string; readonly realWorkspaceDir: string }> => {
+    const { subjectId, record } = requireConnectedSubject(subjectKey, actionLabel);
+    const handlers = handlersBySource.get(record.sourceId);
+    if (!handlers?.resolveWorkspaceDir) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Source adapter '${record.sourceId}' does not expose a workspace directory.`,
+      );
+    }
+    const workspaceDir = await handlers.resolveWorkspaceDir(subjectKey);
+    if (!workspaceDir) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Workspace directory is unavailable for subject ${subjectId}.`,
+      );
+    }
+    let realWorkspaceDir: string;
+    try {
+      realWorkspaceDir = FS.realpathSync(workspaceDir);
+      if (!FS.statSync(realWorkspaceDir).isDirectory()) {
+        throw new Error("not_directory");
+      }
+    } catch {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Workspace directory does not exist for subject ${subjectId}.`,
+      );
+    }
+    return { subjectId, realWorkspaceDir };
+  };
 
   persistSnapshot();
 
@@ -1292,20 +1406,10 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     },
 
     async getHistory(input: GetThreadHistoryInput): Promise<ThreadHistoryPage> {
-      const subjectId = formatSubjectKey(input.subjectKey);
-      const record = records.get(subjectId);
-      if (!record) {
-        throw new CompanionCommandError(
-          "subject_not_found",
-          `Watched subject not found: ${subjectId}`,
-        );
-      }
-      if (record.sourceId === "t3-engine" && !engineStatus.connected) {
-        throw new CompanionCommandError(
-          "engine_unavailable",
-          "Cannot fetch conversation history while the engine is disconnected.",
-        );
-      }
+      const { subjectId, record } = requireConnectedSubject(
+        input.subjectKey,
+        "fetch conversation history",
+      );
       const handlers = handlersBySource.get(record.sourceId);
       if (!handlers?.getHistory) {
         throw new CompanionCommandError(
@@ -1320,6 +1424,89 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         entries: rawPage.entries.map((entry) => sanitizeHistoryEntry(entry, isCurrent)),
         nextCursor: rawPage.nextCursor ?? null,
         hasMore: Boolean(rawPage.hasMore),
+      };
+    },
+
+    async getDetail(input: GetThreadDetailInput): Promise<ThreadInspectionDetail> {
+      const { subjectId, record } = requireConnectedSubject(
+        input.subjectKey,
+        "fetch inspection details",
+      );
+      const handlers = handlersBySource.get(record.sourceId);
+      if (!handlers?.getDetail) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Source adapter '${record.sourceId}' does not support detail inspection.`,
+        );
+      }
+      const rawDetail = await handlers.getDetail(input);
+      return sanitizeInspectionDetail(rawDetail, subjectId);
+    },
+
+    async openArtifact(input: OpenArtifactInput): Promise<OpenArtifactResult> {
+      const normalizedRelPath = normalizeWorkspaceRelativePath(input.path);
+      if (!normalizedRelPath) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          "Artifact path must be a safe workspace-relative path.",
+        );
+      }
+      const { subjectId, realWorkspaceDir } = await resolveVerifiedWorkspaceDir(
+        input.subjectKey,
+        "open workspace artifacts",
+      );
+
+      const candidatePath = Path.resolve(realWorkspaceDir, normalizedRelPath);
+      let realTargetPath: string;
+      try {
+        realTargetPath = FS.realpathSync(candidatePath);
+      } catch {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Workspace artifact does not exist: ${normalizedRelPath}`,
+        );
+      }
+      if (!relativePathWithinRoot(realWorkspaceDir, realTargetPath)) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Artifact path escapes the thread workspace: ${normalizedRelPath}`,
+        );
+      }
+
+      const openLauncher = options.launchers?.openArtifact ?? launchDesktopArtifact;
+      await openLauncher(realTargetPath, realWorkspaceDir);
+      emitLog("info", "Opened workspace artifact", {
+        subjectId,
+        path: normalizedRelPath,
+      });
+      return {
+        subjectId,
+        path: normalizedRelPath,
+        resolvedPath: realTargetPath,
+      };
+    },
+
+    async openDiff(input: OpenDiffInput): Promise<OpenDiffResult> {
+      const { subjectId, realWorkspaceDir } = await resolveVerifiedWorkspaceDir(
+        input.subjectKey,
+        "open external diff",
+      );
+      const diffCommand = readDiffCommandFromUserConfig(options.settingsFile);
+      if (!diffCommand) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          "No external diff command is configured.",
+        );
+      }
+
+      const diffLauncher = options.launchers?.openDiff ?? launchExternalDiffCommand;
+      await diffLauncher(diffCommand, realWorkspaceDir);
+      emitLog("info", "Launched external diff command", {
+        subjectId,
+      });
+      return {
+        subjectId,
+        workspaceDir: realWorkspaceDir,
       };
     },
 

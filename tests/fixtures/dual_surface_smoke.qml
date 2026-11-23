@@ -554,6 +554,49 @@ ShellRoot {
     w.historyBySubjectId = histMap;
   }
 
+  function verifyActiveMenuAndCycling(w, tray, attnId, runId, hasFixtureEnv) {
+    // Return to menu view & verify hidden idle-ack / historical chats are excluded
+    w.goBackToMenu();
+    var menuTexts = [];
+    harness.collectTextNodes(tray, menuTexts);
+    var menuJoined = menuTexts.map(function(t) { return t.text; }).join("\n");
+    if (menuJoined.indexOf("Idle Acknowledged Chat") !== -1 || menuJoined.indexOf("Historical Archived Chat") !== -1) {
+      console.error("SMOKE FAIL: active menu must hide idle acknowledged and historical chats");
+      harness.passed = false;
+    }
+    if (menuJoined.indexOf("ACTIVE CHATS") === -1) {
+      console.error("SMOKE FAIL: menu must label active list as ACTIVE CHATS");
+      harness.passed = false;
+    }
+
+    var titles = ["Implementing active chat history UX", "Failed Unread Chat", "Unread Completed Chat", "Running Background Chat"];
+    var lastPosition = -1;
+    for (var t = 0; t < titles.length; t++) {
+      var position = menuJoined.indexOf(titles[t]);
+      if (position <= lastPosition) {
+        console.error("SMOKE FAIL: rendered active-chat menu priority order incorrect");
+        harness.passed = false;
+      }
+      lastPosition = position;
+    }
+
+    w.openChat(attnId);
+    // Wrap around backwards: attnId -> runId
+    w.cycleActiveChat(-1);
+    if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
+    if (w.selectedChatId !== runId) {
+      console.error("SMOKE FAIL: wrap-around backward expected " + runId + ", got " + w.selectedChatId);
+      harness.passed = false;
+    }
+    // Wrap around forwards: runId -> attnId
+    w.cycleActiveChat(1);
+    if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
+    if (w.selectedChatId !== attnId) {
+      console.error("SMOKE FAIL: wrap-around forward expected " + attnId + ", got " + w.selectedChatId);
+      harness.passed = false;
+    }
+  }
+
   Timer {
     id: issue56Timer
     repeat: false
@@ -840,69 +883,173 @@ ShellRoot {
           }
           var lowerJoined = joined.toLowerCase();
           if (lowerJoined.indexOf("companion") !== -1 || lowerJoined.indexOf("pet") !== -1 ||
-              lowerJoined.indexOf("session") !== -1 || lowerJoined.indexOf("thread") !== -1) {
-            console.error("SMOKE FAIL: retired vocabulary found in rendered UI: " + joined);
+              lowerJoined.indexOf("session") !== -1 || lowerJoined.indexOf("thread") !== -1 ||
+              lowerJoined.indexOf("t3 code") !== -1 || lowerJoined.indexOf("t3code") !== -1) {
+            console.error("SMOKE FAIL: retired or forbidden vocabulary found in rendered UI: " + joined);
             harness.passed = false;
           }
 
-          // Return to menu view & verify hidden idle-ack / historical chats are excluded
-          w.goBackToMenu();
-          var menuTexts = [];
-          harness.collectTextNodes(tray, menuTexts);
-          var menuJoined = menuTexts.map(function(t) { return t.text; }).join("\n");
-          if (menuJoined.indexOf("Idle Acknowledged Chat") !== -1 || menuJoined.indexOf("Historical Archived Chat") !== -1) {
-            console.error("SMOKE FAIL: active menu must hide idle acknowledged and historical chats");
+          // Issue #60: Before diffCommand is configured, Open diff MUST be hidden
+          if (w.hasDiffCommand !== false || joined.indexOf("Open diff") !== -1) {
+            console.error("SMOKE FAIL: Open diff button must be hidden when diffCommand is unconfigured");
             harness.passed = false;
           }
-          if (menuJoined.indexOf("ACTIVE CHATS") === -1) {
-            console.error("SMOKE FAIL: menu must label active list as ACTIVE CHATS");
+          // Issue #60: Inline attention card must stay compact by default (full command not shown yet)
+          if (joined.indexOf("npm test -- --reporter=verbose") !== -1 || joined.indexOf("helperV2") !== -1) {
+            console.error("SMOKE FAIL: full command/diff must not be expanded before user clicks Inspect");
+            harness.passed = false;
+          }
+          // Issue #60: Rendered ArtifactChip ("↗ src/helper.ts") from history entry is visible on collapsed tool row
+          if (hasFixtureEnv && joined.indexOf("↗ src/helper.ts") === -1) {
+            console.error("SMOKE FAIL: workspace artifact chip '↗ src/helper.ts' missing in collapsed chat view");
             harness.passed = false;
           }
 
-          var titles = ["Implementing active chat history UX", "Failed Unread Chat", "Unread Completed Chat", "Running Background Chat"];
-          var lastPosition = -1;
-          for (var t = 0; t < titles.length; t++) {
-            var position = menuJoined.indexOf(titles[t]);
-            if (position <= lastPosition) {
-              console.error("SMOKE FAIL: rendered active-chat menu priority order incorrect");
-              harness.passed = false;
-            }
-            lastPosition = position;
+          if (hasFixtureEnv) {
+            // Expand attention request + file change turn item on demand into memory
+            w.toggleDetail({ subjectId: attnId, itemId: "h-new-3", requestId: "req-1", turnId: "turn-1" });
+            w.toggleDetail({ subjectId: attnId, itemId: "h-old-2", requestId: "", turnId: "" });
+            w.openArtifact(attnId, "src/helper.ts");
+            harness.issue56Phase = 5;
+            harness.issue56Retries = 0;
+            issue56Timer.interval = 80;
+            issue56Timer.restart();
+            return;
           }
+
+          harness.verifyActiveMenuAndCycling(w, tray, attnId, runId, hasFixtureEnv);
         }
 
-        // Exercise wrap-around only now, so the delayed running-chat fetch begins
-        // immediately before the completion-refresh regression below.
-        w.openChat(attnId);
-        // Wrap around backwards: attnId -> runId
-        w.cycleActiveChat(-1);
-        if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
-        if (w.selectedChatId !== runId) {
-          console.error("SMOKE FAIL: wrap-around backward expected " + runId + ", got " + w.selectedChatId);
-          harness.passed = false;
-        }
-        // Wrap around forwards: runId -> attnId
-        w.cycleActiveChat(1);
-        if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
-        if (w.selectedChatId !== attnId) {
-          console.error("SMOKE FAIL: wrap-around forward expected " + attnId + ", got " + w.selectedChatId);
-          harness.passed = false;
-        }
-
-        if (hasFixtureEnv) {
-          // A completion revision arrives before this CLI history reply exits.
-          w.openChat(runId);
-          harness.issue56Phase = 4;
-          harness.issue56Retries = 0;
-          issue56Timer.interval = 80;
-          issue56Timer.restart();
-          return;
-        }
         if (harness.issue56Tray) harness.issue56Tray.destroy();
         interactionWindow.hide();
         w.destroy();
         harness.finishSmoke();
       }
+
+      if (harness.issue56Phase === 5) {
+        var expandedTexts = [];
+        harness.collectTextNodes(harness.issue56Tray, expandedTexts);
+        var expandedJoined = expandedTexts.map(function(e) { return e.text; }).join("\n");
+        var hasCmd = expandedJoined.indexOf("npm test -- --reporter=verbose") !== -1;
+        var hasFileDiff = expandedJoined.indexOf("export const helperV2 = true;") !== -1;
+        if ((!hasCmd || !hasFileDiff) && harness.issue56Retries++ < 30) {
+          issue56Timer.interval = 80;
+          issue56Timer.restart();
+          return;
+        }
+        if (!hasCmd || !hasFileDiff) {
+          console.error("SMOKE FAIL: expanded in-chat detail did not render full command and diff: " + expandedJoined);
+          harness.passed = false;
+        }
+        var lowerExpanded = expandedJoined.toLowerCase();
+        if (lowerExpanded.indexOf("t3 code") !== -1 || lowerExpanded.indexOf("t3code") !== -1) {
+          console.error("SMOKE FAIL: expanded detail rendered forbidden T3 Code App reference");
+          harness.passed = false;
+        }
+
+        // Configure diffCommand in companion-settings.json via atomic rename (matching real editors)
+        // and verify openChat() picks it up without explicit reloadUserSettings()
+        var cfgProc = Qt.createQmlObject('import Quickshell.Io; Process {}', harness);
+        cfgProc.command = [
+          "bash", "-c",
+          "mkdir -m 700 -p \"$(dirname \"$1\")\" && printf '%s\\n' '{\"avatarPack\":\"starter-sentinel\",\"diffCommand\":\"meld .\"}' > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"",
+          "cfg", w.settingsPath
+        ];
+        cfgProc.onExited.connect(function() {
+          cfgProc.destroy();
+          w.openChat(attnId);
+          harness.issue56Phase = 6;
+          harness.issue56Retries = 0;
+          issue56Timer.interval = 80;
+          issue56Timer.restart();
+        });
+        cfgProc.running = true;
+        return;
+      }
+
+      if (harness.issue56Phase === 6) {
+        if (!w.hasDiffCommand && harness.issue56Retries++ < 30) {
+          issue56Timer.interval = 80;
+          issue56Timer.restart();
+          return;
+        }
+        if (!w.hasDiffCommand) {
+          console.error("SMOKE FAIL: hasDiffCommand did not turn true after configuring diffCommand in companion-settings.json");
+          harness.passed = false;
+        }
+        var diffTexts = [];
+        harness.collectTextNodes(harness.issue56Tray, diffTexts);
+        var diffJoined = diffTexts.map(function(e) { return e.text; }).join("\n");
+        if (diffJoined.indexOf("Open diff") === -1) {
+          console.error("SMOKE FAIL: Open diff button not visible when diffCommand is configured");
+          harness.passed = false;
+        }
+        w.openDiff(attnId);
+        // Verify performSaveSettings preserves diffCommand in companion-settings.json, then verify removing diffCommand hides Open diff again
+        w.performSaveSettings();
+        harness.issue56Phase = 7;
+        harness.issue56Retries = 0;
+        issue56Timer.interval = 120;
+        issue56Timer.restart();
+        return;
+      }
+
+      if (harness.issue56Phase === 7) {
+        // Confirm diffCommand survived performSaveSettings, then clear diffCommand from companion-settings.json and verify Open diff hides
+        if (!w.hasDiffCommand) {
+          console.error("SMOKE FAIL: diffCommand lost after performSaveSettings");
+          harness.passed = false;
+        }
+        var clearProc = Qt.createQmlObject('import Quickshell.Io; Process {}', harness);
+        clearProc.command = [
+          "bash", "-c",
+          "grep -q '\"diffCommand\"' \"$1\" && printf '%s\\n' '{\"avatarPack\":\"starter-sentinel\"}' > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"",
+          "clear-cfg", w.settingsPath
+        ];
+        clearProc.onExited.connect(function(code) {
+          clearProc.destroy();
+          if (code !== 0) {
+            console.error("SMOKE FAIL: companion-settings.json did not preserve diffCommand across performSaveSettings");
+            harness.passed = false;
+          }
+          w.openChat(attnId);
+          harness.issue56Phase = 8;
+          harness.issue56Retries = 0;
+          issue56Timer.interval = 80;
+          issue56Timer.restart();
+        });
+        clearProc.running = true;
+        return;
+      }
+
+      if (harness.issue56Phase === 8) {
+        if (w.hasDiffCommand && harness.issue56Retries++ < 30) {
+          issue56Timer.interval = 80;
+          issue56Timer.restart();
+          return;
+        }
+        if (w.hasDiffCommand) {
+          console.error("SMOKE FAIL: hasDiffCommand stayed true after removing diffCommand from companion-settings.json");
+          harness.passed = false;
+        }
+        var afterClearTexts = [];
+        harness.collectTextNodes(harness.issue56Tray, afterClearTexts);
+        var afterClearJoined = afterClearTexts.map(function(e) { return e.text; }).join("\n");
+        if (afterClearJoined.indexOf("Open diff") !== -1) {
+          console.error("SMOKE FAIL: Open diff button remained visible after removing diffCommand from companion-settings.json");
+          harness.passed = false;
+        }
+
+        // Verify active menu priority order and wrap-around cycling, then run delayed running-chat completion refresh regression
+        harness.verifyActiveMenuAndCycling(w, harness.issue56Tray, attnId, runId, hasFixtureEnv);
+        w.openChat(runId);
+        harness.issue56Phase = 4;
+        harness.issue56Retries = 0;
+        issue56Timer.interval = 80;
+        issue56Timer.restart();
+        return;
+      }
+
       if (harness.issue56Phase === 4) {
         var raceTexts = [];
         harness.collectTextNodes(harness.issue56Tray, raceTexts);
