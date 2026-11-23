@@ -15,6 +15,30 @@ PanelWindow {
   property bool overlayOpen: false
   readonly property int petSize: Commons.Style.space(56)
   readonly property string uiFont: controller ? controller.uiFont : Commons.Style.font.family
+  readonly property var visibleBubbles: controller && controller.visibleSpeechBubbles ? controller.visibleSpeechBubbles : []
+  readonly property int overflowBubbleCount: controller && typeof controller.overflowSpeechBubbleCount === "number" ? controller.overflowSpeechBubbleCount : 0
+  readonly property bool bubblesVisible: !!(controller && controller.isDetachedOnFocusedMonitor && !petWindow.overlayOpen && petWindow.visibleBubbles.length > 0)
+  readonly property bool hasFocusableBubbleChoices: {
+    if (!petWindow.bubblesVisible) return false
+    for (var i = 0; i < petWindow.visibleBubbles.length; i++) {
+      var b = petWindow.visibleBubbles[i]
+      if (b && b.choices && b.choices.length > 0) return true
+    }
+    return false
+  }
+  readonly property int avatarCompletedAnimationCount: avatarSprite.completedAnimationCount
+  readonly property string avatarActiveClipState: avatarSprite.activeClipState
+
+  function focusFirstBubbleChoice() {
+    if (!petWindow.bubblesVisible) return false
+    for (var i = 0; i < bubbleRepeater.count; i++) {
+      var item = bubbleRepeater.itemAt(i)
+      if (item && item.choicesList && item.choicesList.length > 0 && item.focusChoices()) {
+        return true
+      }
+    }
+    return false
+  }
 
   // Configurable physics & motion state
   readonly property string petPhysicsMode: controller ? Physics.normalizePetPhysicsMode(controller.petPhysicsMode) : "perch"
@@ -423,6 +447,13 @@ PanelWindow {
     }
   }
 
+  Connections {
+    target: petWindow.controller
+    function onCompletedTurnAnimationTriggered(subjectId) {
+      avatarSprite.triggerCompletedTurnAnimation()
+    }
+  }
+
   visible: controller ? controller.detached : false
   screen: controller && controller.petScreen ? controller.petScreen : (Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
   color: "transparent"
@@ -430,7 +461,7 @@ PanelWindow {
 
   WlrLayershell.namespace: "tomigarchy-pet"
   WlrLayershell.layer: WlrLayer.Top
-  WlrLayershell.keyboardFocus: overlayOpen ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+  WlrLayershell.keyboardFocus: (overlayOpen || hasFocusableBubbleChoices) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
   anchors {
     top: true
@@ -441,6 +472,7 @@ PanelWindow {
 
   mask: Region {
     Region { item: petItem }
+    Region { item: petWindow.bubblesVisible ? speechBubbleStack : null }
     Region { item: petWindow.overlayOpen ? overlayCard : null }
     Region { item: petWindow.overlayOpen ? dismissArea : null }
   }
@@ -611,6 +643,87 @@ PanelWindow {
         petWindow.overlayOpen = false
         if (petWindow.controller && typeof petWindow.controller.dock === "function") {
           petWindow.controller.dock()
+        }
+      }
+    }
+  }
+
+  // --------------------------------------------- Detached Speech Bubbles
+  Column {
+    id: speechBubbleStack
+    objectName: "speechBubbleStack"
+    visible: petWindow.bubblesVisible
+    z: 15
+    spacing: Commons.Style.space(6)
+    width: Math.min(Math.max(Commons.Style.space(220), petWindow.width - Commons.Style.space(32)), Commons.Style.space(310))
+
+    x: Math.max(
+      Commons.Style.space(16),
+      Math.min(
+        Math.max(Commons.Style.space(16), petWindow.width - width - Commons.Style.space(16)),
+        petItem.x + petItem.width / 2 - width / 2
+      )
+    )
+    y: (petItem.y - implicitHeight - Commons.Style.space(10) >= Commons.Style.space(12))
+      ? (petItem.y - implicitHeight - Commons.Style.space(10))
+      : Math.min(
+          Math.max(Commons.Style.space(12), petWindow.height - implicitHeight - Commons.Style.space(12)),
+          petItem.y + petItem.height + Commons.Style.space(10)
+        )
+
+    Repeater {
+      id: bubbleRepeater
+      model: petWindow.visibleBubbles
+
+      CompanionSpeechBubble {
+        required property var modelData
+        width: speechBubbleStack.width
+        bubble: modelData
+        controller: petWindow.controller
+        uiFont: petWindow.uiFont
+        onBubbleClicked: function(subjectId, bubbleKey) {
+          if (petWindow.controller && typeof petWindow.controller.openChatFromBubble === "function") {
+            petWindow.controller.openChatFromBubble(subjectId, bubbleKey)
+          }
+        }
+        onDismissRequested: function(bubbleKey) {
+          if (petWindow.controller && typeof petWindow.controller.dismissSpeechBubble === "function") {
+            petWindow.controller.dismissSpeechBubble(bubbleKey)
+          }
+        }
+      }
+    }
+
+    Rectangle {
+      id: overflowBadge
+      objectName: "speechBubbleOverflowBadge"
+      visible: petWindow.overflowBubbleCount > 0
+      anchors.right: parent.right
+      height: Commons.Style.space(22)
+      width: overflowText.implicitWidth + Commons.Style.space(14)
+      radius: Commons.Style.space(11)
+      color: Commons.Color.popups ? Commons.Color.popups.background : Commons.Color.background
+      border.width: 1
+      border.color: Commons.Color.accent
+
+      Text {
+        id: overflowText
+        anchors.centerIn: parent
+        text: "+" + petWindow.overflowBubbleCount + " more"
+        color: Commons.Color.accent
+        font.family: petWindow.uiFont
+        font.pixelSize: Commons.Style.font.caption
+        font.bold: true
+      }
+
+      MouseArea {
+        objectName: "speechBubbleOverflowMouse"
+        anchors.fill: parent
+        cursorShape: Qt.PointingHandCursor
+        onClicked: {
+          if (petWindow.controller && typeof petWindow.controller.openChatsMenuFromBubbleOverflow === "function") {
+            petWindow.controller.openChatsMenuFromBubbleOverflow()
+          }
         }
       }
     }

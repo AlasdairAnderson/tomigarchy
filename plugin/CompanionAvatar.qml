@@ -38,6 +38,21 @@ Item {
   property int currentFrame: 0
   property bool loopSleeping: false
   property bool clipCompleted: false
+  property int completedAnimationCount: 0
+  property real oneShotOffsetY: 0
+  property real oneShotScale: 1.0
+
+  function triggerCompletedTurnAnimation() {
+    root.completedAnimationCount += 1
+    if (root.manifest && root.manifest.animations) {
+      if (root.manifest.animations["unread_outcome:completed"]) {
+        root.activeClipState = "unread_outcome:completed"
+      } else if (root.manifest.animations["completed"]) {
+        root.activeClipState = "completed"
+      }
+    }
+    completedTurnAnim.restart()
+  }
 
   readonly property int currentFrameIntervalMs: {
     var d = root.currentAnimation.frameDurations
@@ -103,6 +118,18 @@ Item {
     NumberAnimation { target: viewport; property: "opacity"; to: 1.0; duration: 120; easing.type: Easing.OutQuad }
   }
 
+  SequentialAnimation {
+    id: completedTurnAnim
+    ParallelAnimation {
+      NumberAnimation { target: root; property: "oneShotOffsetY"; to: -Math.max(4, Math.round(root.targetSize * 0.14)); duration: 130; easing.type: Easing.OutCubic }
+      NumberAnimation { target: root; property: "oneShotScale"; to: 1.08; duration: 130; easing.type: Easing.OutCubic }
+    }
+    ParallelAnimation {
+      NumberAnimation { target: root; property: "oneShotOffsetY"; to: 0; duration: 190; easing.type: Easing.OutBounce }
+      NumberAnimation { target: root; property: "oneShotScale"; to: 1.0; duration: 190; easing.type: Easing.OutQuad }
+    }
+  }
+
   Timer {
     id: animTimer
     interval: root.currentFrameIntervalMs
@@ -121,6 +148,8 @@ Item {
         var target = root.resolveChainTarget()
         if (target !== "" && target !== root.effectiveRequestedState && (root.animNext !== "" || target !== root.effectiveState)) {
           root.activeClipState = target
+        } else if (root.activeClipState !== "" && root.activeClipState !== root.stateName) {
+          root.activeClipState = ""
         } else {
           root.clipCompleted = true
         }
@@ -131,7 +160,10 @@ Item {
   // Clipped viewport for the sprite sheet
   Item {
     id: viewport
-    anchors.centerIn: parent
+    anchors.horizontalCenter: parent.horizontalCenter
+    anchors.verticalCenter: parent.verticalCenter
+    anchors.verticalCenterOffset: root.oneShotOffsetY
+    scale: root.oneShotScale
     width: root.targetSize
     height: root.targetSize
     clip: true
@@ -170,7 +202,10 @@ Item {
   Rectangle {
     id: fallbackAvatar
     visible: spriteImage.status !== Image.Ready
-    anchors.centerIn: parent
+    anchors.horizontalCenter: parent.horizontalCenter
+    anchors.verticalCenter: parent.verticalCenter
+    anchors.verticalCenterOffset: root.oneShotOffsetY
+    scale: root.oneShotScale
     width: root.targetSize
     height: root.targetSize
     radius: Math.round(root.targetSize * 0.28)
