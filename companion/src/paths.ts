@@ -1,0 +1,101 @@
+import * as FS from "node:fs";
+import * as OS from "node:os";
+import * as Path from "node:path";
+
+import { CompanionCommandError } from "./types.ts";
+
+export function resolveHomeDir(): string {
+  const envHome = process.env.HOME?.trim();
+  return envHome && Path.isAbsolute(envHome) ? envHome : OS.homedir();
+}
+
+export function resolveXdgBaseDir(envValue: string | undefined, fallback: string): string {
+  const trimmed = envValue?.trim();
+  return trimmed && Path.isAbsolute(trimmed) ? trimmed : fallback;
+}
+
+export function resolveDefaultScratchWorkspaceDir(options?: {
+  readonly stateDir?: string;
+}): string {
+  if (options?.stateDir && options.stateDir.trim().length > 0) {
+    return Path.join(Path.resolve(options.stateDir.trim()), "scratch");
+  }
+  const homeDir = resolveHomeDir();
+  const stateHome = resolveXdgBaseDir(
+    process.env.XDG_STATE_HOME,
+    Path.join(homeDir, ".local", "state"),
+  );
+  return Path.join(stateHome, "tomigarchy", "scratch");
+}
+
+function safeRealpath(targetPath: string): string {
+  try {
+    return FS.realpathSync(targetPath);
+  } catch {
+    return Path.resolve(targetPath);
+  }
+}
+
+function isSameOrInside(candidate: string, baseDir: string): boolean {
+  return candidate === baseDir || candidate.startsWith(baseDir + Path.sep);
+}
+
+export function ensureScratchWorkspaceDir(scratchWorkspaceDir: string): string {
+  const resolved = Path.resolve(scratchWorkspaceDir);
+  const homeDir = Path.resolve(resolveHomeDir());
+  const realHome = safeRealpath(homeDir);
+  const currentCwd = Path.resolve(process.cwd());
+  const realCurrentCwd = safeRealpath(currentCwd);
+  const rootDir = Path.parse(resolved).root;
+  const cwdIsHomeOrRoot =
+    currentCwd === homeDir ||
+    realCurrentCwd === realHome ||
+    currentCwd === rootDir ||
+    realCurrentCwd === rootDir;
+
+  const assertSafeTarget = (candidate: string) => {
+    if (
+      candidate === homeDir ||
+      candidate === realHome ||
+      candidate === currentCwd ||
+      candidate === realCurrentCwd ||
+      candidate === rootDir ||
+      (!cwdIsHomeOrRoot &&
+        (isSameOrInside(candidate, currentCwd) || isSameOrInside(candidate, realCurrentCwd)))
+    ) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Refusing to use unsafe scratch workspace directory: ${candidate}`,
+      );
+    }
+  };
+
+  assertSafeTarget(resolved);
+
+  // Reject symlinks that resolve to unsafe locations before mkdir/use
+  try {
+    const lstat = FS.lstatSync(resolved);
+    if (lstat.isSymbolicLink()) {
+      const linkReal = safeRealpath(resolved);
+      assertSafeTarget(linkReal);
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Refusing to use symlinked scratch workspace directory: ${resolved}`,
+      );
+    }
+  } catch (err: any) {
+    if (err instanceof CompanionCommandError) throw err;
+    // Path does not exist yet; re-check after mkdir via realpathSync
+  }
+
+  FS.mkdirSync(resolved, { recursive: true, mode: 0o700 });
+  const realResolved = safeRealpath(resolved);
+  assertSafeTarget(realResolved);
+  if (!FS.statSync(realResolved).isDirectory()) {
+    throw new CompanionCommandError(
+      "capability_unavailable",
+      `Scratch workspace path is not a directory: ${realResolved}`,
+    );
+  }
+  return realResolved;
+}

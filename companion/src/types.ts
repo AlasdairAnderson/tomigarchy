@@ -469,11 +469,17 @@ export interface HistoricalThreadsResult {
   readonly query: string;
 }
 
-export interface NewChatContext {
+export interface NewThreadContext {
   readonly lastLaunch?: LastLaunchConfig;
   readonly defaultProviderInstanceId?: string;
   readonly scratchWorkspaceDir: string;
   readonly historicalThreads: ReadonlyArray<HistoricalThreadSummary>;
+}
+
+export interface StartThreadHandlerResult {
+  readonly subjectKey: SubjectKey;
+  readonly model?: string;
+  readonly projectTitle?: string;
 }
 
 export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandlers {
@@ -499,17 +505,12 @@ export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandle
   }) => Promise<void>;
   readonly start?: (
     input: StartThreadInput & { readonly cwd: string; readonly providerId: string },
-  ) => Promise<SubjectKey>;
+  ) => Promise<SubjectKey | StartThreadHandlerResult>;
   readonly resume?: (input: {
     readonly subjectKey: SubjectKey;
     readonly prompt?: string;
   }) => Promise<void>;
   readonly getHistory?: (input: GetThreadHistoryInput) => Promise<ThreadHistoryPage>;
-  readonly resolveDefaultModel?: (input: {
-    readonly providerId: string;
-    readonly providerInstanceId?: string;
-  }) => string | undefined;
-  readonly resolveProjectTitle?: (cwd: string) => string | undefined;
 }
 
 export interface CompanionLogEntry {
@@ -538,7 +539,7 @@ export interface Companion {
   getLastLaunchConfig(): LastLaunchConfig | undefined;
   getScratchWorkspaceDir(): string;
   searchHistoricalThreads(input?: SearchHistoricalThreadsInput): HistoricalThreadsResult;
-  getNewChatContext(input?: SearchHistoricalThreadsInput): NewChatContext;
+  getNewThreadContext(input?: SearchHistoricalThreadsInput): NewThreadContext;
   subscribe(listener: (snapshot: CompanionSnapshot) => void): () => void;
   registerSourceHandlers(sourceId: string, handlers: SubjectSourceCommandHandlers): () => void;
   setEngineStatus(status: Partial<CompanionEngineStatus>): void;

@@ -643,20 +643,3 @@ function formatLaunchSummary(lastLaunch) {
   if (cfg.model) parts.push(cfg.model);
   return parts.join(" · ");
 }
-
-function filterHistoricalChats(list, query) {
-  if (!Array.isArray(list)) return [];
-  var q = typeof query === "string" ? query.trim().toLowerCase() : "";
-  var out = [];
-  for (var i = 0; i < list.length; i++) {
-    var item = list[i];
-    if (!item || typeof item !== "object") continue;
-    if (q !== "") {
-      var title = String(item.title || "").toLowerCase();
-      var ws = String(item.workspaceLabel || "").toLowerCase();
-      if (title.indexOf(q) === -1 && ws.indexOf(q) === -1) continue;
-    }
-    out.push(item);
-  }
-  return out;
-}

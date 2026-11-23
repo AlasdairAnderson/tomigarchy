@@ -1,4 +1,16 @@
-export { createCompanion, formatSubjectKey, normalizeAnswerMap, parseSubjectIdToKey } from "./companion.ts";
+export {
+  createCompanion,
+  formatSubjectKey,
+  normalizeAnswerMap,
+  normalizeHistoricalLimit,
+  parseSubjectIdToKey,
+} from "./companion.ts";
+export {
+  ensureScratchWorkspaceDir,
+  resolveDefaultScratchWorkspaceDir,
+  resolveHomeDir,
+  resolveXdgBaseDir,
+} from "./paths.ts";
 export { redactSecrets, sanitizeDisplayLabel, sanitizeEndpointUrl } from "./privacy.ts";
 export {
   PERMISSION_REQUEST_KINDS,
@@ -56,7 +68,7 @@ export {
   type HistoricalThreadsResult,
   type LastLaunchConfig,
   type MutateProviderInstanceInput,
-  type NewChatContext,
+  type NewThreadContext,
   type GetThreadHistoryInput,
   type HistoryEntryKind,
   type ProviderAdminCommand,
@@ -69,6 +81,7 @@ export {
   type SourceEventInput,
   type SourceSnapshotInput,
   type SourceSubjectObservation,
+  type StartThreadHandlerResult,
   type StartThreadInput,
   type StartThreadMode,
   type SubjectCapability,

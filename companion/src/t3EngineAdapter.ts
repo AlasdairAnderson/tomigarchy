@@ -54,7 +54,16 @@ import * as Stream from "effect/Stream";
 import { resolveServerConfig } from "../../vendor/t3code/apps/server/src/cli/config.ts";
 import * as ServerConfig from "../../vendor/t3code/apps/server/src/config.ts";
 import { runServer } from "../../vendor/t3code/apps/server/src/server.ts";
-import { createCompanion, formatSubjectKey, normalizeAnswerMap } from "./companion.ts";
+import {
+  createCompanion,
+  formatSubjectKey,
+  normalizeAnswerMap,
+} from "./companion.ts";
+import {
+  resolveDefaultScratchWorkspaceDir,
+  resolveHomeDir,
+  resolveXdgBaseDir,
+} from "./paths.ts";
 import { inferProviderId } from "./providerIdentity.ts";
 import { redactSecrets, sanitizeDisplayLabel } from "./privacy.ts";
 import {
@@ -1108,15 +1117,16 @@ export async function startCompanionRuntime(
   if (engineCfg.mode === "external-local") {
     origin = normalizeHttpOrigin(engineCfg.endpoint);
     const originHash = NodeCrypto.createHash("sha256").update(origin).digest("hex").slice(0, 16);
-    const stateDir = NodePath.join(
-      process.env.XDG_STATE_HOME ?? NodePath.join(NodeOS.homedir(), ".local", "state"),
-      "tomigarchy",
-    );
+    scratchWorkspaceDir = resolveDefaultScratchWorkspaceDir();
+    const stateDir = NodePath.dirname(scratchWorkspaceDir);
     stateFile = NodePath.join(stateDir, `companion-${originHash}.json`);
-    scratchWorkspaceDir = NodePath.join(stateDir, "scratch");
     if (!options.companionOptions?.stateFile && !options.companionOptions?.settingsFile) {
+      const configHome = resolveXdgBaseDir(
+        process.env.XDG_CONFIG_HOME,
+        NodePath.join(resolveHomeDir(), ".config"),
+      );
       settingsFile = NodePath.join(
-        process.env.XDG_CONFIG_HOME ?? NodePath.join(NodeOS.homedir(), ".config"),
+        configHome,
         "tomigarchy",
         `companion-settings-${originHash}.json`,
       );
@@ -1194,7 +1204,7 @@ export async function startCompanionRuntime(
     };
 
     stateFile = NodePath.join(serverConfig.stateDir, "companion.json");
-    scratchWorkspaceDir = NodePath.join(serverConfig.stateDir, "scratch");
+    scratchWorkspaceDir = resolveDefaultScratchWorkspaceDir({ stateDir: serverConfig.stateDir });
     settingsFile = NodePath.join(NodePath.dirname(serverConfig.settingsPath), "companion-settings.json");
     await NodeFS.rm(serverConfig.serverRuntimeStatePath, { force: true });
 
@@ -1658,7 +1668,7 @@ export async function startCompanionRuntime(
   const ensureProjectForCwd = async (
     cwd: string,
     projectOptions?: { readonly title?: string },
-  ): Promise<ProjectId> => {
+  ): Promise<{ readonly projectId: ProjectId; readonly title: string }> => {
     const dirCheck = resolveAndValidateWorkspaceDirectory(cwd);
     if (!dirCheck.ok) {
       throw new CompanionCommandError("capability_unavailable", dirCheck.error);
@@ -1667,29 +1677,32 @@ export async function startCompanionRuntime(
     for (const existing of projectsById.values()) {
       if (NodePath.resolve(existing.workspaceRoot) === normalizedCwd) {
         projectIdByWorkspaceRoot.set(normalizedCwd, existing.id);
-        return existing.id;
+        return { projectId: existing.id, title: existing.title };
       }
     }
-    const cachedId = projectIdByWorkspaceRoot.get(normalizedCwd);
-    if (cachedId) {
-      return cachedId;
-    }
-    const projectId = ProjectId.make(NodeCrypto.randomUUID());
-    const title = sanitizeDisplayLabel(
+    const defaultTitle = sanitizeDisplayLabel(
       projectOptions?.title ?? (NodePath.basename(normalizedCwd) || "workspace"),
       "workspace",
     );
+    const cachedId = projectIdByWorkspaceRoot.get(normalizedCwd);
+    if (cachedId) {
+      return {
+        projectId: cachedId,
+        title: projectsById.get(cachedId)?.title ?? defaultTitle,
+      };
+    }
+    const projectId = ProjectId.make(NodeCrypto.randomUUID());
     await Effect.runPromise(
       rpcClient["projects.mutate"]({
         type: "project.create",
         commandId: CommandId.make(NodeCrypto.randomUUID()),
         projectId,
-        title,
+        title: defaultTitle,
         workspaceRoot: normalizedCwd,
       }),
     );
     projectIdByWorkspaceRoot.set(normalizedCwd, projectId);
-    return projectId;
+    return { projectId, title: defaultTitle };
   };
 
   const validatePendingRequestPreconditions = (
@@ -1929,23 +1942,6 @@ export async function startCompanionRuntime(
   };
 
   const unregisterHandlers = companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
-    resolveDefaultModel: ({ providerId, providerInstanceId }) =>
-      resolveDefaultModelForProvider({
-        providerId,
-        ...(providerInstanceId !== undefined ? { instanceId: providerInstanceId } : {}),
-        providerModelsByInstanceId,
-      }),
-
-    resolveProjectTitle: (cwd) => {
-      const normalizedCwd = resolveWorkspacePath(cwd);
-      for (const project of projectsById.values()) {
-        if (NodePath.resolve(project.workspaceRoot) === normalizedCwd) {
-          return project.title;
-        }
-      }
-      return undefined;
-    },
-
     start: async (input) => {
       const { resolvedInstanceId, instanceId } = resolveTargetInstance({
         providerId: input.providerId,
@@ -1973,15 +1969,17 @@ export async function startCompanionRuntime(
         );
       }
       const isBlankMode = input.mode === "blank";
-      const projectId = await ensureProjectForCwd(
+      const { projectId, title: projectTitle } = await ensureProjectForCwd(
         input.cwd,
         isBlankMode ? { title: "Scratch" } : undefined,
       );
       const threadId = ThreadId.make(NodeCrypto.randomUUID());
-      const defaultTitle = isBlankMode
-        ? input.prompt.trim() || "Blank chat"
-        : "Companion thread";
-      const title = sanitizeDisplayLabel(input.title ?? defaultTitle, defaultTitle);
+      const fallbackTitle = isBlankMode ? "Blank chat" : "New chat";
+      const explicitTitle =
+        typeof input.title === "string" && input.title.trim().length > 0 ? input.title : undefined;
+      const rawTitle =
+        explicitTitle ?? (isBlankMode && input.prompt.trim().length > 0 ? input.prompt : undefined);
+      const title = sanitizeDisplayLabel(rawTitle, fallbackTitle);
       const model = resolveDefaultModelForProvider({
         providerId: effectiveProviderId,
         instanceId: resolvedInstanceId,
@@ -2039,11 +2037,15 @@ export async function startCompanionRuntime(
       providerIdByInstanceId.set(resolvedInstanceId, effectiveProviderId);
 
       return {
-        environmentId,
-        kind: "agent-thread",
-        providerId: effectiveProviderId,
-        providerInstanceId: resolvedInstanceId,
-        nativeId: threadId,
+        subjectKey: {
+          environmentId,
+          kind: "agent-thread",
+          providerId: effectiveProviderId,
+          providerInstanceId: resolvedInstanceId,
+          nativeId: threadId,
+        },
+        model,
+        projectTitle,
       };
     },
 

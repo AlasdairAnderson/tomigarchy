@@ -1,8 +1,13 @@
 import * as FS from "node:fs";
-import * as OS from "node:os";
 import * as Path from "node:path";
 import { randomUUID } from "node:crypto";
 
+import {
+  ensureScratchWorkspaceDir,
+  resolveDefaultScratchWorkspaceDir,
+  resolveHomeDir,
+  resolveXdgBaseDir,
+} from "./paths.ts";
 import { inferProviderId } from "./providerIdentity.ts";
 import {
   redactSecrets,
@@ -30,7 +35,7 @@ import {
   type HistoricalThreadsResult,
   type HistoryEntryKind,
   type LastLaunchConfig,
-  type NewChatContext,
+  type NewThreadContext,
   type ProviderTarget,
   type SearchHistoricalThreadsInput,
   type SourceEventInput,
@@ -49,6 +54,17 @@ import {
   type WatchedSubject,
   type PromptDeliveryMode,
 } from "./types.ts";
+
+export { resolveDefaultScratchWorkspaceDir, resolveHomeDir, resolveXdgBaseDir };
+
+export function normalizeHistoricalLimit(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new Error("invalid_limit");
+  }
+  return Math.min(Math.floor(parsed), 100);
+}
 
 export function formatSubjectKey(key: SubjectKey): string {
   const parts = [key.environmentId, key.kind, key.providerId, key.providerInstanceId, key.nativeId];
@@ -342,40 +358,24 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       return Path.resolve(options.scratchWorkspaceDir.trim());
     }
     if (options.stateFile) {
-      return Path.join(Path.dirname(Path.resolve(options.stateFile)), "scratch");
+      return resolveDefaultScratchWorkspaceDir({
+        stateDir: Path.dirname(Path.resolve(options.stateFile)),
+      });
     }
     if (options.snapshotFile) {
-      return Path.join(Path.dirname(Path.resolve(options.snapshotFile)), "scratch");
+      return resolveDefaultScratchWorkspaceDir({
+        stateDir: Path.dirname(Path.resolve(options.snapshotFile)),
+      });
     }
-    const stateHome = process.env.XDG_STATE_HOME ?? Path.join(OS.homedir(), ".local", "state");
-    return Path.join(stateHome, "tomigarchy", "scratch");
+    return resolveDefaultScratchWorkspaceDir();
   };
 
   const scratchWorkspaceDir = resolveScratchWorkspaceDir();
 
-  const ensureScratchWorkspaceDir = (): string => {
-    const resolved = Path.resolve(scratchWorkspaceDir);
-    const homeDir = Path.resolve(process.env.HOME ?? OS.homedir());
-    if (resolved === homeDir || resolved === Path.parse(resolved).root) {
-      throw new CompanionCommandError(
-        "capability_unavailable",
-        `Refusing to use unsafe scratch workspace directory: ${resolved}`,
-      );
-    }
-    FS.mkdirSync(resolved, { recursive: true, mode: 0o700 });
-    if (!FS.statSync(resolved).isDirectory()) {
-      throw new CompanionCommandError(
-        "capability_unavailable",
-        `Scratch workspace path is not a directory: ${resolved}`,
-      );
-    }
-    return resolved;
-  };
-
   const normalizeLastLaunchConfig = (raw: unknown): LastLaunchConfig | undefined => {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
     const candidate = raw as Record<string, unknown>;
-    const cwd = typeof candidate.cwd === "string" ? candidate.cwd.trim() : "";
+    const cwd = typeof candidate.cwd === "string" ? redactSecrets(candidate.cwd.trim()) : "";
     const providerId = typeof candidate.providerId === "string" ? candidate.providerId.trim() : "";
     if (!cwd || !providerId) return undefined;
     const projectTitle = sanitizeOptionalLabel(
@@ -383,11 +383,11 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     );
     const providerInstanceId =
       typeof candidate.providerInstanceId === "string" && candidate.providerInstanceId.trim().length > 0
-        ? candidate.providerInstanceId.trim()
+        ? sanitizeOptionalLabel(candidate.providerInstanceId)
         : undefined;
     const model =
       typeof candidate.model === "string" && candidate.model.trim().length > 0
-        ? candidate.model.trim()
+        ? sanitizeOptionalLabel(candidate.model)
         : undefined;
     const runtimeMode =
       typeof candidate.runtimeMode === "string" && isCompanionRuntimeMode(candidate.runtimeMode)
@@ -733,11 +733,12 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
   ): HistoricalThreadsResult => {
     const query = typeof input.query === "string" ? input.query.trim() : "";
     const loweredQuery = query.toLowerCase();
-    const rawLimit = input.limit;
-    const limit =
-      typeof rawLimit === "number" && Number.isFinite(rawLimit) && rawLimit > 0
-        ? Math.min(Math.floor(rawLimit), 100)
-        : 20;
+    let limit = 20;
+    try {
+      limit = normalizeHistoricalLimit(input.limit) ?? 20;
+    } catch {
+      limit = 20;
+    }
 
     const candidates: Array<{ summary: HistoricalThreadSummary; sortTime: number }> = [];
     for (const record of records.values()) {
@@ -799,16 +800,19 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       return searchHistoricalThreadsImpl(input);
     },
 
-    getNewChatContext(input) {
+    getNewThreadContext(input): NewThreadContext {
       const historical = searchHistoricalThreadsImpl(input);
+      const sanitizedLastLaunch = lastLaunchConfig
+        ? normalizeLastLaunchConfig(lastLaunchConfig)
+        : undefined;
       return {
-        ...(lastLaunchConfig !== undefined
-          ? { lastLaunch: lastLaunchConfig }
+        ...(sanitizedLastLaunch !== undefined
+          ? { lastLaunch: sanitizedLastLaunch }
           : {}),
         ...(companionSettings.defaultProviderInstanceId !== undefined
           ? { defaultProviderInstanceId: companionSettings.defaultProviderInstanceId }
           : {}),
-        scratchWorkspaceDir,
+        scratchWorkspaceDir: redactSecrets(scratchWorkspaceDir),
         historicalThreads: historical.threads,
       };
     },
@@ -1017,10 +1021,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           );
         }
         const trimmed = typeof rawId === "string" ? rawId.trim() : "";
-        const { defaultProviderInstanceId: _prevDefault, ...restSettings } = companionSettings;
-        companionSettings = trimmed
-          ? { ...restSettings, defaultProviderInstanceId: trimmed }
-          : { ...restSettings };
+        companionSettings = trimmed ? { defaultProviderInstanceId: trimmed } : {};
         persistSettings();
         publish();
         return {
@@ -1123,7 +1124,6 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           "Cannot start a managed thread while the engine is disconnected.",
           "No connected engine handler supports starting threads.",
         );
-        const engineHandlers = handlersBySource.get("t3-engine");
         const startMode = command.mode ?? "custom";
         const lastLaunch = lastLaunchConfig;
 
@@ -1134,14 +1134,20 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         let effectiveRuntimeMode = command.runtimeMode;
 
         if (startMode === "blank") {
-          effectiveCwd = ensureScratchWorkspaceDir();
+          if (command.prompt.trim().length === 0) {
+            throw new CompanionCommandError(
+              "capability_unavailable",
+              "Blank thread requires prompt text.",
+            );
+          }
+          effectiveCwd = ensureScratchWorkspaceDir(scratchWorkspaceDir);
         } else if (startMode === "same-as-last") {
           const explicitCwd = typeof command.cwd === "string" ? command.cwd.trim() : "";
           const chosenCwd = explicitCwd || lastLaunch?.cwd || "";
           if (!chosenCwd) {
             throw new CompanionCommandError(
               "capability_unavailable",
-              "No previous chat launch configuration exists; specify a workspace directory or use blank mode.",
+              "No previous thread launch configuration exists; specify a workspace directory or use blank mode.",
             );
           }
           effectiveCwd = chosenCwd;
@@ -1159,17 +1165,6 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
             }
           }
 
-          const switchingProvider =
-            (explicitProvider &&
-              lastLaunch !== undefined &&
-              command.providerId!.trim() !== lastLaunch.providerId) ||
-            (explicitInstance &&
-              lastLaunch?.providerInstanceId !== undefined &&
-              command.providerInstanceId!.trim() !== lastLaunch.providerInstanceId);
-
-          if (!effectiveModel && !switchingProvider && lastLaunch?.model) {
-            effectiveModel = lastLaunch.model;
-          }
           if (effectiveRuntimeMode === undefined && lastLaunch?.runtimeMode) {
             effectiveRuntimeMode = lastLaunch.runtimeMode;
           }
@@ -1178,7 +1173,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           if (!explicitCwd) {
             throw new CompanionCommandError(
               "capability_unavailable",
-              "Workspace directory (cwd) is required to start a custom chat.",
+              "Workspace directory (cwd) is required to start a custom thread.",
             );
           }
           effectiveCwd = explicitCwd;
@@ -1192,14 +1187,17 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
             : {}),
         });
 
-        const resolvedModel =
-          effectiveModel ??
-          engineHandlers?.resolveDefaultModel?.({
-            providerId: resolvedTarget.providerId,
-            ...(resolvedTarget.providerInstanceId !== undefined
-              ? { providerInstanceId: resolvedTarget.providerInstanceId }
-              : {}),
-          });
+        const sameProviderAsLast =
+          startMode === "same-as-last" &&
+          lastLaunch !== undefined &&
+          resolvedTarget.providerId === lastLaunch.providerId &&
+          (lastLaunch.providerInstanceId === undefined ||
+            resolvedTarget.providerInstanceId === undefined ||
+            resolvedTarget.providerInstanceId === lastLaunch.providerInstanceId);
+
+        if (!effectiveModel && sameProviderAsLast && lastLaunch?.model) {
+          effectiveModel = lastLaunch.model;
+        }
 
         const {
           providerInstanceId: _omittedInstanceId,
@@ -1217,7 +1215,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           ...(resolvedTarget.providerInstanceId !== undefined
             ? { providerInstanceId: resolvedTarget.providerInstanceId }
             : {}),
-          ...(resolvedModel !== undefined ? { model: resolvedModel } : {}),
+          ...(effectiveModel !== undefined ? { model: effectiveModel } : {}),
           ...(effectiveRuntimeMode !== undefined ? { runtimeMode: effectiveRuntimeMode } : {}),
         };
         emitLog("info", "Starting managed thread", {
@@ -1229,21 +1227,26 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           cwd: resolvedCommand.cwd,
           prompt: resolvedCommand.prompt,
         });
-        const subjectKey = await handler(resolvedCommand);
+        const startResult = await handler(resolvedCommand);
+        const subjectKey = "subjectKey" in startResult ? startResult.subjectKey : startResult;
+        const returnedModel = "subjectKey" in startResult ? startResult.model : undefined;
+        const returnedProjectTitle =
+          "subjectKey" in startResult ? startResult.projectTitle : undefined;
 
         if (startMode !== "blank") {
           const projectTitle = sanitizeOptionalLabel(
-            engineHandlers?.resolveProjectTitle?.(effectiveCwd) ??
-              (Path.basename(effectiveCwd) || "workspace"),
+            returnedProjectTitle ?? (Path.basename(effectiveCwd) || "workspace"),
           );
+          const sanitizedModel = sanitizeOptionalLabel(returnedModel ?? effectiveModel);
+          const sanitizedInstanceId = sanitizeOptionalLabel(resolvedTarget.providerInstanceId);
           lastLaunchConfig = {
-            cwd: effectiveCwd,
+            cwd: redactSecrets(effectiveCwd),
             ...(projectTitle !== undefined ? { projectTitle } : {}),
-            providerId: resolvedTarget.providerId,
-            ...(resolvedTarget.providerInstanceId !== undefined
-              ? { providerInstanceId: resolvedTarget.providerInstanceId }
+            providerId: subjectKey.providerId || resolvedTarget.providerId,
+            ...(sanitizedInstanceId !== undefined
+              ? { providerInstanceId: sanitizedInstanceId }
               : {}),
-            ...(resolvedModel !== undefined ? { model: resolvedModel } : {}),
+            ...(sanitizedModel !== undefined ? { model: sanitizedModel } : {}),
             ...(effectiveRuntimeMode !== undefined ? { runtimeMode: effectiveRuntimeMode } : {}),
             updatedAt: now().toISOString(),
           };
@@ -1321,8 +1324,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           result.operation === "remove" &&
           companionSettings.defaultProviderInstanceId === result.instanceId
         ) {
-          const { defaultProviderInstanceId: _removedDefault, ...restSettings } = companionSettings;
-          companionSettings = { ...restSettings };
+          companionSettings = {};
           persistSettings();
           publish();
         }

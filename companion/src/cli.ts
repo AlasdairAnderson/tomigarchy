@@ -1,11 +1,21 @@
 import * as FS from "node:fs";
 import * as Net from "node:net";
-import * as OS from "node:os";
 import * as Path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { discoverAvatarPacks } from "./avatarPack.ts";
-import { createCompanion, formatSubjectKey, normalizeAnswerMap, parseSubjectIdToKey } from "./companion.ts";
+import {
+  createCompanion,
+  formatSubjectKey,
+  normalizeAnswerMap,
+  normalizeHistoricalLimit,
+  parseSubjectIdToKey,
+} from "./companion.ts";
+import {
+  resolveDefaultScratchWorkspaceDir,
+  resolveHomeDir,
+  resolveXdgBaseDir,
+} from "./paths.ts";
 import {
   isValidDirectory,
   resolveAndValidateWorkspaceDirectory,
@@ -54,11 +64,11 @@ export function resolveXdgPaths(): {
   userAvatarsDir: string;
   bundledAvatarsDir: string;
 } {
-  const home = process.env.HOME ?? OS.homedir();
-  const configHome = process.env.XDG_CONFIG_HOME ?? Path.join(home, ".config");
-  const dataHome = process.env.XDG_DATA_HOME ?? Path.join(home, ".local", "share");
-  const stateHome = process.env.XDG_STATE_HOME ?? Path.join(home, ".local", "state");
-  const runtimeHome = process.env.XDG_RUNTIME_DIR ?? stateHome;
+  const home = resolveHomeDir();
+  const configHome = resolveXdgBaseDir(process.env.XDG_CONFIG_HOME, Path.join(home, ".config"));
+  const dataHome = resolveXdgBaseDir(process.env.XDG_DATA_HOME, Path.join(home, ".local", "share"));
+  const stateHome = resolveXdgBaseDir(process.env.XDG_STATE_HOME, Path.join(home, ".local", "state"));
+  const runtimeHome = resolveXdgBaseDir(process.env.XDG_RUNTIME_DIR, stateHome);
 
   const configDir = Path.join(configHome, "tomigarchy");
   const dataDir = Path.join(dataHome, "tomigarchy");
@@ -67,7 +77,7 @@ export function resolveXdgPaths(): {
 
   const snapshotPath = Path.join(stateDir, "snapshot.json");
   const statePath = Path.join(stateDir, "companion.json");
-  const scratchWorkspaceDir = Path.join(stateDir, "scratch");
+  const scratchWorkspaceDir = resolveDefaultScratchWorkspaceDir({ stateDir });
   const companionSettingsPath = Path.join(configDir, "companion-settings.json");
   const socketPath = Path.join(runtimeDir, "companion.sock");
   const userAvatarsDir = Path.join(dataDir, "avatars");
@@ -123,6 +133,24 @@ export function parseSubjectKeyFromRequest(req: { subjectId?: unknown }): Subjec
   return key;
 }
 
+function resolveStartWorkspaceCwd(
+  mode: StartThreadMode | undefined,
+  rawCwd: string,
+): { ok: true; cwd?: string } | { ok: false; error: string } {
+  if (mode === "blank") {
+    return { ok: true };
+  }
+  const candidate = rawCwd || (mode === "same-as-last" ? "" : process.cwd());
+  if (!candidate) {
+    return { ok: true };
+  }
+  const dirCheck = resolveAndValidateWorkspaceDirectory(candidate);
+  if (!dirCheck.ok) {
+    return dirCheck;
+  }
+  return { ok: true, cwd: dirCheck.path };
+}
+
 export function decodeStartRequest(req: Record<string, unknown>): {
   mode?: StartThreadMode;
   cwd?: string;
@@ -142,17 +170,11 @@ export function decodeStartRequest(req: Record<string, unknown>): {
     mode = rawMode;
   }
 
-  let resolvedCwd: string | undefined;
-  if (mode === "blank") {
-    resolvedCwd = undefined;
-  } else {
-    const rawCwd = readTrimmedString(req.cwd);
-    if (rawCwd) {
-      resolvedCwd = validateWorkspaceDirectory(rawCwd);
-    } else if (mode !== "same-as-last") {
-      resolvedCwd = validateWorkspaceDirectory(process.cwd());
-    }
+  const cwdCheck = resolveStartWorkspaceCwd(mode, readTrimmedString(req.cwd));
+  if (!cwdCheck.ok) {
+    throw new Error(cwdCheck.error);
   }
+  const resolvedCwd = cwdCheck.cwd;
 
   const providerId = readTrimmedString(req.providerId);
   if (req.providerInstanceId !== undefined && req.providerInstanceId !== null) {
@@ -280,14 +302,7 @@ export function decodeSearchHistoricalRequest(req: Record<string, unknown>): {
   limit?: number;
 } {
   const query = typeof req.query === "string" ? req.query.trim() : "";
-  let limit: number | undefined;
-  if (req.limit !== undefined && req.limit !== null && req.limit !== "") {
-    const parsed = Number(req.limit);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      throw new Error("invalid_limit");
-    }
-    limit = Math.min(Math.floor(parsed), 100);
-  }
+  const limit = normalizeHistoricalLimit(req.limit);
   return {
     ...(query.length > 0 ? { query } : {}),
     ...(limit !== undefined ? { limit } : {}),
@@ -867,9 +882,9 @@ export function createDaemonSocketServer(companion: ReturnType<typeof createComp
           const decoded = decodeSearchHistoricalRequest(req);
           const historical = companion.searchHistoricalThreads(decoded);
           socket.write(JSON.stringify({ ok: true, historical }) + "\n");
-        } else if (req.command === "getNewChatContext") {
+        } else if (req.command === "getNewThreadContext") {
           const decoded = decodeSearchHistoricalRequest(req);
-          const context = companion.getNewChatContext(decoded);
+          const context = companion.getNewThreadContext(decoded);
           socket.write(JSON.stringify({ ok: true, context }) + "\n");
         } else if (req.command === "status") {
           socket.write(JSON.stringify({ ok: true, engine: companion.getSnapshot().engine }) + "\n");
@@ -1037,18 +1052,12 @@ export async function runCli(args: string[]): Promise<void> {
         }
       }
 
-      let resolvedCwd: string | undefined;
-      if (mode !== "blank") {
-        const targetWorkspace = workspace ?? (mode === "same-as-last" ? undefined : process.cwd());
-        if (targetWorkspace !== undefined) {
-          const dirCheck = resolveAndValidateWorkspaceDirectory(targetWorkspace);
-          if (!dirCheck.ok) {
-            console.error(dirCheck.error);
-            process.exit(1);
-          }
-          resolvedCwd = dirCheck.path;
-        }
+      const cwdCheck = resolveStartWorkspaceCwd(mode, workspace ?? "");
+      if (!cwdCheck.ok) {
+        console.error(cwdCheck.error);
+        process.exit(1);
       }
+      const resolvedCwd = cwdCheck.cwd;
 
       await executeSocketCommand(paths.socketPath, {
         command: "start",
@@ -1220,8 +1229,7 @@ export async function runCli(args: string[]): Promise<void> {
     }
 
     case "historical":
-    case "search-historical":
-    case "new-chat-context": {
+    case "new-thread-context": {
       let query = "";
       let limit: number | undefined;
       const positional: string[] = [];
@@ -1231,12 +1239,13 @@ export async function runCli(args: string[]): Promise<void> {
         if (arg.startsWith("--query=")) {
           query = arg.slice("--query=".length).trim();
         } else if (arg.startsWith("--limit=")) {
-          const parsed = Number(arg.slice("--limit=".length).trim());
-          if (!Number.isFinite(parsed) || parsed <= 0) {
-            console.error(`Invalid limit "${arg.slice("--limit=".length)}". Expected a positive number.`);
+          const rawLimit = arg.slice("--limit=".length).trim();
+          try {
+            limit = normalizeHistoricalLimit(rawLimit);
+          } catch {
+            console.error(`Invalid limit "${rawLimit}". Expected a positive number.`);
             process.exit(1);
           }
-          limit = Math.floor(parsed);
         } else if (!arg.startsWith("-")) {
           positional.push(arg);
         }
@@ -1245,7 +1254,7 @@ export async function runCli(args: string[]): Promise<void> {
         query = positional.join(" ").trim();
       }
       await executeSocketCommand(paths.socketPath, {
-        command: command === "new-chat-context" ? "getNewChatContext" : "searchHistorical",
+        command: command === "new-thread-context" ? "getNewThreadContext" : "searchHistorical",
         ...(query ? { query } : {}),
         ...(limit !== undefined ? { limit } : {}),
       });
@@ -1292,7 +1301,7 @@ Commands:
   answer <subjectId> <reqId> <turnId> <answer> [--question-id=ID] Answer a user question
   resume <subjectId> [message]            Resume an imported historical chat
   historical [--query=TEXT] [--limit=N]   Search recent historical chats by title or workspace
-  new-chat-context [--query=TEXT]         Fetch last launch config, scratch workspace, and recent historical chats
+  new-thread-context [--query=TEXT]       Fetch last launch config, scratch workspace, and recent historical chats
   provider list                           Show configured provider instances and status
   provider create|upsert <id> --provider=DRIVER [--label=NAME] [--env=K=V] Create or update a provider instance
   provider remove <id>                    Remove a provider instance

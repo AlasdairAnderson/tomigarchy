@@ -79,7 +79,26 @@ if [[ "\${1:-}" == "companion" ]]; then
 fi
 SUBCMD="\${1:-}"
 shift || true
-if [[ "\$SUBCMD" == "new-chat-context" || "\$SUBCMD" == "historical" || "\$SUBCMD" == "search-historical" ]]; then
+if [[ "\$SUBCMD" == "start" ]]; then
+  for arg in "\$@"; do
+    if [[ "\$arg" == "--workspace=/nonexistent/bad-ws" ]]; then
+      printf '{"ok":false,"error":"Workspace directory does not exist for thread launch"}\n'
+      exit 0
+    fi
+  done
+  printf '{"ok":true,"result":{"type":"started"}}\n'
+  exit 0
+fi
+if [[ "\$SUBCMD" == "resume" ]]; then
+  RESUME_TARGET="\${1:-}"
+  if [[ "\$RESUME_TARGET" == *:hist-fail ]]; then
+    printf '{"ok":false,"error":"Engine unavailable for resume"}\n'
+    exit 0
+  fi
+  printf '{"ok":true,"result":{"type":"resumed","subjectId":"%s"}}\n' "\$RESUME_TARGET"
+  exit 0
+fi
+if [[ "\$SUBCMD" == "new-thread-context" || "\$SUBCMD" == "historical" ]]; then
   QUERY=""
   for arg in "\$@"; do
     case "\$arg" in
@@ -101,6 +120,26 @@ const allHistorical = [
     canResume: true
   },
   {
+    id: "env:agent-thread:codex:main:hist-fail",
+    key: { environmentId: "env", kind: "agent-thread", providerId: "codex", providerInstanceId: "main", nativeId: "hist-fail" },
+    title: "Broken resume target",
+    workspaceLabel: "payments-api",
+    providerId: "codex",
+    providerInstanceId: "main",
+    observedAt: "2026-11-21T07:00:00.000Z",
+    canResume: true
+  },
+  {
+    id: "env:agent-thread:codex:main:hist-offline",
+    key: { environmentId: "env", kind: "agent-thread", providerId: "codex", providerInstanceId: "main", nativeId: "hist-offline" },
+    title: "Offline billing archive",
+    workspaceLabel: "payments-api",
+    providerId: "codex",
+    providerInstanceId: "main",
+    observedAt: "2026-11-21T06:00:00.000Z",
+    canResume: false
+  },
+  {
     id: "env:agent-thread:codex:main:thread-historical",
     key: { environmentId: "env", kind: "agent-thread", providerId: "codex", providerInstanceId: "main", nativeId: "thread-historical" },
     title: "Historical Archived Chat",
@@ -114,7 +153,7 @@ const allHistorical = [
 const filtered = query
   ? allHistorical.filter((t) => t.title.toLowerCase().includes(query) || (t.workspaceLabel || "").toLowerCase().includes(query))
   : allHistorical;
-if (subcmd === "new-chat-context") {
+if (subcmd === "new-thread-context") {
   console.log(JSON.stringify({
     ok: true,
     context: {
@@ -388,8 +427,8 @@ if grep -q "COMPANION PLUGIN DUAL-SURFACE SMOKE PASS" "$TEST_DIR/log"; then
     cat "$TEST_DIR/cli_calls.log"
     exit 1
   fi
-  if ! grep -q "companion new-chat-context" "$TEST_DIR/cli_calls.log"; then
-    echo "=== Missing expected new-chat-context CLI invocation ==="
+  if ! grep -q "companion new-thread-context" "$TEST_DIR/cli_calls.log"; then
+    echo "=== Missing expected new-thread-context CLI invocation ==="
     cat "$TEST_DIR/cli_calls.log"
     exit 1
   fi
@@ -403,24 +442,34 @@ if grep -q "COMPANION PLUGIN DUAL-SURFACE SMOKE PASS" "$TEST_DIR/log"; then
     cat "$TEST_DIR/cli_calls.log"
     exit 1
   fi
+  if grep -Eq "^companion start --blank$" "$TEST_DIR/cli_calls.log"; then
+    echo "=== Blank start with empty prompt must not be dispatched ==="
+    cat "$TEST_DIR/cli_calls.log"
+    exit 1
+  fi
   if grep -E "companion start --blank.*--workspace=" "$TEST_DIR/cli_calls.log"; then
     echo "=== Blank start must never pass --workspace= ==="
     cat "$TEST_DIR/cli_calls.log"
     exit 1
   fi
-  if ! grep -q "companion historical --query=billing" "$TEST_DIR/cli_calls.log"; then
+  if ! grep -q "companion historical --query=payments" "$TEST_DIR/cli_calls.log"; then
     echo "=== Missing expected historical search CLI invocation ==="
     cat "$TEST_DIR/cli_calls.log"
     exit 1
   fi
-  if ! grep -q "companion resume env:agent-thread:claudeAgent:claude:work:hist-billing" "$TEST_DIR/cli_calls.log"; then
-    echo "=== Missing expected historical resume CLI invocation ==="
+  if grep -q "companion resume env:agent-thread:codex:main:hist-offline" "$TEST_DIR/cli_calls.log"; then
+    echo "=== Non-resumable historical chat must not dispatch resume ==="
     cat "$TEST_DIR/cli_calls.log"
     exit 1
   fi
-  if grep -qiE "Older prompt message|Unsent draft for failed chat" "$TEST_DIR/home/.local/state/tomigarchy/snapshot.json" || \
-     ( [[ -f "$TEST_DIR/home/.config/tomigarchy/settings.json" ]] && grep -qiE "Older prompt message|Unsent draft for failed chat|Draft A keep me" "$TEST_DIR/home/.config/tomigarchy/settings.json" ); then
-    echo "=== Privacy failure: history or drafts leaked to disk ==="
+  if ! grep -Eq "^companion resume env:agent-thread:claudeAgent:claude:work:hist-billing$" "$TEST_DIR/cli_calls.log"; then
+    echo "=== Historical resume must not hijack stray New chat prompt text ==="
+    cat "$TEST_DIR/cli_calls.log"
+    exit 1
+  fi
+  if grep -qiE "Older prompt message|Unsent draft for failed chat|/tmp/projects/tomigarchy|claude-opus-5-5|Stripe billing webhook fix" "$TEST_DIR/home/.local/state/tomigarchy/snapshot.json" || \
+     ( [[ -f "$TEST_DIR/home/.config/tomigarchy/settings.json" ]] && grep -qiE "Older prompt message|Unsent draft for failed chat|Draft A keep me|/tmp/projects/tomigarchy|claude-opus-5-5|Stripe billing webhook fix" "$TEST_DIR/home/.config/tomigarchy/settings.json" ); then
+    echo "=== Privacy failure: history, drafts, lastLaunch, or historical search leaked to disk ==="
     exit 1
   fi
   fi

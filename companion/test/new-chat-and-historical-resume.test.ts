@@ -11,12 +11,13 @@ import {
   decodeSearchHistoricalRequest,
   decodeStartRequest,
   formatSubjectKey,
+  resolveDefaultScratchWorkspaceDir,
   sendSocketCommand,
   startCompanionRuntime,
   type CompanionRuntime,
   type CompanionSnapshot,
   type HistoricalThreadsResult,
-  type NewChatContext,
+  type NewThreadContext,
   type SubjectKey,
 } from "../src/index.ts";
 
@@ -67,7 +68,7 @@ afterEach(async () => {
   }
 });
 
-describe("Issue #61: New chat (Same as last vs Blank scratch workspace) and Historical Thread resume", () => {
+describe("Issue #61: New thread launch modes (Same as last vs Blank scratch workspace) and Historical Thread resume", () => {
   it("tracks last-used project/provider/model across restarts, supports inline overrides, and never leaks lastLaunch into snapshot.json", async () => {
     const dir = await makeTempDir("tomigarchy-new-chat-");
     const projectA = Path.join(dir, "project-alpha");
@@ -91,17 +92,19 @@ describe("Issue #61: New chat (Same as last vs Blank scratch workspace) and Hist
       ],
     });
     companion.registerSourceHandlers("t3-engine", {
-      resolveDefaultModel: ({ providerId }) =>
-        providerId === "claudeAgent" ? "claude-opus-5-5" : "gpt-5.3-codex",
-      resolveProjectTitle: (cwd) => Path.basename(cwd),
       start: async (input) => {
         startedCalls.push(input);
         return {
-          environmentId: "env-local",
-          kind: "agent-thread",
-          providerId: input.providerId,
-          providerInstanceId: input.providerInstanceId ?? input.providerId,
-          nativeId: `thread-${startedCalls.length}`,
+          subjectKey: {
+            environmentId: "env-local",
+            kind: "agent-thread",
+            providerId: input.providerId,
+            providerInstanceId: input.providerInstanceId ?? input.providerId,
+            nativeId: `thread-${startedCalls.length}`,
+          },
+          model:
+            input.model ?? (input.providerId === "claudeAgent" ? "claude-opus-5-5" : "gpt-5.3-codex"),
+          projectTitle: Path.basename(input.cwd),
         };
       },
     });
@@ -151,7 +154,7 @@ describe("Issue #61: New chat (Same as last vs Blank scratch workspace) and Hist
       prompt: "Follow up on audit",
     });
 
-    // 4. Inline override of providerInstanceId clears mismatched model & resolves new provider default
+    // 4. Inline override of providerInstanceId clears mismatched model & engine resolves new provider default
     await companion.dispatch({
       type: "start",
       mode: "same-as-last",
@@ -164,8 +167,8 @@ describe("Issue #61: New chat (Same as last vs Blank scratch workspace) and Hist
       cwd: projectB,
       providerId: "codex",
       providerInstanceId: "codex:default",
-      model: "gpt-5.3-codex",
     });
+    expect(startedCalls[2].model).toBeUndefined();
     expect(companion.getLastLaunchConfig()).toMatchObject({
       cwd: projectB,
       projectTitle: "project-beta",
@@ -174,7 +177,86 @@ describe("Issue #61: New chat (Same as last vs Blank scratch workspace) and Hist
       model: "gpt-5.3-codex",
     });
 
-    // 5. Persists across restart via settingsFile even when defaultProviderInstanceId is cleared
+    // 5. Cross-provider switch when prior launch had no providerInstanceId must NOT carry over wrong model
+    const singleProviderCompanion = createCompanion({
+      stateFile: Path.join(dir, "state-cross", "companion.json"),
+    });
+    activeDisposers.push(() => singleProviderCompanion.dispose());
+    const crossCalls: Array<any> = [];
+    singleProviderCompanion.setEngineStatus({
+      connected: true,
+      providers: [
+        { instanceId: "claude:work", providerId: "claudeAgent", setupMode: "managed", status: "ready" },
+      ],
+    });
+    singleProviderCompanion.registerSourceHandlers("t3-engine", {
+      start: async (input) => {
+        crossCalls.push(input);
+        return {
+          subjectKey: {
+            environmentId: "env-local",
+            kind: "agent-thread",
+            providerId: input.providerId,
+            providerInstanceId: input.providerInstanceId ?? input.providerId,
+            nativeId: `cross-${crossCalls.length}`,
+          },
+          model:
+            input.model ?? (input.providerId === "claudeAgent" ? "claude-opus-5-5" : "gpt-5.3-codex"),
+          projectTitle: Path.basename(input.cwd),
+        };
+      },
+    });
+    // First start on codex (no codex provider in providers list -> providerInstanceId omitted)
+    await singleProviderCompanion.dispatch({
+      type: "start",
+      cwd: projectA,
+      providerId: "codex",
+      model: "gpt-5.3-codex",
+      prompt: "Codex run",
+    });
+    expect(singleProviderCompanion.getLastLaunchConfig()?.providerInstanceId).toBeUndefined();
+    // Same-as-last overriding providerInstanceId to claude:work must clear mismatched codex model & record claude default
+    await singleProviderCompanion.dispatch({
+      type: "start",
+      mode: "same-as-last",
+      providerInstanceId: "claude:work",
+      prompt: "Claude run",
+    });
+    expect(crossCalls[1]).toMatchObject({
+      providerId: "claudeAgent",
+      providerInstanceId: "claude:work",
+    });
+    expect(crossCalls[1].model).toBeUndefined();
+    expect(singleProviderCompanion.getLastLaunchConfig()).toMatchObject({
+      providerId: "claudeAgent",
+      providerInstanceId: "claude:work",
+      model: "claude-opus-5-5",
+    });
+
+    // 6. Secret-bearing model text is redacted in lastLaunch and getNewThreadContext
+    await companion.dispatch({
+      type: "start",
+      cwd: projectB,
+      providerInstanceId: "codex:default",
+      model: "custom-model Bearer super-secret-model-token-123",
+      prompt: "Secret model check",
+    });
+    expect(companion.getLastLaunchConfig()?.model).not.toContain("super-secret-model-token-123");
+    expect(companion.getLastLaunchConfig()?.model).toContain("[REDACTED]");
+    expect(companion.getNewThreadContext().lastLaunch?.model).not.toContain(
+      "super-secret-model-token-123",
+    );
+
+    // Restore clean model before persistence check
+    await companion.dispatch({
+      type: "start",
+      cwd: projectB,
+      providerInstanceId: "codex:default",
+      model: "gpt-5.3-codex",
+      prompt: "Clean model",
+    });
+
+    // 7. Persists across restart via settingsFile even when defaultProviderInstanceId is cleared
     await companion.dispatch({
       type: "setDefaultProviderInstance",
       providerInstanceId: "claude:work",
@@ -222,16 +304,18 @@ describe("Issue #61: New chat (Same as last vs Blank scratch workspace) and Hist
       providerInstanceId: "codex:default",
     });
     companion.registerSourceHandlers("t3-engine", {
-      resolveDefaultModel: ({ providerId }) =>
-        providerId === "claudeAgent" ? "claude-opus-5-5" : "gpt-5.3-codex",
       start: async (input) => {
         startedCalls.push(input);
         return {
-          environmentId: "env-local",
-          kind: "agent-thread",
-          providerId: input.providerId,
-          providerInstanceId: input.providerInstanceId ?? input.providerId,
-          nativeId: `thread-blank-${startedCalls.length}`,
+          subjectKey: {
+            environmentId: "env-local",
+            kind: "agent-thread",
+            providerId: input.providerId,
+            providerInstanceId: input.providerInstanceId ?? input.providerId,
+            nativeId: `thread-blank-${startedCalls.length}`,
+          },
+          model:
+            input.model ?? (input.providerId === "claudeAgent" ? "claude-opus-5-5" : "gpt-5.3-codex"),
         };
       },
     });
@@ -262,9 +346,9 @@ describe("Issue #61: New chat (Same as last vs Blank scratch workspace) and Hist
       cwd: scratchDir,
       providerId: "codex",
       providerInstanceId: "codex:default",
-      model: "gpt-5.3-codex",
       prompt: "Quick scratch question",
     });
+    expect(startedCalls[1].model).toBeUndefined();
     expect(startedCalls[1].cwd).not.toBe(OS.homedir());
     expect(startedCalls[1].cwd).not.toBe(realProject);
 
@@ -276,26 +360,59 @@ describe("Issue #61: New chat (Same as last vs Blank scratch workspace) and Hist
       model: "claude-opus-5-5",
     });
 
-    // Unsafe scratchWorkspaceDir pointing at HOME is rejected
-    const unsafeCompanion = createCompanion({
-      scratchWorkspaceDir: OS.homedir(),
-    });
-    activeDisposers.push(() => unsafeCompanion.dispose());
-    unsafeCompanion.registerSourceHandlers("t3-engine", {
-      start: async () => ({
-        environmentId: "env-local",
-        kind: "agent-thread",
-        providerId: "codex",
-        providerInstanceId: "codex",
-        nativeId: "nope",
-      }),
-    });
+    // Blank chat with empty/whitespace prompt is rejected cleanly
     await expect(
-      unsafeCompanion.dispatch({ type: "start", mode: "blank", prompt: "unsafe" }),
+      companion.dispatch({
+        type: "start",
+        mode: "blank",
+        prompt: "   ",
+      }),
     ).rejects.toMatchObject({ code: "capability_unavailable" });
+
+    // Unsafe scratchWorkspaceDir pointing at HOME, process.cwd(), nested inside process.cwd(), or symlink to HOME is rejected
+    const homeSymlink = Path.join(dir, "symlink-to-home");
+    await NodeFS.symlink(OS.homedir(), homeSymlink);
+    const nestedInRepo = Path.join(process.cwd(), "tomigarchy", "scratch");
+    for (const unsafeDir of [OS.homedir(), process.cwd(), nestedInRepo, homeSymlink]) {
+      const unsafeCompanion = createCompanion({
+        scratchWorkspaceDir: unsafeDir,
+      });
+      activeDisposers.push(() => unsafeCompanion.dispose());
+      unsafeCompanion.registerSourceHandlers("t3-engine", {
+        start: async () => ({
+          environmentId: "env-local",
+          kind: "agent-thread",
+          providerId: "codex",
+          providerInstanceId: "codex",
+          nativeId: "nope",
+        }),
+      });
+      await expect(
+        unsafeCompanion.dispatch({ type: "start", mode: "blank", prompt: "unsafe" }),
+      ).rejects.toMatchObject({ code: "capability_unavailable" });
+    }
+
+    // Empty or relative XDG_STATE_HOME must fall back to HOME/.local/state (never process.cwd())
+    const prevXdgState = process.env.XDG_STATE_HOME;
+    try {
+      process.env.XDG_STATE_HOME = "";
+      const emptyEnvScratch = resolveDefaultScratchWorkspaceDir();
+      expect(emptyEnvScratch).toBe(Path.join(OS.homedir(), ".local", "state", "tomigarchy", "scratch"));
+      expect(emptyEnvScratch.startsWith(Path.resolve(process.cwd()) + Path.sep)).toBe(false);
+
+      process.env.XDG_STATE_HOME = "relative/state";
+      const relEnvScratch = resolveDefaultScratchWorkspaceDir();
+      expect(relEnvScratch).toBe(Path.join(OS.homedir(), ".local", "state", "tomigarchy", "scratch"));
+    } finally {
+      if (prevXdgState === undefined) {
+        delete process.env.XDG_STATE_HOME;
+      } else {
+        process.env.XDG_STATE_HOME = prevXdgState;
+      }
+    }
   });
 
-  it("serves getNewChatContext, searchHistorical, blank/same-as-last start, and resume over the daemon Unix socket", async () => {
+  it("serves getNewThreadContext, searchHistorical, blank/same-as-last start, and resume over the daemon Unix socket", async () => {
     const dir = await makeTempDir("tomigarchy-hist-sock-");
     const sockDir = await NodeFS.mkdtemp("/tmp/tg-nc-");
     tempDirs.push(sockDir);
@@ -316,16 +433,18 @@ describe("Issue #61: New chat (Same as last vs Blank scratch workspace) and Hist
       ],
     });
     companion.registerSourceHandlers("t3-engine", {
-      resolveDefaultModel: () => "gpt-5.3-codex",
-      resolveProjectTitle: (cwd) => Path.basename(cwd),
       start: async (input) => {
         startedInputs.push(input);
         return {
-          environmentId: "env-local",
-          kind: "agent-thread",
-          providerId: input.providerId,
-          providerInstanceId: input.providerInstanceId ?? input.providerId,
-          nativeId: `started-${startedInputs.length}`,
+          subjectKey: {
+            environmentId: "env-local",
+            kind: "agent-thread",
+            providerId: input.providerId,
+            providerInstanceId: input.providerInstanceId ?? input.providerId,
+            nativeId: `started-${startedInputs.length}`,
+          },
+          model: input.model ?? "gpt-5.3-codex",
+          projectTitle: Path.basename(input.cwd),
         };
       },
       resume: async (input) => {
@@ -417,12 +536,12 @@ describe("Issue #61: New chat (Same as last vs Blank scratch workspace) and Hist
     });
     expect(start1.ok).toBe(true);
 
-    // Query getNewChatContext over socket
+    // Query getNewThreadContext over socket
     const ctxResp = await sendSocketCommand(socketPath, {
-      command: "getNewChatContext",
+      command: "getNewThreadContext",
     });
     expect(ctxResp.ok).toBe(true);
-    const context = ctxResp.context as NewChatContext;
+    const context = ctxResp.context as NewThreadContext;
     expect(context.lastLaunch?.cwd).toBe(projectDir);
     expect(context.lastLaunch?.projectTitle).toBe("workspace-repo");
     expect(context.lastLaunch?.model).toBe("gpt-5.3-codex");
@@ -491,6 +610,12 @@ describe("Issue #61: New chat (Same as last vs Blank scratch workspace) and Hist
       subjectKey: histKey1,
       prompt: "Resume Stripe fix",
     });
+
+    // On-disk snapshot.json must NEVER leak raw launch paths, scratch paths, or unredacted secrets
+    const diskSnapshot = FS.readFileSync(snapshotFile, "utf8");
+    expect(diskSnapshot).not.toContain(projectDir);
+    expect(diskSnapshot).not.toContain(scratchDir);
+    expect(diskSnapshot).not.toContain("secret-token-999");
 
     // Validation guards
     expect(() => decodeStartRequest({ mode: "invalid-mode", prompt: "hi" })).toThrow("invalid_start_mode");
@@ -639,14 +764,15 @@ rl.on("line", (line) => {
     );
     expect(FS.existsSync(expectedScratchDir)).toBe(true);
 
-    // 3. Start a second Blank chat -> reuses the same Scratch directory & project without overwriting lastLaunch
+    // 3. Start a second Blank chat with whitespace-only title & secret in prompt -> reuses Scratch and redacts derived title
     const blank2 = await runtime.companion.dispatch({
       type: "start",
       mode: "blank",
-      prompt: "Quick scratch note 2",
+      title: "   ",
+      prompt: "Quick scratch note Bearer blank-secret-token-42",
     });
     if (blank2.type !== "started") throw new Error("Expected started result for blank2");
-    await waitForSnapshot(runtime, (s) =>
+    const snapAfterBlank2 = await waitForSnapshot(runtime, (s) =>
       s.subjects.some(
         (subj) =>
           subj.key.nativeId === blank2.subjectKey.nativeId &&
@@ -654,6 +780,11 @@ rl.on("line", (line) => {
           subj.execution === "idle",
       ),
     );
+    const blank2Subject = snapAfterBlank2.subjects.find(
+      (subj) => subj.key.nativeId === blank2.subjectKey.nativeId,
+    );
+    expect(blank2Subject?.title).not.toContain("blank-secret-token-42");
+    expect(blank2Subject?.title).toContain("[REDACTED]");
 
     // 4. Start Same-as-last -> targets alpha-repo (NOT scratch!)
     const sameAsLast = await runtime.companion.dispatch({

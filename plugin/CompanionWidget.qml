@@ -682,12 +682,50 @@ Panel {
     dispatchCli(["stop", subjectId])
   }
 
-  function resumeSubject(subjectId, prompt) {
+  function runCliJson(tag, args, onDone) {
+    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
+    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
+    proc.stdout = collector
+    proc.command = ["bash", "-c", root.cliRunnerScript, tag, root.pluginSourceDir].concat(args)
+    proc.onExited.connect(function(code) {
+      var parsed = code === 0 && collector.text ? Helpers.safeJsonParse(collector.text, null) : null
+      proc.destroy()
+      onDone(code, parsed)
+    })
+    proc.running = true
+  }
+
+  function formatUiError(rawError, fallback) {
+    var text = rawError !== undefined && rawError !== null ? String(rawError).trim() : ""
+    if (text === "") return fallback
+    return text
+      .replace(/\bThreads\b/g, "Chats")
+      .replace(/\bthreads\b/g, "chats")
+      .replace(/\bThread\b/g, "Chat")
+      .replace(/\bthread\b/g, "chat")
+  }
+
+  function dispatchCliWithResult(tag, args, fallbackError, onResult) {
+    if (typeof onResult !== "function") {
+      dispatchCli(args)
+      return
+    }
+    runCliJson(tag, args, function(code, parsed) {
+      var ok = Boolean(code === 0 && parsed && parsed.ok === true)
+      var errMsg = ok
+        ? ""
+        : formatUiError(parsed && parsed.error ? parsed.error : "", fallbackError)
+      snapshotView.reload()
+      onResult(ok, errMsg)
+    })
+  }
+
+  function resumeSubject(subjectId, prompt, onResult) {
     if (!subjectId) return
     if (prompt) clearDraft(subjectId)
     var args = ["resume", subjectId]
     if (prompt) args.push(prompt)
-    dispatchCli(args)
+    dispatchCliWithResult("resume", args, "Could not resume chat", onResult)
   }
 
   function approveSubject(subjectId, requestId, turnId, decision) {
@@ -721,7 +759,7 @@ Panel {
     dispatchCli(args)
   }
 
-  function startNewChat(options) {
+  function startNewChat(options, onResult) {
     var opts = options && typeof options === "object" ? options : {}
     var mode = opts.mode ? String(opts.mode).trim() : ""
     var prompt = opts.prompt ? String(opts.prompt).trim() : ""
@@ -732,111 +770,93 @@ Panel {
       if (prompt !== "") {
         args.push("--prompt=" + prompt)
       }
-      dispatchCli(args)
-      return
+    } else {
+      if (mode === "same-as-last") {
+        args.push("--same-as-last")
+      }
+      var workspace = opts.workspace ? String(opts.workspace).trim() : ""
+      var providerId = opts.providerId ? String(opts.providerId).trim() : ""
+      var providerInstanceId = opts.providerInstanceId ? String(opts.providerInstanceId).trim() : ""
+      var model = opts.model ? String(opts.model).trim() : ""
+
+      if (workspace !== "") {
+        args.push("--workspace=" + workspace)
+      }
+      if (providerId !== "") {
+        args.push("--provider=" + providerId)
+      }
+      if (providerInstanceId !== "") {
+        args.push("--instance=" + providerInstanceId)
+      }
+      if (model !== "") {
+        args.push("--model=" + model)
+      }
+      if (prompt !== "") {
+        args.push("--prompt=" + prompt)
+      }
     }
 
-    if (mode === "same-as-last") {
-      args.push("--same-as-last")
+    dispatchCliWithResult("start", args, "Could not start chat", onResult)
+  }
+
+  function runHistoricalQuery(subcmd, query, onSuccess, fallbackError) {
+    var q = typeof query === "string" ? query.trim() : ""
+    root.historicalSearchQuery = q
+    root.historicalSearchLoading = true
+    root.historicalSearchError = ""
+    root._historicalRequestSeq += 1
+    var seq = root._historicalRequestSeq
+
+    var args = [subcmd]
+    if (q !== "") {
+      args.push("--query=" + q)
     }
 
-    var workspace = opts.workspace ? String(opts.workspace).trim() : ""
-    var providerId = opts.providerId ? String(opts.providerId).trim() : ""
-    var providerInstanceId = opts.providerInstanceId ? String(opts.providerInstanceId).trim() : ""
-    var model = opts.model ? String(opts.model).trim() : ""
-
-    if (workspace !== "") {
-      args.push("--workspace=" + workspace)
-    }
-    if (providerId !== "") {
-      args.push("--provider=" + providerId)
-    }
-    if (providerInstanceId !== "") {
-      args.push("--instance=" + providerInstanceId)
-    }
-    if (model !== "") {
-      args.push("--model=" + model)
-    }
-    if (prompt !== "") {
-      args.push("--prompt=" + prompt)
-    }
-    dispatchCli(args)
+    runCliJson(subcmd, args, function(code, parsed) {
+      if (seq === root._historicalRequestSeq) {
+        if (parsed && parsed.ok === true && onSuccess(parsed)) {
+          root.historicalSearchError = ""
+        } else {
+          root.historicalSearchError = formatUiError(
+            parsed && parsed.error ? parsed.error : "",
+            code !== 0 ? fallbackError : "Unavailable"
+          )
+        }
+        root.historicalSearchLoading = false
+      }
+    })
   }
 
   function loadNewChatContext(query) {
-    var q = typeof query === "string" ? query.trim() : ""
-    root.historicalSearchQuery = q
-    root.historicalSearchLoading = true
-    root.historicalSearchError = ""
-    root._historicalRequestSeq += 1
-    var seq = root._historicalRequestSeq
-
-    var args = ["new-chat-context"]
-    if (q !== "") {
-      args.push("--query=" + q)
-    }
-
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
-    proc.stdout = collector
-    proc.command = ["bash", "-c", root.cliRunnerScript, "new-chat-context", root.pluginSourceDir].concat(args)
-    proc.onExited.connect(function(code) {
-      if (seq === root._historicalRequestSeq) {
-        var parsed = code === 0 && collector.text ? Helpers.safeJsonParse(collector.text, null) : null
-        if (parsed && parsed.ok === true && parsed.context) {
-          root.lastLaunchConfig = Helpers.normalizeLastLaunchConfig(parsed.context.lastLaunch)
-          root.scratchWorkspaceDir = typeof parsed.context.scratchWorkspaceDir === "string"
-            ? parsed.context.scratchWorkspaceDir
-            : ""
-          root.historicalSearchResults = Array.isArray(parsed.context.historicalThreads)
-            ? parsed.context.historicalThreads
-            : []
-          root.historicalSearchError = ""
-        } else {
-          root.historicalSearchError = parsed && parsed.error
-            ? String(parsed.error)
-            : (code !== 0 ? "Could not load launch options" : "Unavailable")
-        }
-        root.historicalSearchLoading = false
-      }
-      proc.destroy()
-    })
-    proc.running = true
+    runHistoricalQuery(
+      "new-thread-context",
+      query,
+      function(parsed) {
+        if (!parsed.context) return false
+        root.lastLaunchConfig = Helpers.normalizeLastLaunchConfig(parsed.context.lastLaunch)
+        root.scratchWorkspaceDir = typeof parsed.context.scratchWorkspaceDir === "string"
+          ? parsed.context.scratchWorkspaceDir
+          : ""
+        root.historicalSearchResults = Array.isArray(parsed.context.historicalThreads)
+          ? parsed.context.historicalThreads
+          : []
+        return true
+      },
+      "Could not load launch options"
+    )
   }
 
   function searchHistoricalChats(query) {
-    var q = typeof query === "string" ? query.trim() : ""
-    root.historicalSearchQuery = q
-    root.historicalSearchLoading = true
-    root.historicalSearchError = ""
-    root._historicalRequestSeq += 1
-    var seq = root._historicalRequestSeq
-
-    var args = ["historical"]
-    if (q !== "") {
-      args.push("--query=" + q)
-    }
-
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
-    proc.stdout = collector
-    proc.command = ["bash", "-c", root.cliRunnerScript, "historical", root.pluginSourceDir].concat(args)
-    proc.onExited.connect(function(code) {
-      if (seq === root._historicalRequestSeq) {
-        var parsed = code === 0 && collector.text ? Helpers.safeJsonParse(collector.text, null) : null
-        if (parsed && parsed.ok === true && parsed.historical && Array.isArray(parsed.historical.threads)) {
-          root.historicalSearchResults = parsed.historical.threads
-          root.historicalSearchError = ""
-        } else {
-          root.historicalSearchError = parsed && parsed.error
-            ? String(parsed.error)
-            : (code !== 0 ? "Search failed" : "Unavailable")
-        }
-        root.historicalSearchLoading = false
-      }
-      proc.destroy()
-    })
-    proc.running = true
+    runHistoricalQuery(
+      "historical",
+      query,
+      function(parsed) {
+        if (!parsed.historical || !Array.isArray(parsed.historical.threads)) return false
+        root.historicalSearchResults = parsed.historical.threads
+        return true
+      },
+      "Search failed"
+    )
   }
 
   function dispatchProviderAuth(subArgs, instanceId, providerId) {
