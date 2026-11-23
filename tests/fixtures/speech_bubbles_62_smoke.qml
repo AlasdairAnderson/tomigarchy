@@ -162,47 +162,51 @@ ShellRoot {
         harness.fail("Resolved attention bubble must be removed automatically, remaining=" + w.speechBubbles.length);
       }
 
+      // Destroy first widget before creating the second so the second owns the singleton ShellIpc handler.
+      w.destroy();
+      harness.widgetRef = null;
+
       // SPEC-2 regression: parseSnapshot() must update companionState BEFORE snapshot so
       // onStateNameChanged does not clear the one-shot completed-turn sprite clip.
-      var realComp = Qt.createComponent(Qt.resolvedUrl("CompanionWidget.qml"));
-      var wReal = realComp.createObject(scene, { moduleName: "tomigarchy.companion" });
-      if (!wReal) {
-        harness.fail("Could not instantiate real CompanionWidget for SPEC-2 regression");
-      } else {
-        wReal.activeAvatarManifest = {
-          schemaVersion: 1,
-          id: "test-completed-pack",
-          name: "Test Pack",
-          spriteSheet: "",
-          frameWidth: 32,
-          frameHeight: 32,
-          fps: 6,
-          animations: {
-            idle: { row: 0, frameCount: 2, fps: 4, loop: true },
-            running: { row: 1, frameCount: 2, fps: 6, loop: true },
-            unread_outcome: { row: 2, frameCount: 2, fps: 4, loop: true },
-            completed: { row: 3, frameCount: 2, fps: 40, loop: false }
+      Qt.callLater(function() {
+        var realComp = Qt.createComponent(Qt.resolvedUrl("CompanionWidget.qml"));
+        var wReal = realComp.createObject(scene, { moduleName: "tomigarchy.companion" });
+        if (!wReal) {
+          harness.fail("Could not instantiate real CompanionWidget for SPEC-2 regression");
+        } else {
+          wReal.activeAvatarManifest = {
+            schemaVersion: 1,
+            id: "test-completed-pack",
+            name: "Test Pack",
+            spriteSheet: "",
+            frameWidth: 32,
+            frameHeight: 32,
+            fps: 6,
+            animations: {
+              idle: { row: 0, frameCount: 2, fps: 4, loop: true },
+              running: { row: 1, frameCount: 2, fps: 6, loop: true },
+              unread_outcome: { row: 2, frameCount: 2, fps: 4, loop: true },
+              completed: { row: 3, frameCount: 2, fps: 40, loop: false }
+            }
+          };
+          wReal.detach();
+          wReal.parseSnapshot(JSON.stringify(harness.makeSnap(1, "running", [
+            harness.makeSubject("s-clip", "Clip Chat", { execution: "running" })
+          ])));
+          wReal.parseSnapshot(JSON.stringify(harness.makeSnap(2, "unread_outcome", [
+            harness.makeSubject("s-clip", "Clip Chat", {
+              execution: "idle",
+              unreadOutcome: { unread: true, result: "completed", turnId: "t-clip-1" }
+            })
+          ])));
+          var realPet = wReal.petWindowItem;
+          if (!realPet || realPet.avatarActiveClipState !== "completed") {
+            harness.fail("parseSnapshot() must preserve one-shot completed sprite clip across state transition, got activeClipState=" + (realPet ? realPet.avatarActiveClipState : "null"));
           }
-        };
-        wReal.detach();
-        wReal.parseSnapshot(JSON.stringify(harness.makeSnap(1, "running", [
-          harness.makeSubject("s-clip", "Clip Chat", { execution: "running" })
-        ])));
-        wReal.parseSnapshot(JSON.stringify(harness.makeSnap(2, "unread_outcome", [
-          harness.makeSubject("s-clip", "Clip Chat", {
-            execution: "idle",
-            unreadOutcome: { unread: true, result: "completed", turnId: "t-clip-1" }
-          })
-        ])));
-        var realPet = wReal.petWindowItem;
-        if (!realPet || realPet.avatarActiveClipState !== "completed") {
-          harness.fail("parseSnapshot() must preserve one-shot completed sprite clip across state transition, got activeClipState=" + (realPet ? realPet.avatarActiveClipState : "null"));
+          harness.clipWidgetRef = wReal;
         }
-        harness.clipWidgetRef = wReal;
-      }
-
-      w.destroy();
-      clipReturnCheckTimer.start();
+        clipReturnCheckTimer.start();
+      });
     }
   }
 

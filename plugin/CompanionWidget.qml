@@ -61,8 +61,14 @@ Panel {
     if (root.focusedMonitorOverride !== "") return root.focusedMonitorOverride
     if (Hyprland.focusedMonitor && Hyprland.focusedMonitor.name) return String(Hyprland.focusedMonitor.name)
     if (root.bar && root.bar.screen && root.bar.screen.name) return String(root.bar.screen.name)
+    if (root.QsWindow.window && root.QsWindow.window.screen && root.QsWindow.window.screen.name) return String(root.QsWindow.window.screen.name)
     if (Quickshell.screens && Quickshell.screens.length === 1 && Quickshell.screens[0].name) return String(Quickshell.screens[0].name)
     return ""
+  }
+  readonly property bool isPrimaryNotificationOwner: {
+    if (!Commons.IpcRegistry || typeof Commons.IpcRegistry.handlerFor !== "function") return true
+    var active = Commons.IpcRegistry.handlerFor("tomigarchy.companion")
+    return !active || active === companionIpc
   }
   readonly property bool isDetachedOnFocusedMonitor: root.detached && (
     root.focusedMonitorName !== ""
@@ -139,6 +145,7 @@ Panel {
 
   // ----------------------------------------------------------- IPC Routing
   ShellIpc {
+    id: companionIpc
     target: "tomigarchy.companion"
 
     function open(): void { root.openSurfaceOverlay() }
@@ -298,7 +305,7 @@ Panel {
   }
 
   function syncLiveAttentionBubbles(data) {
-    if (!data || !data.engine || data.engine.connected === false || !root.isDetachedOnFocusedMonitor) {
+    if (!root.isPrimaryNotificationOwner || !data || !data.engine || data.engine.connected === false || !root.isDetachedOnFocusedMonitor) {
       return
     }
     var liveEvents = Helpers.collectLiveAttentionEvents(data)
@@ -430,7 +437,7 @@ Panel {
   }
 
   function evaluateSnapshotNotifications(data) {
-    if (!data || !data.engine || data.engine.connected === false) {
+    if (!root.isPrimaryNotificationOwner || !data || !data.engine || data.engine.connected === false) {
       return
     }
     var liveAttentionEvents = Helpers.collectLiveAttentionEvents(data)
@@ -1461,7 +1468,7 @@ Panel {
   // ----------------------------------------- Detached Desktop Pet Window
   Loader {
     id: petLoader
-    active: root.detached
+    active: root.detached && root.isPrimaryNotificationOwner
     sourceComponent: CompanionPetWindow {
       controller: root
     }
