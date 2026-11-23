@@ -1,9 +1,0 @@
-Validating plugin manifest and files...
-  ✓ Validated with omarchy-plugin-validate
-Installing Tomigarchy companion...
-  ✓ Linked tomigarchy in /tmp/tg-sandbox-XwzPDL/home/.local/bin
-  ✓ Installed starter avatar pack to /tmp/tg-sandbox-XwzPDL/home/.local/share/tomigarchy/avatars/starter
-  ✓ Registered plugin at /tmp/tg-sandbox-XwzPDL/home/.config/omarchy/plugins/tomigarchy (alias /tmp/tg-sandbox-XwzPDL/home/.config/omarchy/plugins/tomigarchy.companion)
-  ✓ Installed systemd service to /tmp/tg-sandbox-XwzPDL/home/.config/systemd/user/tomigarchy-companion.service
-  ✓ Triggered Omarchy shell plugin rescan
-Tomigarchy companion installation complete!
