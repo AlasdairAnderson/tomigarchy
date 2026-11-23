@@ -1,0 +1,53 @@
+# Verification Report — Issue #60
+
+- **Verdict:** **VERIFIED**
+- **Verification Scope:** Behavioral acceptance of Issue #60 against the live running Tomigarchy Daemon, bundled headless T3 Engine, `bin/tomigarchy` CLI, and Quickshell plugin UI (`CompanionWidget` + `CompanionTrayContent`), plus full supporting repository verification suites.
+- **Issue:** [AlasdairAnderson/tomigarchy#60](https://github.com/AlasdairAnderson/tomigarchy/issues/60) (*In-chat full approval/diff inspection and external artifact and diff launchers*)
+- **Parent Spec:** [AlasdairAnderson/tomigarchy#52](https://github.com/AlasdairAnderson/tomigarchy/issues/52) (ADR-0005 / ADR-0006 / ADR-0007)
+- **Branch:** `t3/implement-issue-60`
+- **Review Base:** `44a6abe7b7f342f695f528fe2bf20070cb0285b7`
+- **Prior Verification Candidate (FAILED):** `f1d887f23f03d64c1c30af6310bdaabf655b8165` (`FINDING-1` and `FINDING-2`, resolved in `7a5f106` & `8092c0b`)
+- **Final Verified Candidate Commit:** `8092c0b580a54fa4702a615b677cc15d6f1f02d7` (clean tracked working tree; `vendor/t3code` untouched)
+- **Runtime Revision:** Executed directly from worktree `8092c0b580a54fa4702a615b677cc15d6f1f02d7` (`bin/tomigarchy`, `companion/src/*`, `plugin/*`)
+- **Environment:** Linux (Wayland), Node `v26.13.1`, Quickshell (`QT_QPA_PLATFORM=wayland`), isolated per-run XDG sandbox (`/tmp/tg-verify60-*`, automatically cleaned up on exit)
+- **Verification Time:** `2026-11-23T17:15:32Z`
+- **Evidence Artifacts:**
+  - Reproducible live harness: [run_e2e_verify.sh](file:///home/kingbooty/.t3/worktrees/tomigarchy/t3-993857e7-1b5ca4e5edff1f42/.scratch/verification/issue-60/run_e2e_verify.sh)
+  - Final live acceptance log: [e2e_final.log](file:///home/kingbooty/.t3/worktrees/tomigarchy/t3-993857e7-1b5ca4e5edff1f42/.scratch/verification/issue-60/e2e_final.log)
+  - Preserved failing evidence from Round 1 (`f1d887f`): [e2e_output.log](file:///home/kingbooty/.t3/worktrees/tomigarchy/t3-993857e7-1b5ca4e5edff1f42/.scratch/verification/issue-60/e2e_output.log)
+
+---
+
+## Acceptance Matrix (Observed Fresh on `8092c0b580a54fa4702a615b677cc15d6f1f02d7`)
+
+| ID / Source | Observable Expected Result | Scenario / Inputs | Method | Evidence | Status |
+| --- | --- | --- | --- | --- | --- |
+| `AC-1` (Issue #60 §1 / AC 1) | Inline attention cards and tool/turn items render compact by default; clicking `Inspect` inside the chat view queries the real Tomigarchy Daemon over the local Unix socket and renders full multi-line commands, diffs, outputs, and workspace-relative paths in memory without leaking earlier turn checkpoints onto active uncheckpointed turns. | Real `bin/tomigarchy companion serve` + bundled headless T3 Engine + real git workspace + 2-turn mock Codex conversation (Turn 1 completed/checkpointed file change with secret + `/etc/shadow`; Turn 2 active uncheckpointed file change + multi-line secret command approval). Clicked all rendered `"Inspect"` buttons in live Quickshell UI + queried `bin/tomigarchy companion detail` directly. | Live daemon + real `bin/tomigarchy` CLI/socket + live Quickshell UI (only Codex provider CLI stubbed). | `e2e_final.log`: compact view excluded full command/diff; clicking rendered `Inspect` buttons expanded full command (`Deploying verification build`) and full diff (`+export const v = 2;`) in QML UI; CLI `detail` confirmed Turn 1 has its git checkpoint diff while active uncheckpointed Turn 2 (`itemId`, `turnId`, `requestId`) never falls back to Turn 1's checkpoint diff. | **PASS** |
+| `AC-2` (Issue #60 §1 / AC 2) | Secret patterns are redacted (`[REDACTED]`) before returning; on-disk `snapshot.json`, `companion.json`, `companion-settings.json`, `settings.json`, and temporary/workspace directories never have raw diffs or multi-line commands written to them. | Secret tokens (`sk-proj-verifysecret999111222`, `Bearer verify-secret-token-888`) embedded in Turn 1 diff and Turn 2 approval command. Inspected CLI output, expanded live QML UI text, all persisted state/config files, and workspace directory tree after running `detail`, `open-artifact`, and `open-diff`. | Live CLI/socket + live Quickshell UI + direct on-disk file & workspace tree inspection. | `e2e_final.log`: CLI `detail` and expanded Quickshell UI contained `[REDACTED]` and excluded both raw tokens; `snapshot.json`, `companion.json`, `companion-settings.json`, and `settings.json` contained zero raw diffs, multi-line commands, or secrets; workspace `src/` contained only original files (`src/escape-link.ts`, `src/feature.ts`) with zero temp copies. | **PASS** |
+| `AC-3` (Issue #60 §2 / AC 3) | Clicking an artifact action opens the real file inside the thread's workspace via `xdg-open` without temp copies; out-of-workspace paths, traversal (`../`), and symlink escapes are blocked. | Real git workspace with `src/feature.ts` and symlink `src/escape-link.ts -> /etc/hostname`; Turn 1 `fileChange` emitted `src/feature.ts` and `/etc/shadow`. Clicked real rendered `"↗ src/feature.ts"` `ArtifactChip` in live Quickshell UI (`PATH` spy `xdg-open`); invoked `open-artifact` CLI on `../outside.txt` and `src/escape-link.ts`. | Live daemon + real CLI/socket + live Quickshell UI (`MouseArea.clicked`) + real `xdg-open` process execution. | `e2e_final.log`: `/etc/shadow` excluded from history; `../outside.txt` and `src/escape-link.ts` rejected with `ok=false`; real QML `ArtifactChip` rendered and clicked in collapsed chat view → spy `xdg-open` executed with exact `cwd=/tmp/tg-verify60-ArYIpA/workspace` and `arg1=/tmp/tg-verify60-ArYIpA/workspace/src/feature.ts`; zero temp files created. | **PASS** |
+| `AC-4a` (Issue #60 §3 / AC 4 — unconfigured) | When no `diffCommand` is configured, `Open diff` is hidden in the chat view and `open-diff` rejects cleanly. | Live Quickshell UI & `bin/tomigarchy companion open-diff` prior to configuring `diffCommand`. | Live daemon + real CLI/socket + live Quickshell UI. | `e2e_final.log`: live UI had `hasDiffCommand === false` and `"Open diff"` absent from rendered QML text; `bin/tomigarchy companion open-diff` returned `{"ok":false,"error":"No external diff command is configured."}`. | **PASS** |
+| `AC-4b` (Issue #60 §3 / AC 4 — configured & dynamic toggle) | When `diffCommand` is configured in Tomigarchy's user configuration (`~/.config/tomigarchy/companion-settings.json`), `Open diff` becomes visible in the chat view, launches the configured command directly inside the thread's workspace directory, survives both daemon and plugin settings saves while the bundled T3 Engine runs, and hides again when removed. | Atomically wrote `{"avatarPack":"starter-sentinel","diffCommand":"my-diff-tool --workspace"}` to `$XDG_CONFIG_HOME/tomigarchy/companion-settings.json` while real `bin/tomigarchy companion serve` (with bundled headless T3 Engine owning `settings.json`) was running; clicked real rendered `"Open diff"` buttons in live Quickshell UI; triggered `performSaveSettings()`; verified preservation on disk; atomically removed `diffCommand` and verified `"Open diff"` hid again. | Live daemon + bundled headless T3 Engine + live Quickshell UI (`MouseArea.clicked`) + real `my-diff-tool` process execution under default XDG paths. | `e2e_final.log`: `LIVE_UI_VERIFY_PASS` — `Open diff` appeared dynamically, clicked buttons spawned real spy `my-diff-tool` with `cwd=/tmp/tg-verify60-ArYIpA/workspace` and `args=--workspace`, `performSaveSettings()` preserved `diffCommand` on disk without interference from T3 Engine's `settings.json`, and removing `diffCommand` hid `Open diff` again. | **PASS** |
+| `AC-5` (Issue #60 §1 / AC 5 & ADR-0007 §3) | Zero UI elements link to or assume the **T3 Code App**; rendered UI follows Tomigarchy/chat vocabulary. | Audited all visible rendered QML text in both collapsed and expanded live chat views, plus recursive case-insensitive grep across `plugin/`. | Live Quickshell UI rendered-text audit + static scan. | `e2e_final.log`: zero occurrences of `t3 code`, `t3code`, `t3.code`, `companion`, `pet`, `thread`, or `session` in collapsed or expanded rendered QML text; zero matches for `t3 code|t3code|t3\.code` anywhere in `plugin/`. | **PASS** |
+| `AC-6` (Issue #60 AC 6 & Repo Gates) | Daemon tests and Quickshell plugin smoke tests pass; `vendor/t3code/` remains untouched. | Full `npm run typecheck && npm test` and `git status -sb vendor/t3code` executed directly on `8092c0b580a54fa4702a615b677cc15d6f1f02d7`. | Supporting automated suites + git status check. | `npm run typecheck`: **PASS** (`@tomigarchy/companion` + `vendor/t3code`); Companion Vitest: **9/9 files, 76/76 tests PASS**; Python unittest: **14/14 PASS**; `./tests/test_omarchy_plugin.sh`: **PASS**; `./tests/test_packaging_and_service.sh`: **PASS**; `./tests/test_live_smoke.sh`: **PASS**; `git status -sb vendor/t3code`: clean (0 changes). | **PASS** |
+
+---
+
+## Findings
+
+- **None on `8092c0b580a54fa4702a615b677cc15d6f1f02d7`.**
+- Both prior Round-1 verification failures (`FINDING-1`: Qt6 QML `QVariantList` / `Array.isArray` hiding collapsed `ArtifactChip`s; `FINDING-2`: T3 Engine overwriting `~/.config/tomigarchy/settings.json` and stripping `diffCommand`) were confirmed fixed and regression-tested end-to-end.
+
+## Supporting Automated Test & PR/Merge Gate Status (Reported Separately)
+
+- **Local typecheck (`npm run typecheck`):** PASS on `8092c0b580a54fa4702a615b677cc15d6f1f02d7`
+- **Local full test suite (`npm test`):** PASS on `8092c0b580a54fa4702a615b677cc15d6f1f02d7` (9/9 Vitest / 76 tests, 14/14 Python tests, Quickshell plugin smoke test, packaging & systemd lifecycle test, live headless smoke test)
+- **PR/CI checks:** Not applicable yet (local branch `t3/implement-issue-60`; no push/PR created).
+
+## Gaps
+
+- None. Real boundaries exercised: Tomigarchy Daemon, bundled headless T3 Engine, Unix domain socket, `bin/tomigarchy` CLI, git checkpointing, Quickshell QML runtime on Wayland, `xdg-open` and `diffCommand` process spawning in workspace `cwd`, and XDG filesystem persistence. Only the upstream Codex provider binary and desktop opener/diff viewer GUI binaries were substituted with deterministic local executables in `PATH`.
+
+## Cleanup & Next Step
+
+- **Cleanup:** All temporary `/tmp/tg-verify60-*` sandboxes and background daemon/Quickshell processes exited cleanly (verified `companion.sock` unlinked on `SIGTERM`). Tracked working tree at `8092c0b580a54fa4702a615b677cc15d6f1f02d7` is clean and `vendor/t3code/` is untouched; verification artifacts remain gitignored under `.scratch/verification/issue-60/`.
+- **Next Step:** Ready for user-directed completion (e.g., push branch / open PR linking Issue #60). Review base: `44a6abe7b7f342f695f528fe2bf20070cb0285b7`.
