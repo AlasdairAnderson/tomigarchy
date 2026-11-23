@@ -17,6 +17,7 @@ Rectangle {
   property bool _hasSubmittedText: false
 
   signal submitted(string value)
+  signal textEdited()
 
   function clear() {
     input.text = ""
@@ -70,7 +71,10 @@ Rectangle {
       width: parent.width
     }
 
-    onTextEdited: root._hasSubmittedText = false
+    onTextEdited: {
+      root._hasSubmittedText = false
+      root.textEdited()
+    }
 
     onAccepted: {
       root.triggerSubmit()

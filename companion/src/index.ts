@@ -2,6 +2,7 @@ export {
   createCompanion,
   formatSubjectKey,
   normalizeAnswerMap,
+  normalizeHistoricalLimit,
   parseSubjectIdToKey,
 } from "./companion.ts";
 export {
@@ -12,6 +13,12 @@ export {
   readDiffCommandFromUserConfig,
   sanitizeThreadArtifacts,
 } from "./launchers.ts";
+export {
+  ensureScratchWorkspaceDir,
+  resolveDefaultScratchWorkspaceDir,
+  resolveHomeDir,
+  resolveXdgBaseDir,
+} from "./paths.ts";
 export {
   redactSecrets,
   sanitizeDisplayLabel,
@@ -43,9 +50,11 @@ export {
 export {
   APPROVAL_DECISIONS,
   COMPANION_RUNTIME_MODES,
+  START_THREAD_MODES,
   CompanionCommandError,
   isApprovalDecision,
   isCompanionRuntimeMode,
+  isStartThreadMode,
   type ApprovalDecision,
   type AttentionKind,
   type AttentionRequest,
@@ -69,8 +78,12 @@ export {
   type CompanionSettingsCommand,
   type CompanionSnapshot,
   type DiffCommandSpec,
-  type MutateProviderInstanceInput,
   type GetThreadDetailInput,
+  type HistoricalThreadSummary,
+  type HistoricalThreadsResult,
+  type LastLaunchConfig,
+  type MutateProviderInstanceInput,
+  type NewThreadContext,
   type GetThreadHistoryInput,
   type HistoryEntryKind,
   type InspectionDetailKind,
@@ -84,10 +97,13 @@ export {
   type ProviderInstanceLaunchConfig,
   type ProviderInstanceMutationOperation,
   type ProviderTarget,
+  type SearchHistoricalThreadsInput,
   type SourceEventInput,
   type SourceSnapshotInput,
   type SourceSubjectObservation,
+  type StartThreadHandlerResult,
   type StartThreadInput,
+  type StartThreadMode,
   type SubjectCapability,
   type SubjectCoverage,
   type SubjectExecution,
@@ -130,6 +146,7 @@ export {
   decodePromptRequest,
   decodeProviderTarget,
   decodeResumeRequest,
+  decodeSearchHistoricalRequest,
   decodeSetDefaultProviderInstanceRequest,
   decodeStartRequest,
   executeSocketCommand,
