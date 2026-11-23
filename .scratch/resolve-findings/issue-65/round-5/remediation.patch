@@ -1,0 +1,336 @@
+--- a/companion/src/cli.ts
++++ b/companion/src/cli.ts
+@@ -10,6 +10,7 @@
+   isValidDirectory,
+   resolveAndValidateWorkspaceDirectory,
+   resolveWorkspacePath,
++  resolveProviderAdminTarget,
+   startCompanionRuntime,
+   validateWorkspaceDirectory,
+ } from "./t3EngineAdapter.ts";
+@@ -17,6 +18,7 @@
+   ApprovalDecision,
+   CompanionCommandResult,
+   CompanionSnapshot,
++  CompanionProviderStatus,
+   SubjectKey,
+ } from "./types.ts";
+ 
+@@ -192,14 +194,17 @@
+   };
+ }
+ 
+-export function decodeProviderAdminTarget(req: Record<string, unknown>): {
++export function decodeProviderAdminTarget(
++  req: Record<string, unknown>,
++  providers: ReadonlyArray<CompanionProviderStatus> = [],
++): {
+   providerId: string;
+   instanceId?: string;
+ } {
+-  return {
+-    providerId: req.providerId ? String(req.providerId) : "codex",
++  return resolveProviderAdminTarget({
++    ...(req.providerId ? { providerId: String(req.providerId) } : {}),
+     ...(req.instanceId ? { instanceId: String(req.instanceId) } : {}),
+-  };
++  }, providers);
+ }
+ 
+ export function buildAuthSocketPayload(authArgs: ReadonlyArray<string>): Record<string, unknown> | null {
+@@ -432,7 +437,7 @@
+           req.command === "authCancel" ||
+           req.command === "authLogout"
+         ) {
+-          const target = decodeProviderAdminTarget(req);
++          const target = decodeProviderAdminTarget(req, companion.getSnapshot().engine.providers ?? []);
+           if (req.command === "configureProvider") {
+             await handleDispatch(() => companion.dispatch({
+               type: "configureProvider",
+--- a/companion/src/t3EngineAdapter.ts
++++ b/companion/src/t3EngineAdapter.ts
+@@ -415,6 +415,33 @@
+   return "cli";
+ }
+ 
++// Instance IDs are opaque; resolve their driver from engine records, never from a prefix.
++export function resolveProviderAdminTarget(
++  input: { readonly providerId?: string; readonly instanceId?: string },
++  providers: ReadonlyArray<Pick<CompanionProviderStatus, "instanceId" | "providerId">>,
++): { providerId: string; instanceId?: string } {
++  const existing = input.instanceId
++    ? providers.find((provider) => provider.instanceId === input.instanceId)
++    : undefined;
++  if (existing && input.providerId && input.providerId !== existing.providerId) {
++    throw new CompanionCommandError(
++      "identity_mismatch",
++      `Provider ${input.providerId} does not match instance ${input.instanceId}.`,
++    );
++  }
++  const providerId = input.providerId || existing?.providerId;
++  if (input.instanceId && !providerId) {
++    throw new CompanionCommandError(
++      "identity_mismatch",
++      `Unknown provider instance ${input.instanceId}; specify providerId explicitly.`,
++    );
++  }
++  return {
++    providerId: providerId || "codex",
++    ...(input.instanceId ? { instanceId: input.instanceId } : {}),
++  };
++}
++
+ export function mapServerProvidersToCompanionStatuses(
+   config:
+     | {
+@@ -1280,9 +1307,19 @@
+     },
+ 
+     configureProvider: async (input) => {
+-      const providerId = input.providerId || "codex";
+       const instanceId = resolveProviderInstanceId(input);
+       try {
++        const config = await Effect.runPromise(rpcClient["server.getConfig"]({}));
++        const { providerId } = resolveProviderAdminTarget(input, [
++          ...Object.entries(config.settings.providerInstances).map(([id, instance]) => ({
++            instanceId: id,
++            providerId: instance.driver,
++          })),
++          ...config.providers.map((provider) => ({
++            instanceId: String(provider.instanceId),
++            providerId: provider.driver,
++          })),
++        ]);
+         await Effect.runPromise(
+           rpcClient["server.updateSettings"]({
+             patch: {},
+--- a/companion/test/codex-threads-and-auth.test.ts
++++ b/companion/test/codex-threads-and-auth.test.ts
+@@ -1500,6 +1500,29 @@
+     expect(buildAuthSocketPayload(["unknown"])).toBeNull();
+   });
+ 
++  it("resolves instance-only admin requests without defaulting another provider to Codex", () => {
++    const providers = [{
++      instanceId: "opaque-work-profile",
++      providerId: "claudeAgent",
++      setupMode: "managed" as const,
++      status: "ready" as const,
++    }];
++    expect(decodeProviderAdminTarget({ instanceId: "opaque-work-profile" }, providers)).toEqual({
++      instanceId: "opaque-work-profile",
++      providerId: "claudeAgent",
++    });
++    expect(() => decodeProviderAdminTarget({ instanceId: "unknown" }, providers)).toThrow(
++      "specify providerId explicitly",
++    );
++    expect(() => decodeProviderAdminTarget({
++      instanceId: "opaque-work-profile", providerId: "codex",
++    }, providers)).toThrow("does not match instance");
++    expect(decodeProviderAdminTarget({
++      instanceId: "new-profile", providerId: "claudeAgent",
++    }, providers)).toEqual({ instanceId: "new-profile", providerId: "claudeAgent" });
++    expect(decodeProviderAdminTarget({})).toEqual({ providerId: "codex" });
++  });
++
+   it("dispatches generalized ProviderAdminCommand payloads for non-codex providers per ADR-0006", async () => {
+     const companion = createCompanion();
+     companion.setEngineStatus({ connected: true, mode: "managed-headless" });
+--- a/plugin/CompanionSettingsView.qml
++++ b/plugin/CompanionSettingsView.qml
+@@ -75,10 +75,15 @@
+             spacing: Commons.Style.space(4)
+ 
+             Row {
++              id: providerHeader
++              objectName: "providerHeader_" + modelData.instanceId
+               width: parent.width
+               spacing: Commons.Style.space(8)
+ 
+               Text {
++                objectName: "providerTitle_" + modelData.instanceId
++                width: Math.max(0, providerHeader.width - providerStatus.width - providerHeader.spacing)
++                elide: Text.ElideRight
+                 text: (modelData.label || Helpers.formatProviderName(modelData.providerId || "Provider")) + " (" + (modelData.setupMode === "managed" ? "Managed Auth" : "Existing CLI") + ")"
+                 color: Commons.Color.foreground
+                 font.family: root.uiFont
+@@ -87,6 +92,8 @@
+               }
+ 
+               Rectangle {
++                id: providerStatus
++                objectName: "providerStatus_" + modelData.instanceId
+                 anchors.verticalCenter: parent.verticalCenter
+                 height: Commons.Style.space(18)
+                 width: pStatusText.implicitWidth + Commons.Style.space(8)
+--- a/plugin/CompanionWidget.qml
++++ b/plugin/CompanionWidget.qml
+@@ -101,9 +101,13 @@
+     function approve(subjectId: string, requestId: string, turnId: string, decision: string): void { root.approveSubject(subjectId, requestId, turnId, decision) }
+     function answer(subjectId: string, requestId: string, turnId: string, text: string): void { root.answerSubject(subjectId, requestId, turnId, text) }
+     function startThread(workspace: string, prompt: string): void { root.startThread(workspace, prompt) }
+-    function configureProvider(setupMode: string, instanceId: string, providerId: string): void { root.configureProvider(setupMode, instanceId, providerId) }
+-    function authLogin(instanceId: string, providerId: string): void { root.authLogin(instanceId, providerId) }
+-    function authLogout(instanceId: string, providerId: string): void { root.authLogout(instanceId, providerId) }
++    // Preserve the original IPC arities; instance-aware calls have explicit names.
++    function configureProvider(setupMode: string): void { root.configureProvider(setupMode, "", "") }
++    function authLogin(): void { root.authLogin("", "") }
++    function authLogout(): void { root.authLogout("", "") }
++    function configureProviderInstance(setupMode: string, instanceId: string, providerId: string): void { root.configureProvider(setupMode, instanceId, providerId) }
++    function authLoginInstance(instanceId: string, providerId: string): void { root.authLogin(instanceId, providerId) }
++    function authLogoutInstance(instanceId: string, providerId: string): void { root.authLogout(instanceId, providerId) }
+   }
+ 
+   // ------------------------------------------------------- State Ingestion
+--- a/tests/fixtures/dual_surface_smoke.qml
++++ b/tests/fixtures/dual_surface_smoke.qml
+@@ -7,6 +7,16 @@
+   id: harness
+   Item { id: scene; visible: true; width: 480; height: 600 }
+   property bool passed: true
++
++  Component {
++    id: ipcWidgetComponent
++    CompanionWidget {
++      property var dispatchedCommands: []
++      function dispatchCli(args) {
++        dispatchedCommands = dispatchedCommands.concat([args]);
++      }
++    }
++  }
+ 
+   function fail(msg) {
+     console.error("SMOKE FAIL: " + msg);
+@@ -159,7 +169,7 @@
+ 
+     // --- Cycle 1: Instantiation in Docked Mode ---
+     console.log("Cycle 1: Instantiating CompanionWidget in Docked mode...");
+-    var instance1 = component.createObject(scene, {
++    var instance1 = ipcWidgetComponent.createObject(scene, {
+       moduleName: "tomigarchy.companion"
+     });
+     if (!instance1) {
+@@ -174,6 +184,26 @@
+     }
+     if (instance1.detached !== false) {
+       fail("initial mode must be docked (detached === false)");
++    }
++
++    // Exercise the same strict-arity IPC router used by omarchy-shell.
++    var ipcCalls = [
++      ["configureProvider", ["managed"], ["auth", "setup", "managed"]],
++      ["authLogin", [], ["auth", "login"]],
++      ["authLogout", [], ["auth", "logout"]],
++      ["configureProviderInstance", ["existing", "claude:work", "claudeAgent"],
++        ["auth", "setup", "existing", "--instance-id=claude:work", "--provider-id=claudeAgent"]],
++      ["authLoginInstance", ["claude:work", "claudeAgent"],
++        ["auth", "login", "--instance-id=claude:work", "--provider-id=claudeAgent"]],
++      ["authLogoutInstance", ["claude:work", "claudeAgent"],
++        ["auth", "logout", "--instance-id=claude:work", "--provider-id=claudeAgent"]]
++    ];
++    for (var ipcIndex = 0; ipcIndex < ipcCalls.length; ipcIndex++) {
++      var ipcCase = ipcCalls[ipcIndex];
++      var ipcResult = Commons.IpcRegistry.call("tomigarchy.companion", ipcCase[0], ipcCase[1]);
++      if (!ipcResult.ran || JSON.stringify(instance1.dispatchedCommands[ipcIndex]) !== JSON.stringify(ipcCase[2])) {
++        fail("IPC compatibility or instance routing failed for " + ipcCase[0]);
++      }
+     }
+ 
+     // Seed snapshot with healthy provider and active subject
+@@ -263,6 +293,52 @@
+         fail("toolOverrideInput_terminalCommand must re-sync on external update after user edit, got: " + termInput.text);
+       }
+     }
++    // Keep externalText stale to test signal ordering independently of the controller.
++    var inputComponent = Qt.createComponent(Qt.resolvedUrl("CompanionTextInput.qml"));
++    var inputProbe = inputComponent.createObject(scene, {syncExternalText: true, externalText: "saved"});
++    if (!inputProbe) {
++      fail("could not create input signal-order probe");
++    } else {
++      var submittedValues = [];
++      inputProbe.submitted.connect(function(value) { submittedValues.push(value); });
++      var editor = inputProbe.children[0];
++      inputProbe.text = "first";
++      editor.accepted();
++      editor.editingFinished();
++      editor.editingFinished();
++      if (JSON.stringify(submittedValues) !== JSON.stringify(["first"])) {
++        fail("Return followed by editingFinished must submit once even before externalText updates");
++      }
++      inputProbe.text = "second";
++      editor.accepted();
++      // Deliberately omit editingFinished after Return, then change text and leave.
++      inputProbe.text = "third";
++      editor.textEdited();
++      editor.editingFinished();
++      if (JSON.stringify(submittedValues) !== JSON.stringify(["first", "second", "third"])) {
++        fail("A later focus-out edit must not be swallowed by an earlier Return");
++      }
++      inputProbe.text = "saved";
++      editor.textEdited();
++      editor.editingFinished();
++      if (submittedValues.length !== 3) fail("Unchanged external value must not be saved again");
++      inputProbe.destroy();
++    }
++
++    instance1.snapshot = makeSnapshot("rate_limited", {label: "An extremely long provider profile name that must never displace the status pill"});
++    var header = findByObjectName(tray, "providerHeader_codex:main");
++    var title = findByObjectName(tray, "providerTitle_codex:main");
++    var statusPill = findByObjectName(tray, "providerStatus_codex:main");
++    if (!header || !title || !statusPill) {
++      fail("missing provider header geometry probe");
++    } else {
++      // Force layout before measuring within this synchronous test turn.
++      header.forceLayout();
++      if (title.width >= title.implicitWidth || statusPill.x + statusPill.width > header.width + 1) {
++        fail("Long provider label must elide and keep the status pill inside the card");
++      }
++    }
++    instance1.snapshot = makeSnapshot("ready", null);
+     instance1.setToolOverride("diffCommand", "meld");
+ 
+     // Switch back to Chats tab
+--- a/plugin/CompanionTextInput.qml
++++ b/plugin/CompanionTextInput.qml
+@@ -13,7 +13,8 @@
+   property real backgroundAlpha: 0.6
+   property bool highlightOnFocus: false
+ 
+-  property bool _ignoreNextEditingFinished: false
++  property string _lastSubmittedText: ""
++  property bool _hasSubmittedText: false
+ 
+   signal submitted(string value)
+ 
+@@ -22,6 +23,8 @@
+   }
+ 
+   function triggerSubmit() {
++    root._lastSubmittedText = input.text
++    root._hasSubmittedText = true
+     root.submitted(input.text)
+   }
+ 
+@@ -67,18 +70,14 @@
+       width: parent.width
+     }
+ 
++    onTextEdited: root._hasSubmittedText = false
++
+     onAccepted: {
+-      if (root.syncExternalText) {
+-        root._ignoreNextEditingFinished = true
+-      }
+       root.triggerSubmit()
+     }
+     onEditingFinished: {
+-      if (root._ignoreNextEditingFinished) {
+-        root._ignoreNextEditingFinished = false
+-        return
+-      }
+-      if (root.syncExternalText && input.text !== root.externalText) {
++      if (root.syncExternalText && input.text !== root.externalText
++          && (!root._hasSubmittedText || input.text !== root._lastSubmittedText)) {
+         root.triggerSubmit()
+       }
+     }

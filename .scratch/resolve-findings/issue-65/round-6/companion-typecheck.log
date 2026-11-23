@@ -1,0 +1,8 @@
+$ effect-tsgo tsrs --noEmit
+test/provider-admin-runtime.test.ts(89,5): error TS2322: Type 'unknown' is not assignable to type 'CompanionSnapshot'.
+[ELIFECYCLE] Command failed with exit code 2.
+Error: ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL
+
+  × "pnpm recursive run" failed in /home/kingbooty/.t3/worktrees/tomigarchy/
+  │ t3-8969fb9f-3ef242e7c408ce97/companion
+

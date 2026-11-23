@@ -13,11 +13,13 @@ import {
   AuthTokenExchangeGrantType,
   CommandId,
   DEFAULT_MODEL,
+  DEFAULT_MODEL_BY_PROVIDER,
   ExecutionEnvironmentDescriptor,
   isListedThreadLineage,
   MessageId,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
+  type ServerConfig as EngineServerConfig,
   type OrchestrationProjectShell,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
@@ -25,6 +27,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceEnvironmentVariableName,
   ProviderInstanceId,
+  type RuntimeMode,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
@@ -33,6 +36,7 @@ import {
 import type { WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -61,6 +65,7 @@ import { normalizeWorkspaceRelativePath, sanitizeThreadArtifacts } from "./launc
 import { inferProviderId } from "./providerIdentity.ts";
 import { redactSecrets, sanitizeDisplayLabel } from "./privacy.ts";
 import {
+  type AttentionChoice,
   type AttentionRequest,
   type Companion,
   CompanionCommandError,
@@ -70,6 +75,7 @@ import {
   type CompanionProviderStatusKind,
   type CompanionAuthMethod,
   type InspectionDetailKind,
+  isApprovalDecision,
   type MutateProviderInstanceInput,
   type PromptDeliveryMode,
   type ProviderInstanceLaunchConfig,
@@ -163,6 +169,104 @@ export const PERMISSION_REQUEST_KINDS: ReadonlySet<string> = new Set([
   "file-read",
   "mcp-elicitation",
 ]);
+
+export const SUPPORTED_START_PROVIDERS: ReadonlySet<string> = new Set(
+  Object.keys(DEFAULT_MODEL_BY_PROVIDER),
+);
+
+export interface ProviderModelDescriptor {
+  readonly slug: string;
+  readonly isDefault?: boolean;
+}
+
+export interface PendingApprovalDetails {
+  readonly prompt?: string;
+  readonly reason?: string;
+  readonly appName?: string;
+  readonly options?: ReadonlyArray<{
+    readonly decision?: string;
+    readonly id?: string;
+    readonly label?: string;
+  }>;
+}
+
+function normalizeApprovalChoices(
+  rawOptions: unknown,
+  requestKind?: string,
+  options?: { readonly allowSessionFallback?: boolean },
+): ReadonlyArray<AttentionChoice> {
+  if (Array.isArray(rawOptions) && rawOptions.length > 0) {
+    const indexById = new Map<string, number>();
+    const mapped: AttentionChoice[] = [];
+    for (const opt of rawOptions) {
+      const rawDecision = String(opt?.decision ?? opt?.id ?? "").trim();
+      const isAliasedAlways = rawDecision === "acceptAlways";
+      const id = isAliasedAlways ? "acceptForSession" : rawDecision;
+      const label = isAliasedAlways
+        ? "Approve for Chat"
+        : sanitizeDisplayLabel(opt?.label ?? id, id || "Approve");
+      if (!isApprovalDecision(id) || !label) continue;
+
+      const existingIdx = indexById.get(id);
+      if (existingIdx === undefined) {
+        indexById.set(id, mapped.length);
+        mapped.push({ id, label });
+      } else if (rawDecision === "acceptForSession") {
+        // Explicit session-scoped option supersedes an earlier acceptAlways alias.
+        mapped[existingIdx] = { id, label };
+      }
+    }
+    if (mapped.length > 0) {
+      return mapped;
+    }
+  }
+  if (requestKind === "mcp-elicitation" || options?.allowSessionFallback === false) {
+    return [
+      { id: "accept", label: "Approve" },
+      { id: "decline", label: "Deny" },
+    ];
+  }
+  return [
+    { id: "accept", label: "Approve" },
+    { id: "acceptForSession", label: "Approve for Chat" },
+    { id: "decline", label: "Deny" },
+  ];
+}
+
+function findLastItem<T>(items: ReadonlyArray<T>, predicate: (item: T) => boolean): T | undefined {
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i]!;
+    if (predicate(item)) return item;
+  }
+  return undefined;
+}
+
+export function resolveDefaultModelForProvider(input: {
+  readonly providerId: string;
+  readonly instanceId?: string;
+  readonly requestedModel?: string;
+  readonly providerModelsByInstanceId?: ReadonlyMap<string, ReadonlyArray<ProviderModelDescriptor>>;
+}): string {
+  const explicit = input.requestedModel?.trim();
+  if (explicit) {
+    return explicit;
+  }
+  const instanceKey = input.instanceId ?? input.providerId;
+  const reportedModels = input.providerModelsByInstanceId?.get(instanceKey);
+  const reportedDefault = reportedModels?.find((m) => m.isDefault && m.slug.trim().length > 0)?.slug;
+  if (reportedDefault) {
+    return reportedDefault;
+  }
+  const driverDefault = DEFAULT_MODEL_BY_PROVIDER[input.providerId as ProviderDriverKind];
+  if (driverDefault) {
+    return driverDefault;
+  }
+  const firstReported = reportedModels?.find((m) => m.slug.trim().length > 0)?.slug;
+  if (firstReported) {
+    return firstReported;
+  }
+  return DEFAULT_MODEL;
+}
 
 export function isValidDirectory(path: string): boolean {
   try {
@@ -284,21 +388,15 @@ export function mapServerProviderToCompanionStatus(
   let isRateLimited = false;
   let rateLimitResetAt: string | undefined = undefined;
 
-  if (provider.rateLimitResetAt) {
+  const exhausted = exhaustedUsageWindow(provider, Date.now());
+  if (exhausted) {
+    isRateLimited = true;
+    rateLimitResetAt = exhausted.resetsAt ?? undefined;
+  } else if (provider.rateLimitResetAt && Date.parse(provider.rateLimitResetAt) > Date.now()) {
     isRateLimited = true;
     rateLimitResetAt = String(provider.rateLimitResetAt);
-  } else if (provider.usageLimits?.windows && Array.isArray(provider.usageLimits.windows)) {
-    const exhausted = provider.usageLimits.windows.find(
-      (w: any) =>
-        (w.usedPercent ?? 0) >= 100 &&
-        (!w.resetsAt || !Number.isFinite(Date.parse(w.resetsAt)) || Date.parse(w.resetsAt) > Date.now()),
-    );
-    if (exhausted) {
-      isRateLimited = true;
-      if (exhausted.resetsAt) {
-        rateLimitResetAt = String(exhausted.resetsAt);
-      }
-    }
+  } else if (provider.status === "warning" && /rate.?limit|quota/i.test(provider.message ?? "")) {
+    isRateLimited = true;
   }
 
   let status: CompanionProviderStatusKind = "ready";
@@ -368,7 +466,7 @@ export function mapServerProviderToCompanionStatus(
       : provider.subscriptionSharing !== undefined
         ? { subscriptionSharing: provider.subscriptionSharing }
         : {}),
-    ...(rateLimitResetAt ? { rateLimitResetAt } : {}),
+    ...(status === "rate_limited" && rateLimitResetAt ? { rateLimitResetAt } : {}),
   };
 }
 
@@ -378,6 +476,7 @@ export function mapThreadShellToObservation(input: {
   readonly projectsById: ReadonlyMap<string, OrchestrationProjectShell>;
   readonly threadsById?: ReadonlyMap<string, OrchestrationV2ThreadShell>;
   readonly questionsByRequestId?: ReadonlyMap<string, ReadonlyArray<any>>;
+  readonly approvalDetailsByRequestId?: ReadonlyMap<string, PendingApprovalDetails>;
   readonly providerIdByInstanceId?: ReadonlyMap<string, string>;
 }): SourceSubjectObservation | null {
   const {
@@ -386,6 +485,7 @@ export function mapThreadShellToObservation(input: {
     projectsById,
     threadsById,
     questionsByRequestId,
+    approvalDetailsByRequestId,
     providerIdByInstanceId,
   } = input;
   if (thread.deletedAt !== null || thread.archivedAt !== null) {
@@ -461,9 +561,10 @@ export function mapThreadShellToObservation(input: {
       questionsByRequestId?.get(thread.pendingRuntimeRequest.id);
     const firstQuestion = questionsList && questionsList.length > 0 ? questionsList[0] : undefined;
 
-    let choices: Array<{ readonly id: string; readonly label: string }> | undefined;
+    let choices: ReadonlyArray<AttentionChoice> | undefined;
     let summary: string;
     let prompt: string;
+    let resource: string = thread.title;
     let questionId: string | undefined;
     let questionHeader: string | undefined;
 
@@ -484,13 +585,27 @@ export function mapThreadShellToObservation(input: {
         prompt = `Question awaiting response on ${thread.title}`;
       }
     } else {
-      summary = `Approval required (${thread.pendingRuntimeRequest.kind})`;
-      prompt = `Approve ${thread.pendingRuntimeRequest.kind} operation for ${thread.title}?`;
-      choices = [
-        { id: "accept", label: "Approve" },
-        { id: "acceptForSession", label: "Approve for Chat" },
-        { id: "decline", label: "Deny" },
-      ];
+      const approvalDetail = approvalDetailsByRequestId?.get(thread.pendingRuntimeRequest.id);
+      const detailPrompt = approvalDetail?.prompt?.trim() || pendingSummary.prompt?.trim();
+      const detailReason = approvalDetail?.reason?.trim() || pendingSummary.reason?.trim();
+      const detailAppName = approvalDetail?.appName?.trim() || pendingSummary.appName?.trim();
+      const rawOptions = approvalDetail?.options ?? pendingSummary.options;
+      if (detailAppName) {
+        resource = detailAppName;
+      }
+      summary = detailReason
+        ? `Approval required (${thread.pendingRuntimeRequest.kind}): ${detailReason}`
+        : `Approval required (${thread.pendingRuntimeRequest.kind})`;
+      prompt =
+        detailPrompt ||
+        detailReason ||
+        `Approve ${thread.pendingRuntimeRequest.kind} operation for ${thread.title}?`;
+      const allowSessionFallback =
+        approvalDetailsByRequestId === undefined ||
+        approvalDetailsByRequestId.has(thread.pendingRuntimeRequest.id);
+      choices = normalizeApprovalChoices(rawOptions, thread.pendingRuntimeRequest.kind, {
+        allowSessionFallback,
+      });
     }
 
     attention.push({
@@ -501,7 +616,7 @@ export function mapThreadShellToObservation(input: {
       live: !isHistoricalImport,
       summary,
       operation: thread.pendingRuntimeRequest.kind,
-      resource: thread.title,
+      resource,
       scope: isUserInput ? "turn" : "permission",
       prompt,
       ...(choices !== undefined ? { choices } : {}),
@@ -1324,17 +1439,7 @@ export function mapTurnItemsToHistoryEntries(input: {
                 ? item.reason
                 : `Approve ${operation} request?`;
           const summary = sanitizeDisplayLabel(`Approval (${operation}): ${promptText}`, "Approval required");
-          const choices =
-            Array.isArray(item.options) && item.options.length > 0
-              ? item.options.map((opt: any) => ({
-                  id: String(opt.id ?? opt.decision ?? opt.label ?? "accept"),
-                  label: sanitizeDisplayLabel(opt.label ?? opt.id, "Approve"),
-                }))
-              : [
-                  { id: "accept", label: "Approve" },
-                  { id: "acceptForSession", label: "Approve for Chat" },
-                  { id: "decline", label: "Deny" },
-                ];
+          const choices = normalizeApprovalChoices(item.options, operation);
           entries.push({
             ...metadata,
             kind: "attention_request",
@@ -1437,6 +1542,48 @@ export function mapTurnItemsToHistoryEntries(input: {
   }
 
   return entries;
+}
+// Instance IDs are opaque; resolve their driver from engine records, never from a prefix.
+export function resolveProviderAdminTarget(
+  input: { readonly providerId?: string; readonly instanceId?: string },
+  providers: ReadonlyArray<Pick<CompanionProviderStatus, "instanceId" | "providerId">>,
+): { providerId: string; instanceId?: string } {
+  const existing = input.instanceId
+    ? providers.find((provider) => provider.instanceId === input.instanceId)
+    : undefined;
+  if (existing && input.providerId && input.providerId !== existing.providerId) {
+    throw new CompanionCommandError(
+      "identity_mismatch",
+      `Provider ${input.providerId} does not match instance ${input.instanceId}.`,
+    );
+  }
+  const providerId = input.providerId || existing?.providerId;
+  if (input.instanceId && !providerId) {
+    throw new CompanionCommandError(
+      "identity_mismatch",
+      `Unknown provider instance ${input.instanceId}; specify providerId explicitly.`,
+    );
+  }
+  return {
+    providerId: providerId || "codex",
+    ...(input.instanceId ? { instanceId: input.instanceId } : {}),
+  };
+}
+
+function mapServerProvidersToCompanionStatuses(
+  config: Pick<EngineServerConfig, "providers" | "settings"> | undefined,
+): ReadonlyArray<CompanionProviderStatus> {
+  if (!config) return [];
+  const instances = config.settings.providerInstances;
+  const reported = config.providers;
+  if (reported.length > 0) {
+    return reported.map((provider) => mapServerProviderToCompanionStatus(provider, instances[provider.instanceId]));
+  }
+  return Object.entries(instances).map(([instanceId, instance]) => mapServerProviderToCompanionStatus({
+    instanceId, driver: instance.driver, displayName: instance.displayName,
+    installed: true, enabled: instance.enabled !== false,
+    status: instance.enabled === false ? "unconfigured" : "ready",
+  }, instance));
 }
 
 async function waitForRuntimeOrigin(
@@ -1724,97 +1871,177 @@ export async function startCompanionRuntime(
   const projectsById = new Map<string, OrchestrationProjectShell>();
   const threadsById = new Map<string, OrchestrationV2ThreadShell>();
   const questionsByRequestId = new Map<string, ReadonlyArray<any>>();
+  const approvalDetailsByRequestId = new Map<string, PendingApprovalDetails>();
+  const inFlightRequestDetails = new Set<string>();
   const authFlowIdsByInstance = new Map<string, string>();
   const providerIdByInstanceId = new Map<string, string>();
+  const knownEngineDrivers = new Set<string>(SUPPORTED_START_PROVIDERS);
+  const providerModelsByInstanceId = new Map<string, ReadonlyArray<ProviderModelDescriptor>>();
   let epoch = Date.now();
   let lastEngineSequence = 0;
   let adapterSequence = 0;
 
-  const resolveQuestionsForThread = async (threadId: string, requestId: string) => {
+  const clearCachedRequestDetails = (requestId: string | undefined) => {
+    if (!requestId) return;
+    questionsByRequestId.delete(requestId);
+    approvalDetailsByRequestId.delete(requestId);
+  };
+
+  const mapThread = (thread: OrchestrationV2ThreadShell): SourceSubjectObservation | null =>
+    mapThreadShellToObservation({
+      environmentId,
+      thread,
+      projectsById,
+      threadsById,
+      questionsByRequestId,
+      approvalDetailsByRequestId,
+      providerIdByInstanceId,
+    });
+
+  const resolvePendingRuntimeRequestDetails = async (
+    threadId: string,
+    requestId: string,
+    requestKind: string,
+  ) => {
+    const isUserInput = requestKind === "user_input";
+    const isApproval = PERMISSION_REQUEST_KINDS.has(requestKind);
+    if (!isUserInput && !isApproval) return;
+    if (isUserInput && questionsByRequestId.has(requestId)) return;
+    if (isApproval && approvalDetailsByRequestId.has(requestId)) return;
+    if (inFlightRequestDetails.has(requestId)) return;
+
+    inFlightRequestDetails.add(requestId);
     try {
       const projection: any = await Effect.runPromise(
         rpcClient["orchestration.getThreadProjection"]({ threadId: ThreadId.make(threadId) }),
       );
+      const thread = threadsById.get(threadId);
+      if (disposed || !thread || thread.pendingRuntimeRequest?.id !== requestId) {
+        return;
+      }
       const items: any[] = projection?.turnItems ?? [];
-      const userInputItem =
-        items.findLast?.((ti: any) => ti.type === "user_input_request" && ti.requestId === requestId) ??
-        items.filter((ti: any) => ti.type === "user_input_request" && ti.requestId === requestId).pop();
-      if (userInputItem?.questions && userInputItem.questions.length > 0) {
-        questionsByRequestId.set(requestId, userInputItem.questions);
-        const thread = threadsById.get(threadId);
-        if (thread && thread.pendingRuntimeRequest?.id === requestId) {
-          adapterSequence += 1;
-          const mapped = mapThreadShellToObservation({
-            environmentId,
-            thread,
-            projectsById,
-            threadsById,
-            questionsByRequestId,
-            providerIdByInstanceId,
+      let updated = false;
+
+      if (isUserInput) {
+        const userInputItem = findLastItem(
+          items,
+          (ti: any) => ti.type === "user_input_request" && ti.requestId === requestId,
+        );
+        if (userInputItem?.questions && userInputItem.questions.length > 0) {
+          questionsByRequestId.set(requestId, userInputItem.questions);
+          updated = true;
+        }
+      } else if (isApproval) {
+        const approvalItem = findLastItem(
+          items,
+          (ti: any) => ti.type === "approval_request" && ti.requestId === requestId,
+        );
+        if (approvalItem) {
+          approvalDetailsByRequestId.set(requestId, {
+            ...(typeof approvalItem.prompt === "string" ? { prompt: approvalItem.prompt } : {}),
+            ...(typeof approvalItem.reason === "string" ? { reason: approvalItem.reason } : {}),
+            ...(typeof approvalItem.appName === "string" ? { appName: approvalItem.appName } : {}),
+            ...(Array.isArray(approvalItem.options) ? { options: approvalItem.options } : {}),
           });
-          if (mapped) {
-            companion.ingestSourceEvent({
-              sourceId: T3_ENGINE_SOURCE_ID,
-              epoch,
-              sequence: adapterSequence,
-              eventId: `questions-${requestId}-${Date.now()}`,
-              kind: "subject.upsert",
-              subject: mapped,
-            });
-          }
+          updated = true;
+        }
+      }
+
+      if (updated) {
+        adapterSequence += 1;
+        const mapped = mapThread(thread);
+        if (mapped) {
+          companion.ingestSourceEvent({
+            sourceId: T3_ENGINE_SOURCE_ID,
+            epoch,
+            sequence: adapterSequence,
+            eventId: `request-details-${requestId}-${Date.now()}`,
+            kind: "subject.upsert",
+            subject: mapped,
+          });
         }
       }
     } catch {
       /* non-fatal fallback */
+    } finally {
+      inFlightRequestDetails.delete(requestId);
     }
   };
 
-  const fetchProviderStatus = async (): Promise<ReadonlyArray<CompanionProviderStatus>> => {
+  let providerConfig: Pick<EngineServerConfig, "providers" | "settings"> | undefined;
+  let providerConfigVersion = 0;
+  let quotaResetTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const publishProviderStatus = (): void => {
+    if (quotaResetTimer) clearTimeout(quotaResetTimer);
+    quotaResetTimer = undefined;
+    if (disposed || !providerConfig) return;
+    const providers = mapServerProvidersToCompanionStatuses(providerConfig);
+    const currentProviders = companion.getSnapshot().engine.providers;
+    if (!currentProviders || JSON.stringify(providers) !== JSON.stringify(currentProviders)) {
+      companion.setEngineStatus({ providers });
+    }
+    // Re-evaluate cached windows at their reset boundary even if the engine emits no event.
+    const resets = providers.flatMap((provider) => {
+      const at = provider.rateLimitResetAt ? Date.parse(provider.rateLimitResetAt) : NaN;
+      return Number.isFinite(at) ? [at] : [];
+    });
+    if (resets.length > 0) {
+      const delay = Math.max(1, Math.min(Math.min(...resets) - Date.now(), 2_147_483_647));
+      quotaResetTimer = setTimeout(publishProviderStatus, delay);
+      quotaResetTimer.unref();
+    }
+  };
+
+  const updateProviderConfig = (config: NonNullable<typeof providerConfig>): void => {
+    providerConfig = config;
+    providerConfigVersion += 1;
+    providerIdByInstanceId.clear();
+    providerModelsByInstanceId.clear();
+    for (const [id, instance] of Object.entries(config.settings.providerInstances)) {
+      providerIdByInstanceId.set(id, instance.driver);
+      knownEngineDrivers.add(instance.driver);
+    }
+    for (const provider of config.providers) {
+      const instanceKey = String(provider.instanceId);
+      providerIdByInstanceId.set(instanceKey, provider.driver);
+      knownEngineDrivers.add(provider.driver);
+      const rawModels = (
+        provider as { readonly models?: ReadonlyArray<{ readonly slug?: unknown; readonly isDefault?: unknown }> }
+      ).models;
+      if (Array.isArray(rawModels)) {
+        const models: ProviderModelDescriptor[] = [];
+        for (const m of rawModels) {
+          if (typeof m?.slug === "string" && m.slug.trim().length > 0) {
+            models.push({
+              slug: m.slug.trim(),
+              ...(m.isDefault === true ? { isDefault: true } : {}),
+            });
+          }
+        }
+        if (models.length > 0) {
+          providerModelsByInstanceId.set(instanceKey, models);
+        }
+      }
+    }
+    publishProviderStatus();
+  };
+
+  const resolveProviderInstanceId = (input: { providerId?: string; instanceId?: string }) =>
+    ProviderInstanceId.make(input.instanceId ?? input.providerId ?? "codex");
+
+  const refreshProviderStatus = async (): Promise<void> => {
+    const version = providerConfigVersion;
     try {
-      const config: any = await Effect.runPromise(rpcClient["server.getConfig"]({}));
-      const providerInstancesSettings = config.settings?.providerInstances ?? {};
-      for (const [instId, inst] of Object.entries<any>(providerInstancesSettings)) {
-        if (inst?.driver) {
-          providerIdByInstanceId.set(instId, String(inst.driver));
-        }
-      }
-      if (Array.isArray(config.providers) && config.providers.length > 0) {
-        const mapped = config.providers.map((p: any) =>
-          mapServerProviderToCompanionStatus(p, providerInstancesSettings[p.instanceId]),
-        );
-        for (const item of mapped) {
-          providerIdByInstanceId.set(item.instanceId, item.providerId);
-        }
-        return mapped;
-      }
-      const settingKeys = Object.keys(providerInstancesSettings);
-      if (settingKeys.length > 0) {
-        const mapped = settingKeys.map((instId) => {
-          const inst = providerInstancesSettings[instId];
-          return mapServerProviderToCompanionStatus(
-            {
-              instanceId: instId,
-              driver: inst.driver ?? inferProviderId(instId),
-              displayName: inst.displayName,
-              installed: true,
-              enabled: inst.enabled !== false,
-              status: inst.enabled === false ? "unconfigured" : "ready",
-            },
-            inst,
-          );
-        });
-        for (const item of mapped) {
-          providerIdByInstanceId.set(item.instanceId, item.providerId);
-        }
-        return mapped;
-      }
-      return [];
+      const config = await Effect.runPromise(rpcClient["server.getConfig"]({}));
+      // An in-flight admin refresh must not replace a newer stream update or revive disposal.
+      if (!disposed && version === providerConfigVersion) updateProviderConfig(config);
     } catch {
-      return [];
+      // Keep the last observed providers; the engine streams own connection state.
     }
   };
 
-  await fetchProviderStatus();
+  await refreshProviderStatus();
 
   const handleStreamItem = (item: OrchestrationV2ShellStreamItem) => {
     if (item.kind === "synchronized") {
@@ -1853,17 +2080,14 @@ export async function startCompanionRuntime(
         ) {
           continue;
         }
-        if (thread.pendingRuntimeRequest?.kind === "user_input") {
-          resolveQuestionsForThread(thread.id, thread.pendingRuntimeRequest.id);
+        if (thread.pendingRuntimeRequest !== null) {
+          resolvePendingRuntimeRequestDetails(
+            thread.id,
+            thread.pendingRuntimeRequest.id,
+            thread.pendingRuntimeRequest.kind,
+          );
         }
-        const mapped = mapThreadShellToObservation({
-          environmentId,
-          thread,
-          projectsById,
-          threadsById,
-          questionsByRequestId,
-          providerIdByInstanceId,
-        });
+        const mapped = mapThread(thread);
         if (mapped) {
           observations.push(mapped);
         }
@@ -1875,16 +2099,6 @@ export async function startCompanionRuntime(
         endpoint: origin,
         environmentId,
         diagnostic: "Connected",
-      });
-      fetchProviderStatus().then((providers) => {
-        companion.setEngineStatus({
-          mode,
-          connected: true,
-          endpoint: origin,
-          environmentId,
-          diagnostic: "Connected",
-          providers,
-        });
       });
       companion.ingestSourceSnapshot({
         sourceId: T3_ENGINE_SOURCE_ID,
@@ -1910,6 +2124,8 @@ export async function startCompanionRuntime(
     }
 
     const dispatchSubjectRemove = (threadId: string, instanceId: string, sequence: number) => {
+      const prev = threadsById.get(threadId);
+      clearCachedRequestDetails(prev?.pendingRuntimeRequest?.id);
       threadsById.delete(threadId);
       adapterSequence += 1;
       companion.ingestSourceEvent({
@@ -1947,18 +2163,21 @@ export async function startCompanionRuntime(
         return;
       }
 
-      threadsById.set(item.thread.id, item.thread);
-      if (item.thread.pendingRuntimeRequest?.kind === "user_input") {
-        resolveQuestionsForThread(item.thread.id, item.thread.pendingRuntimeRequest.id);
+      const previousRequestId = threadsById.get(item.thread.id)?.pendingRuntimeRequest?.id;
+      const nextRequestId = item.thread.pendingRuntimeRequest?.id;
+      if (previousRequestId && previousRequestId !== nextRequestId) {
+        clearCachedRequestDetails(previousRequestId);
       }
-      const mapped = mapThreadShellToObservation({
-        environmentId,
-        thread: item.thread,
-        projectsById,
-        threadsById,
-        questionsByRequestId,
-        providerIdByInstanceId,
-      });
+
+      threadsById.set(item.thread.id, item.thread);
+      if (item.thread.pendingRuntimeRequest !== null) {
+        resolvePendingRuntimeRequestDetails(
+          item.thread.id,
+          item.thread.pendingRuntimeRequest.id,
+          item.thread.pendingRuntimeRequest.kind,
+        );
+      }
+      const mapped = mapThread(item.thread);
       if (!mapped) return;
 
       adapterSequence += 1;
@@ -1986,6 +2205,24 @@ export async function startCompanionRuntime(
           }
         }),
       ),
+    ),
+  );
+
+  const providerStreamFiber = Effect.runFork(
+    rpcClient["subscribeServerConfig"]({}).pipe(
+      Stream.runForEach((event) => Effect.sync(() => {
+        if (disposed) return;
+        if (event.type === "snapshot") {
+          updateProviderConfig(event.config);
+        } else if (providerConfig && event.type === "providerStatuses") {
+          updateProviderConfig({ ...providerConfig, providers: event.payload.providers });
+        } else if (providerConfig && event.type === "settingsUpdated") {
+          updateProviderConfig({ ...providerConfig, settings: event.payload.settings });
+        }
+      })),
+      Effect.catchCause(() => Effect.sync(() => {
+        if (!disposed) companion.setEngineStatus({ diagnostic: "Provider status stream ended" });
+      })),
     ),
   );
 
@@ -2157,8 +2394,7 @@ export async function startCompanionRuntime(
           `Failed to remove provider instance ${trimmedInstanceId}: ${redactSecrets(err?.message || String(err))}`,
         );
       }
-      const providers = await fetchProviderStatus();
-      companion.setEngineStatus({ providers });
+      await refreshProviderStatus();
       return {
         operation: "remove",
         instanceId: trimmedInstanceId,
@@ -2246,8 +2482,7 @@ export async function startCompanionRuntime(
         `Failed to ${input.operation} provider instance ${trimmedInstanceId}: ${redactSecrets(err?.message || String(err))}`,
       );
     }
-    const providers = await fetchProviderStatus();
-    companion.setEngineStatus({ providers });
+    await refreshProviderStatus();
     return {
       operation: input.operation,
       providerId: driver,
@@ -2257,20 +2492,43 @@ export async function startCompanionRuntime(
 
   const unregisterHandlers = companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
     start: async (input) => {
-      if (input.providerId !== "codex") {
-        throw new CompanionCommandError(
-          "capability_unavailable",
-          "Only Codex is enabled in this Tomigarchy increment.",
-        );
-      }
       const { resolvedInstanceId, instanceId } = resolveTargetInstance({
         providerId: input.providerId,
         ...(input.providerInstanceId !== undefined ? { instanceId: input.providerInstanceId } : {}),
       });
-      providerIdByInstanceId.set(resolvedInstanceId, input.providerId);
+      const registeredDriver = providerIdByInstanceId.get(resolvedInstanceId);
+      if (
+        registeredDriver !== undefined &&
+        knownEngineDrivers.has(input.providerId) &&
+        input.providerId !== registeredDriver
+      ) {
+        throw new CompanionCommandError(
+          "identity_mismatch",
+          `Provider instance "${resolvedInstanceId}" uses driver "${registeredDriver}", not "${input.providerId}".`,
+        );
+      }
+      const effectiveProviderId =
+        registeredDriver && !knownEngineDrivers.has(input.providerId)
+          ? registeredDriver
+          : input.providerId;
+      if (!knownEngineDrivers.has(effectiveProviderId)) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Unsupported provider "${effectiveProviderId}" for starting threads.`,
+        );
+      }
       const projectId = await ensureProjectForCwd(input.cwd);
       const threadId = ThreadId.make(NodeCrypto.randomUUID());
       const title = sanitizeDisplayLabel(input.title ?? "Companion thread", "Companion thread");
+      const model = resolveDefaultModelForProvider({
+        providerId: effectiveProviderId,
+        instanceId: resolvedInstanceId,
+        ...(input.model !== undefined ? { requestedModel: input.model } : {}),
+        providerModelsByInstanceId,
+      });
+      const runtimeMode: RuntimeMode =
+        input.runtimeMode ??
+        (effectiveProviderId === "claudeAgent" ? "approval-required" : "full-access");
 
       if (input.prompt.trim().length > 0) {
         await Effect.runPromise(
@@ -2282,9 +2540,9 @@ export async function startCompanionRuntime(
             title,
             modelSelection: {
               instanceId,
-              model: DEFAULT_MODEL,
+              model,
             },
-            runtimeMode: "full-access",
+            runtimeMode,
             interactionMode: "default",
             workspaceStrategy: { type: "root" },
             initialMessage: {
@@ -2306,9 +2564,9 @@ export async function startCompanionRuntime(
             title,
             modelSelection: {
               instanceId,
-              model: DEFAULT_MODEL,
+              model,
             },
-            runtimeMode: "full-access",
+            runtimeMode,
             interactionMode: "default",
             branch: null,
             worktreePath: null,
@@ -2316,11 +2574,13 @@ export async function startCompanionRuntime(
         );
       }
 
+      providerIdByInstanceId.set(resolvedInstanceId, effectiveProviderId);
+
       return {
         environmentId,
         kind: "agent-thread",
-        providerId: input.providerId,
-        providerInstanceId: instanceId,
+        providerId: effectiveProviderId,
+        providerInstanceId: resolvedInstanceId,
         nativeId: threadId,
       };
     },
@@ -2469,19 +2729,61 @@ export async function startCompanionRuntime(
     },
 
     configureProvider: async (input) => {
-      const { resolvedInstanceId } = resolveTargetInstance(input);
-      await applyProviderInstanceMutation({
-        operation: "upsert",
-        providerId: input.providerId,
-        instanceId: resolvedInstanceId,
-        enabled: true,
-        setupMode: input.setupMode,
-        ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
-        ...(input.homePath ? { homePath: input.homePath } : {}),
-        ...(input.shadowHomePath ? { shadowHomePath: input.shadowHomePath } : {}),
-        ...(input.launchArgs ? { launchArgs: input.launchArgs } : {}),
-      });
-      return { setupMode: input.setupMode, instanceId: resolvedInstanceId };
+      const instanceId = resolveProviderInstanceId(input);
+      try {
+        const config = await Effect.runPromise(rpcClient["server.getConfig"]({}));
+        const { providerId } = resolveProviderAdminTarget(input, [
+          ...Object.entries(config.settings.providerInstances).map(([id, instance]) => ({
+            instanceId: id,
+            providerId: instance.driver,
+          })),
+          ...config.providers.map((provider) => ({
+            instanceId: String(provider.instanceId),
+            providerId: provider.driver,
+          })),
+        ]);
+        const existing = config.settings.providerInstances[instanceId];
+        const existingConfig = existing?.config;
+        await Effect.runPromise(
+          rpcClient["server.updateSettings"]({
+            patch: {},
+            providerInstanceMutation: {
+              operation: "upsert",
+              instanceId,
+              instance: {
+                ...(existing ?? { enabled: true }),
+                driver: providerId as any,
+                config: {
+                  ...(typeof existingConfig === "object" && existingConfig !== null
+                    && !Array.isArray(existingConfig) ? existingConfig : {}),
+                  setupMode: input.setupMode,
+                  ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
+                  ...(input.homePath ? { homePath: input.homePath } : {}),
+                  ...(input.shadowHomePath ? { shadowHomePath: input.shadowHomePath } : {}),
+                  ...(input.launchArgs ? { launchArgs: input.launchArgs } : {}),
+                },
+              },
+            },
+          }),
+        );
+        try {
+          await Effect.runPromise(
+            rpcClient["server.refreshProviders"]({
+              instanceId,
+              fresh: true,
+            }),
+          );
+        } catch {
+          /* Refresh error is non-fatal */
+        }
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Failed to configure provider ${input.providerId}: ${err?.message || String(err)}`,
+        );
+      }
+      await refreshProviderStatus();
+      return { setupMode: input.setupMode, instanceId: String(instanceId) };
     },
 
     mutateProviderInstance: applyProviderInstanceMutation,
@@ -2508,12 +2810,8 @@ export async function startCompanionRuntime(
             launchDesktopBrowser(authUrl);
           }
         }
-        const providers = await fetchProviderStatus();
-        companion.setEngineStatus({ providers });
-        return {
-          ...(authUrl !== undefined ? { authUrl } : {}),
-          instanceId: resolvedInstanceId,
-        };
+        await refreshProviderStatus();
+        return { ...(authUrl !== undefined ? { authUrl } : {}), instanceId: resolvedInstanceId };
       } catch (err: any) {
         throw new CompanionCommandError(
           "capability_unavailable",
@@ -2535,8 +2833,7 @@ export async function startCompanionRuntime(
           );
           authFlowIdsByInstance.delete(resolvedInstanceId);
         }
-        const providers = await fetchProviderStatus();
-        companion.setEngineStatus({ providers });
+        await refreshProviderStatus();
       } catch (err: any) {
         throw new CompanionCommandError(
           "capability_unavailable",
@@ -2552,8 +2849,7 @@ export async function startCompanionRuntime(
           rpcClient["provider.auth.logout"]({ instanceId }),
         );
         authFlowIdsByInstance.delete(resolvedInstanceId);
-        const providers = await fetchProviderStatus();
-        companion.setEngineStatus({ providers });
+        await refreshProviderStatus();
       } catch (err: any) {
         throw new CompanionCommandError(
           "capability_unavailable",
@@ -2793,6 +3089,8 @@ export async function startCompanionRuntime(
   } catch (error) {
     disposed = true;
     unregisterHandlers();
+    if (quotaResetTimer) clearTimeout(quotaResetTimer);
+    await Effect.runPromise(Fiber.interrupt(providerStreamFiber));
     await Effect.runPromise(Fiber.interrupt(streamFiber));
     await Effect.runPromise(Scope.close(clientScope, Exit.void));
     await cleanupManagedServer();
@@ -2807,6 +3105,8 @@ export async function startCompanionRuntime(
       if (disposed) return;
       disposed = true;
       unregisterHandlers();
+      if (quotaResetTimer) clearTimeout(quotaResetTimer);
+      await Effect.runPromise(Fiber.interrupt(providerStreamFiber));
       await Effect.runPromise(Fiber.interrupt(streamFiber));
       await Effect.runPromise(Scope.close(clientScope, Exit.void));
       await cleanupManagedServer();

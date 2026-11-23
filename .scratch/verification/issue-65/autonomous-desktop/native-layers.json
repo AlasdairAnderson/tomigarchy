@@ -1,0 +1,39 @@
+{
+  "VERIFY-2": {
+    "levels": {
+      "0": [],
+      "1": [],
+      "2": [
+        {
+          "address": "0x563a78efc470",
+          "x": 30,
+          "y": 60,
+          "w": 520,
+          "h": 700,
+          "alpha": 1,
+          "namespace": "tomigarchy-issue65-verification",
+          "pid": 3743304
+        },
+        {
+          "address": "0x563a78ef89b0",
+          "x": 0,
+          "y": 0,
+          "w": 1280,
+          "h": 800,
+          "alpha": 1,
+          "namespace": "tomigarchy-pet",
+          "pid": 3743304
+        }
+      ],
+      "3": []
+    }
+  },
+  "VERIFY-1": {
+    "levels": {
+      "0": [],
+      "1": [],
+      "2": [],
+      "3": []
+    }
+  }
+}

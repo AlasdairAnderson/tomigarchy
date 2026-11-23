@@ -1,0 +1,9 @@
+NATIVE PASS avatars pointer navigation {"tab": "avatars", "detached": false, "subject": "", "sound": true, "terminal": "native-final-check", "petScreen": "VERIFY-1", "drawer": false, "alert": false, "conversation": false}
+NATIVE PASS native typing and settings reload {"tab": "settings", "detached": false, "subject": "", "sound": true, "terminal": "native-final-check", "petScreen": "VERIFY-1", "drawer": false, "alert": false, "conversation": false}
+NATIVE PASS docked chat and back {"tab": "chats", "detached": false, "subject": "", "sound": true, "terminal": "native-final-check", "petScreen": "VERIFY-1", "drawer": false, "alert": false, "conversation": false}
+NATIVE PASS new chat drawer {"tab": "chats", "detached": false, "subject": "", "sound": true, "terminal": "native-final-check", "petScreen": "VERIFY-1", "drawer": false, "alert": false, "conversation": false}
+NATIVE PASS native two-display switch {"tab": "chats", "detached": true, "subject": "", "sound": true, "terminal": "native-final-check", "petScreen": "VERIFY-2", "drawer": false, "alert": false, "conversation": false}
+NATIVE PASS detached chat and back {"tab": "chats", "detached": true, "subject": "", "sound": true, "terminal": "native-final-check", "petScreen": "VERIFY-2", "drawer": false, "alert": false, "conversation": false}
+NATIVE PASS detached alert routes to docked settings {"tab": "settings", "detached": false, "subject": "", "sound": true, "terminal": "native-final-check", "petScreen": "VERIFY-2", "drawer": false, "alert": true, "conversation": false}
+NATIVE PASS live token rendering after pointer action {"tab": "chats", "detached": false, "subject": "", "sound": true, "terminal": "native-final-check", "petScreen": "VERIFY-2", "drawer": false, "alert": false, "conversation": false}
+NATIVE JOURNEY PASS

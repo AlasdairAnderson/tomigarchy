@@ -1,0 +1,14 @@
+{
+  "candidate_sha256": "7c018858864ecd458db523e88f5290654218ef8d1614913d93d0aa7bee388022",
+  "observed_at_utc": null,
+  "display_count": null,
+  "observations": [
+    {"id": "UI-1", "status": "NOT RUN", "notes": ""},
+    {"id": "UI-2", "status": "NOT RUN", "notes": ""},
+    {"id": "UI-3", "status": "NOT RUN", "notes": ""},
+    {"id": "UI-4", "status": "NOT RUN", "notes": ""},
+    {"id": "UI-5", "status": "NOT RUN", "notes": ""},
+    {"id": "UI-6", "status": "NOT RUN", "notes": ""},
+    {"id": "MON-1", "status": "BLOCKED", "notes": "Needs at least two exposed outputs."}
+  ]
+}

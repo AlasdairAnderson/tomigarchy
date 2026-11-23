@@ -1,13 +1,13 @@
 import QtQuick
 import qs.Commons as Commons
-import "AvatarLoader.js" as Loader
+import "AvatarLoader.js" as Helpers
 
 Item {
   id: root
 
   property var manifest: null
   property string stateName: "idle"
-  property int targetSize: 28
+  property int targetSize: Commons.Style.space(28)
 
   implicitWidth: targetSize
   implicitHeight: targetSize
@@ -15,7 +15,7 @@ Item {
   property string activeClipState: ""
   readonly property string effectiveRequestedState: root.activeClipState !== "" ? root.activeClipState : root.stateName
 
-  readonly property var currentAnimation: Loader.resolveAnimation(root.manifest, root.effectiveRequestedState)
+  readonly property var currentAnimation: Helpers.resolveAnimation(root.manifest, root.effectiveRequestedState)
   readonly property string effectiveState: currentAnimation.effectiveState || "idle"
   readonly property int frameWidth: root.manifest && root.manifest.frameWidth > 0 ? root.manifest.frameWidth : 32
   readonly property int frameHeight: root.manifest && root.manifest.frameHeight > 0 ? root.manifest.frameHeight : 32
@@ -29,7 +29,7 @@ Item {
   readonly property bool animFlipX: currentAnimation.flipX === true
   readonly property string animNext: typeof currentAnimation.next === "string" ? currentAnimation.next : ""
 
-  readonly property bool useSmoothScaling: Loader.isSmoothScaling(root.manifest)
+  readonly property bool useSmoothScaling: Helpers.isSmoothScaling(root.manifest)
 
   readonly property alias spriteSmooth: spriteImage.smooth
   readonly property alias spriteMipmap: spriteImage.mipmap
@@ -56,7 +56,7 @@ Item {
     if (root.animNext !== "") {
       return root.animNext
     }
-    return Loader.extractBaseState(root.effectiveRequestedState)
+    return Helpers.extractBaseState(root.effectiveRequestedState)
   }
 
   function syncAnimTimer() {
@@ -187,16 +187,16 @@ Item {
     // Eye dots
     Row {
       anchors.centerIn: parent
-      spacing: Math.max(2, Math.round(root.targetSize * 0.15))
+      spacing: Math.max(Commons.Style.space(2), Math.round(root.targetSize * 0.15))
       Rectangle {
-        width: Math.max(2, Math.round(root.targetSize * 0.15))
-        height: Math.max(2, Math.round(root.targetSize * 0.15))
+        width: Math.max(Commons.Style.space(2), Math.round(root.targetSize * 0.15))
+        height: Math.max(Commons.Style.space(2), Math.round(root.targetSize * 0.15))
         radius: width / 2
         color: Commons.Color.background
       }
       Rectangle {
-        width: Math.max(2, Math.round(root.targetSize * 0.15))
-        height: Math.max(2, Math.round(root.targetSize * 0.15))
+        width: Math.max(Commons.Style.space(2), Math.round(root.targetSize * 0.15))
+        height: Math.max(Commons.Style.space(2), Math.round(root.targetSize * 0.15))
         radius: width / 2
         color: Commons.Color.background
       }

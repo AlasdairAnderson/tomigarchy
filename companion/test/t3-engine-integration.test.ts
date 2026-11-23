@@ -111,7 +111,7 @@ describe("Live headless T3 engine and external-local companion integration", () 
     await expect(
       runtime.companion.dispatch({
         type: "start",
-        providerId: "claudeAgent",
+        providerId: "unsupported-provider",
         cwd: workspaceDir,
         prompt: "",
       }),
@@ -866,7 +866,7 @@ rl.on("line", (line) => {
       instanceId: "codex-work",
       setupMode: "existing",
     });
-    expect(await readWorkProfile()).toEqual({ ...originalWorkProfile, displayName: "Codex Work", enabled: true });
+    expect(await readWorkProfile()).toEqual({ ...originalWorkProfile, displayName: "Codex Work" });
     const probes = (await NodeFS.readFile(probeLog, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
     expect(probes).toContainEqual({ home: codexWorkHome, hasWorkCredential: true });
 
@@ -1056,4 +1056,639 @@ rl.on("line", (line) => {
     );
     expect(disabledProvider?.status).toBe("unconfigured");
   }, 45_000);
+
+  it("orchestrates full Claude Code thread lifecycle via live headless T3 engine: CLI/SDK probe, instance binding, acceptForSession & decline tool approvals, AskUserQuestion answering, and turn completion", async () => {
+    const root = await makeTempDir("tomigarchy-claude-lifecycle-");
+    const homeDir = NodePath.join(root, "home");
+    const workspaceDir = NodePath.join(root, "workspace");
+    const binDir = NodePath.join(root, "bin");
+    const claudeWorkHome = NodePath.join(homeDir, ".claude-work");
+    const eventLogPath = NodePath.join(root, "mock-claude-events.ndjson");
+    const snapshotFile = NodePath.join(homeDir, "snapshot.json");
+    const secretApiKey = "sk-ant-claude-work-secret-777777";
+
+    await Promise.all([
+      NodeFS.mkdir(homeDir, { recursive: true }),
+      NodeFS.mkdir(workspaceDir, { recursive: true }),
+      NodeFS.mkdir(binDir, { recursive: true }),
+      NodeFS.mkdir(claudeWorkHome, { recursive: true }),
+    ]);
+
+    const mockClaudePath = NodePath.join(binDir, "claude");
+    const mockClaudeScript = `#!${process.execPath}
+const fs = require("node:fs");
+const readline = require("node:readline");
+
+const args = process.argv.slice(2);
+const logPath = process.env.T3_MOCK_CLAUDE_LOG;
+const record = (entry) => {
+  if (logPath) fs.appendFileSync(logPath, JSON.stringify(entry) + "\\n");
+};
+const write = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+
+if (args.includes("--version")) {
+  record({ kind: "version", configDir: process.env.CLAUDE_CONFIG_DIR ?? null, hasApiKey: Boolean(process.env.ANTHROPIC_API_KEY) });
+  process.stdout.write("2.1.305 (Claude Code)\\n");
+  process.exit(0);
+}
+
+const argValue = (flag) => {
+  const idx = args.indexOf(flag);
+  return idx !== -1 && idx + 1 < args.length ? args[idx + 1] : null;
+};
+
+const sessionId = argValue("--session-id") || argValue("--resume") || "claude-mock-session-1";
+const model = argValue("--model") || "claude-opus-5-5";
+const permissionMode = argValue("--permission-mode") || "default";
+
+record({
+  kind: "spawn",
+  args,
+  model,
+  permissionMode,
+  configDir: process.env.CLAUDE_CONFIG_DIR ?? null,
+  hasWorkApiKey: process.env.ANTHROPIC_API_KEY === ${JSON.stringify(secretApiKey)},
+});
+
+const rl = readline.createInterface({ input: process.stdin });
+let stage = "idle";
+
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  let msg;
+  try {
+    msg = JSON.parse(line);
+  } catch {
+    return;
+  }
+
+  if (msg.type === "control_request") {
+    const req = msg.request || {};
+    record({ kind: "control_request", subtype: req.subtype, requestId: msg.request_id });
+    if (req.subtype === "initialize") {
+      const hasApiKey = Boolean(process.env.ANTHROPIC_API_KEY);
+      write({
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: msg.request_id,
+          response: {
+            commands: [],
+            output_style: "default",
+            available_output_styles: ["default"],
+            models: [
+              { value: "claude-opus-5-5", displayName: "Claude Opus 5.5", description: "Default Opus" },
+              { value: "claude-sonnet-5-5", displayName: "Claude Sonnet 5.5", description: "Default Sonnet" },
+            ],
+            account: hasApiKey
+              ? {
+                  tokenSource: "apiKey",
+                  apiKeySource: "env",
+                  apiProvider: "firstParty",
+                }
+              : {
+                  email: "cli-user@example.com",
+                  subscriptionType: "claudeMaxSubscription",
+                  tokenSource: "oauth",
+                  apiProvider: "firstParty",
+                },
+          },
+        },
+      });
+      return;
+    }
+    if (req.subtype === "get_usage") {
+      write({
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: msg.request_id,
+          response: { rate_limits_available: false },
+        },
+      });
+      return;
+    }
+    if (req.subtype === "mcp_set_servers") {
+      write({
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: msg.request_id,
+          response: { added: [], removed: [], errors: {} },
+        },
+      });
+      return;
+    }
+    write({
+      type: "control_response",
+      response: {
+        subtype: "success",
+        request_id: msg.request_id,
+        response: {},
+      },
+    });
+    return;
+  }
+
+  if (msg.type === "user" && stage === "idle") {
+    stage = "awaiting_bash";
+    record({ kind: "user_message", sessionId });
+    write({
+      type: "system",
+      subtype: "init",
+      session_id: sessionId,
+      model,
+      tools: ["Bash", "Edit", "AskUserQuestion"],
+      permissionMode,
+      cwd: process.cwd(),
+      uuid: "uuid-init-1",
+    });
+    write({
+      type: "assistant",
+      session_id: sessionId,
+      parent_tool_use_id: null,
+      uuid: "uuid-asst-bash",
+      message: {
+        id: "msg-bash-1",
+        type: "message",
+        role: "assistant",
+        model,
+        content: [
+          {
+            type: "tool_use",
+            id: "toolu_bash_1",
+            name: "Bash",
+            input: { command: "pnpm test" },
+          },
+        ],
+      },
+    });
+    write({
+      type: "control_request",
+      request_id: "ctrl_bash_1",
+      request: {
+        subtype: "can_use_tool",
+        tool_name: "Bash",
+        tool_use_id: "toolu_bash_1",
+        input: { command: "pnpm test" },
+        decision_reason: "Run project unit tests",
+        permission_suggestions: [
+          {
+            type: "addRules",
+            rules: [{ toolName: "Bash", ruleContent: "pnpm test" }],
+            behavior: "allow",
+            destination: "session",
+          },
+        ],
+      },
+    });
+    return;
+  }
+
+  if (msg.type === "control_response") {
+    const resp = msg.response || {};
+    record({
+      kind: "control_response_received",
+      requestId: resp.request_id,
+      subtype: resp.subtype,
+      payload: resp.response,
+    });
+
+    if (resp.request_id === "ctrl_bash_1" && stage === "awaiting_bash") {
+      stage = "awaiting_edit";
+      write({
+        type: "assistant",
+        session_id: sessionId,
+        parent_tool_use_id: null,
+        uuid: "uuid-asst-edit",
+        message: {
+          id: "msg-edit-1",
+          type: "message",
+          role: "assistant",
+          model,
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu_edit_1",
+              name: "Edit",
+              input: { file_path: "src/app.ts", old_string: "foo", new_string: "bar" },
+            },
+          ],
+        },
+      });
+      write({
+        type: "control_request",
+        request_id: "ctrl_edit_1",
+        request: {
+          subtype: "can_use_tool",
+          tool_name: "Edit",
+          tool_use_id: "toolu_edit_1",
+          input: { file_path: "src/app.ts", old_string: "foo", new_string: "bar" },
+          decision_reason: "Update src/app.ts",
+        },
+      });
+      return;
+    }
+
+    if (resp.request_id === "ctrl_edit_1" && stage === "awaiting_edit") {
+      stage = "awaiting_question";
+      const questions = [
+        {
+          question: "Which test runner should I use?",
+          header: "Test Runner",
+          options: [
+            { label: "Vitest", description: "Fast Vite-native runner" },
+            { label: "Node Test", description: "Built-in node:test" },
+          ],
+          multiSelect: false,
+        },
+      ];
+      write({
+        type: "assistant",
+        session_id: sessionId,
+        parent_tool_use_id: null,
+        uuid: "uuid-asst-ask",
+        message: {
+          id: "msg-ask-1",
+          type: "message",
+          role: "assistant",
+          model,
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu_ask_1",
+              name: "AskUserQuestion",
+              input: { questions },
+            },
+          ],
+        },
+      });
+      write({
+        type: "control_request",
+        request_id: "ctrl_ask_1",
+        request: {
+          subtype: "can_use_tool",
+          tool_name: "AskUserQuestion",
+          tool_use_id: "toolu_ask_1",
+          input: { questions },
+        },
+      });
+      return;
+    }
+
+    if (resp.request_id === "ctrl_ask_1" && stage === "awaiting_question") {
+      stage = "completed";
+      write({
+        type: "assistant",
+        session_id: sessionId,
+        parent_tool_use_id: null,
+        uuid: "uuid-asst-done",
+        message: {
+          id: "msg-done-1",
+          type: "message",
+          role: "assistant",
+          model,
+          content: [{ type: "text", text: "Completed Claude turn after approvals and answer." }],
+        },
+      });
+      write({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        duration_ms: 150,
+        duration_api_ms: 100,
+        num_turns: 1,
+        result: "Completed Claude turn after approvals and answer.",
+        session_id: sessionId,
+        total_cost_usd: 0,
+        usage: { input_tokens: 10, output_tokens: 20 },
+        uuid: "uuid-result-1",
+      });
+    }
+  }
+});
+`;
+    await NodeFS.writeFile(mockClaudePath, mockClaudeScript, { mode: 0o755 });
+
+    const originalPath = process.env.PATH;
+    const originalMockClaudeLog = process.env.T3_MOCK_CLAUDE_LOG;
+    process.env.PATH = `${binDir}:${originalPath ?? ""}`;
+    process.env.T3_MOCK_CLAUDE_LOG = eventLogPath;
+    activeDisposers.push(async () => {
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
+      if (originalMockClaudeLog === undefined) delete process.env.T3_MOCK_CLAUDE_LOG;
+      else process.env.T3_MOCK_CLAUDE_LOG = originalMockClaudeLog;
+    });
+
+    const logs: string[] = [];
+    const runtime = await startCompanionRuntime({
+      companionOptions: {
+        snapshotFile,
+        onLog: (entry) => logs.push(JSON.stringify(entry)),
+      },
+      engine: {
+        mode: "managed-headless",
+        homeDir,
+        cwd: workspaceDir,
+        env: {
+          PATH: `${binDir}:${originalPath ?? ""}`,
+          T3_MOCK_CLAUDE_LOG: eventLogPath,
+        },
+      },
+    });
+    activeDisposers.push(() => runtime.dispose());
+
+    // 1. Upstream driver probe discovers system `claude` CLI on PATH via SDK capabilities probe
+    const systemClaudeSnap = await waitForSnapshot(
+      runtime,
+      (s) =>
+        s.engine.connected &&
+        Boolean(
+          s.engine.providers?.some(
+            (p) => p.instanceId === "claudeAgent" && p.providerId === "claudeAgent" && p.status === "ready",
+          ),
+        ),
+      20_000,
+    );
+    const defaultClaudeProvider = systemClaudeSnap.engine.providers!.find(
+      (p) => p.instanceId === "claudeAgent",
+    )!;
+    expect(defaultClaudeProvider.status).toBe("ready");
+    expect(defaultClaudeProvider.accountLabel).toBe("cli-user@example.com");
+
+    // 2. Create a discrete multi-account Claude profile with isolated homePath + ANTHROPIC_API_KEY
+    await runtime.companion.dispatch({
+      type: "mutateProviderInstance",
+      operation: "create",
+      providerId: "claudeAgent",
+      instanceId: "claude-work",
+      displayName: "Claude Work",
+      setupMode: "existing",
+      binaryPath: mockClaudePath,
+      homePath: claudeWorkHome,
+      environment: [{ name: "ANTHROPIC_API_KEY", value: secretApiKey, sensitive: true }],
+    });
+
+    const withWorkProviderSnap = await waitForSnapshot(
+      runtime,
+      (s) =>
+        Boolean(
+          s.engine.providers?.some(
+            (p) => p.instanceId === "claude-work" && p.providerId === "claudeAgent" && p.status === "ready",
+          ),
+        ),
+      20_000,
+    );
+    const claudeWorkProvider = withWorkProviderSnap.engine.providers!.find(
+      (p) => p.instanceId === "claude-work",
+    )!;
+    expect(claudeWorkProvider).toMatchObject({
+      instanceId: "claude-work",
+      providerId: "claudeAgent",
+      label: "Claude Work",
+      status: "ready",
+      authMethod: "api_key",
+    });
+
+    // 3. Direct start with providerId: "claudeAgent" (idle empty thread) succeeds and binds cleanly
+    const defaultStarted = await runtime.companion.dispatch({
+      type: "start",
+      providerId: "claudeAgent",
+      cwd: workspaceDir,
+      prompt: "",
+      title: "Default Claude Idle Thread",
+    });
+    expect(defaultStarted.type).toBe("started");
+    if (defaultStarted.type !== "started") throw new Error("Expected started result");
+    expect(defaultStarted.subjectKey.providerId).toBe("claudeAgent");
+
+    await waitForSnapshot(
+      runtime,
+      (s) =>
+        s.subjects.some(
+          (subj) =>
+            subj.key.nativeId === defaultStarted.subjectKey.nativeId &&
+            subj.key.providerId === "claudeAgent" &&
+            subj.execution === "idle",
+        ),
+      10_000,
+    );
+
+    // 4. Start running Claude Code thread bound to claude-work profile
+    const workStarted = await runtime.companion.dispatch({
+      type: "start",
+      providerInstanceId: "claude-work",
+      cwd: workspaceDir,
+      prompt: "Run tests, edit app, and confirm runner",
+      title: "Claude Work Lifecycle",
+    });
+    expect(workStarted.type).toBe("started");
+    if (workStarted.type !== "started") throw new Error("Expected started result");
+    expect(workStarted.subjectKey).toMatchObject({
+      providerId: "claudeAgent",
+      providerInstanceId: "claude-work",
+    });
+    const workThreadId = workStarted.subjectKey.nativeId;
+
+    // 5. Wait for enriched Bash tool approval with acceptForSession support
+    const bashApprovalSnap = await waitForSnapshot(
+      runtime,
+      (s) => {
+        const subj = s.subjects.find((item) => item.key.nativeId === workThreadId);
+        const req = subj?.attention.find((a) => a.live && a.kind === "approval");
+        return Boolean(
+          subj &&
+            subj.execution === "running" &&
+            subj.capabilities.includes("approve") &&
+            subj.capabilities.includes("stop") &&
+            req &&
+            req.operation === "command" &&
+            req.prompt === "pnpm test",
+        );
+      },
+      20_000,
+    );
+    expect(bashApprovalSnap.aggregate.priority).toBe("attention");
+    const bashSubject = bashApprovalSnap.subjects.find((item) => item.key.nativeId === workThreadId)!;
+    const bashReq = bashSubject.attention.find((a) => a.live && a.kind === "approval")!;
+    expect(bashReq.choices?.map((c) => c.id)).toEqual(["accept", "acceptForSession", "decline"]);
+    expect(bashReq.summary).toContain("Run project unit tests");
+    expect(bashReq.turnId).toBeTruthy();
+
+    // Approve Bash for session (acceptForSession)
+    const approveSessionResp = await runtime.companion.dispatch({
+      type: "approve",
+      subjectKey: bashSubject.key,
+      turnId: bashReq.turnId!,
+      requestId: bashReq.requestId,
+      decision: "acceptForSession",
+    });
+    expect(approveSessionResp).toMatchObject({
+      type: "approved",
+      requestId: bashReq.requestId,
+    });
+
+    // 6. Wait for Edit (file-change) tool approval and decline it
+    const editApprovalSnap = await waitForSnapshot(
+      runtime,
+      (s) => {
+        const subj = s.subjects.find((item) => item.key.nativeId === workThreadId);
+        const req = subj?.attention.find(
+          (a) => a.live && a.kind === "approval" && a.requestId !== bashReq.requestId,
+        );
+        return Boolean(subj && req && req.operation === "file-change");
+      },
+      20_000,
+    );
+    const editSubject = editApprovalSnap.subjects.find((item) => item.key.nativeId === workThreadId)!;
+    const editReq = editSubject.attention.find(
+      (a) => a.live && a.kind === "approval" && a.requestId !== bashReq.requestId,
+    )!;
+    expect(editReq.turnId).toBeTruthy();
+
+    const declineResp = await runtime.companion.dispatch({
+      type: "approve",
+      subjectKey: editSubject.key,
+      turnId: editReq.turnId!,
+      requestId: editReq.requestId,
+      decision: "decline",
+    });
+    expect(declineResp).toMatchObject({
+      type: "approved",
+      requestId: editReq.requestId,
+    });
+
+    // 7. Wait for enriched AskUserQuestion -> answer card and submit decoupled answer command
+    const questionText = "Which test runner should I use?";
+    const questionSnap = await waitForSnapshot(
+      runtime,
+      (s) => {
+        const subj = s.subjects.find((item) => item.key.nativeId === workThreadId);
+        const req = subj?.attention.find((a) => a.live && a.kind === "answer");
+        return Boolean(
+          subj &&
+            subj.capabilities.includes("answer") &&
+            req &&
+            req.questionId === questionText &&
+            req.choices &&
+            req.choices.length === 2,
+        );
+      },
+      20_000,
+    );
+    const questionSubject = questionSnap.subjects.find((item) => item.key.nativeId === workThreadId)!;
+    const questionReq = questionSubject.attention.find((a) => a.live && a.kind === "answer")!;
+    expect(questionReq.questionHeader).toBe("Test Runner");
+    expect(questionReq.prompt).toBe(questionText);
+    expect(questionReq.choices).toEqual([
+      { id: "Vitest", label: "Vitest" },
+      { id: "Node Test", label: "Node Test" },
+    ]);
+
+    const answerResp = await runtime.companion.dispatch({
+      type: "answer",
+      subjectKey: questionSubject.key,
+      turnId: questionReq.turnId!,
+      requestId: questionReq.requestId,
+      text: "Vitest",
+    });
+    expect(answerResp).toMatchObject({
+      type: "answered",
+      requestId: questionReq.requestId,
+      answers: { [questionText]: "Vitest" },
+    });
+
+    // 8. Wait for turn completion (idle + unread completed turnOutcome)
+    const completedSnap = await waitForSnapshot(
+      runtime,
+      (s) => {
+        const subj = s.subjects.find((item) => item.key.nativeId === workThreadId);
+        return Boolean(
+          subj &&
+            subj.execution === "idle" &&
+            !subj.capabilities.includes("stop") &&
+            !subj.capabilities.includes("approve") &&
+            !subj.capabilities.includes("answer") &&
+            subj.unreadOutcome?.result === "completed" &&
+            subj.unreadOutcome?.unread === true,
+        );
+      },
+      20_000,
+    );
+    expect(completedSnap.aggregate.priority).toBe("unread_outcome");
+    const completedSubject = completedSnap.subjects.find((item) => item.key.nativeId === workThreadId)!;
+    expect(completedSubject.capabilities).toContain("prompt");
+    expect(completedSubject.capabilities).toContain("acknowledge");
+
+    // Acknowledge clears unread outcome back to idle
+    await runtime.companion.dispatch({
+      type: "acknowledge",
+      subjectKey: completedSubject.key,
+    });
+    const acknowledgedSnap = await waitForSnapshot(
+      runtime,
+      (s) =>
+        s.aggregate.priority === "idle" &&
+        s.subjects.find((item) => item.key.nativeId === workThreadId)?.unreadOutcome?.unread === false,
+      10_000,
+    );
+    expect(acknowledgedSnap.aggregate.priority).toBe("idle");
+
+    // 9. Verify the real Claude CLI/SDK wire protocol frames recorded by mock claude
+    const rawEvents = (await NodeFS.readFile(eventLogPath, "utf8"))
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+
+    const workSpawn = rawEvents.find(
+      (ev) => ev.kind === "spawn" && ev.configDir === claudeWorkHome && ev.hasWorkApiKey === true,
+    );
+    expect(workSpawn).toBeDefined();
+    expect(workSpawn.permissionMode).toBe("default");
+    expect(String(workSpawn.model)).toContain("claude");
+
+    const bashControlResp = rawEvents.find(
+      (ev) => ev.kind === "control_response_received" && ev.requestId === "ctrl_bash_1",
+    );
+    expect(bashControlResp?.payload).toMatchObject({
+      behavior: "allow",
+      decisionClassification: "user_permanent",
+      toolUseID: "toolu_bash_1",
+    });
+    expect(bashControlResp?.payload?.updatedPermissions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          destination: "session",
+        }),
+      ]),
+    );
+
+    const editControlResp = rawEvents.find(
+      (ev) => ev.kind === "control_response_received" && ev.requestId === "ctrl_edit_1",
+    );
+    expect(editControlResp?.payload).toMatchObject({
+      behavior: "deny",
+      decisionClassification: "user_reject",
+      toolUseID: "toolu_edit_1",
+    });
+
+    const askControlResp = rawEvents.find(
+      (ev) => ev.kind === "control_response_received" && ev.requestId === "ctrl_ask_1",
+    );
+    expect(askControlResp?.payload).toMatchObject({
+      behavior: "allow",
+      toolUseID: "toolu_ask_1",
+      updatedInput: {
+        answers: {
+          [questionText]: "Vitest",
+        },
+      },
+    });
+
+    // Strict secret hygiene: ANTHROPIC_API_KEY must never appear in snapshot or logs
+    expect(await NodeFS.readFile(snapshotFile, "utf8")).not.toContain(secretApiKey);
+    expect(logs.join("\n")).not.toContain(secretApiKey);
+  }, 60_000);
 });

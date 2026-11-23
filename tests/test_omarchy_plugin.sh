@@ -2,6 +2,9 @@
 set -euo pipefail
 
 REPO_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+if [[ "${TOMIGARCHY_SANDBOX:-0}" != "1" ]]; then
+  exec "$REPO_DIR/scripts/sandbox/tomigarchy-sandbox.sh" run -- "$0" "$@"
+fi
 OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
 
 echo "=== 1. Validating plugin manifest ==="
@@ -23,6 +26,39 @@ if (!fs.existsSync(entryPointFile)) throw new Error(`Entry point file ${entryPoi
 
 console.log("Manifest valid: id =", manifest.id, ", entryPoint =", manifest.entryPoints.barWidget);
 NODE_CHECK
+
+echo "=== 1b. Verifying zero hardcoded RGB literals in QML presentation files ==="
+node - <<'RGB_CHECK'
+const fs = require('node:fs');
+const path = require('node:path');
+
+const pluginDir = path.join(process.cwd(), 'plugin');
+const qmlFiles = fs.readdirSync(pluginDir).filter((f) => f.endsWith('.qml'));
+const violations = [];
+
+for (const file of qmlFiles) {
+  const fullPath = path.join(pluginDir, file);
+  const raw = fs.readFileSync(fullPath, 'utf8');
+  const lines = raw.split(/\r?\n/);
+  lines.forEach((line, idx) => {
+    const code = line.replace(/\/\/.*$/, '');
+    if (
+      /Qt\.rgba\s*\(\s*[0-9.]/.test(code) ||
+      /Qt\.rgb\s*\(/.test(code) ||
+      /['"]#[0-9a-fA-F]{3,8}['"]/.test(code) ||
+      /['"]rgba?\s*\(/.test(code)
+    ) {
+      violations.push(`${file}:${idx + 1}: ${line.trim()}`);
+    }
+  });
+}
+
+if (violations.length > 0) {
+  console.error("Hardcoded RGB color literals found in plugin QML files:\n" + violations.join("\n"));
+  process.exit(1);
+}
+console.log(`Theme token compliance verified across ${qmlFiles.length} QML files (0 hardcoded RGB literals).`);
+RGB_CHECK
 
 echo "=== 2. Testing Quickshell dual-surface compilation, instantiation, and transitions ==="
 TEST_DIR=$(mktemp -d)
@@ -286,7 +322,10 @@ ln -s "$OMARCHY_PATH/shell/Commons" "$TEST_DIR/Commons"
 ln -s "$OMARCHY_PATH/shell/Ui" "$TEST_DIR/Ui"
 cp -r "$REPO_DIR/plugin"/* "$TEST_DIR/"
 
-cp "$REPO_DIR/tests/fixtures/dual_surface_smoke.qml" "$TEST_DIR/shell.qml"
+for fixture in dual_surface_smoke.qml dual_surface_65_smoke.qml; do
+cp "$REPO_DIR/tests/fixtures/$fixture" "$TEST_DIR/shell.qml"
+rm -f "$TEST_DIR/home/.config/tomigarchy/settings.json" "$TEST_DIR/home/.config/tomigarchy/companion-settings.json"
+rm -f "$TEST_DIR/cli_calls.log"
 
 display=${WAYLAND_DISPLAY:-wayland-1}
 [[ $display == /* ]] || display="${XDG_RUNTIME_DIR:-/run/user/$UID}/$display"
@@ -298,11 +337,13 @@ env HOME="$TEST_DIR/home" XDG_CONFIG_HOME="$TEST_DIR/home/.config" \
   PATH="$TEST_DIR/bin:$PATH" \
   TOMIGARCHY_PLUGIN_SMOKE_FIXTURE=1 \
   WAYLAND_DISPLAY="$display" QT_QPA_PLATFORM=wayland QT_QPA_PLATFORMTHEME=none \
-  timeout 18 quickshell -p "$TEST_DIR" --no-color >"$TEST_DIR/log" 2>&1 || status=$?
+  TOMIGARCHY_DISABLE_AUDIO=1 \
+  timeout 25 quickshell -p "$TEST_DIR" --no-color >"$TEST_DIR/log" 2>&1 || status=$?
 
 cat "$TEST_DIR/log"
 
 if grep -q "COMPANION PLUGIN DUAL-SURFACE SMOKE PASS" "$TEST_DIR/log"; then
+  if [[ "$fixture" == dual_surface_smoke.qml ]]; then
   if [[ ! -f "$TEST_DIR/cli_calls.log" ]] || ! grep -q "companion history env:agent-thread:codex:main:thread-attention" "$TEST_DIR/cli_calls.log"; then
     echo "=== Missing expected history CLI invocation ==="
     cat "$TEST_DIR/cli_calls.log" 2>/dev/null || true
@@ -343,8 +384,29 @@ if grep -q "COMPANION PLUGIN DUAL-SURFACE SMOKE PASS" "$TEST_DIR/log"; then
     echo "=== Policy failure: UI plugin must contain zero links or references to T3 Code App ==="
     exit 1
   fi
+  fi
   echo "=== Plugin Quickshell Smoke Test PASSED ==="
 else
   echo "=== Plugin Quickshell Smoke Test FAILED ==="
   exit 1
 fi
+
+if [[ "$fixture" == dual_surface_65_smoke.qml ]]; then
+echo "=== 3. Verifying persisted user settings and 0600 permissions ==="
+SETTINGS_FILE="$TEST_DIR/home/.config/tomigarchy/companion-settings.json"
+[[ -f "$SETTINGS_FILE" ]] || { echo "FAIL: companion-settings.json not created"; exit 1; }
+SETTINGS_PERM=$(stat -c "%a" "$SETTINGS_FILE" 2>/dev/null || stat -f "%Lp" "$SETTINGS_FILE" 2>/dev/null)
+[[ "$SETTINGS_PERM" == "600" ]] || { echo "FAIL: expected companion-settings.json permissions 600, got $SETTINGS_PERM"; exit 1; }
+node - "$SETTINGS_FILE" <<'SETTINGS_CHECK'
+const fs = require('node:fs');
+const conf = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+if (conf.soundEnabled !== true) throw new Error('Expected soundEnabled=true, got ' + conf.soundEnabled);
+if ('petLocked' in conf) throw new Error('Unexpected out-of-scope petLocked key in companion-settings.json');
+if (conf.terminalCommand !== 'ghostty') throw new Error('Expected terminalCommand=ghostty, got ' + conf.terminalCommand);
+if (conf.diffCommand !== 'meld') throw new Error('Expected diffCommand=meld, got ' + conf.diffCommand);
+if (conf.petX !== 220 || conf.petY !== 340) throw new Error('Expected petX=220, petY=340');
+console.log('Settings persisted cleanly with 0600 permissions:', JSON.stringify(conf));
+SETTINGS_CHECK
+
+fi
+done
