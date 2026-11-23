@@ -322,7 +322,7 @@ ln -s "$OMARCHY_PATH/shell/Commons" "$TEST_DIR/Commons"
 ln -s "$OMARCHY_PATH/shell/Ui" "$TEST_DIR/Ui"
 cp -r "$REPO_DIR/plugin"/* "$TEST_DIR/"
 
-for fixture in dual_surface_smoke.qml dual_surface_65_smoke.qml; do
+for fixture in dual_surface_smoke.qml dual_surface_65_smoke.qml pet_physics_73_smoke.qml; do
 cp "$REPO_DIR/tests/fixtures/$fixture" "$TEST_DIR/shell.qml"
 rm -f "$TEST_DIR/home/.config/tomigarchy/settings.json" "$TEST_DIR/home/.config/tomigarchy/companion-settings.json"
 rm -f "$TEST_DIR/cli_calls.log"
@@ -391,12 +391,19 @@ else
   exit 1
 fi
 
+assert_mode() {
+  local target="$1"
+  local expected="$2"
+  local actual
+  actual=$(stat -c "%a" "$target" 2>/dev/null || stat -f "%Lp" "$target" 2>/dev/null)
+  [[ "$actual" == "$expected" ]] || { echo "FAIL: expected $target permissions $expected, got $actual"; exit 1; }
+}
+
 if [[ "$fixture" == dual_surface_65_smoke.qml ]]; then
 echo "=== 3. Verifying persisted user settings and 0600 permissions ==="
 SETTINGS_FILE="$TEST_DIR/home/.config/tomigarchy/companion-settings.json"
 [[ -f "$SETTINGS_FILE" ]] || { echo "FAIL: companion-settings.json not created"; exit 1; }
-SETTINGS_PERM=$(stat -c "%a" "$SETTINGS_FILE" 2>/dev/null || stat -f "%Lp" "$SETTINGS_FILE" 2>/dev/null)
-[[ "$SETTINGS_PERM" == "600" ]] || { echo "FAIL: expected companion-settings.json permissions 600, got $SETTINGS_PERM"; exit 1; }
+assert_mode "$SETTINGS_FILE" "600"
 node - "$SETTINGS_FILE" <<'SETTINGS_CHECK'
 const fs = require('node:fs');
 const conf = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
@@ -408,5 +415,24 @@ if (conf.petX !== 220 || conf.petY !== 340) throw new Error('Expected petX=220, 
 console.log('Settings persisted cleanly with 0600 permissions:', JSON.stringify(conf));
 SETTINGS_CHECK
 
+fi
+
+if [[ "$fixture" == pet_physics_73_smoke.qml ]]; then
+echo "=== 4. Verifying Issue #73 pet physics settings persistence and 0700/0600 permissions ==="
+SETTINGS_DIR="$TEST_DIR/home/.config/tomigarchy"
+SETTINGS_FILE="$SETTINGS_DIR/companion-settings.json"
+[[ -f "$SETTINGS_FILE" ]] || { echo "FAIL: companion-settings.json not created in pet_physics_73_smoke"; exit 1; }
+assert_mode "$SETTINGS_DIR" "700"
+assert_mode "$SETTINGS_FILE" "600"
+node - "$SETTINGS_FILE" <<'PET_SETTINGS_CHECK'
+const fs = require('node:fs');
+const conf = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+if (conf.petPhysicsMode !== 'free') throw new Error('Expected petPhysicsMode=free, got ' + conf.petPhysicsMode);
+if (conf.petPerchedEdge !== 'top') throw new Error('Expected petPerchedEdge=top, got ' + conf.petPerchedEdge);
+if (conf.petStrollEnabled !== false) throw new Error('Expected petStrollEnabled=false, got ' + conf.petStrollEnabled);
+if (conf.soundsEnabled !== true) throw new Error('Expected soundsEnabled=true, got ' + conf.soundsEnabled);
+if (conf.reducedMotion !== true) throw new Error('Expected reducedMotion=true, got ' + conf.reducedMotion);
+console.log('Issue #73 pet physics settings persisted cleanly with 0600 permissions:', JSON.stringify(conf));
+PET_SETTINGS_CHECK
 fi
 done

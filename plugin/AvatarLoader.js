@@ -683,3 +683,21 @@ function findNewLiveAttentionIds(prevIds, nextIds) {
   }
   return added;
 }
+
+function resolveAnimationDurationMs(manifest, stateKey, fallbackMs) {
+  var fallback = typeof fallbackMs === "number" && fallbackMs > 0 ? fallbackMs : 180;
+  if (!manifest || !manifest.animations || !manifest.animations[stateKey]) {
+    return fallback;
+  }
+  var anim = manifest.animations[stateKey];
+  if (Array.isArray(anim.frameDurations) && anim.frameDurations.length > 0) {
+    var total = 0;
+    for (var i = 0; i < anim.frameDurations.length; i++) {
+      total += anim.frameDurations[i];
+    }
+    return Math.max(120, Math.min(1200, Math.round(total)));
+  }
+  var fps = anim.fps > 0 ? anim.fps : (manifest.fps > 0 ? manifest.fps : 8);
+  var frames = anim.frameCount > 0 ? anim.frameCount : 1;
+  return Math.max(120, Math.min(1200, Math.round((frames * 1000) / fps)));
+}
