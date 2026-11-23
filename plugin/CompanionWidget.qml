@@ -32,10 +32,16 @@ Panel {
   // Presentation snapshot state
   property var snapshot: null
   property string companionState: "stale"
+  property string companionActivityHint: ""
   property string companionSummary: "Offline · Stale"
   property var _knownLiveAttentionIds: []
   property bool _hasSeenConnectedSnapshot: false
   property int chimeTriggerCount: 0
+  property int packSoundCooldownMs: 5000
+  readonly property bool packSoundCooldownActive: packSoundCooldownTimer.running
+  property int packSoundTriggerCount: 0
+  property string lastPackSoundPath: ""
+  property string lastPackSoundState: ""
 
   // Asymmetric navigation & drill-down state
   property string activeTab: "chats"
@@ -169,6 +175,52 @@ Panel {
 
   onSnapshotChanged: evaluateAttentionChime(root.snapshot)
 
+  Timer {
+    id: packSoundCooldownTimer
+    interval: Math.max(0, root.packSoundCooldownMs)
+    repeat: false
+  }
+
+  function runAudioProcess(script, tag, args) {
+    if (Quickshell.env("TOMIGARCHY_DISABLE_AUDIO") === "1") {
+      return
+    }
+    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
+    var cmd = ["bash", "-c", script]
+    if (tag) cmd.push(tag)
+    if (args && args.length > 0) cmd = cmd.concat(args)
+    proc.command = cmd
+    proc.onExited.connect(function() {
+      proc.destroy()
+    })
+    proc.running = true
+  }
+
+  function playAvatarStateSound(stateKey, exactOnly) {
+    var decision = Helpers.shouldPlayPackSound(
+      root.soundsEnabled,
+      root.activeAvatarManifest,
+      stateKey,
+      packSoundCooldownTimer.running,
+      exactOnly === true
+    )
+    if (!decision.play) {
+      return false
+    }
+    if (root.packSoundCooldownMs > 0) {
+      packSoundCooldownTimer.interval = root.packSoundCooldownMs
+      packSoundCooldownTimer.restart()
+    }
+    root.packSoundTriggerCount += 1
+    root.lastPackSoundPath = decision.path
+    root.lastPackSoundState = stateKey
+    var script = 'SOUND="$1"; ' +
+      'if [[ -r "$SOUND" ]] && command -v pw-play >/dev/null 2>&1; then pw-play "$SOUND" >/dev/null 2>&1; ' +
+      'elif [[ -r "$SOUND" ]] && command -v paplay >/dev/null 2>&1; then paplay "$SOUND" >/dev/null 2>&1; fi; true'
+    runAudioProcess(script, "play-avatar-sound", [decision.path])
+    return true
+  }
+
   function evaluateAttentionChime(data) {
     if (!data || !data.engine || data.engine.connected === false) {
       return
@@ -188,19 +240,11 @@ Panel {
 
   function playAttentionChime() {
     root.chimeTriggerCount += 1
-    if (Quickshell.env("TOMIGARCHY_DISABLE_AUDIO") === "1") {
-      return
-    }
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
     var script = 'SOUND="/usr/share/sounds/freedesktop/stereo/bell.oga"; ' +
       'if command -v canberra-gtk-play >/dev/null 2>&1; then canberra-gtk-play -i bell >/dev/null 2>&1; ' +
       'elif [[ -r "$SOUND" ]] && command -v pw-play >/dev/null 2>&1; then pw-play "$SOUND" >/dev/null 2>&1; ' +
       'elif [[ -r "$SOUND" ]] && command -v paplay >/dev/null 2>&1; then paplay "$SOUND" >/dev/null 2>&1; fi; true'
-    proc.command = ["bash", "-c", script]
-    proc.onExited.connect(function() {
-      proc.destroy()
-    })
-    proc.running = true
+    runAudioProcess(script, "", [])
   }
 
   function handleSnapshotMissing() {
@@ -219,6 +263,7 @@ Panel {
       subjects: []
     }
     root.companionState = "stale"
+    root.companionActivityHint = ""
     root.companionSummary = "Offline · Stale"
   }
 
@@ -230,6 +275,7 @@ Panel {
     }
     var prevRevision = root.snapshot && typeof root.snapshot.revision === "number" ? root.snapshot.revision : -1
     root.snapshot = data
+    root.companionActivityHint = Helpers.resolveActivityHint(data)
     root.companionState = Helpers.resolveCompanionState(data)
     root.companionSummary = Helpers.statusSummary(data)
     if (root.selectedChatId !== "" && data.revision !== prevRevision) {
@@ -1044,11 +1090,17 @@ Panel {
     }
 
     CompanionAvatar {
+      id: barAvatar
       anchors.centerIn: parent
       manifest: root.activeAvatarManifest
       stateName: root.companionState
+      activityHint: root.companionActivityHint
+      reducedMotion: root.reducedMotion
       targetSize: root.bar && root.bar.vertical ? Commons.Style.space(24) : Commons.Style.space(26)
       opacity: root.detached ? 0.35 : 1.0
+      onStateSoundTriggered: function(stateKey, exactOnly) {
+        root.playAvatarStateSound(stateKey, exactOnly)
+      }
     }
 
     // Badge showing unread count or detached status

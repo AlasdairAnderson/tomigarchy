@@ -426,10 +426,24 @@ ln -s "$OMARCHY_PATH/shell/Commons" "$TEST_DIR/Commons"
 ln -s "$OMARCHY_PATH/shell/Ui" "$TEST_DIR/Ui"
 cp -r "$REPO_DIR/plugin"/* "$TEST_DIR/"
 
-for fixture in dual_surface_smoke.qml dual_surface_65_smoke.qml pet_physics_73_smoke.qml; do
+for fixture in dual_surface_smoke.qml dual_surface_65_smoke.qml pet_physics_73_smoke.qml choreographer_72_smoke.qml; do
 cp "$REPO_DIR/tests/fixtures/$fixture" "$TEST_DIR/shell.qml"
 rm -f "$TEST_DIR/home/.config/tomigarchy/settings.json" "$TEST_DIR/home/.config/tomigarchy/companion-settings.json"
-rm -f "$TEST_DIR/cli_calls.log"
+rm -f "$TEST_DIR/cli_calls.log" "$TEST_DIR/pw_play_calls.log"
+
+DISABLE_AUDIO_VAL="1"
+if [[ "$fixture" == choreographer_72_smoke.qml ]]; then
+  DISABLE_AUDIO_VAL="0"
+  # Create tiny valid dummy wav files and mock pw-play to verify non-blocking audio subprocess invocation
+  printf 'RIFF\x24\x00\x00\x00WAVEfmt ' > "$TEST_DIR/test-cue.wav"
+  printf 'RIFF\x24\x00\x00\x00WAVEfmt ' > "$TEST_DIR/test-celebrate.wav"
+  cat > "$TEST_DIR/bin/pw-play" <<MOCK_PW
+#!/bin/bash
+printf '%s\n' "\$*" >> "$TEST_DIR/pw_play_calls.log"
+exit 0
+MOCK_PW
+  chmod +x "$TEST_DIR/bin/pw-play"
+fi
 
 display=${WAYLAND_DISPLAY:-wayland-1}
 [[ $display == /* ]] || display="${XDG_RUNTIME_DIR:-/run/user/$UID}/$display"
@@ -441,7 +455,7 @@ env HOME="$TEST_DIR/home" XDG_CONFIG_HOME="$TEST_DIR/home/.config" \
   PATH="$TEST_DIR/bin:$PATH" \
   TOMIGARCHY_PLUGIN_SMOKE_FIXTURE=1 \
   WAYLAND_DISPLAY="$display" QT_QPA_PLATFORM=wayland QT_QPA_PLATFORMTHEME=none \
-  TOMIGARCHY_DISABLE_AUDIO=1 \
+  TOMIGARCHY_DISABLE_AUDIO="$DISABLE_AUDIO_VAL" \
   timeout 25 quickshell -p "$TEST_DIR" --no-color >"$TEST_DIR/log" 2>&1 || status=$?
 
 cat "$TEST_DIR/log"
@@ -578,5 +592,22 @@ if (conf.soundsEnabled !== true) throw new Error('Expected soundsEnabled=true, g
 if (conf.reducedMotion !== true) throw new Error('Expected reducedMotion=true, got ' + conf.reducedMotion);
 console.log('Issue #73 pet physics settings persisted cleanly with 0600 permissions:', JSON.stringify(conf));
 PET_SETTINGS_CHECK
+fi
+
+if [[ "$fixture" == choreographer_72_smoke.qml ]]; then
+echo "=== 5. Verifying Issue #72 PipeWire audio subprocess calls & cooldown ==="
+[[ -f "$TEST_DIR/pw_play_calls.log" ]] || { echo "FAIL: pw-play was not invoked when soundsEnabled=true"; exit 1; }
+PW_CALL_COUNT=$(wc -l < "$TEST_DIR/pw_play_calls.log" | tr -d ' ')
+if [[ "$PW_CALL_COUNT" != "2" ]]; then
+  echo "FAIL: expected exactly 2 pw-play calls (cooldown should suppress the middle call and disabled should spawn 0), got $PW_CALL_COUNT"
+  cat "$TEST_DIR/pw_play_calls.log"
+  exit 1
+fi
+if ! grep -q "test-cue.wav" "$TEST_DIR/pw_play_calls.log"; then
+  echo "FAIL: pw-play log missing expected test-cue.wav path"
+  cat "$TEST_DIR/pw_play_calls.log"
+  exit 1
+fi
+echo "Issue #72 PipeWire audio invocation and 5s cooldown verified ($PW_CALL_COUNT calls)."
 fi
 done

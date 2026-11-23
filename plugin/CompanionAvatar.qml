@@ -7,12 +7,23 @@ Item {
 
   property var manifest: null
   property string stateName: "idle"
+  property string activityHint: ""
+  property bool reducedMotion: false
+  property bool choreographerEnabled: true
+  property var choreoTimings: ({})
   property int targetSize: Commons.Style.space(28)
 
   implicitWidth: targetSize
   implicitHeight: targetSize
 
   property string activeClipState: ""
+  property string pendingSubState: ""
+  property var _lastAnimation: null
+  property int prioritySpringCount: 0
+  property int frameBoundarySwitchCount: 0
+
+  signal stateSoundTriggered(string stateKey, bool exactOnly)
+
   readonly property string effectiveRequestedState: root.activeClipState !== "" ? root.activeClipState : root.stateName
 
   readonly property var currentAnimation: Helpers.resolveAnimation(root.manifest, root.effectiveRequestedState)
@@ -34,6 +45,9 @@ Item {
   readonly property alias spriteSmooth: spriteImage.smooth
   readonly property alias spriteMipmap: spriteImage.mipmap
   readonly property alias viewportFlipScaleX: viewportFlipTransform.xScale
+  readonly property alias viewportSpringScaleY: viewportSpringTransform.yScale
+  readonly property alias viewportOpacity: viewport.opacity
+  readonly property alias springAnimRunning: prioritySpringAnim.running
 
   property int currentFrame: 0
   property bool loopSleeping: false
@@ -50,9 +64,12 @@ Item {
 
   readonly property bool shouldAnimate: root.visible && (root.animLoop
     ? root.totalFrames > 1
-    : (!root.clipCompleted && (root.totalFrames > 1 || root.resolveChainTarget() !== "")))
+    : (!root.clipCompleted && (root.totalFrames > 1 || root.resolveChainTarget() !== "" || choreographer.postWakeTarget !== "")))
 
   function resolveChainTarget() {
+    if (choreographer.postWakeTarget !== "" && root.effectiveRequestedState === "idle:wake") {
+      return choreographer.postWakeTarget
+    }
     if (root.animNext !== "") {
       return root.animNext
     }
@@ -68,25 +85,122 @@ Item {
   }
 
   function resetPlaybackState() {
+    root._lastAnimation = root.currentAnimation
     root.currentFrame = 0
     root.loopSleeping = false
     root.clipCompleted = false
     syncAnimTimer()
   }
 
+  function clearPendingSubState() {
+    subStateDeadlineTimer.stop()
+    root.pendingSubState = ""
+  }
+
+  function resetPrioritySpring() {
+    prioritySpringAnim.stop()
+    viewportSpringTransform.yScale = 1.0
+  }
+
+  function triggerPrioritySpring() {
+    if (root.reducedMotion) {
+      resetPrioritySpring()
+      return
+    }
+    root.prioritySpringCount += 1
+    prioritySpringAnim.restart()
+  }
+
+  function applyClip(nextState) {
+    var prevAnim = root._lastAnimation
+    root.activeClipState = nextState
+    if (!Helpers.sameAnimation(root.currentAnimation, prevAnim)) {
+      resetPlaybackState()
+    } else {
+      syncAnimTimer()
+    }
+  }
+
+  function queueFrameBoundarySubState(nextState) {
+    if (!nextState) return
+    if (nextState === root.effectiveRequestedState) {
+      clearPendingSubState()
+      return
+    }
+    if (!animTimer.running || root.loopSleeping || root.totalFrames <= 1 || !root.visible) {
+      clearPendingSubState()
+      var prev = root.activeClipState
+      applyClip(nextState)
+      if (nextState !== prev && nextState !== "stale") {
+        root.stateSoundTriggered(nextState, true)
+      }
+      return
+    }
+    root.pendingSubState = nextState
+    subStateDeadlineTimer.interval = Math.max(20, choreographer.subStateMaxWaitMs)
+    subStateDeadlineTimer.restart()
+  }
+
+  function commitPendingSubState() {
+    if (root.pendingSubState === "") return false
+    var target = root.pendingSubState
+    var prev = root.activeClipState
+    clearPendingSubState()
+    root.frameBoundarySwitchCount += 1
+    applyClip(target)
+    if (target !== prev && target !== "stale") {
+      root.stateSoundTriggered(target, true)
+    }
+    return true
+  }
+
+  CompanionChoreographer {
+    id: choreographer
+    manifest: root.manifest
+    stateName: root.stateName
+    activityHint: root.activityHint
+    enabled: root.choreographerEnabled
+    timings: root.choreoTimings
+    currentRequestedState: root.effectiveRequestedState
+    pendingSubState: root.pendingSubState
+
+    onImmediateClipRequested: function(stateKey) {
+      root.clearPendingSubState()
+      root.applyClip(stateKey)
+    }
+    onFrameBoundaryClipRequested: function(stateKey) {
+      root.queueFrameBoundarySubState(stateKey)
+    }
+    onPrioritySpringRequested: root.triggerPrioritySpring()
+    onStateSoundTriggered: function(stateKey, exactOnly) {
+      root.stateSoundTriggered(stateKey, exactOnly)
+    }
+  }
+
   onManifestChanged: {
-    root.activeClipState = ""
-    resetPlaybackState()
+    root._lastAnimation = null
+    choreographer.manifest = root.manifest
+    choreographer.syncState(root.stateName, true)
   }
 
   onStateNameChanged: {
-    root.activeClipState = ""
-    resetPlaybackState()
-    stateTransitionAnim.restart()
+    choreographer.syncState(root.stateName, false)
+  }
+
+  onActivityHintChanged: {
+    choreographer.handleActivityHintChanged(root.activityHint)
+  }
+
+  onReducedMotionChanged: {
+    if (root.reducedMotion) {
+      resetPrioritySpring()
+    }
   }
 
   onCurrentAnimationChanged: {
-    resetPlaybackState()
+    if (!Helpers.sameAnimation(root.currentAnimation, root._lastAnimation)) {
+      resetPlaybackState()
+    }
   }
 
   onVisibleChanged: {
@@ -94,13 +208,24 @@ Item {
   }
 
   Component.onCompleted: {
-    syncAnimTimer()
+    choreographer.manifest = root.manifest
+    choreographer.syncState(root.stateName, true)
   }
 
+  // 120ms vertical squash/stretch micro-spring for top-level priority state changes
   SequentialAnimation {
-    id: stateTransitionAnim
-    NumberAnimation { target: viewport; property: "opacity"; to: 0.3; duration: 60; easing.type: Easing.InQuad }
-    NumberAnimation { target: viewport; property: "opacity"; to: 1.0; duration: 120; easing.type: Easing.OutQuad }
+    id: prioritySpringAnim
+    NumberAnimation { target: viewportSpringTransform; property: "yScale"; to: 1.08; duration: 50; easing.type: Easing.OutQuad }
+    NumberAnimation { target: viewportSpringTransform; property: "yScale"; to: 1.0; duration: 70; easing.type: Easing.OutQuad }
+  }
+
+  Timer {
+    id: subStateDeadlineTimer
+    interval: choreographer.subStateMaxWaitMs
+    repeat: false
+    onTriggered: {
+      root.commitPendingSubState()
+    }
   }
 
   Timer {
@@ -109,6 +234,10 @@ Item {
     repeat: false
     onTriggered: {
       if (!root.shouldAnimate) return
+      if (root.pendingSubState !== "") {
+        root.commitPendingSubState()
+        return
+      }
       if (root.currentFrame + 1 < root.totalFrames) {
         root.loopSleeping = false
         root.currentFrame += 1
@@ -118,9 +247,13 @@ Item {
         root.currentFrame = 0
         animTimer.restart()
       } else {
+        if (choreographer.consumePostWakeTarget()) {
+          return
+        }
         var target = root.resolveChainTarget()
         if (target !== "" && target !== root.effectiveRequestedState && (root.animNext !== "" || target !== root.effectiveState)) {
-          root.activeClipState = target
+          root.applyClip(target)
+          choreographer.notifyClipChained(target)
         } else {
           root.clipCompleted = true
         }
@@ -138,12 +271,21 @@ Item {
     visible: spriteImage.status === Image.Ready
     opacity: 1.0
 
-    transform: Scale {
-      id: viewportFlipTransform
-      origin.x: viewport.width / 2
-      origin.y: viewport.height / 2
-      xScale: root.animFlipX ? -1 : 1
-    }
+    transform: [
+      Scale {
+        id: viewportFlipTransform
+        origin.x: viewport.width / 2
+        origin.y: viewport.height / 2
+        xScale: root.animFlipX ? -1 : 1
+      },
+      Scale {
+        id: viewportSpringTransform
+        origin.x: viewport.width / 2
+        origin.y: viewport.height
+        xScale: 1.0
+        yScale: 1.0
+      }
+    ]
 
     readonly property real scaleRatio: Math.min(
       root.targetSize / root.frameWidth,
