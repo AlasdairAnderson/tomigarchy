@@ -6,6 +6,7 @@ import qs.Ui
 import qs.Commons as Commons
 import qs.Commons
 import "AvatarLoader.js" as Helpers
+import "PetPhysics.js" as Physics
 
 Panel {
   id: root
@@ -69,7 +70,14 @@ Panel {
   // Dual surface & user settings state (Docked bar mode vs Detached desktop pet mode)
   readonly property var externalToolKeys: ["terminalCommand", "editorCommand", "fileManagerCommand", "diffCommand"]
   property bool detached: false
+  // soundEnabled: Attention Sound Chime UI toggle (Issue #65).
+  // soundsEnabled: Opt-in avatar pack sound effects setting (Issue #70 / #73).
   property bool soundEnabled: false
+  property bool soundsEnabled: false
+  property bool reducedMotion: false
+  property string petPhysicsMode: "perch"
+  property string petPerchedEdge: "bottom"
+  property bool petStrollEnabled: true
   property string terminalCommand: ""
   property string editorCommand: ""
   property string fileManagerCommand: ""
@@ -77,6 +85,7 @@ Panel {
   property int petX: -1
   property int petY: -1
   property var petScreen: root.screen || (root.bar ? root.bar.screen : null) || (Quickshell.screens && Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
+  readonly property alias petWindowItem: petLoader.item
 
   readonly property string uiFont: bar ? bar.fontFamily : Commons.Style.font.family
   readonly property alias tooltipText: button.tooltipText
@@ -266,6 +275,21 @@ Panel {
       if (conf && typeof conf.soundEnabled === "boolean") {
         root.soundEnabled = conf.soundEnabled
       }
+      if (conf && typeof conf.soundsEnabled === "boolean") {
+        root.soundsEnabled = conf.soundsEnabled
+      }
+      if (conf && typeof conf.reducedMotion === "boolean") {
+        root.reducedMotion = conf.reducedMotion
+      }
+      if (conf && Physics.isValidPetPhysicsMode(conf.petPhysicsMode)) {
+        root.petPhysicsMode = conf.petPhysicsMode
+      }
+      if (conf && Physics.isValidPetPerchedEdge(conf.petPerchedEdge)) {
+        root.petPerchedEdge = conf.petPerchedEdge
+      }
+      if (conf && typeof conf.petStrollEnabled === "boolean") {
+        root.petStrollEnabled = conf.petStrollEnabled
+      }
       for (var k = 0; k < root.externalToolKeys.length; k++) {
         var keyName = root.externalToolKeys[k]
         root[keyName] = (conf && typeof conf[keyName] === "string") ? conf[keyName] : ""
@@ -453,6 +477,11 @@ Panel {
       avatarPack: root.selectedAvatarId,
       detached: root.detached,
       soundEnabled: root.soundEnabled,
+      soundsEnabled: root.soundsEnabled,
+      reducedMotion: root.reducedMotion,
+      petPhysicsMode: Physics.normalizePetPhysicsMode(root.petPhysicsMode),
+      petPerchedEdge: Physics.normalizePetPerchedEdge(root.petPerchedEdge),
+      petStrollEnabled: root.petStrollEnabled,
       terminalCommand: root.terminalCommand,
       editorCommand: root.editorCommand,
       fileManagerCommand: root.fileManagerCommand,
@@ -468,7 +497,7 @@ Panel {
     var updatesPayload = JSON.stringify(updates)
     var fallbackPayload = JSON.stringify(merged)
     var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    var script = 'mkdir -m 700 -p "$(dirname "$0")" 2>/dev/null && ' +
+    var script = 'mkdir -m 700 -p "$(dirname "$0")" 2>/dev/null && chmod 700 "$(dirname "$0")" 2>/dev/null && ' +
       'if command -v node >/dev/null 2>&1; then ' +
       'node -e \'const fs=require("node:fs");const p=process.argv[1],u=JSON.parse(process.argv[2]);let c={};try{const d=JSON.parse(fs.readFileSync(p,"utf8"));if(d&&typeof d==="object"&&!Array.isArray(d))c=d;}catch{}const m=Object.assign({},c,u);const t=p+"."+process.pid+".tmp";fs.writeFileSync(t,JSON.stringify(m)+"\\n",{mode:0o600});fs.renameSync(t,p);\' "$0" "$1"; ' +
       'else (umask 077 && printf \'%s\\n\' "$2" > "$0"); fi'
@@ -480,9 +509,12 @@ Panel {
     proc.running = true
   }
 
-  function updatePetPosition(x, y) {
+  function updatePetPosition(x, y, perchedEdge) {
     root.petX = Math.round(x)
     root.petY = Math.round(y)
+    if (Physics.isValidPetPerchedEdge(perchedEdge)) {
+      root.petPerchedEdge = perchedEdge
+    }
     saveSettings()
   }
 
