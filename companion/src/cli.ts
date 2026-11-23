@@ -1,11 +1,21 @@
 import * as FS from "node:fs";
 import * as Net from "node:net";
-import * as OS from "node:os";
 import * as Path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { discoverAvatarPacks } from "./avatarPack.ts";
-import { createCompanion, formatSubjectKey, normalizeAnswerMap, parseSubjectIdToKey } from "./companion.ts";
+import {
+  createCompanion,
+  formatSubjectKey,
+  normalizeAnswerMap,
+  normalizeHistoricalLimit,
+  parseSubjectIdToKey,
+} from "./companion.ts";
+import {
+  resolveDefaultScratchWorkspaceDir,
+  resolveHomeDir,
+  resolveXdgBaseDir,
+} from "./paths.ts";
 import {
   isValidDirectory,
   resolveAndValidateWorkspaceDirectory,
@@ -17,8 +27,10 @@ import {
 import {
   APPROVAL_DECISIONS,
   COMPANION_RUNTIME_MODES,
+  START_THREAD_MODES,
   isApprovalDecision,
   isCompanionRuntimeMode,
+  isStartThreadMode,
   type ApprovalDecision,
   type CompanionCommandResult,
   type CompanionProviderSetupMode,
@@ -29,6 +41,7 @@ import {
   type PromptDeliveryMode,
   type ProviderInstanceEnvironmentEntry,
   type ProviderTarget,
+  type StartThreadMode,
   type SubjectKey,
 } from "./types.ts";
 
@@ -46,16 +59,17 @@ export function resolveXdgPaths(): {
   runtimeDir: string;
   snapshotPath: string;
   statePath: string;
+  scratchWorkspaceDir: string;
   companionSettingsPath: string;
   socketPath: string;
   userAvatarsDir: string;
   bundledAvatarsDir: string;
 } {
-  const home = process.env.HOME ?? OS.homedir();
-  const configHome = process.env.XDG_CONFIG_HOME ?? Path.join(home, ".config");
-  const dataHome = process.env.XDG_DATA_HOME ?? Path.join(home, ".local", "share");
-  const stateHome = process.env.XDG_STATE_HOME ?? Path.join(home, ".local", "state");
-  const runtimeHome = process.env.XDG_RUNTIME_DIR ?? stateHome;
+  const home = resolveHomeDir();
+  const configHome = resolveXdgBaseDir(process.env.XDG_CONFIG_HOME, Path.join(home, ".config"));
+  const dataHome = resolveXdgBaseDir(process.env.XDG_DATA_HOME, Path.join(home, ".local", "share"));
+  const stateHome = resolveXdgBaseDir(process.env.XDG_STATE_HOME, Path.join(home, ".local", "state"));
+  const runtimeHome = resolveXdgBaseDir(process.env.XDG_RUNTIME_DIR, stateHome);
 
   const configDir = Path.join(configHome, "tomigarchy");
   const dataDir = Path.join(dataHome, "tomigarchy");
@@ -64,6 +78,7 @@ export function resolveXdgPaths(): {
 
   const snapshotPath = Path.join(stateDir, "snapshot.json");
   const statePath = Path.join(stateDir, "companion.json");
+  const scratchWorkspaceDir = resolveDefaultScratchWorkspaceDir({ stateDir });
   // Kept separate from T3 Engine's schema-enforced settings.json
   const companionSettingsPath = Path.join(configDir, "companion-settings.json");
   const socketPath = Path.join(runtimeDir, "companion.sock");
@@ -83,6 +98,7 @@ export function resolveXdgPaths(): {
     runtimeDir,
     snapshotPath,
     statePath,
+    scratchWorkspaceDir,
     companionSettingsPath,
     socketPath,
     userAvatarsDir,
@@ -119,8 +135,27 @@ export function parseSubjectKeyFromRequest(req: { subjectId?: unknown }): Subjec
   return key;
 }
 
+function resolveStartWorkspaceCwd(
+  mode: StartThreadMode | undefined,
+  rawCwd: string,
+): { ok: true; cwd?: string } | { ok: false; error: string } {
+  if (mode === "blank") {
+    return { ok: true };
+  }
+  const candidate = rawCwd || (mode === "same-as-last" ? "" : process.cwd());
+  if (!candidate) {
+    return { ok: true };
+  }
+  const dirCheck = resolveAndValidateWorkspaceDirectory(candidate);
+  if (!dirCheck.ok) {
+    return dirCheck;
+  }
+  return { ok: true, cwd: dirCheck.path };
+}
+
 export function decodeStartRequest(req: Record<string, unknown>): {
-  cwd: string;
+  mode?: StartThreadMode;
+  cwd?: string;
   prompt: string;
   title?: string;
   providerId?: string;
@@ -128,7 +163,21 @@ export function decodeStartRequest(req: Record<string, unknown>): {
   runtimeMode?: CompanionRuntimeMode;
   model?: string;
 } {
-  const resolvedCwd = validateWorkspaceDirectory(String(req.cwd || process.cwd()));
+  let mode: StartThreadMode | undefined;
+  if (req.mode !== undefined && req.mode !== null && req.mode !== "") {
+    const rawMode = readTrimmedString(req.mode);
+    if (!isStartThreadMode(rawMode)) {
+      throw new Error("invalid_start_mode");
+    }
+    mode = rawMode;
+  }
+
+  const cwdCheck = resolveStartWorkspaceCwd(mode, readTrimmedString(req.cwd));
+  if (!cwdCheck.ok) {
+    throw new Error(cwdCheck.error);
+  }
+  const resolvedCwd = cwdCheck.cwd;
+
   const providerId = readTrimmedString(req.providerId);
   if (req.providerInstanceId !== undefined && req.providerInstanceId !== null) {
     if (readTrimmedString(req.providerInstanceId).length === 0) {
@@ -146,7 +195,8 @@ export function decodeStartRequest(req: Record<string, unknown>): {
   }
   const model = readTrimmedString(req.model);
   return {
-    cwd: resolvedCwd,
+    ...(mode !== undefined ? { mode } : {}),
+    ...(resolvedCwd !== undefined ? { cwd: resolvedCwd } : {}),
     prompt: String(req.prompt || ""),
     ...(req.title ? { title: String(req.title) } : {}),
     ...(providerId ? { providerId } : {}),
@@ -249,6 +299,18 @@ export function decodeGetHistoryRequest(req: Record<string, unknown>): {
   };
 }
 
+export function decodeSearchHistoricalRequest(req: Record<string, unknown>): {
+  query?: string;
+  limit?: number;
+} {
+  const query = typeof req.query === "string" ? req.query.trim() : "";
+  const limit = normalizeHistoricalLimit(req.limit);
+  return {
+    ...(query.length > 0 ? { query } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+  };
+}
+
 export function decodeGetDetailRequest(req: Record<string, unknown>): GetThreadDetailInput {
   const subjectKey = parseSubjectKeyFromRequest(req);
   const itemId = typeof req.itemId === "string" ? req.itemId.trim() : "";
@@ -283,7 +345,6 @@ export function decodeOpenDiffRequest(req: Record<string, unknown>): {
   const subjectKey = parseSubjectKeyFromRequest(req);
   return { subjectKey };
 }
-
 function readTrimmedString(value: unknown): string {
   return value == null ? "" : String(value).trim();
 }
@@ -733,11 +794,12 @@ export function createDaemonSocketServer(companion: ReturnType<typeof createComp
             const decoded = decodeStartRequest(req);
             return companion.dispatch({
               type: "start",
+              ...(decoded.mode !== undefined ? { mode: decoded.mode } : {}),
               ...(decoded.providerId !== undefined ? { providerId: decoded.providerId } : {}),
               ...(decoded.providerInstanceId !== undefined
                 ? { providerInstanceId: decoded.providerInstanceId }
                 : {}),
-              cwd: decoded.cwd,
+              ...(decoded.cwd !== undefined ? { cwd: decoded.cwd } : {}),
               prompt: decoded.prompt,
               ...(decoded.title !== undefined ? { title: decoded.title } : {}),
               ...(decoded.runtimeMode !== undefined ? { runtimeMode: decoded.runtimeMode } : {}),
@@ -852,6 +914,14 @@ export function createDaemonSocketServer(companion: ReturnType<typeof createComp
           const decoded = decodeGetHistoryRequest(req);
           const history = await companion.getHistory(decoded);
           socket.write(JSON.stringify({ ok: true, history }) + "\n");
+        } else if (req.command === "searchHistorical") {
+          const decoded = decodeSearchHistoricalRequest(req);
+          const historical = companion.searchHistoricalThreads(decoded);
+          socket.write(JSON.stringify({ ok: true, historical }) + "\n");
+        } else if (req.command === "getNewThreadContext") {
+          const decoded = decodeSearchHistoricalRequest(req);
+          const context = companion.getNewThreadContext(decoded);
+          socket.write(JSON.stringify({ ok: true, context }) + "\n");
         } else if (req.command === "getDetail") {
           const decoded = decodeGetDetailRequest(req);
           const detail = await companion.getDetail(decoded);
@@ -892,6 +962,7 @@ export async function runDaemon(): Promise<void> {
         stateFile: paths.statePath,
         snapshotFile: paths.snapshotPath,
         settingsFile: paths.companionSettingsPath,
+        scratchWorkspaceDir: paths.scratchWorkspaceDir,
       },
     });
     companion = runtime.companion;
@@ -901,6 +972,7 @@ export async function runDaemon(): Promise<void> {
       stateFile: paths.statePath,
       snapshotFile: paths.snapshotPath,
       settingsFile: paths.companionSettingsPath,
+      scratchWorkspaceDir: paths.scratchWorkspaceDir,
     });
   }
 
@@ -975,7 +1047,8 @@ export async function runCli(args: string[]): Promise<void> {
     }
 
     case "start": {
-      let workspace = process.cwd();
+      let workspace: string | undefined;
+      let mode: StartThreadMode | undefined;
       let prompt = "";
       let title: string | undefined;
       let providerId: string | undefined;
@@ -986,8 +1059,22 @@ export async function runCli(args: string[]): Promise<void> {
       for (let i = 1; i < args.length; i++) {
         const arg = args[i];
         if (!arg) continue;
-        if (arg.startsWith("--workspace=")) {
-          workspace = arg.slice("--workspace=".length);
+        if (arg === "--blank") {
+          mode = "blank";
+        } else if (arg === "--same-as-last") {
+          mode = "same-as-last";
+        } else if (arg.startsWith("--mode=")) {
+          const val = arg.slice("--mode=".length).trim();
+          if (!isStartThreadMode(val)) {
+            console.error(
+              `Invalid start mode "${val}". Expected one of: ${START_THREAD_MODES.join(", ")}`,
+            );
+            process.exit(1);
+          }
+          mode = val;
+        } else if (arg.startsWith("--workspace=")) {
+          const val = arg.slice("--workspace=".length).trim();
+          if (val) workspace = val;
         } else if (arg.startsWith("--prompt=")) {
           prompt = arg.slice("--prompt=".length);
         } else if (arg.startsWith("--title=")) {
@@ -1015,15 +1102,17 @@ export async function runCli(args: string[]): Promise<void> {
         }
       }
 
-      const dirCheck = resolveAndValidateWorkspaceDirectory(workspace);
-      if (!dirCheck.ok) {
-        console.error(dirCheck.error);
+      const cwdCheck = resolveStartWorkspaceCwd(mode, workspace ?? "");
+      if (!cwdCheck.ok) {
+        console.error(cwdCheck.error);
         process.exit(1);
       }
+      const resolvedCwd = cwdCheck.cwd;
 
       await executeSocketCommand(paths.socketPath, {
         command: "start",
-        cwd: dirCheck.path,
+        ...(mode !== undefined ? { mode } : {}),
+        ...(resolvedCwd !== undefined ? { cwd: resolvedCwd } : {}),
         prompt,
         ...(title !== undefined ? { title } : {}),
         ...(providerId ? { providerId } : {}),
@@ -1189,6 +1278,39 @@ export async function runCli(args: string[]): Promise<void> {
       break;
     }
 
+    case "historical":
+    case "new-thread-context": {
+      let query = "";
+      let limit: number | undefined;
+      const positional: string[] = [];
+      for (let i = 1; i < args.length; i++) {
+        const arg = args[i];
+        if (!arg) continue;
+        if (arg.startsWith("--query=")) {
+          query = arg.slice("--query=".length).trim();
+        } else if (arg.startsWith("--limit=")) {
+          const rawLimit = arg.slice("--limit=".length).trim();
+          try {
+            limit = normalizeHistoricalLimit(rawLimit);
+          } catch {
+            console.error(`Invalid limit "${rawLimit}". Expected a positive number.`);
+            process.exit(1);
+          }
+        } else if (!arg.startsWith("-")) {
+          positional.push(arg);
+        }
+      }
+      if (!query && positional.length > 0) {
+        query = positional.join(" ").trim();
+      }
+      await executeSocketCommand(paths.socketPath, {
+        command: command === "new-thread-context" ? "getNewThreadContext" : "searchHistorical",
+        ...(query ? { query } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+      });
+      break;
+    }
+
     case "detail": {
       const subjectId = requireCliSubjectId(
         args[1],
@@ -1284,12 +1406,14 @@ export async function runCli(args: string[]): Promise<void> {
 Commands:
   serve, daemon                           Run the Tomigarchy daemon in the foreground
   acknowledge <subjectId>                 Acknowledge an unread outcome for a watched chat
-  start [--workspace=DIR] [--prompt=TEXT] [--provider=ID] [--instance=ID] [--runtime-mode=MODE] [--model=MODEL] Start a new managed chat
+  start [--same-as-last|--blank|--workspace=DIR] [--prompt=TEXT] [--provider=ID] [--instance=ID] [--runtime-mode=MODE] [--model=MODEL] Start a new managed chat
   prompt <subjectId> <message>            Send a prompt, steer, or queued follow-up to a managed chat
   stop <subjectId>                        Stop an active run on a running chat
   approve <subjectId> <reqId> <turnId>    Submit an approval decision (accept|acceptForSession|decline|cancel)
   answer <subjectId> <reqId> <turnId> <answer> [--question-id=ID] Answer a user question
   resume <subjectId> [message]            Resume an imported historical chat
+  historical [--query=TEXT] [--limit=N]   Search recent historical chats by title or workspace
+  new-thread-context [--query=TEXT]       Fetch last launch config, scratch workspace, and recent historical chats
   provider list                           Show configured provider instances and status
   provider create|upsert <id> --provider=DRIVER [--label=NAME] [--env=K=V] Create or update a provider instance
   provider remove <id>                    Remove a provider instance

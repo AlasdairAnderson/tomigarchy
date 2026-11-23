@@ -864,3 +864,54 @@ function formatDesktopNotification(tier, event) {
     body: summaryText !== "" ? summaryText : "Turn failed"
   };
 }
+
+function resolveAnimationDurationMs(manifest, stateKey, fallbackMs) {
+  var fallback = typeof fallbackMs === "number" && fallbackMs > 0 ? fallbackMs : 180;
+  if (!manifest || !manifest.animations || !manifest.animations[stateKey]) {
+    return fallback;
+  }
+  var anim = manifest.animations[stateKey];
+  if (Array.isArray(anim.frameDurations) && anim.frameDurations.length > 0) {
+    var total = 0;
+    for (var i = 0; i < anim.frameDurations.length; i++) {
+      total += anim.frameDurations[i];
+    }
+    return Math.max(120, Math.min(1200, Math.round(total)));
+  }
+  var fps = anim.fps > 0 ? anim.fps : (manifest.fps > 0 ? manifest.fps : 8);
+  var frames = anim.frameCount > 0 ? anim.frameCount : 1;
+  return Math.max(120, Math.min(1200, Math.round((frames * 1000) / fps)));
+}
+
+function normalizeLastLaunchConfig(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  var cwd = typeof raw.cwd === "string" ? raw.cwd.trim() : "";
+  var providerId = typeof raw.providerId === "string" ? raw.providerId.trim() : "";
+  if (!cwd || !providerId) return null;
+  var projectTitle = typeof raw.projectTitle === "string" ? raw.projectTitle.trim() : "";
+  var providerInstanceId = typeof raw.providerInstanceId === "string" ? raw.providerInstanceId.trim() : "";
+  var model = typeof raw.model === "string" ? raw.model.trim() : "";
+  return {
+    cwd: cwd,
+    projectTitle: projectTitle,
+    providerId: providerId,
+    providerInstanceId: providerInstanceId,
+    model: model
+  };
+}
+
+function formatLaunchSummary(lastLaunch) {
+  var cfg = normalizeLastLaunchConfig(lastLaunch);
+  if (!cfg) return "";
+  var parts = [];
+  if (cfg.projectTitle) {
+    parts.push(cfg.projectTitle);
+  } else {
+    var segs = cfg.cwd.replace(/\/+$/, "").split("/");
+    parts.push(segs[segs.length - 1] || cfg.cwd);
+  }
+  var provBadge = formatProviderBadge(cfg.providerId, cfg.providerInstanceId);
+  if (provBadge) parts.push(provBadge);
+  if (cfg.model) parts.push(cfg.model);
+  return parts.join(" · ");
+}
