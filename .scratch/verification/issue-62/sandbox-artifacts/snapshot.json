@@ -1,0 +1,529 @@
+{
+  "schemaVersion": 1,
+  "revision": 41,
+  "generatedAt": "2026-11-23T19:11:56.055Z",
+  "engine": {
+    "mode": "managed-headless",
+    "connected": true,
+    "endpoint": "http://127.0.0.1:45239/",
+    "environmentId": "bb30d4a7-861e-4df1-b8f3-46f6f8b88404",
+    "diagnostic": "Connected",
+    "providers": [
+      {
+        "instanceId": "codex",
+        "providerId": "codex",
+        "label": "Codex",
+        "setupMode": "existing",
+        "status": "ready",
+        "authMethod": "api_key",
+        "accountLabel": "OpenAI API Key"
+      },
+      {
+        "instanceId": "claudeAgent",
+        "providerId": "claudeAgent",
+        "label": "Claude",
+        "setupMode": "existing",
+        "status": "error",
+        "authMethod": "cli",
+        "accountLabel": "Claude",
+        "message": "Claude Agent CLI is installed but failed to run."
+      },
+      {
+        "instanceId": "cursor",
+        "providerId": "cursor",
+        "label": "Cursor",
+        "setupMode": "existing",
+        "status": "unconfigured",
+        "authMethod": "cli",
+        "accountLabel": "Cursor",
+        "message": "Cursor is disabled in T3 Code settings."
+      },
+      {
+        "instanceId": "grok",
+        "providerId": "grok",
+        "label": "Grok",
+        "setupMode": "existing",
+        "status": "unconfigured",
+        "authMethod": "cli",
+        "accountLabel": "Grok",
+        "message": "Grok is disabled in T3 Code settings."
+      },
+      {
+        "instanceId": "opencode",
+        "providerId": "opencode",
+        "label": "OpenCode",
+        "setupMode": "existing",
+        "status": "unconfigured",
+        "authMethod": "cli",
+        "accountLabel": "OpenCode",
+        "message": "OpenCode is disabled in T3 Code settings."
+      },
+      {
+        "instanceId": "antigravity",
+        "providerId": "antigravity",
+        "label": "Antigravity",
+        "setupMode": "existing",
+        "status": "unconfigured",
+        "authMethod": "cli",
+        "accountLabel": "Antigravity",
+        "message": "Antigravity is disabled in T3 Code settings."
+      },
+      {
+        "instanceId": "fx",
+        "providerId": "fx",
+        "label": "fx",
+        "setupMode": "existing",
+        "status": "unconfigured",
+        "authMethod": "cli",
+        "accountLabel": "fx",
+        "message": "fx is disabled in T3 Code settings."
+      },
+      {
+        "instanceId": "kiro",
+        "providerId": "kiro",
+        "label": "Kiro",
+        "setupMode": "existing",
+        "status": "unconfigured",
+        "authMethod": "cli",
+        "accountLabel": "Kiro",
+        "message": "Kiro is disabled in T3 Code settings."
+      },
+      {
+        "instanceId": "muse",
+        "providerId": "muse",
+        "label": "Muse Code",
+        "setupMode": "existing",
+        "status": "unconfigured",
+        "authMethod": "cli",
+        "accountLabel": "Muse Code",
+        "message": "Muse Code is disabled in T3 Code settings."
+      },
+      {
+        "instanceId": "pi",
+        "providerId": "pi",
+        "label": "Pi",
+        "setupMode": "existing",
+        "status": "unconfigured",
+        "authMethod": "cli",
+        "accountLabel": "Pi",
+        "message": "Pi is disabled in T3 Code settings."
+      }
+    ]
+  },
+  "aggregate": {
+    "priority": "attention",
+    "freshness": "current",
+    "hasStaleSubjects": false,
+    "hasUnknownSubjects": false,
+    "counts": {
+      "total": 10,
+      "attention": 5,
+      "failed": 3,
+      "unreadOutcome": 5,
+      "running": 5,
+      "idle": 5,
+      "stale": 0,
+      "unknown": 0
+    }
+  },
+  "subjects": [
+    {
+      "schemaVersion": 1,
+      "id": "bb30d4a7-861e-4df1-b8f3-46f6f8b88404:agent-thread:codex:codex:7499bc42-d62b-4181-a6f3-548cf54a1578",
+      "key": {
+        "environmentId": "bb30d4a7-861e-4df1-b8f3-46f6f8b88404",
+        "kind": "agent-thread",
+        "providerId": "codex",
+        "providerInstanceId": "codex",
+        "nativeId": "7499bc42-d62b-4181-a6f3-548cf54a1578"
+      },
+      "kind": "agent-thread",
+      "coverage": "managed",
+      "freshness": "current",
+      "execution": "running",
+      "currentTurnId": "run:thread:7499bc42-d62b-4181-a6f3-548cf54a1578:ordinal:1",
+      "attention": [
+        {
+          "id": "runtime-request:provider:codex:provider-turn:provider-turn%3Aprovider%3Acodex%3Anative-turn%3Afake-turn-1-7a2489:native-request:cmd_011f1964:80f22caa-72fe-47b3-ab82-250c7185075d",
+          "requestId": "runtime-request:provider:codex:provider-turn:provider-turn%3Aprovider%3Acodex%3Anative-turn%3Afake-turn-1-7a2489:native-request:cmd_011f1964:80f22caa-72fe-47b3-ab82-250c7185075d",
+          "kind": "approval",
+          "turnId": "run:thread:7499bc42-d62b-4181-a6f3-548cf54a1578:ordinal:1",
+          "live": true,
+          "summary": "Approval required (command)",
+          "operation": "command",
+          "resource": "Companion thread",
+          "scope": "permission",
+          "prompt": "Verification Sandbox approval check",
+          "choices": [
+            {
+              "id": "accept",
+              "label": "Approve"
+            },
+            {
+              "id": "acceptForSession",
+              "label": "Approve for Chat"
+            },
+            {
+              "id": "decline",
+              "label": "Deny"
+            }
+          ]
+        }
+      ],
+      "capabilities": [
+        "prompt",
+        "stop",
+        "approve"
+      ],
+      "title": "Companion thread",
+      "workspaceLabel": "t3-73261d2c-7fd44a6a2531b0e9",
+      "observedAt": "2026-11-23T19:11:17.316Z"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "bb30d4a7-861e-4df1-b8f3-46f6f8b88404:agent-thread:codex:codex:2d29cac9-c1ea-4345-94bd-f60a3c426d84",
+      "key": {
+        "environmentId": "bb30d4a7-861e-4df1-b8f3-46f6f8b88404",
+        "kind": "agent-thread",
+        "providerId": "codex",
+        "providerInstanceId": "codex",
+        "nativeId": "2d29cac9-c1ea-4345-94bd-f60a3c426d84"
+      },
+      "kind": "agent-thread",
+      "coverage": "managed",
+      "freshness": "current",
+      "execution": "running",
+      "currentTurnId": "run:thread:2d29cac9-c1ea-4345-94bd-f60a3c426d84:ordinal:1",
+      "attention": [
+        {
+          "id": "runtime-request:provider:codex:provider-turn:provider-turn%3Aprovider%3Acodex%3Anative-turn%3Afake-turn-2-b30b92:native-request:ask_8e2a74d8:2c9a2a9b-245b-4415-a5f2-4419f1cebbcd",
+          "requestId": "runtime-request:provider:codex:provider-turn:provider-turn%3Aprovider%3Acodex%3Anative-turn%3Afake-turn-2-b30b92:native-request:ask_8e2a74d8:2c9a2a9b-245b-4415-a5f2-4419f1cebbcd",
+          "kind": "answer",
+          "turnId": "run:thread:2d29cac9-c1ea-4345-94bd-f60a3c426d84:ordinal:1",
+          "live": true,
+          "summary": "Sandbox Question",
+          "operation": "user_input",
+          "resource": "Companion thread",
+          "scope": "turn",
+          "prompt": "Which port should the sandbox service use?",
+          "choices": [
+            {
+              "id": "5432",
+              "label": "5432"
+            },
+            {
+              "id": "8080",
+              "label": "8080"
+            }
+          ],
+          "questionId": "target_port",
+          "questionHeader": "Sandbox Question"
+        }
+      ],
+      "capabilities": [
+        "prompt",
+        "stop",
+        "answer"
+      ],
+      "title": "Companion thread",
+      "workspaceLabel": "t3-73261d2c-7fd44a6a2531b0e9",
+      "observedAt": "2026-11-23T19:11:19.869Z"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "bb30d4a7-861e-4df1-b8f3-46f6f8b88404:agent-thread:codex:codex:8cdcbebc-24dd-4d70-8e23-e1bfa3544a90",
+      "key": {
+        "environmentId": "bb30d4a7-861e-4df1-b8f3-46f6f8b88404",
+        "kind": "agent-thread",
+        "providerId": "codex",
+        "providerInstanceId": "codex",
+        "nativeId": "8cdcbebc-24dd-4d70-8e23-e1bfa3544a90"
+      },
+      "kind": "agent-thread",
+      "coverage": "managed",
+      "freshness": "current",
+      "execution": "running",
+      "currentTurnId": "run:thread:8cdcbebc-24dd-4d70-8e23-e1bfa3544a90:ordinal:1",
+      "attention": [
+        {
+          "id": "runtime-request:provider:codex:provider-turn:provider-turn%3Aprovider%3Acodex%3Anative-turn%3Afake-turn-3-cf5900:native-request:cmd_9e79e68a:3c11a0e9-968a-4afc-8a70-6c10497f66f0",
+          "requestId": "runtime-request:provider:codex:provider-turn:provider-turn%3Aprovider%3Acodex%3Anative-turn%3Afake-turn-3-cf5900:native-request:cmd_9e79e68a:3c11a0e9-968a-4afc-8a70-6c10497f66f0",
+          "kind": "approval",
+          "turnId": "run:thread:8cdcbebc-24dd-4d70-8e23-e1bfa3544a90:ordinal:1",
+          "live": true,
+          "summary": "Approval required (command)",
+          "operation": "command",
+          "resource": "Companion thread",
+          "scope": "permission",
+          "prompt": "Verification Sandbox approval check",
+          "choices": [
+            {
+              "id": "accept",
+              "label": "Approve"
+            },
+            {
+              "id": "acceptForSession",
+              "label": "Approve for Chat"
+            },
+            {
+              "id": "decline",
+              "label": "Deny"
+            }
+          ]
+        }
+      ],
+      "capabilities": [
+        "prompt",
+        "stop",
+        "approve"
+      ],
+      "title": "Companion thread",
+      "workspaceLabel": "t3-73261d2c-7fd44a6a2531b0e9",
+      "observedAt": "2026-11-23T19:11:22.656Z"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "bb30d4a7-861e-4df1-b8f3-46f6f8b88404:agent-thread:codex:codex:3cb82b51-056b-493f-9100-f31fe89f26ed",
+      "key": {
+        "environmentId": "bb30d4a7-861e-4df1-b8f3-46f6f8b88404",
+        "kind": "agent-thread",
+        "providerId": "codex",
+        "providerInstanceId": "codex",
+        "nativeId": "3cb82b51-056b-493f-9100-f31fe89f26ed"
+      },
+      "kind": "agent-thread",
+      "coverage": "managed",
+      "freshness": "current",
+      "execution": "idle",
+      "attention": [],
+      "unreadOutcome": {
+        "turnId": "run:thread:3cb82b51-056b-493f-9100-f31fe89f26ed:ordinal:1",
+        "result": "failed",
+        "unread": true
+      },
+      "capabilities": [
+        "prompt",
+        "acknowledge"
+      ],
+      "title": "Companion thread",
+      "workspaceLabel": "t3-73261d2c-7fd44a6a2531b0e9",
+      "observedAt": "2026-11-23T19:11:25.427Z"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "bb30d4a7-861e-4df1-b8f3-46f6f8b88404:agent-thread:codex:codex:2f21f883-2474-4e43-bd72-c74154247a22",
+      "key": {
+        "environmentId": "bb30d4a7-861e-4df1-b8f3-46f6f8b88404",
+        "kind": "agent-thread",
+        "providerId": "codex",
+        "providerInstanceId": "codex",
+        "nativeId": "2f21f883-2474-4e43-bd72-c74154247a22"
+      },
+      "kind": "agent-thread",
+      "coverage": "managed",
+      "freshness": "current",
+      "execution": "idle",
+      "attention": [],
+      "unreadOutcome": {
+        "turnId": "run:thread:2f21f883-2474-4e43-bd72-c74154247a22:ordinal:1",
+        "result": "completed",
+        "unread": true
+      },
+      "capabilities": [
+        "prompt",
+        "acknowledge"
+      ],
+      "title": "Companion thread",
+      "workspaceLabel": "t3-73261d2c-7fd44a6a2531b0e9",
+      "observedAt": "2026-11-23T19:11:29.899Z"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "bb30d4a7-861e-4df1-b8f3-46f6f8b88404:agent-thread:codex:codex:4064d321-c538-4ed7-8621-5899557e76b1",
+      "key": {
+        "environmentId": "bb30d4a7-861e-4df1-b8f3-46f6f8b88404",
+        "kind": "agent-thread",
+        "providerId": "codex",
+        "providerInstanceId": "codex",
+        "nativeId": "4064d321-c538-4ed7-8621-5899557e76b1"
+      },
+      "kind": "agent-thread",
+      "coverage": "managed",
+      "freshness": "current",
+      "execution": "idle",
+      "attention": [],
+      "unreadOutcome": {
+        "turnId": "run:thread:4064d321-c538-4ed7-8621-5899557e76b1:ordinal:1",
+        "result": "failed",
+        "unread": true
+      },
+      "capabilities": [
+        "prompt",
+        "acknowledge"
+      ],
+      "title": "Companion thread",
+      "workspaceLabel": "t3-73261d2c-7fd44a6a2531b0e9",
+      "observedAt": "2026-11-23T19:11:34.640Z"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "bb30d4a7-861e-4df1-b8f3-46f6f8b88404:agent-thread:codex:codex:4f1223b5-70ce-4da3-985b-df1894f8eb3a",
+      "key": {
+        "environmentId": "bb30d4a7-861e-4df1-b8f3-46f6f8b88404",
+        "kind": "agent-thread",
+        "providerId": "codex",
+        "providerInstanceId": "codex",
+        "nativeId": "4f1223b5-70ce-4da3-985b-df1894f8eb3a"
+      },
+      "kind": "agent-thread",
+      "coverage": "managed",
+      "freshness": "current",
+      "execution": "running",
+      "currentTurnId": "run:thread:4f1223b5-70ce-4da3-985b-df1894f8eb3a:ordinal:1",
+      "attention": [
+        {
+          "id": "runtime-request:provider:codex:provider-turn:provider-turn%3Aprovider%3Acodex%3Anative-turn%3Afake-turn-7-7f10c4:native-request:cmd_97cbd14f:28dce8c3-2b26-4350-b9de-21a78ea5095a",
+          "requestId": "runtime-request:provider:codex:provider-turn:provider-turn%3Aprovider%3Acodex%3Anative-turn%3Afake-turn-7-7f10c4:native-request:cmd_97cbd14f:28dce8c3-2b26-4350-b9de-21a78ea5095a",
+          "kind": "approval",
+          "turnId": "run:thread:4f1223b5-70ce-4da3-985b-df1894f8eb3a:ordinal:1",
+          "live": true,
+          "summary": "Approval required (command)",
+          "operation": "command",
+          "resource": "Companion thread",
+          "scope": "permission",
+          "prompt": "Verification Sandbox approval check",
+          "choices": [
+            {
+              "id": "accept",
+              "label": "Approve"
+            },
+            {
+              "id": "acceptForSession",
+              "label": "Approve for Chat"
+            },
+            {
+              "id": "decline",
+              "label": "Deny"
+            }
+          ]
+        }
+      ],
+      "capabilities": [
+        "prompt",
+        "stop",
+        "approve"
+      ],
+      "title": "Companion thread",
+      "workspaceLabel": "t3-73261d2c-7fd44a6a2531b0e9",
+      "observedAt": "2026-11-23T19:11:41.034Z"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "bb30d4a7-861e-4df1-b8f3-46f6f8b88404:agent-thread:codex:codex:c6eb75c6-b6a3-49ba-9c0c-29ddc3934ce1",
+      "key": {
+        "environmentId": "bb30d4a7-861e-4df1-b8f3-46f6f8b88404",
+        "kind": "agent-thread",
+        "providerId": "codex",
+        "providerInstanceId": "codex",
+        "nativeId": "c6eb75c6-b6a3-49ba-9c0c-29ddc3934ce1"
+      },
+      "kind": "agent-thread",
+      "coverage": "managed",
+      "freshness": "current",
+      "execution": "idle",
+      "attention": [],
+      "unreadOutcome": {
+        "turnId": "run:thread:c6eb75c6-b6a3-49ba-9c0c-29ddc3934ce1:ordinal:1",
+        "result": "completed",
+        "unread": true
+      },
+      "capabilities": [
+        "prompt",
+        "acknowledge"
+      ],
+      "title": "Companion thread",
+      "workspaceLabel": "t3-73261d2c-7fd44a6a2531b0e9",
+      "observedAt": "2026-11-23T19:11:47.161Z"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "bb30d4a7-861e-4df1-b8f3-46f6f8b88404:agent-thread:codex:codex:17b97fe4-0e21-4577-80d2-5fa89d1b5b02",
+      "key": {
+        "environmentId": "bb30d4a7-861e-4df1-b8f3-46f6f8b88404",
+        "kind": "agent-thread",
+        "providerId": "codex",
+        "providerInstanceId": "codex",
+        "nativeId": "17b97fe4-0e21-4577-80d2-5fa89d1b5b02"
+      },
+      "kind": "agent-thread",
+      "coverage": "managed",
+      "freshness": "current",
+      "execution": "running",
+      "currentTurnId": "run:thread:17b97fe4-0e21-4577-80d2-5fa89d1b5b02:ordinal:1",
+      "attention": [
+        {
+          "id": "runtime-request:provider:codex:provider-turn:provider-turn%3Aprovider%3Acodex%3Anative-turn%3Afake-turn-9-0a6c69:native-request:cmd_22ca279b:7ece97b6-359d-4b1e-a72c-7aec4a179ac3",
+          "requestId": "runtime-request:provider:codex:provider-turn:provider-turn%3Aprovider%3Acodex%3Anative-turn%3Afake-turn-9-0a6c69:native-request:cmd_22ca279b:7ece97b6-359d-4b1e-a72c-7aec4a179ac3",
+          "kind": "approval",
+          "turnId": "run:thread:17b97fe4-0e21-4577-80d2-5fa89d1b5b02:ordinal:1",
+          "live": true,
+          "summary": "Approval required (command)",
+          "operation": "command",
+          "resource": "Companion thread",
+          "scope": "permission",
+          "prompt": "Verification Sandbox approval check",
+          "choices": [
+            {
+              "id": "accept",
+              "label": "Approve"
+            },
+            {
+              "id": "acceptForSession",
+              "label": "Approve for Chat"
+            },
+            {
+              "id": "decline",
+              "label": "Deny"
+            }
+          ]
+        }
+      ],
+      "capabilities": [
+        "prompt",
+        "stop",
+        "approve"
+      ],
+      "title": "Companion thread",
+      "workspaceLabel": "t3-73261d2c-7fd44a6a2531b0e9",
+      "observedAt": "2026-11-23T19:11:53.327Z"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "bb30d4a7-861e-4df1-b8f3-46f6f8b88404:agent-thread:codex:codex:af5b0919-9eb9-453a-9e50-8d843c184bd3",
+      "key": {
+        "environmentId": "bb30d4a7-861e-4df1-b8f3-46f6f8b88404",
+        "kind": "agent-thread",
+        "providerId": "codex",
+        "providerInstanceId": "codex",
+        "nativeId": "af5b0919-9eb9-453a-9e50-8d843c184bd3"
+      },
+      "kind": "agent-thread",
+      "coverage": "managed",
+      "freshness": "current",
+      "execution": "idle",
+      "attention": [],
+      "unreadOutcome": {
+        "turnId": "run:thread:af5b0919-9eb9-453a-9e50-8d843c184bd3:ordinal:1",
+        "result": "failed",
+        "unread": true
+      },
+      "capabilities": [
+        "prompt",
+        "acknowledge"
+      ],
+      "title": "Companion thread",
+      "workspaceLabel": "t3-73261d2c-7fd44a6a2531b0e9",
+      "observedAt": "2026-11-23T19:11:56.022Z"
+    }
+  ]
+}

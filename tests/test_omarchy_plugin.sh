@@ -322,7 +322,7 @@ ln -s "$OMARCHY_PATH/shell/Commons" "$TEST_DIR/Commons"
 ln -s "$OMARCHY_PATH/shell/Ui" "$TEST_DIR/Ui"
 cp -r "$REPO_DIR/plugin"/* "$TEST_DIR/"
 
-for fixture in dual_surface_smoke.qml dual_surface_65_smoke.qml; do
+for fixture in dual_surface_smoke.qml dual_surface_65_smoke.qml speech_bubbles_62_smoke.qml; do
 cp "$REPO_DIR/tests/fixtures/$fixture" "$TEST_DIR/shell.qml"
 rm -f "$TEST_DIR/home/.config/tomigarchy/settings.json" "$TEST_DIR/home/.config/tomigarchy/companion-settings.json"
 rm -f "$TEST_DIR/cli_calls.log"

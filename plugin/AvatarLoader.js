@@ -666,20 +666,201 @@ function collectLiveAttentionIds(snapshot) {
   return ids;
 }
 
-function findNewLiveAttentionIds(prevIds, nextIds) {
-  if (!Array.isArray(nextIds) || nextIds.length === 0) return [];
+function findAddedKeys(prevKeys, nextKeys) {
+  if (!Array.isArray(nextKeys) || nextKeys.length === 0) return [];
   var prevSet = {};
-  if (Array.isArray(prevIds)) {
-    for (var i = 0; i < prevIds.length; i++) {
-      prevSet[String(prevIds[i])] = true;
+  if (Array.isArray(prevKeys)) {
+    for (var i = 0; i < prevKeys.length; i++) {
+      prevSet[String(prevKeys[i])] = true;
     }
   }
   var added = [];
-  for (var j = 0; j < nextIds.length; j++) {
-    var id = String(nextIds[j]);
-    if (!prevSet[id]) {
-      added.push(id);
+  for (var j = 0; j < nextKeys.length; j++) {
+    var key = String(nextKeys[j]);
+    if (!prevSet[key]) {
+      added.push(key);
     }
   }
   return added;
+}
+
+var MAX_VISIBLE_SPEECH_BUBBLES = 3;
+
+function normalizeOneLineSummary(text, fallback) {
+  var raw = typeof text === "string" ? text : "";
+  var cleaned = raw.replace(/\s+/g, " ").trim();
+  return cleaned !== "" ? cleaned : String(fallback || "");
+}
+
+function buildBubbleChoices(attention) {
+  if (!attention || typeof attention !== "object") return [];
+  if (attention.kind === "approval") {
+    return [
+      { id: "accept", label: "Approve", action: "approve", style: "accent" },
+      { id: "decline", label: "Decline", action: "approve", style: "urgent" },
+      { id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" }
+    ];
+  }
+  if (attention.kind === "answer") {
+    var rawChoices = toList(attention.choices);
+    var validChoices = [];
+    for (var i = 0; i < rawChoices.length; i++) {
+      var c = rawChoices[i];
+      if (!c || typeof c !== "object") continue;
+      var cid = c.id !== undefined && c.id !== null ? String(c.id).trim() : "";
+      if (cid === "") continue;
+      validChoices.push({
+        id: cid,
+        label: normalizeOneLineSummary(c.label, cid),
+        action: "answer",
+        style: typeof c.style === "string" ? c.style : "neutral"
+      });
+    }
+    if (validChoices.length >= 2 && validChoices.length <= 3) {
+      validChoices.push({ id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" });
+      return validChoices;
+    }
+    return [
+      { id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" }
+    ];
+  }
+  return [
+    { id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" }
+  ];
+}
+
+function collectLiveAttentionEvents(snapshot) {
+  var events = [];
+  if (!snapshot || !Array.isArray(snapshot.subjects)) return events;
+  for (var i = 0; i < snapshot.subjects.length; i++) {
+    var subj = snapshot.subjects[i];
+    if (!subj || !subj.id || !Array.isArray(subj.attention)) continue;
+    var live = filterLiveAttention(subj.attention);
+    for (var j = 0; j < live.length; j++) {
+      var attn = live[j];
+      if (!attn.requestId) continue;
+      var opSummary = attn.operation
+        ? (String(attn.operation) + (attn.resource ? (" on " + String(attn.resource)) : ""))
+        : "";
+      var fallbackSummary = attn.kind === "answer" ? "Question waiting for answer" : "Approval required";
+      var summary = normalizeOneLineSummary(
+        attn.prompt || attn.summary || attn.questionHeader || opSummary,
+        fallbackSummary
+      );
+      events.push({
+        key: "attention:" + String(subj.id) + ":" + String(attn.requestId),
+        tier: "attention",
+        subjectId: String(subj.id),
+        title: normalizeOneLineSummary(subj.title, "Untitled Chat"),
+        summary: summary,
+        requestId: String(attn.requestId),
+        turnId: attn.turnId ? String(attn.turnId) : "",
+        questionId: attn.questionId ? String(attn.questionId) : "",
+        attentionKind: attn.kind === "answer" ? "answer" : "approval",
+        choices: buildBubbleChoices(attn)
+      });
+    }
+  }
+  return events;
+}
+
+function collectUnreadOutcomeEvents(snapshot) {
+  var events = [];
+  if (!snapshot || !Array.isArray(snapshot.subjects)) return events;
+  for (var i = 0; i < snapshot.subjects.length; i++) {
+    var subj = snapshot.subjects[i];
+    if (!subj || !subj.id || !subj.unreadOutcome || subj.unreadOutcome.unread !== true) continue;
+    var result = String(subj.unreadOutcome.result || "");
+    if (result !== "failed" && result !== "completed") continue;
+    var turnId = subj.unreadOutcome.turnId ? String(subj.unreadOutcome.turnId) : "";
+    var fallback = result === "failed" ? "Turn failed" : "Turn completed";
+    var summary = normalizeOneLineSummary(
+      subj.unreadOutcome.diagnostic || subj.unreadOutcome.summary || "",
+      fallback
+    );
+    events.push({
+      key: "outcome:" + String(subj.id) + ":" + turnId + ":" + result,
+      tier: result,
+      subjectId: String(subj.id),
+      title: normalizeOneLineSummary(subj.title, "Untitled Chat"),
+      summary: summary,
+      turnId: turnId,
+      result: result,
+      choices: []
+    });
+  }
+  return events;
+}
+
+function bubbleUrgencyRank(tier) {
+  if (tier === "attention") return 0;
+  if (tier === "failed") return 1;
+  if (tier === "completed") return 2;
+  return 3;
+}
+
+function sortSpeechBubbles(bubbles) {
+  var list = toList(bubbles).slice();
+  list.sort(function(a, b) {
+    var ra = bubbleUrgencyRank(a && a.tier);
+    var rb = bubbleUrgencyRank(b && b.tier);
+    if (ra !== rb) return ra - rb;
+    var sa = a && typeof a.seq === "number" ? a.seq : 0;
+    var sb = b && typeof b.seq === "number" ? b.seq : 0;
+    if (sa !== sb) return sb - sa;
+    var ta = a && typeof a.createdAtMs === "number" ? a.createdAtMs : 0;
+    var tb = b && typeof b.createdAtMs === "number" ? b.createdAtMs : 0;
+    return tb - ta;
+  });
+  return list;
+}
+
+function partitionSpeechBubbles(bubbles, maxVisible) {
+  var limit = typeof maxVisible === "number" && maxVisible > 0 ? Math.floor(maxVisible) : MAX_VISIBLE_SPEECH_BUBBLES;
+  var sorted = sortSpeechBubbles(bubbles);
+  return {
+    visible: sorted.slice(0, limit),
+    overflowCount: Math.max(0, sorted.length - limit),
+    totalCount: sorted.length
+  };
+}
+
+function resolveNotificationRoute(tier, isDetachedOnFocusedMonitor, doNotDisturb) {
+  var focusedDetached = isDetachedOnFocusedMonitor === true;
+  var dnd = doNotDisturb === true;
+  if (tier === "attention" || tier === "failed") {
+    if (focusedDetached) {
+      return { showBubble: true, sendDesktopNotification: false, triggerCompletedAnimation: false };
+    }
+    return { showBubble: false, sendDesktopNotification: !dnd, triggerCompletedAnimation: false };
+  }
+  if (tier === "completed") {
+    if (focusedDetached) {
+      return { showBubble: true, sendDesktopNotification: false, triggerCompletedAnimation: true };
+    }
+    return { showBubble: false, sendDesktopNotification: false, triggerCompletedAnimation: false };
+  }
+  return { showBubble: false, sendDesktopNotification: false, triggerCompletedAnimation: false };
+}
+
+function shouldPlayAttentionChime(soundEnabled, doNotDisturb, newAttentionCount) {
+  return Boolean(soundEnabled === true && doNotDisturb !== true && newAttentionCount > 0);
+}
+
+function formatDesktopNotification(tier, event) {
+  var titleText = event && event.title ? String(event.title) : "Chat";
+  var summaryText = event && event.summary ? String(event.summary) : "";
+  if (tier === "attention") {
+    var prefix = event && event.attentionKind === "answer" ? "Tomigarchy · Question: " : "Tomigarchy · Approval: ";
+    return {
+      urgency: "normal",
+      title: prefix + titleText,
+      body: summaryText !== "" ? summaryText : "Needs your attention"
+    };
+  }
+  return {
+    urgency: "normal",
+    title: "Tomigarchy · Failed: " + titleText,
+    body: summaryText !== "" ? summaryText : "Turn failed"
+  };
 }
