@@ -131,6 +131,8 @@ export interface LastLaunchConfig {
   readonly updatedAt: string;
 }
 
+export type DiffCommandSpec = string | ReadonlyArray<string>;
+
 export interface CompanionSettings {
   readonly defaultProviderInstanceId?: string;
 }
@@ -423,6 +425,64 @@ export type HistoryEntryKind =
   | "attention_request"
   | "system_notice";
 
+export interface ThreadArtifact {
+  readonly path: string;
+  readonly operation?: string;
+  readonly additions?: number;
+  readonly deletions?: number;
+}
+
+export type InspectionDetailKind =
+  | "attention_request"
+  | "command_execution"
+  | "file_change"
+  | "turn_change"
+  | "artifact";
+
+export interface ThreadInspectionDetail {
+  readonly subjectId: string;
+  readonly kind: InspectionDetailKind;
+  readonly itemId?: string;
+  readonly requestId?: string;
+  readonly turnId?: string;
+  readonly summary: string;
+  readonly prompt?: string;
+  readonly command?: string;
+  readonly output?: string;
+  readonly diff?: string;
+  readonly artifacts: ReadonlyArray<ThreadArtifact>;
+}
+
+export interface ThreadDetailTarget {
+  readonly itemId?: string;
+  readonly requestId?: string;
+  readonly turnId?: string;
+}
+
+export interface GetThreadDetailInput extends ThreadDetailTarget {
+  readonly subjectKey: SubjectKey;
+}
+
+export interface OpenArtifactInput {
+  readonly subjectKey: SubjectKey;
+  readonly path: string;
+}
+
+export interface OpenArtifactResult {
+  readonly subjectId: string;
+  readonly path: string;
+  readonly resolvedPath: string;
+}
+
+export interface OpenDiffInput {
+  readonly subjectKey: SubjectKey;
+}
+
+export interface OpenDiffResult {
+  readonly subjectId: string;
+  readonly workspaceDir: string;
+}
+
 export interface ThreadHistoryEntry {
   readonly id: string;
   readonly kind: HistoryEntryKind;
@@ -433,6 +493,8 @@ export interface ThreadHistoryEntry {
   readonly summary: string;
   readonly markdown?: string;
   readonly attention?: AttentionRequest;
+  readonly hasDetail?: boolean;
+  readonly artifacts?: ReadonlyArray<ThreadArtifact>;
 }
 
 export interface ThreadHistoryPage {
@@ -511,6 +573,8 @@ export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandle
     readonly prompt?: string;
   }) => Promise<void>;
   readonly getHistory?: (input: GetThreadHistoryInput) => Promise<ThreadHistoryPage>;
+  readonly getDetail?: (input: GetThreadDetailInput) => Promise<ThreadInspectionDetail>;
+  readonly resolveWorkspaceDir?: (subjectKey: SubjectKey) => Promise<string | undefined>;
 }
 
 export interface CompanionLogEntry {
@@ -519,15 +583,22 @@ export interface CompanionLogEntry {
   readonly fields?: Readonly<Record<string, string | number | boolean>>;
 }
 
+export interface CompanionLaunchers {
+  readonly openArtifact?: (filePath: string, workspaceDir: string) => Promise<void> | void;
+  readonly openDiff?: (command: DiffCommandSpec, workspaceDir: string) => Promise<void> | void;
+}
+
 export interface CompanionOptions {
   /** Private atomic checkpoint; omitted for an in-memory companion. */
   readonly stateFile?: string;
   /** Atomic public presentation snapshot written for Quickshell/tray. */
   readonly snapshotFile?: string;
-  /** Persistent companion settings (preferred default providerInstanceId & last launch). */
+  /** Persistent Tomigarchy user/companion settings (~/.config/tomigarchy/companion-settings.json). */
   readonly settingsFile?: string;
   /** Dedicated Tomigarchy-managed scratch workspace directory for Blank chats. */
   readonly scratchWorkspaceDir?: string;
+  /** Injectable desktop launchers for external artifact and diff commands. */
+  readonly launchers?: CompanionLaunchers;
   readonly now?: () => Date;
   readonly engineMode?: CompanionEngineMode;
   readonly onLog?: (entry: CompanionLogEntry) => void;
@@ -551,5 +622,8 @@ export interface Companion {
   ): void;
   dispatch(command: CompanionCommand): Promise<CompanionCommandResult>;
   getHistory(input: GetThreadHistoryInput): Promise<ThreadHistoryPage>;
+  getDetail(input: GetThreadDetailInput): Promise<ThreadInspectionDetail>;
+  openArtifact(input: OpenArtifactInput): Promise<OpenArtifactResult>;
+  openDiff(input: OpenDiffInput): Promise<OpenDiffResult>;
   dispose(): Promise<void>;
 }

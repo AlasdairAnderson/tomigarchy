@@ -20,7 +20,7 @@ Panel {
 
   readonly property string snapshotPath: xdgStateHome + "/tomigarchy/snapshot.json"
   readonly property string userAvatarsDir: xdgDataHome + "/tomigarchy/avatars"
-  readonly property string settingsPath: xdgConfigHome + "/tomigarchy/settings.json"
+  readonly property string settingsPath: xdgConfigHome + "/tomigarchy/companion-settings.json"
 
   // Resolved directory of this plugin component
   readonly property string pluginSourceDir: {
@@ -40,12 +40,17 @@ Panel {
   property string activeTab: "chats"
   property string selectedSubjectId: ""
 
-  // Issue #56: Strictly in-memory active chat navigation, per-chat drafts, and paginated history
+  // Issue #56 & #60: Strictly in-memory active chat navigation, per-chat drafts, paginated history, and inspection details
   property string selectedChatId: ""
   property var draftsBySubjectId: ({})
   property var historyBySubjectId: ({})
   property var pendingHistoryRefreshBySubject: ({})
+  property var detailsByKey: ({})
+  property var expandedDetailKeys: ({})
+  property var userSettings: ({})
+  property bool _diffCommandTouched: false
   readonly property var activeChats: Helpers.getActiveChats(root.snapshot)
+  readonly property bool hasDiffCommand: Helpers.hasConfiguredDiffCommand(root.userSettings)
 
   // Issue #61: Strictly in-memory New chat launch defaults & historical search results
   property var lastLaunchConfig: null
@@ -127,6 +132,8 @@ Panel {
     function configureProviderInstance(setupMode: string, instanceId: string, providerId: string): void { root.configureProvider(setupMode, instanceId, providerId) }
     function authLoginInstance(instanceId: string, providerId: string): void { root.authLogin(instanceId, providerId) }
     function authLogoutInstance(instanceId: string, providerId: string): void { root.authLogout(instanceId, providerId) }
+    function openArtifact(subjectId: string, path: string): void { root.openArtifact(subjectId, path) }
+    function openDiff(subjectId: string): void { root.openDiff(subjectId) }
   }
 
   // ------------------------------------------------------- State Ingestion
@@ -145,7 +152,10 @@ Panel {
     interval: 3000
     running: true
     repeat: true
-    onTriggered: snapshotView.reload()
+    onTriggered: {
+      snapshotView.reload()
+      settingsView.reload()
+    }
   }
 
   onSnapshotChanged: evaluateAttentionChime(root.snapshot)
@@ -224,8 +234,14 @@ Panel {
     path: root.settingsPath
     watchChanges: true
     printErrors: false
+    onFileChanged: reload()
+    onLoadFailed: {
+      root.userSettings = ({})
+    }
     onLoaded: {
       var conf = Helpers.safeJsonParse(text(), {})
+      root.userSettings = (conf && typeof conf === "object" && !Array.isArray(conf)) ? conf : ({})
+      root._diffCommandTouched = false
       if (conf && conf.avatarPack && conf.avatarPack !== root.selectedAvatarId) {
         root.selectedAvatarId = conf.avatarPack
         root.refreshActiveAvatar()
@@ -252,9 +268,7 @@ Panel {
       }
       for (var k = 0; k < root.externalToolKeys.length; k++) {
         var keyName = root.externalToolKeys[k]
-        if (conf && typeof conf[keyName] === "string") {
-          root[keyName] = conf[keyName]
-        }
+        root[keyName] = (conf && typeof conf[keyName] === "string") ? conf[keyName] : ""
       }
     }
   }
@@ -291,7 +305,14 @@ Panel {
 
   function setToolOverride(key, value) {
     if (root.externalToolKeys.indexOf(key) === -1) return
-    root[key] = String(value || "").trim()
+    var trimmed = String(value || "").trim()
+    root[key] = trimmed
+    var patch = {}
+    patch[key] = trimmed
+    root.userSettings = Helpers.mergeSettingsPayload(root.userSettings, patch)
+    if (key === "diffCommand") {
+      root._diffCommandTouched = true
+    }
     saveSettings()
   }
 
@@ -427,24 +448,34 @@ Panel {
   }
 
   function performSaveSettings() {
-    // Enforce 0700 dir and 0600 file permissions matching ADR-0004
-    var payload = JSON.stringify({
+    // Enforce 0700 dir and 0600 file permissions matching ADR-0004 while preserving user keys on disk (e.g. diffCommand arrays)
+    var updates = {
       avatarPack: root.selectedAvatarId,
       detached: root.detached,
       soundEnabled: root.soundEnabled,
       terminalCommand: root.terminalCommand,
       editorCommand: root.editorCommand,
       fileManagerCommand: root.fileManagerCommand,
-      diffCommand: root.diffCommand,
       petX: root.petX,
       petY: root.petY,
       petScreenName: root.petScreen && root.petScreen.name ? root.petScreen.name : ""
-    })
+    }
+    if (root._diffCommandTouched || root.diffCommand !== "") {
+      updates.diffCommand = root.diffCommand
+    }
+    var merged = Helpers.mergeSettingsPayload(root.userSettings, updates)
+    root.userSettings = merged
+    var updatesPayload = JSON.stringify(updates)
+    var fallbackPayload = JSON.stringify(merged)
     var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    var script = "mkdir -m 700 -p \"$(dirname \"$0\")\" 2>/dev/null && (umask 077 && printf '%s\\n' \"$1\" > \"$0\")"
-    proc.command = ["bash", "-c", script, root.settingsPath, payload]
+    var script = 'mkdir -m 700 -p "$(dirname "$0")" 2>/dev/null && ' +
+      'if command -v node >/dev/null 2>&1; then ' +
+      'node -e \'const fs=require("node:fs");const p=process.argv[1],u=JSON.parse(process.argv[2]);let c={};try{const d=JSON.parse(fs.readFileSync(p,"utf8"));if(d&&typeof d==="object"&&!Array.isArray(d))c=d;}catch{}const m=Object.assign({},c,u);const t=p+"."+process.pid+".tmp";fs.writeFileSync(t,JSON.stringify(m)+"\\n",{mode:0o600});fs.renameSync(t,p);\' "$0" "$1"; ' +
+      'else (umask 077 && printf \'%s\\n\' "$2" > "$0"); fi'
+    proc.command = ["bash", "-c", script, root.settingsPath, updatesPayload, fallbackPayload]
     proc.onExited.connect(function(code) {
       proc.destroy()
+      settingsView.reload()
     })
     proc.running = true
   }
@@ -538,6 +569,7 @@ Panel {
     var id = subjectId ? String(subjectId) : ""
     root.selectedChatId = id
     root.selectedSubjectId = id
+    settingsView.reload()
     if (id !== "") {
       fetchChatHistory(id, "", false)
     }
@@ -648,6 +680,79 @@ Panel {
   function refreshOpenChatHistory() {
     if (!root.selectedChatId) return
     fetchChatHistory(root.selectedChatId, "", false)
+  }
+
+  function toggleDetail(target) {
+    if (!target || !target.subjectId) return
+    var key = Helpers.detailCacheKey(target)
+    var nextExpanded = Helpers.withToggledKey(root.expandedDetailKeys, key)
+    root.expandedDetailKeys = nextExpanded
+    if (nextExpanded[key] === true) {
+      fetchDetail(target)
+    }
+  }
+
+  function fetchDetail(target) {
+    if (!target || !target.subjectId) return
+    var key = Helpers.detailCacheKey(target)
+    var curMap = cloneObj(root.detailsByKey)
+    var existing = curMap[key] || { loading: false, error: "", detail: null }
+    if (existing.loading) return
+
+    curMap[key] = {
+      loading: true,
+      error: "",
+      detail: existing.detail || null
+    }
+    root.detailsByKey = curMap
+
+    var args = ["detail", String(target.subjectId)]
+    if (target.itemId && String(target.itemId).trim() !== "") {
+      args.push("--item-id=" + String(target.itemId).trim())
+    }
+    if (target.requestId && String(target.requestId).trim() !== "") {
+      args.push("--request-id=" + String(target.requestId).trim())
+    }
+    if (target.turnId && String(target.turnId).trim() !== "") {
+      args.push("--turn-id=" + String(target.turnId).trim())
+    }
+
+    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
+    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
+    proc.stdout = collector
+    proc.command = ["bash", "-c", root.cliRunnerScript, "detail", root.pluginSourceDir].concat(args)
+    proc.onExited.connect(function(code) {
+      var parsed = code === 0 && collector.text ? Helpers.safeJsonParse(collector.text, null) : null
+      var nextMap = cloneObj(root.detailsByKey)
+      var prev = nextMap[key] || { loading: false, error: "", detail: null }
+      if (parsed && parsed.ok === true && parsed.detail && typeof parsed.detail === "object") {
+        nextMap[key] = {
+          loading: false,
+          error: "",
+          detail: parsed.detail
+        }
+      } else {
+        var errMsg = parsed && parsed.error ? String(parsed.error) : "Failed to load details"
+        nextMap[key] = {
+          loading: false,
+          error: errMsg,
+          detail: prev.detail || null
+        }
+      }
+      root.detailsByKey = nextMap
+      proc.destroy()
+    })
+    proc.running = true
+  }
+
+  function openArtifact(subjectId, relativePath) {
+    if (!subjectId || !Helpers.isSafeRelativePath(relativePath)) return
+    dispatchCli(["open-artifact", subjectId, relativePath])
+  }
+
+  function openDiff(subjectId) {
+    if (!subjectId || !root.hasDiffCommand) return
+    dispatchCli(["open-diff", subjectId])
   }
 
   function dispatchCli(actionArgs) {
@@ -884,6 +989,7 @@ Panel {
 
   Component.onCompleted: {
     scanUserPacks()
+    settingsView.reload()
     snapshotView.reload()
   }
 

@@ -13,7 +13,11 @@ FocusScope {
   property string subjectId: ""
   property bool detached: false
   property string uiFont: Commons.Style.font.family
+  readonly property string monoFont: Commons.Style.font && Commons.Style.font.mono ? Commons.Style.font.mono : "monospace"
   readonly property var snapshot: controller ? controller.snapshot : null
+  readonly property bool hasDiffCommand: controller ? Boolean(controller.hasDiffCommand) : false
+  readonly property var detailsByKey: controller ? controller.detailsByKey : localDetailsByKey
+  readonly property var expandedDetailKeys: controller ? controller.expandedDetailKeys : localExpandedDetailKeys
   readonly property string backButtonText: "← Back to Chats"
   signal backRequested()
   signal closeRequested()
@@ -21,6 +25,8 @@ FocusScope {
   implicitHeight: Commons.Style.space(500)
   property string localSelectedChatId: ""
   property var localDraftsBySubjectId: ({})
+  property var localDetailsByKey: ({})
+  property var localExpandedDetailKeys: ({})
   property var focusedTextInputs: []
   readonly property bool anyTextInputFocused: root.focusedTextInputs.length > 0
 
@@ -39,12 +45,248 @@ FocusScope {
     root.focusedTextInputs = next
   }
 
+  component ArtifactChip: Rectangle {
+    id: artifactChip
+    property string subjectId: ""
+    property string artifactPath: ""
+    property bool compact: false
+    objectName: "artifactOpenBtn"
+
+    height: compact ? Commons.Style.space(18) : Commons.Style.space(20)
+    width: Math.min(parent ? parent.width : Commons.Style.space(200), artifactChipTxt.implicitWidth + (compact ? Commons.Style.space(10) : Commons.Style.space(12)))
+    radius: compact ? Commons.Style.space(3) : Commons.Style.space(4)
+    color: Commons.Util.alpha(Commons.Color.accent, compact ? 0.12 : 0.14)
+    border.width: 1
+    border.color: Commons.Util.alpha(Commons.Color.accent, compact ? 0.3 : 0.35)
+
+    Text {
+      id: artifactChipTxt
+      anchors.centerIn: parent
+      width: Math.min(implicitWidth, parent.width - Commons.Style.space(8))
+      text: "↗ " + artifactChip.artifactPath
+      color: Commons.Color.accent
+      font.family: root.uiFont
+      font.pixelSize: Commons.Style.font.caption
+      elide: Text.ElideMiddle
+      maximumLineCount: 1
+    }
+
+    MouseArea {
+      anchors.fill: parent
+      cursorShape: Qt.PointingHandCursor
+      onClicked: {
+        if (artifactChip.artifactPath) {
+          root.openArtifact(artifactChip.subjectId, artifactChip.artifactPath)
+        }
+      }
+    }
+  }
+
+  component DetailCodeBlock: Column {
+    id: codeBlock
+    property string heading: ""
+    property string content: ""
+    property color textColor: Commons.Color.foreground
+    property color boxColor: Commons.Util.alpha(Commons.Color.background, 0.55)
+    property bool showOpenDiffAction: false
+    property string subjectId: ""
+
+    visible: Boolean(codeBlock.content)
+    width: parent ? parent.width : 0
+    spacing: Commons.Style.space(2)
+
+    Row {
+      width: parent.width
+      spacing: Commons.Style.space(6)
+
+      Text {
+        text: codeBlock.heading
+        color: Commons.Color.muted
+        font.family: root.uiFont
+        font.pixelSize: Commons.Style.font.caption
+        font.bold: true
+        anchors.verticalCenter: parent.verticalCenter
+      }
+
+      Rectangle {
+        visible: codeBlock.showOpenDiffAction && root.hasDiffCommand
+        height: Commons.Style.space(18)
+        width: codeBlockDiffTxt.implicitWidth + Commons.Style.space(10)
+        radius: Commons.Style.space(3)
+        color: Commons.Util.alpha(Commons.Color.accent, 0.18)
+        border.width: 1
+        border.color: Commons.Color.accent
+
+        Text {
+          id: codeBlockDiffTxt
+          anchors.centerIn: parent
+          text: "Open diff"
+          color: Commons.Color.accent
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.caption
+          font.bold: true
+        }
+
+        MouseArea {
+          anchors.fill: parent
+          cursorShape: Qt.PointingHandCursor
+          onClicked: root.openDiff(codeBlock.subjectId)
+        }
+      }
+    }
+
+    Rectangle {
+      width: parent.width
+      implicitHeight: codeBlockTxt.implicitHeight + Commons.Style.space(8)
+      radius: Commons.Style.space(4)
+      color: codeBlock.boxColor
+
+      Text {
+        id: codeBlockTxt
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: Commons.Style.space(4)
+        text: codeBlock.content
+        color: codeBlock.textColor
+        font.family: root.monoFont
+        font.pixelSize: Commons.Style.font.caption
+        wrapMode: Text.WrapAnywhere
+      }
+    }
+  }
+
+  component InspectionDetailPanel: Rectangle {
+    id: detailPanel
+    property var detailState: null
+    property string subjectId: ""
+    property bool showOpenDiffAction: false
+    readonly property var detailData: detailState && detailState.detail ? detailState.detail : null
+    readonly property var artifactsList: Helpers.toList(detailData && detailData.artifacts)
+
+    width: parent ? parent.width : 0
+    implicitHeight: visible ? (detailCol.implicitHeight + Commons.Style.space(12)) : 0
+    radius: Commons.Style.space(4)
+    color: Commons.Util.alpha(Commons.Color.background, 0.55)
+    border.width: 1
+    border.color: Commons.Util.alpha(Commons.Color.foreground, 0.14)
+
+    Column {
+      id: detailCol
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.top: parent.top
+      anchors.margins: Commons.Style.space(6)
+      spacing: Commons.Style.space(6)
+
+      Text {
+        visible: Boolean(detailPanel.detailState && detailPanel.detailState.loading === true && !detailPanel.detailData)
+        text: "Loading details..."
+        color: Commons.Color.muted
+        font.family: root.uiFont
+        font.pixelSize: Commons.Style.font.caption
+      }
+
+      Text {
+        visible: Boolean(detailPanel.detailState && detailPanel.detailState.error && detailPanel.detailState.error !== "")
+        width: parent.width
+        text: detailPanel.detailState && detailPanel.detailState.error ? detailPanel.detailState.error : ""
+        color: Commons.Color.urgent
+        font.family: root.uiFont
+        font.pixelSize: Commons.Style.font.caption
+        wrapMode: Text.Wrap
+      }
+
+      Column {
+        visible: Boolean(detailPanel.detailData && detailPanel.detailData.prompt)
+        width: parent.width
+        spacing: Commons.Style.space(2)
+
+        Text {
+          text: "PROMPT"
+          color: Commons.Color.muted
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.caption
+          font.bold: true
+        }
+
+        Text {
+          width: parent.width
+          text: detailPanel.detailData && detailPanel.detailData.prompt ? detailPanel.detailData.prompt : ""
+          color: Commons.Color.foreground
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.caption
+          wrapMode: Text.Wrap
+        }
+      }
+
+      DetailCodeBlock {
+        heading: "COMMAND"
+        content: detailPanel.detailData && detailPanel.detailData.command ? detailPanel.detailData.command : ""
+      }
+
+      DetailCodeBlock {
+        heading: "DIFF"
+        content: detailPanel.detailData && detailPanel.detailData.diff ? detailPanel.detailData.diff : ""
+        showOpenDiffAction: detailPanel.showOpenDiffAction
+        subjectId: detailPanel.subjectId
+      }
+
+      DetailCodeBlock {
+        heading: "OUTPUT"
+        content: detailPanel.detailData && detailPanel.detailData.output ? detailPanel.detailData.output : ""
+        textColor: Commons.Color.muted
+        boxColor: Commons.Util.alpha(Commons.Color.background, 0.4)
+      }
+
+      Column {
+        visible: detailPanel.artifactsList.length > 0
+        width: parent.width
+        spacing: Commons.Style.space(4)
+
+        Text {
+          text: "FILES"
+          color: Commons.Color.muted
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.caption
+          font.bold: true
+        }
+
+        Flow {
+          width: parent.width
+          spacing: Commons.Style.space(4)
+
+          Repeater {
+            model: detailPanel.artifactsList
+
+            ArtifactChip {
+              required property var modelData
+              subjectId: detailPanel.subjectId
+              artifactPath: modelData ? modelData.path : ""
+            }
+          }
+        }
+      }
+    }
+  }
+
   component InlineAttentionCard: Rectangle {
     id: attnCard
     property var attnData: null
+    property string entryItemId: ""
     property string fallbackSummary: ""
     property bool showPromptWhenFallbackOnly: true
     readonly property bool isLive: Boolean(attnData && attnData.live === true)
+    readonly property string targetRequestId: attnData && attnData.requestId ? String(attnData.requestId) : ""
+    readonly property string targetTurnId: attnData && attnData.turnId ? String(attnData.turnId) : ""
+    readonly property var detailTarget: ({
+      subjectId: root.effectiveSelectedChatId,
+      itemId: attnCard.entryItemId,
+      requestId: attnCard.targetRequestId,
+      turnId: attnCard.targetTurnId
+    })
+    readonly property bool expanded: root.isDetailExpanded(attnCard.detailTarget)
+    readonly property var detailState: root.getDetailState(attnCard.detailTarget)
 
     width: parent ? parent.width : 0
     implicitHeight: visible ? (attnCol.implicitHeight + Commons.Style.space(12)) : 0
@@ -114,7 +356,40 @@ FocusScope {
           font.family: root.uiFont
           font.pixelSize: Commons.Style.font.caption
           elide: Text.ElideRight
-          width: Math.max(0, parent.width - Commons.Style.space(130))
+          width: Math.max(0, parent.width - Commons.Style.space(195))
+          anchors.verticalCenter: parent.verticalCenter
+        }
+
+        Rectangle {
+          id: attnInspectBtn
+          objectName: "inspectAttentionBtn"
+          visible: Boolean(attnCard.targetRequestId !== "" || attnCard.entryItemId !== "")
+          height: Commons.Style.space(20)
+          width: attnInspectTxt.implicitWidth + Commons.Style.space(10)
+          radius: Commons.Style.space(4)
+          color: attnCard.expanded
+            ? Commons.Util.alpha(Commons.Color.accent, 0.2)
+            : Commons.Util.alpha(Commons.Color.foreground, 0.1)
+          border.width: 1
+          border.color: attnCard.expanded
+            ? Commons.Color.accent
+            : Commons.Util.alpha(Commons.Color.foreground, 0.2)
+
+          Text {
+            id: attnInspectTxt
+            anchors.centerIn: parent
+            text: attnCard.expanded ? "Hide details" : "Inspect"
+            color: attnCard.expanded ? Commons.Color.accent : Commons.Color.foreground
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.caption
+            font.bold: true
+          }
+
+          MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.toggleDetail(attnCard.detailTarget)
+          }
         }
       }
 
@@ -128,6 +403,14 @@ FocusScope {
         font.family: root.uiFont
         font.pixelSize: Commons.Style.font.caption
         wrapMode: Text.Wrap
+      }
+
+      InspectionDetailPanel {
+        visible: attnCard.expanded
+        width: parent.width
+        detailState: attnCard.detailState
+        subjectId: root.effectiveSelectedChatId
+        showOpenDiffAction: true
       }
 
       Flow {
@@ -355,6 +638,45 @@ FocusScope {
     }
   }
 
+  function isDetailExpanded(target) {
+    if (!target || !target.subjectId) return false
+    var map = root.expandedDetailKeys
+    if (!map) return false
+    var key = Helpers.detailCacheKey(target)
+    return map[key] === true
+  }
+
+  function getDetailState(target) {
+    if (!target || !target.subjectId) return { loading: false, error: "", detail: null }
+    var map = root.detailsByKey
+    var key = Helpers.detailCacheKey(target)
+    return (map && map[key]) ? map[key] : { loading: false, error: "", detail: null }
+  }
+
+  function toggleDetail(target) {
+    if (!target || !target.subjectId) return
+    if (controller && typeof controller.toggleDetail === "function") {
+      controller.toggleDetail(target)
+      return
+    }
+    var key = Helpers.detailCacheKey(target)
+    root.localExpandedDetailKeys = Helpers.withToggledKey(root.localExpandedDetailKeys, key)
+  }
+
+  function openArtifact(subjectId, relativePath) {
+    if (!subjectId || !relativePath) return
+    if (controller && typeof controller.openArtifact === "function") {
+      controller.openArtifact(subjectId, relativePath)
+    }
+  }
+
+  function openDiff(subjectId) {
+    if (!subjectId || !root.hasDiffCommand) return
+    if (controller && typeof controller.openDiff === "function") {
+      controller.openDiff(subjectId)
+    }
+  }
+
   function handleCardKey(key, modifiers) {
     if (!root.activeFocus) return false
     var typing = root.anyTextInputFocused
@@ -529,11 +851,39 @@ FocusScope {
           }
         }
 
-        // Stop / Acknowledge quick controls
+        // Open diff / Stop / Acknowledge quick controls
         Row {
           id: chatHeaderActions
           spacing: Commons.Style.space(4)
           anchors.verticalCenter: parent.verticalCenter
+
+          Rectangle {
+            id: openDiffHeaderBtn
+            objectName: "openDiffHeaderBtn"
+            visible: root.hasDiffCommand
+            height: Commons.Style.space(22)
+            width: chatDiffText.implicitWidth + Commons.Style.space(10)
+            radius: Commons.Style.space(4)
+            color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
+            border.width: 1
+            border.color: Commons.Util.alpha(Commons.Color.foreground, 0.22)
+
+            Text {
+              id: chatDiffText
+              anchors.centerIn: parent
+              text: "Open diff"
+              color: Commons.Color.foreground
+              font.family: root.uiFont
+              font.pixelSize: Commons.Style.font.caption
+              font.bold: true
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.openDiff(root.effectiveSelectedChatId)
+            }
+          }
 
           Rectangle {
             visible: singleChatView.hasStop
@@ -732,53 +1082,128 @@ FocusScope {
               }
             }
 
-            // Collapsed 1-line Tool Activity Row
-            Rectangle {
+            // Collapsed 1-line Tool Activity Row (expandable on demand into memory)
+            Column {
               id: toolRow
               visible: entryItem.modelData.kind === "tool_activity"
               width: parent.width
-              implicitHeight: visible ? Commons.Style.space(22) : 0
-              radius: Commons.Style.space(4)
-              color: Commons.Util.alpha(Commons.Color.foreground, 0.04)
+              spacing: Commons.Style.space(4)
 
-              Row {
-                anchors.fill: parent
-                anchors.leftMargin: Commons.Style.space(6)
-                anchors.rightMargin: Commons.Style.space(6)
-                spacing: Commons.Style.space(6)
+              readonly property bool canInspect: Boolean(
+                entryItem.modelData.hasDetail === true ||
+                entryItem.modelData.toolType === "command" ||
+                entryItem.modelData.toolType === "file_change"
+              )
+              readonly property var entryArtifacts: Helpers.toList(entryItem.modelData && entryItem.modelData.artifacts)
+              readonly property var detailTarget: ({
+                subjectId: root.effectiveSelectedChatId,
+                itemId: entryItem.modelData.id || "",
+                requestId: "",
+                turnId: entryItem.modelData.turnId || ""
+              })
+              readonly property bool expanded: root.isDetailExpanded(toolRow.detailTarget)
+              readonly property var detailState: root.getDetailState(toolRow.detailTarget)
 
-                Rectangle {
-                  id: toolKindPill
-                  anchors.verticalCenter: parent.verticalCenter
-                  height: Commons.Style.space(16)
-                  width: toolKindTxt.implicitWidth + Commons.Style.space(8)
-                  radius: Commons.Style.space(3)
-                  color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
+              Rectangle {
+                width: parent.width
+                implicitHeight: Commons.Style.space(22)
+                radius: Commons.Style.space(4)
+                color: Commons.Util.alpha(Commons.Color.foreground, 0.04)
+
+                Row {
+                  anchors.fill: parent
+                  anchors.leftMargin: Commons.Style.space(6)
+                  anchors.rightMargin: Commons.Style.space(6)
+                  spacing: Commons.Style.space(6)
+
+                  Rectangle {
+                    id: toolKindPill
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: Commons.Style.space(16)
+                    width: toolKindTxt.implicitWidth + Commons.Style.space(8)
+                    radius: Commons.Style.space(3)
+                    color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
+
+                    Text {
+                      id: toolKindTxt
+                      anchors.centerIn: parent
+                      text: entryItem.modelData.toolType === "command"
+                        ? "CMD"
+                        : (entryItem.modelData.toolType === "file_change" ? "FILE" : "TOOL")
+                      color: Commons.Color.muted
+                      font.family: root.uiFont
+                      font.pixelSize: Commons.Style.font.caption
+                      font.bold: true
+                    }
+                  }
 
                   Text {
-                    id: toolKindTxt
-                    anchors.centerIn: parent
-                    text: entryItem.modelData.toolType === "command"
-                      ? "CMD"
-                      : (entryItem.modelData.toolType === "file_change" ? "FILE" : "TOOL")
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.max(0, parent.width - toolKindPill.width - (toolInspectBtn.visible ? (toolInspectBtn.width + Commons.Style.space(6)) : 0) - Commons.Style.space(6))
+                    text: entryItem.modelData.summary || ""
                     color: Commons.Color.muted
                     font.family: root.uiFont
                     font.pixelSize: Commons.Style.font.caption
-                    font.bold: true
+                    maximumLineCount: 1
+                    elide: Text.ElideRight
+                    wrapMode: Text.NoWrap
+                  }
+
+                  Rectangle {
+                    id: toolInspectBtn
+                    objectName: "inspectToolBtn"
+                    visible: toolRow.canInspect
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: Commons.Style.space(16)
+                    width: toolInspectTxt.implicitWidth + Commons.Style.space(8)
+                    radius: Commons.Style.space(3)
+                    color: toolRow.expanded
+                      ? Commons.Util.alpha(Commons.Color.accent, 0.2)
+                      : Commons.Util.alpha(Commons.Color.foreground, 0.08)
+
+                    Text {
+                      id: toolInspectTxt
+                      anchors.centerIn: parent
+                      text: toolRow.expanded ? "Hide" : "Inspect"
+                      color: toolRow.expanded ? Commons.Color.accent : Commons.Color.muted
+                      font.family: root.uiFont
+                      font.pixelSize: Commons.Style.font.caption
+                      font.bold: true
+                    }
+
+                    MouseArea {
+                      anchors.fill: parent
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: root.toggleDetail(toolRow.detailTarget)
+                    }
                   }
                 }
+              }
 
-                Text {
-                  anchors.verticalCenter: parent.verticalCenter
-                  width: Math.max(0, parent.width - toolKindPill.width - Commons.Style.space(6))
-                  text: entryItem.modelData.summary || ""
-                  color: Commons.Color.muted
-                  font.family: root.uiFont
-                  font.pixelSize: Commons.Style.font.caption
-                  maximumLineCount: 1
-                  elide: Text.ElideRight
-                  wrapMode: Text.NoWrap
+              // Inline workspace artifact opener chips when not expanded
+              Flow {
+                visible: !toolRow.expanded && toolRow.entryArtifacts.length > 0
+                width: parent.width
+                spacing: Commons.Style.space(4)
+
+                Repeater {
+                  model: toolRow.entryArtifacts
+
+                  ArtifactChip {
+                    required property var modelData
+                    subjectId: root.effectiveSelectedChatId
+                    artifactPath: modelData ? modelData.path : ""
+                    compact: true
+                  }
                 }
+              }
+
+              InspectionDetailPanel {
+                visible: toolRow.expanded
+                width: parent.width
+                detailState: toolRow.detailState
+                subjectId: root.effectiveSelectedChatId
+                showOpenDiffAction: true
               }
             }
 
@@ -787,6 +1212,7 @@ FocusScope {
               id: attnHistoryBox
               visible: entryItem.modelData.kind === "attention_request"
               width: parent.width
+              entryItemId: entryItem.modelData.id || ""
               attnData: entryItem.modelData.attention || null
               fallbackSummary: entryItem.modelData.summary || ""
               showPromptWhenFallbackOnly: true

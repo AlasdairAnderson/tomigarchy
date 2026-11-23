@@ -75,6 +75,10 @@ Commands:
     companion approve <subjectId> ...     Approve an attention request
     companion answer <subjectId> ...      Answer a user question
     companion resume <subjectId>          Resume an imported historical thread
+    companion history <subjectId>         Query bounded thread conversation history
+    companion detail <subjectId> ...      Inspect full redacted command/diff details in memory
+    companion open-artifact <id> <path>   Open a workspace file with the desktop default opener
+    companion open-diff <subjectId>       Launch configured external diff command in workspace
     companion auth <status|setup|login>   Manage provider authentication
     companion avatars                     List available bundled and user avatar packs
   service <start|stop|restart|status|enable|disable>

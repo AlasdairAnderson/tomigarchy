@@ -30,6 +30,7 @@ import {
   type RuntimeMode,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
   WsRpcGroup,
 } from "@t3tools/contracts";
 import type { WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
@@ -58,7 +59,9 @@ import {
   createCompanion,
   formatSubjectKey,
   normalizeAnswerMap,
+  sanitizeInspectionDetail,
 } from "./companion.ts";
+import { normalizeWorkspaceRelativePath, sanitizeThreadArtifacts } from "./launchers.ts";
 import {
   resolveDefaultScratchWorkspaceDir,
   resolveHomeDir,
@@ -76,6 +79,7 @@ import {
   type CompanionProviderSetupMode,
   type CompanionProviderStatusKind,
   type CompanionAuthMethod,
+  type InspectionDetailKind,
   isApprovalDecision,
   type MutateProviderInstanceInput,
   type PromptDeliveryMode,
@@ -87,7 +91,10 @@ import {
   type SubjectExecution,
   type SubjectFreshness,
   type SubjectKey,
+  type ThreadArtifact,
+  type ThreadDetailTarget,
   type ThreadHistoryEntry,
+  type ThreadInspectionDetail,
 } from "./types.ts";
 
 export const T3_ENGINE_SOURCE_ID = "t3-engine";
@@ -688,10 +695,544 @@ function toIsoTimestamp(value: unknown): string | undefined {
   return undefined;
 }
 
+function resolveThreadWorkspaceDir(
+  thread: OrchestrationV2ThreadShell,
+  projectsById: ReadonlyMap<string, OrchestrationProjectShell>,
+): string | undefined {
+  const candidate = thread.worktreePath ?? projectsById.get(thread.projectId)?.workspaceRoot;
+  if (typeof candidate !== "string" || candidate.trim().length === 0) {
+    return undefined;
+  }
+  return NodePath.resolve(candidate);
+}
+
+interface ExtractedItemPayload {
+  readonly detailKind: InspectionDetailKind;
+  readonly summaryRaw: string;
+  readonly command?: string;
+  readonly output?: string;
+  readonly diff?: string;
+  readonly artifacts: ReadonlyArray<ThreadArtifact>;
+}
+
+interface TurnItemExtractor {
+  readonly extractArtifacts: (item: any, workspaceDir?: string) => ReadonlyArray<ThreadArtifact>;
+  readonly extractPayload: (
+    item: any,
+    workspaceDir: string | undefined,
+    artifacts: ReadonlyArray<ThreadArtifact>,
+  ) => ExtractedItemPayload;
+}
+
+const TURN_ITEM_EXTRACTORS: Readonly<Record<string, TurnItemExtractor>> = {
+  command_execution: {
+    extractArtifacts: () => [],
+    extractPayload: (item, _workspaceDir, artifacts) => {
+      const command =
+        typeof item.input === "string" && item.input.trim().length > 0 ? item.input : undefined;
+      const output =
+        typeof item.output === "string" && item.output.trim().length > 0 ? item.output : undefined;
+      return {
+        detailKind: "command_execution",
+        summaryRaw: item.title || command || "Command execution",
+        ...(command !== undefined ? { command } : {}),
+        ...(output !== undefined ? { output } : {}),
+        artifacts,
+      };
+    },
+  },
+  file_change: {
+    extractArtifacts: (item, workspaceDir) => {
+      const rawArtifacts: ThreadArtifact[] = [];
+      if (Array.isArray(item.changes) && item.changes.length > 0) {
+        for (const change of item.changes) {
+          if (change && typeof change.path === "string") {
+            rawArtifacts.push({
+              path: change.path,
+              ...(typeof change.operation === "string" ? { operation: change.operation } : {}),
+            });
+          }
+        }
+      }
+      if (typeof item.fileName === "string") {
+        rawArtifacts.push({
+          path: item.fileName,
+          ...(typeof item.additions === "number" ? { additions: item.additions } : {}),
+          ...(typeof item.deletions === "number" ? { deletions: item.deletions } : {}),
+        });
+      }
+      return sanitizeThreadArtifacts(rawArtifacts, workspaceDir);
+    },
+    extractPayload: (item, workspaceDir, artifacts) => {
+      const diff = extractFileChangeDiff(item, workspaceDir);
+      return {
+        detailKind: "file_change",
+        summaryRaw: `Edited ${artifacts[0]?.path ?? (typeof item.fileName === "string" ? item.fileName : "file")}`,
+        ...(diff !== undefined ? { diff } : {}),
+        artifacts,
+      };
+    },
+  },
+  checkpoint: {
+    extractArtifacts: (item, workspaceDir) => {
+      const rawArtifacts: ThreadArtifact[] = [];
+      if (Array.isArray(item.files)) {
+        for (const file of item.files) {
+          if (file && typeof file.path === "string") {
+            rawArtifacts.push({
+              path: file.path,
+              ...(typeof file.kind === "string" ? { operation: file.kind } : {}),
+              ...(typeof file.additions === "number" ? { additions: file.additions } : {}),
+              ...(typeof file.deletions === "number" ? { deletions: file.deletions } : {}),
+            });
+          }
+        }
+      }
+      return sanitizeThreadArtifacts(rawArtifacts, workspaceDir);
+    },
+    extractPayload: (_item, _workspaceDir, artifacts) => ({
+      detailKind: "turn_change",
+      summaryRaw:
+        artifacts.length > 0
+          ? `Changed ${artifacts.length} file${artifacts.length === 1 ? "" : "s"}`
+          : "Turn changes",
+      artifacts,
+    }),
+  },
+  dynamic_tool: {
+    extractArtifacts: (item, workspaceDir) => {
+      const rawArtifacts: ThreadArtifact[] =
+        typeof item.viewedImagePath === "string"
+          ? [{ path: item.viewedImagePath, operation: "view" }]
+          : [];
+      return sanitizeThreadArtifacts(rawArtifacts, workspaceDir);
+    },
+    extractPayload: (item, _workspaceDir, artifacts) => {
+      const command = stringifyToolValue(item.input);
+      const output = stringifyToolValue(item.output);
+      return {
+        detailKind: "artifact",
+        summaryRaw: item.toolName || item.title || "Tool activity",
+        ...(command !== undefined ? { command } : {}),
+        ...(output !== undefined ? { output } : {}),
+        artifacts,
+      };
+    },
+  },
+};
+
+const INSPECTABLE_TOOL_ITEM_TYPES: ReadonlySet<string> = new Set(
+  Object.keys(TURN_ITEM_EXTRACTORS),
+);
+
+function extractArtifactsFromTurnItem(
+  item: any,
+  workspaceDir?: string,
+): ReadonlyArray<ThreadArtifact> {
+  if (!item || typeof item !== "object" || typeof item.type !== "string") {
+    return [];
+  }
+  const extractor = TURN_ITEM_EXTRACTORS[item.type];
+  return extractor ? extractor.extractArtifacts(item, workspaceDir) : [];
+}
+
+function extractItemPayload(item: any, workspaceDir?: string): ExtractedItemPayload {
+  if (!item || typeof item !== "object" || typeof item.type !== "string") {
+    return { detailKind: "artifact", summaryRaw: "Tool activity", artifacts: [] };
+  }
+  const extractor = TURN_ITEM_EXTRACTORS[item.type];
+  if (!extractor) {
+    return { detailKind: "artifact", summaryRaw: "Tool activity", artifacts: [] };
+  }
+  const artifacts = extractor.extractArtifacts(item, workspaceDir);
+  return extractor.extractPayload(item, workspaceDir, artifacts);
+}
+
+function unwrapTurnItem(rawRow: any): any {
+  return rawRow && typeof rawRow === "object" && "item" in rawRow ? rawRow.item : rawRow;
+}
+
+interface UnwrappedTurnItem {
+  readonly id: string;
+  readonly item: any;
+}
+
+function unwrapTurnItems(items: ReadonlyArray<any>): ReadonlyArray<UnwrappedTurnItem> {
+  return items
+    .map((rawRow, idx) => {
+      const item = unwrapTurnItem(rawRow);
+      if (!item || typeof item !== "object" || typeof item.type !== "string") return null;
+      const id = String(rawRow?.sourceItemId ?? item.id ?? `entry-${idx}`);
+      return { id, item };
+    })
+    .filter((entry): entry is UnwrappedTurnItem => entry !== null);
+}
+
+function findTurnItemById(
+  unwrapped: ReadonlyArray<UnwrappedTurnItem>,
+  itemId: string,
+): UnwrappedTurnItem | undefined {
+  return unwrapped.find(({ id, item }) => id === itemId || item.id === itemId);
+}
+
+function findAttentionTurnItemByRequestId(
+  unwrapped: ReadonlyArray<UnwrappedTurnItem>,
+  requestId: string,
+): UnwrappedTurnItem | undefined {
+  return unwrapped.find(
+    ({ id, item }) =>
+      (item.type === "approval_request" || item.type === "user_input_request") &&
+      (item.requestId === requestId || item.id === requestId || id === requestId),
+  );
+}
+
+type CheckpointDiffQuery =
+  | { readonly kind: "turn"; readonly fromTurnCount: number; readonly toTurnCount: number }
+  | { readonly kind: "full"; readonly toTurnCount: number }
+  | null;
+
+/**
+ * Determines which checkpoint diff RPC (if any) matches the requested inspection target.
+ * Never falls back to an earlier turn's checkpoint when a specific turnId has no checkpoint yet.
+ */
+function resolveCheckpointDiffQuery(
+  input: ThreadDetailTarget & {
+    readonly checkpoints: ReadonlyArray<any>;
+    readonly items: ReadonlyArray<any>;
+  },
+): CheckpointDiffQuery {
+  if (!Array.isArray(input.checkpoints) || input.checkpoints.length === 0) {
+    return null;
+  }
+
+  const checkpointTurnQuery = (cp: any): CheckpointDiffQuery => {
+    const ordinal = cp?.appRunOrdinal;
+    if (typeof ordinal !== "number" || !Number.isInteger(ordinal) || ordinal < 1) {
+      return null;
+    }
+    return {
+      kind: "turn",
+      fromTurnCount: Math.max(0, ordinal - 1),
+      toTurnCount: ordinal,
+    };
+  };
+
+  const queryByRunId = (runId: unknown): CheckpointDiffQuery => {
+    if (typeof runId !== "string" || runId.length === 0) return null;
+    const matchedCp = input.checkpoints.find((c) => c?.runId === runId);
+    return matchedCp ? checkpointTurnQuery(matchedCp) : null;
+  };
+
+  const unwrapped = unwrapTurnItems(input.items);
+
+  if (input.itemId) {
+    const inner = findTurnItemById(unwrapped, input.itemId)?.item;
+    if (inner?.type === "checkpoint") {
+      const matchedCp = input.checkpoints.find(
+        (c) =>
+          (inner.checkpointId && c?.id === inner.checkpointId) ||
+          (inner.runId && c?.runId === inner.runId),
+      );
+      return matchedCp ? checkpointTurnQuery(matchedCp) : null;
+    }
+    // For a specific non-checkpoint item (e.g. file_change/command/approval), only match its exact runId if present
+    return queryByRunId(inner?.runId ?? input.turnId);
+  }
+
+  if (input.turnId) {
+    return queryByRunId(input.turnId);
+  }
+
+  if (input.requestId) {
+    const inner = findAttentionTurnItemByRequestId(unwrapped, input.requestId)?.item;
+    return queryByRunId(inner?.runId);
+  }
+
+  const latestCp = input.checkpoints[input.checkpoints.length - 1];
+  const latestOrdinal = latestCp?.appRunOrdinal;
+  if (typeof latestOrdinal !== "number" || !Number.isInteger(latestOrdinal) || latestOrdinal < 1) {
+    return null;
+  }
+  return { kind: "full", toTurnCount: latestOrdinal };
+}
+
+function formatOldNewDiff(
+  fileName: string,
+  oldStr: unknown,
+  newStr: unknown,
+): string | undefined {
+  const hasOld = typeof oldStr === "string" && oldStr.length > 0;
+  const hasNew = typeof newStr === "string" && newStr.length > 0;
+  if (!hasOld && !hasNew) return undefined;
+  const lines: string[] = [`--- a/${fileName}`, `+++ b/${fileName}`];
+  if (hasOld) {
+    for (const line of (oldStr as string).split(/\r?\n/u)) {
+      lines.push(`-${line}`);
+    }
+  }
+  if (hasNew) {
+    for (const line of (newStr as string).split(/\r?\n/u)) {
+      lines.push(`+${line}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+function extractFileChangeDiff(item: any, workspaceDir?: string): string | undefined {
+  if (!item || item.type !== "file_change") return undefined;
+  if (typeof item.diffStr === "string" && item.diffStr.trim().length > 0) {
+    return item.diffStr;
+  }
+  const displayPath =
+    normalizeWorkspaceRelativePath(item.fileName, workspaceDir) ??
+    (typeof item.fileName === "string" ? NodePath.basename(item.fileName) : "file");
+  return formatOldNewDiff(displayPath, item.oldStr, item.newStr);
+}
+
+function stringifyToolValue(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === "string") {
+    return value.trim().length > 0 ? value : undefined;
+  }
+  try {
+    const serialized = JSON.stringify(value, null, 2);
+    return serialized && serialized !== "{}" && serialized !== "[]" ? serialized : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function extractThreadInspectionDetail(
+  input: ThreadDetailTarget & {
+    readonly subjectId: string;
+    readonly items: ReadonlyArray<any>;
+    readonly workspaceDir?: string | undefined;
+    readonly fallbackDiff?: string | undefined;
+  },
+): ThreadInspectionDetail | null {
+  const unwrapped = unwrapTurnItems(input.items);
+
+  const finalizeDetail = (draft: {
+    readonly kind: InspectionDetailKind;
+    readonly itemId?: string | undefined;
+    readonly requestId?: string | undefined;
+    readonly turnId?: string | undefined;
+    readonly summaryRaw: string;
+    readonly summaryFallback: string;
+    readonly prompt?: string | undefined;
+    readonly command?: string | undefined;
+    readonly output?: string | undefined;
+    readonly diff?: string | undefined;
+    readonly artifacts: ReadonlyArray<ThreadArtifact>;
+  }): ThreadInspectionDetail =>
+    sanitizeInspectionDetail(
+      {
+        subjectId: input.subjectId,
+        kind: draft.kind,
+        ...(draft.itemId ? { itemId: draft.itemId } : {}),
+        ...(draft.requestId ? { requestId: draft.requestId } : {}),
+        ...(draft.turnId ? { turnId: draft.turnId } : {}),
+        summary: draft.summaryRaw,
+        ...(draft.prompt ? { prompt: draft.prompt } : {}),
+        ...(draft.command ? { command: draft.command } : {}),
+        ...(draft.output ? { output: draft.output } : {}),
+        ...(draft.diff ? { diff: draft.diff } : {}),
+        artifacts: draft.artifacts,
+      },
+      input.subjectId,
+      draft.summaryFallback,
+      input.workspaceDir,
+    );
+
+  const buildAttentionDetail = (target: { id: string; item: any }): ThreadInspectionDetail => {
+    const item = target.item;
+    const reqId = String(item.requestId ?? item.id ?? input.requestId ?? "");
+    const turnId = typeof item.runId === "string" && item.runId ? item.runId : input.turnId;
+
+    if (item.type === "user_input_request") {
+      const questions: any[] = Array.isArray(item.questions) ? item.questions : [];
+      const promptBlocks = questions.map((q, qIdx) => {
+        const header = q?.header ? `${q.header}: ` : "";
+        const questionText = q?.question || q?.header || `Question ${qIdx + 1}`;
+        const opts =
+          Array.isArray(q?.options) && q.options.length > 0
+            ? "\nOptions: " + q.options.map((o: any) => o?.label ?? o?.value ?? "").filter(Boolean).join(", ")
+            : "";
+        return `${header}${questionText}${opts}`;
+      });
+      const fullPrompt = promptBlocks.join("\n\n") || "Question awaiting response";
+      return finalizeDetail({
+        kind: "attention_request",
+        itemId: target.id,
+        requestId: reqId || undefined,
+        turnId,
+        summaryRaw: questions[0]?.header || fullPrompt,
+        summaryFallback: "Question",
+        prompt: fullPrompt,
+        artifacts: [],
+      });
+    }
+
+    const operation = typeof item.requestKind === "string" ? item.requestKind : "permission";
+    const nativeId = item.nativeItemRef?.nativeId;
+    const linked = unwrapped.filter(({ id, item: candidate }) => {
+      if (id === target.id || !INSPECTABLE_TOOL_ITEM_TYPES.has(candidate.type)) {
+        return false;
+      }
+      if (nativeId && candidate.nativeItemRef?.nativeId === nativeId) return true;
+      if (candidate.parentItemId && candidate.parentItemId === item.id) return true;
+      if (item.parentItemId && item.parentItemId === candidate.id) return true;
+      return false;
+    });
+
+    const linkedCommands: string[] = [];
+    const linkedOutputs: string[] = [];
+    const linkedDiffs: string[] = [];
+    const rawArtifacts: ThreadArtifact[] = [];
+
+    for (const { item: sib } of linked) {
+      const payload = extractItemPayload(sib, input.workspaceDir);
+      if (payload.command) linkedCommands.push(payload.command);
+      if (payload.output) linkedOutputs.push(payload.output);
+      if (payload.diff) linkedDiffs.push(payload.diff);
+      rawArtifacts.push(...payload.artifacts);
+    }
+
+    const rawPromptParts: string[] = [];
+    if (typeof item.reason === "string" && item.reason.trim().length > 0) {
+      rawPromptParts.push(item.reason);
+    }
+    if (
+      typeof item.prompt === "string" &&
+      item.prompt.trim().length > 0 &&
+      item.prompt !== item.reason
+    ) {
+      rawPromptParts.push(item.prompt);
+    }
+    const fullPrompt = rawPromptParts.join("\n\n") || undefined;
+
+    // When Codex sends item/commandExecution/requestApproval without a separate
+    // command_execution item yet, prompt carries the full command string.
+    if (
+      linkedCommands.length === 0 &&
+      operation === "command" &&
+      typeof item.prompt === "string" &&
+      item.prompt.trim().length > 0
+    ) {
+      linkedCommands.push(item.prompt);
+    }
+
+    const command = linkedCommands.length > 0 ? linkedCommands.join("\n\n") : undefined;
+    const output = linkedOutputs.length > 0 ? linkedOutputs.join("\n\n") : undefined;
+    const diff =
+      linkedDiffs.length > 0
+        ? linkedDiffs.join("\n\n")
+        : operation === "file-change" && input.fallbackDiff
+          ? input.fallbackDiff
+          : undefined;
+    const artifacts = sanitizeThreadArtifacts(rawArtifacts, input.workspaceDir);
+    const summaryRaw = fullPrompt
+      ? `Approval (${operation}): ${fullPrompt}`
+      : command
+        ? `Approval (${operation}): ${command}`
+        : `Approval (${operation})`;
+
+    return finalizeDetail({
+      kind: "attention_request",
+      itemId: target.id,
+      requestId: reqId || undefined,
+      turnId,
+      summaryRaw,
+      summaryFallback: "Approval required",
+      prompt: fullPrompt,
+      command,
+      output,
+      diff,
+      artifacts,
+    });
+  };
+
+  if (input.requestId) {
+    const match = findAttentionTurnItemByRequestId(unwrapped, input.requestId);
+    if (!match) return null;
+    return buildAttentionDetail(match);
+  }
+
+  if (input.itemId) {
+    const match = findTurnItemById(unwrapped, input.itemId);
+    if (!match) return null;
+    const { id, item } = match;
+    const turnId = typeof item.runId === "string" && item.runId ? item.runId : input.turnId;
+
+    if (item.type === "approval_request" || item.type === "user_input_request") {
+      return buildAttentionDetail(match);
+    }
+    if (!INSPECTABLE_TOOL_ITEM_TYPES.has(item.type)) {
+      return null;
+    }
+
+    const payload = extractItemPayload(item, input.workspaceDir);
+    const diffText =
+      payload.diff ??
+      (item.type === "file_change" || item.type === "checkpoint" ? input.fallbackDiff : undefined);
+
+    return finalizeDetail({
+      kind: payload.detailKind,
+      itemId: id,
+      turnId,
+      summaryRaw: payload.summaryRaw,
+      summaryFallback: "Details",
+      command: payload.command,
+      output: payload.output,
+      diff: diffText,
+      artifacts: payload.artifacts,
+    });
+  }
+
+  // Turn-wide or thread-wide change inspection
+  const scoped = input.turnId
+    ? unwrapped.filter(({ item }) => item.runId === input.turnId)
+    : unwrapped;
+  const diffs: string[] = [];
+  const commands: string[] = [];
+  const rawArtifacts: ThreadArtifact[] = [];
+
+  for (const { item } of scoped) {
+    if (!INSPECTABLE_TOOL_ITEM_TYPES.has(item.type)) continue;
+    const payload = extractItemPayload(item, input.workspaceDir);
+    if (payload.diff) diffs.push(payload.diff);
+    if (item.type === "command_execution" && payload.command) commands.push(payload.command);
+    rawArtifacts.push(...payload.artifacts);
+  }
+
+  const artifacts = sanitizeThreadArtifacts(rawArtifacts, input.workspaceDir);
+  const combinedDiff = diffs.length > 0 ? diffs.join("\n\n") : input.fallbackDiff;
+  if (!combinedDiff && artifacts.length === 0 && commands.length === 0) {
+    return null;
+  }
+
+  const kind: InspectionDetailKind = combinedDiff || artifacts.length > 0 ? "turn_change" : "command_execution";
+  return finalizeDetail({
+    kind,
+    turnId: input.turnId,
+    summaryRaw:
+      artifacts.length > 0
+        ? `Changed ${artifacts.length} file${artifacts.length === 1 ? "" : "s"}`
+        : combinedDiff
+          ? "Turn diff"
+          : "Turn commands",
+    summaryFallback: "Turn changes",
+    diff: combinedDiff,
+    command: commands.length > 0 ? commands.join("\n\n") : undefined,
+    artifacts,
+  });
+}
+
 export function mapTurnItemsToHistoryEntries(input: {
   readonly items: ReadonlyArray<any>;
   readonly runtimeRequests?: ReadonlyArray<any> | undefined;
   readonly pendingRequestId?: string | undefined;
+  readonly workspaceDir?: string | undefined;
 }): ReadonlyArray<ThreadHistoryEntry> {
   const runtimeRequestStatusById = new Map<string, string>();
   for (const req of input.runtimeRequests ?? []) {
@@ -703,7 +1244,7 @@ export function mapTurnItemsToHistoryEntries(input: {
   const entries: ThreadHistoryEntry[] = [];
   for (let idx = 0; idx < input.items.length; idx += 1) {
     const rawRow = input.items[idx];
-    const item = rawRow && typeof rawRow === "object" && "item" in rawRow ? rawRow.item : rawRow;
+    const item = unwrapTurnItem(rawRow);
     if (!item || typeof item !== "object" || typeof item.type !== "string") continue;
 
     const id = String(rawRow?.sourceItemId ?? item.id ?? `entry-${idx}`);
@@ -762,12 +1303,16 @@ export function mapTurnItemsToHistoryEntries(input: {
           kind: "tool_activity",
           toolType: "command",
           summary: sanitizeDisplayLabel(rawSummary, "Command execution"),
+          hasDetail: true,
         });
         break;
       }
 
       case "file_change": {
-        const fileName = typeof item.fileName === "string" ? item.fileName : "file";
+        const artifacts = extractArtifactsFromTurnItem(item, input.workspaceDir);
+        const fileName =
+          artifacts[0]?.path ??
+          (typeof item.fileName === "string" ? item.fileName : "file");
         const delta =
           item.additions !== undefined || item.deletions !== undefined
             ? ` (+${item.additions ?? 0}/-${item.deletions ?? 0})`
@@ -777,7 +1322,33 @@ export function mapTurnItemsToHistoryEntries(input: {
           kind: "tool_activity",
           toolType: "file_change",
           summary: sanitizeDisplayLabel(`Edited ${fileName}${delta}`, "Edited file"),
+          hasDetail: true,
+          ...(artifacts.length > 0 ? { artifacts } : {}),
         });
+        break;
+      }
+
+      case "checkpoint": {
+        const artifacts = extractArtifactsFromTurnItem(item, input.workspaceDir);
+        const count = item.filesTotal?.count ?? artifacts.length;
+        if (count > 0) {
+          const adds = item.filesTotal?.additions;
+          const dels = item.filesTotal?.deletions;
+          const delta =
+            adds !== undefined || dels !== undefined ? ` (+${adds ?? 0}/-${dels ?? 0})` : "";
+          const label =
+            artifacts.length === 1
+              ? `Changed ${artifacts[0]!.path}${delta}`
+              : `Changed ${count} files${delta}`;
+          entries.push({
+            ...metadata,
+            kind: "tool_activity",
+            toolType: "file_change",
+            summary: sanitizeDisplayLabel(label, "Changed files"),
+            hasDetail: true,
+            ...(artifacts.length > 0 ? { artifacts } : {}),
+          });
+        }
         break;
       }
 
@@ -807,16 +1378,23 @@ export function mapTurnItemsToHistoryEntries(input: {
       }
 
       case "dynamic_tool": {
-        const label = item.viewedImagePath
-          ? `Viewed ${item.viewedImagePath}`
-          : item.toolName
-            ? `Tool: ${item.toolName}`
-            : item.title || "Tool activity";
+        const artifacts = extractArtifactsFromTurnItem(item, input.workspaceDir);
+        const label = artifacts[0]?.path
+          ? `Viewed ${artifacts[0].path}`
+          : item.viewedImagePath
+            ? `Viewed ${item.viewedImagePath}`
+            : item.toolName
+              ? `Tool: ${item.toolName}`
+              : item.title || "Tool activity";
+        const hasDetail =
+          artifacts.length > 0 || item.input !== undefined || item.output !== undefined;
         entries.push({
           ...metadata,
           kind: "tool_activity",
           toolType: typeof item.toolName === "string" && item.toolName ? item.toolName : "dynamic_tool",
           summary: sanitizeDisplayLabel(label, "Tool activity"),
+          ...(hasDetail ? { hasDetail: true } : {}),
+          ...(artifacts.length > 0 ? { artifacts } : {}),
         });
         break;
       }
@@ -872,6 +1450,7 @@ export function mapTurnItemsToHistoryEntries(input: {
             kind: "attention_request",
             status: live ? "pending" : status ?? "resolved",
             summary,
+            hasDetail: true,
             attention: {
               id: requestId,
               requestId,
@@ -907,6 +1486,7 @@ export function mapTurnItemsToHistoryEntries(input: {
             kind: "attention_request",
             status: live ? "pending" : status ?? "resolved",
             summary,
+            hasDetail: true,
             attention: {
               id: requestId,
               requestId,
@@ -2385,6 +2965,8 @@ export async function startCompanionRuntime(
         return (await response.json()) as T;
       };
 
+      const workspaceDir = resolveThreadWorkspaceDir(thread, projectsById);
+
       if (input.cursor) {
         const payload = await fetchHistoryJson<{
           items?: ReadonlyArray<any>;
@@ -2399,6 +2981,7 @@ export async function startCompanionRuntime(
           items: payload.items ?? [],
           runtimeRequests: [],
           pendingRequestId: thread.pendingRuntimeRequest?.id,
+          workspaceDir,
         });
         return {
           subjectId,
@@ -2425,6 +3008,7 @@ export async function startCompanionRuntime(
         items: rawItems,
         runtimeRequests: payload.projection?.runtimeRequests ?? [],
         pendingRequestId: thread.pendingRuntimeRequest?.id,
+        workspaceDir,
       });
       return {
         subjectId,
@@ -2432,6 +3016,115 @@ export async function startCompanionRuntime(
         nextCursor: payload.historyCursor ?? null,
         hasMore: Boolean(payload.hasMoreHistory),
       };
+    },
+
+    getDetail: async (input) => {
+      const thread = requireManagedThread(input.subjectKey);
+      const subjectId = formatSubjectKey(input.subjectKey);
+      const workspaceDir = resolveThreadWorkspaceDir(thread, projectsById);
+      const threadId = ThreadId.make(thread.id);
+
+      let projection: any;
+      try {
+        projection = await Effect.runPromise(
+          rpcClient["orchestration.getThreadProjection"]({ threadId }),
+        );
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "engine_unavailable",
+          `Failed to load inspection details: ${redactSecrets(err?.message || String(err))}`,
+        );
+      }
+
+      const rawItems: any[] = [
+        ...(Array.isArray(projection?.visibleTurnItems) ? projection.visibleTurnItems : []),
+        ...(Array.isArray(projection?.turnItems) ? projection.turnItems : []),
+      ];
+
+      // Fetch un-omitted item body when an explicit itemId is requested (e.g. older page or omitted command output)
+      if (input.itemId) {
+        try {
+          const fetched: any = await Effect.runPromise(
+            rpcClient["orchestration.getTurnItem"]({
+              threadId,
+              itemId: TurnItemId.make(input.itemId),
+            }),
+          );
+          if (fetched?.item) {
+            rawItems.unshift(fetched.item);
+          }
+        } catch {
+          /* Fallback to items already present in projection */
+        }
+      }
+
+      // Deduplicate by item id, preserving earliest (freshest / full getTurnItem) entry
+      const seenItemIds = new Set<string>();
+      const dedupedItems: any[] = [];
+      for (const rawRow of rawItems) {
+        const inner = unwrapTurnItem(rawRow);
+        if (!inner || typeof inner !== "object") continue;
+        const keyId = String(rawRow?.sourceItemId ?? inner.id ?? "");
+        if (keyId && seenItemIds.has(keyId)) continue;
+        if (keyId) seenItemIds.add(keyId);
+        dedupedItems.push(rawRow);
+      }
+
+      let fallbackDiff: string | undefined;
+      const checkpoints: any[] = Array.isArray(projection?.checkpoints) ? projection.checkpoints : [];
+      const diffQuery = resolveCheckpointDiffQuery({
+        checkpoints,
+        items: dedupedItems,
+        ...(input.itemId !== undefined ? { itemId: input.itemId } : {}),
+        ...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
+        ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
+      });
+      if (diffQuery !== null) {
+        try {
+          const diffResult: any =
+            diffQuery.kind === "turn"
+              ? await Effect.runPromise(
+                  rpcClient["orchestration.getTurnDiff"]({
+                    threadId,
+                    fromTurnCount: diffQuery.fromTurnCount,
+                    toTurnCount: diffQuery.toTurnCount,
+                  }),
+                )
+              : await Effect.runPromise(
+                  rpcClient["orchestration.getFullThreadDiff"]({
+                    threadId,
+                    toTurnCount: diffQuery.toTurnCount,
+                  }),
+                );
+          if (typeof diffResult?.diff === "string" && diffResult.diff.trim().length > 0) {
+            fallbackDiff = diffResult.diff;
+          }
+        } catch {
+          /* Checkpoint diff unavailable (e.g. non-git workspace); fall back to inline item diffs */
+        }
+      }
+
+      const detail = extractThreadInspectionDetail({
+        subjectId,
+        items: dedupedItems,
+        workspaceDir,
+        ...(input.itemId !== undefined ? { itemId: input.itemId } : {}),
+        ...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
+        ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
+        ...(fallbackDiff !== undefined ? { fallbackDiff } : {}),
+      });
+      if (!detail) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          "Requested inspection target was not found.",
+        );
+      }
+      return detail;
+    },
+
+    resolveWorkspaceDir: async (subjectKey) => {
+      const thread = requireManagedThread(subjectKey);
+      return resolveThreadWorkspaceDir(thread, projectsById);
     },
   });
 

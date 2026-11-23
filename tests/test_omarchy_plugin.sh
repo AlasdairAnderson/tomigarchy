@@ -2,6 +2,9 @@
 set -euo pipefail
 
 REPO_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+if [[ "${TOMIGARCHY_SANDBOX:-0}" != "1" ]]; then
+  exec "$REPO_DIR/scripts/sandbox/tomigarchy-sandbox.sh" run -- "$0" "$@"
+fi
 OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
 
 echo "=== 1. Validating plugin manifest ==="
@@ -206,13 +209,41 @@ if [[ "\$SUBCMD" == "history" ]]; then
   fi
   if [[ "\$CURSOR" == "page-older-1" ]]; then
     cat <<JSON
-{"ok":true,"history":{"subjectId":"\$SUBJECT_ID","entries":[{"id":"h-old-1","kind":"user_message","markdown":"Older prompt message","summary":"Older prompt message"},{"id":"h-old-2","kind":"tool_activity","toolType":"file_change","status":"completed","summary":"Updated helper.ts (+4/-1)"}],"nextCursor":null,"hasMore":false}}
+{"ok":true,"history":{"subjectId":"\$SUBJECT_ID","entries":[{"id":"h-old-1","kind":"user_message","markdown":"Older prompt message","summary":"Older prompt message"},{"id":"h-old-2","kind":"tool_activity","toolType":"file_change","status":"completed","summary":"Updated src/helper.ts (+4/-1)","hasDetail":true,"artifacts":[{"path":"src/helper.ts","operation":"update"}]}],"nextCursor":null,"hasMore":false}}
 JSON
   else
     cat <<JSON
-{"ok":true,"history":{"subjectId":"\$SUBJECT_ID","entries":[{"id":"h-new-1","kind":"user_message","markdown":"Please check tests","summary":"Please check tests"},{"id":"h-new-2","kind":"tool_activity","toolType":"command","status":"completed","summary":"npm test passed in 1.2s"},{"id":"h-new-3","kind":"attention_request","summary":"Run test suite?","attention":{"kind":"approval","requestId":"req-1","turnId":"turn-1","operation":"execute_command","resource":"npm test","prompt":"Run test suite?","live":true,"choices":[{"id":"accept","label":"Accept","style":"accent"},{"id":"decline","label":"Decline","style":"urgent"}]}},{"id":"h-new-4","kind":"assistant_message","markdown":"**Ready!** Waiting on your approval.","summary":"Ready! Waiting on your approval."}],"nextCursor":"page-older-1","hasMore":true}}
+{"ok":true,"history":{"subjectId":"\$SUBJECT_ID","entries":[{"id":"h-new-1","kind":"user_message","markdown":"Please check tests","summary":"Please check tests"},{"id":"h-new-2","kind":"tool_activity","toolType":"command","status":"completed","summary":"npm test passed in 1.2s","hasDetail":true},{"id":"h-new-3","kind":"attention_request","summary":"Run test suite?","hasDetail":true,"attention":{"kind":"approval","requestId":"req-1","turnId":"turn-1","operation":"execute_command","resource":"npm test","prompt":"Run test suite?","live":true,"choices":[{"id":"accept","label":"Accept","style":"accent"},{"id":"decline","label":"Decline","style":"urgent"}]}},{"id":"h-new-4","kind":"assistant_message","markdown":"**Ready!** Waiting on your approval.","summary":"Ready! Waiting on your approval."}],"nextCursor":"page-older-1","hasMore":true}}
 JSON
   fi
+  exit 0
+fi
+if [[ "\$SUBCMD" == "detail" ]]; then
+  SUBJECT_ID="\${1:-}"
+  shift || true
+  ITEM_ID=""
+  REQUEST_ID=""
+  for arg in "\$@"; do
+    case "\$arg" in
+      --item-id=*) ITEM_ID="\${arg#--item-id=}" ;;
+      --request-id=*) REQUEST_ID="\${arg#--request-id=}" ;;
+    esac
+  done
+  if [[ "\$REQUEST_ID" == "req-1" ]]; then
+    cat <<JSON
+{"ok":true,"detail":{"subjectId":"\$SUBJECT_ID","kind":"attention_request","itemId":"h-new-3","requestId":"req-1","turnId":"turn-1","summary":"Run test suite?","command":"set -e\nnpm test -- --reporter=verbose\necho '[REDACTED]'","diff":"--- a/src/helper.ts\n+++ b/src/helper.ts\n@@ -1 +1,2 @@\n+export const ok = true;","artifacts":[{"path":"src/helper.ts","operation":"update"}]}}
+JSON
+  elif [[ "\$ITEM_ID" == "h-old-2" ]]; then
+    cat <<JSON
+{"ok":true,"detail":{"subjectId":"\$SUBJECT_ID","kind":"file_change","itemId":"h-old-2","summary":"Updated src/helper.ts","diff":"--- a/src/helper.ts\n+++ b/src/helper.ts\n@@ -1 +1,2 @@\n+export const helperV2 = true;","artifacts":[{"path":"src/helper.ts","operation":"update"}]}}
+JSON
+  else
+    printf '{"ok":false,"error":"not_found"}\n'
+  fi
+  exit 0
+fi
+if [[ "\$SUBCMD" == "open-artifact" || "\$SUBCMD" == "open-diff" ]]; then
+  printf '{"ok":true}\n'
   exit 0
 fi
 printf '{"ok":true}\n'
@@ -397,7 +428,7 @@ cp -r "$REPO_DIR/plugin"/* "$TEST_DIR/"
 
 for fixture in dual_surface_smoke.qml dual_surface_65_smoke.qml; do
 cp "$REPO_DIR/tests/fixtures/$fixture" "$TEST_DIR/shell.qml"
-rm -f "$TEST_DIR/home/.config/tomigarchy/settings.json"
+rm -f "$TEST_DIR/home/.config/tomigarchy/settings.json" "$TEST_DIR/home/.config/tomigarchy/companion-settings.json"
 rm -f "$TEST_DIR/cli_calls.log"
 
 display=${WAYLAND_DISPLAY:-wayland-1}
@@ -467,9 +498,34 @@ if grep -q "COMPANION PLUGIN DUAL-SURFACE SMOKE PASS" "$TEST_DIR/log"; then
     cat "$TEST_DIR/cli_calls.log"
     exit 1
   fi
-  if grep -qiE "Older prompt message|Unsent draft for failed chat|/tmp/projects/tomigarchy|claude-opus-5-5|Stripe billing webhook fix" "$TEST_DIR/home/.local/state/tomigarchy/snapshot.json" || \
-     ( [[ -f "$TEST_DIR/home/.config/tomigarchy/settings.json" ]] && grep -qiE "Older prompt message|Unsent draft for failed chat|Draft A keep me|/tmp/projects/tomigarchy|claude-opus-5-5|Stripe billing webhook fix" "$TEST_DIR/home/.config/tomigarchy/settings.json" ); then
-    echo "=== Privacy failure: history, drafts, lastLaunch, or historical search leaked to disk ==="
+  if ! grep -q "companion detail env:agent-thread:codex:main:thread-attention --item-id=h-new-3 --request-id=req-1" "$TEST_DIR/cli_calls.log"; then
+    echo "=== Missing expected attention detail CLI invocation ==="
+    cat "$TEST_DIR/cli_calls.log"
+    exit 1
+  fi
+  if ! grep -q "companion detail env:agent-thread:codex:main:thread-attention --item-id=h-old-2" "$TEST_DIR/cli_calls.log"; then
+    echo "=== Missing expected file-change detail CLI invocation ==="
+    cat "$TEST_DIR/cli_calls.log"
+    exit 1
+  fi
+  if ! grep -q "companion open-artifact env:agent-thread:codex:main:thread-attention src/helper.ts" "$TEST_DIR/cli_calls.log"; then
+    echo "=== Missing expected open-artifact CLI invocation ==="
+    cat "$TEST_DIR/cli_calls.log"
+    exit 1
+  fi
+  if ! grep -q "companion open-diff env:agent-thread:codex:main:thread-attention" "$TEST_DIR/cli_calls.log"; then
+    echo "=== Missing expected open-diff CLI invocation ==="
+    cat "$TEST_DIR/cli_calls.log"
+    exit 1
+  fi
+  if grep -qiE "Older prompt message|Unsent draft for failed chat|reporter=verbose|helperV2|export const ok|/tmp/projects/tomigarchy|claude-opus-5-5|Stripe billing webhook fix" "$TEST_DIR/home/.local/state/tomigarchy/snapshot.json" || \
+     ( [[ -f "$TEST_DIR/home/.config/tomigarchy/companion-settings.json" ]] && grep -qiE "Older prompt message|Unsent draft for failed chat|Draft A keep me|reporter=verbose|helperV2|export const ok|/tmp/projects/tomigarchy|claude-opus-5-5|Stripe billing webhook fix" "$TEST_DIR/home/.config/tomigarchy/companion-settings.json" ) || \
+     ( [[ -f "$TEST_DIR/home/.config/tomigarchy/settings.json" ]] && grep -qiE "Older prompt message|Unsent draft for failed chat|Draft A keep me|reporter=verbose|helperV2|export const ok|/tmp/projects/tomigarchy|claude-opus-5-5|Stripe billing webhook fix" "$TEST_DIR/home/.config/tomigarchy/settings.json" ); then
+    echo "=== Privacy failure: history, drafts, lastLaunch, historical search, or raw diffs/commands leaked to disk ==="
+    exit 1
+  fi
+  if grep -rniE "t3 code|t3code|t3\.code" "$REPO_DIR/plugin/"; then
+    echo "=== Policy failure: UI plugin must contain zero links or references to T3 Code App ==="
     exit 1
   fi
   fi
@@ -481,15 +537,15 @@ fi
 
 if [[ "$fixture" == dual_surface_65_smoke.qml ]]; then
 echo "=== 3. Verifying persisted user settings and 0600 permissions ==="
-SETTINGS_FILE="$TEST_DIR/home/.config/tomigarchy/settings.json"
-[[ -f "$SETTINGS_FILE" ]] || { echo "FAIL: settings.json not created"; exit 1; }
+SETTINGS_FILE="$TEST_DIR/home/.config/tomigarchy/companion-settings.json"
+[[ -f "$SETTINGS_FILE" ]] || { echo "FAIL: companion-settings.json not created"; exit 1; }
 SETTINGS_PERM=$(stat -c "%a" "$SETTINGS_FILE" 2>/dev/null || stat -f "%Lp" "$SETTINGS_FILE" 2>/dev/null)
-[[ "$SETTINGS_PERM" == "600" ]] || { echo "FAIL: expected settings.json permissions 600, got $SETTINGS_PERM"; exit 1; }
+[[ "$SETTINGS_PERM" == "600" ]] || { echo "FAIL: expected companion-settings.json permissions 600, got $SETTINGS_PERM"; exit 1; }
 node - "$SETTINGS_FILE" <<'SETTINGS_CHECK'
 const fs = require('node:fs');
 const conf = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 if (conf.soundEnabled !== true) throw new Error('Expected soundEnabled=true, got ' + conf.soundEnabled);
-if ('petLocked' in conf) throw new Error('Unexpected out-of-scope petLocked key in settings.json');
+if ('petLocked' in conf) throw new Error('Unexpected out-of-scope petLocked key in companion-settings.json');
 if (conf.terminalCommand !== 'ghostty') throw new Error('Expected terminalCommand=ghostty, got ' + conf.terminalCommand);
 if (conf.diffCommand !== 'meld') throw new Error('Expected diffCommand=meld, got ' + conf.diffCommand);
 if (conf.petX !== 220 || conf.petY !== 340) throw new Error('Expected petX=220, petY=340');
