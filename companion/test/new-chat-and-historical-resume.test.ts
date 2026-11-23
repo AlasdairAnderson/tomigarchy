@@ -1,0 +1,809 @@
+import * as FS from "node:fs";
+import * as NodeFS from "node:fs/promises";
+import * as Net from "node:net";
+import * as OS from "node:os";
+import * as Path from "node:path";
+import { afterEach, describe, expect, it } from "vite-plus/test";
+
+import {
+  createCompanion,
+  createDaemonSocketServer,
+  decodeSearchHistoricalRequest,
+  decodeStartRequest,
+  formatSubjectKey,
+  resolveDefaultScratchWorkspaceDir,
+  sendSocketCommand,
+  startCompanionRuntime,
+  type CompanionRuntime,
+  type CompanionSnapshot,
+  type HistoricalThreadsResult,
+  type NewThreadContext,
+  type SubjectKey,
+} from "../src/index.ts";
+
+const tempDirs: string[] = [];
+const activeDisposers: Array<() => Promise<void>> = [];
+
+async function makeTempDir(prefix: string): Promise<string> {
+  const dir = await NodeFS.mkdtemp(Path.join(OS.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+async function waitForSnapshot(
+  runtime: CompanionRuntime,
+  predicate: (snapshot: CompanionSnapshot) => boolean,
+  timeoutMs = 15_000,
+): Promise<CompanionSnapshot> {
+  const immediate = runtime.companion.getSnapshot();
+  if (predicate(immediate)) return immediate;
+
+  return await new Promise<CompanionSnapshot>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      unsubscribe();
+      reject(
+        new Error(
+          `Timed out waiting for companion snapshot condition; latest=${JSON.stringify(runtime.companion.getSnapshot())}`,
+        ),
+      );
+    }, timeoutMs);
+    const unsubscribe = runtime.companion.subscribe((snapshot) => {
+      if (predicate(snapshot)) {
+        clearTimeout(timer);
+        unsubscribe();
+        resolve(snapshot);
+      }
+    });
+  });
+}
+
+afterEach(async () => {
+  while (activeDisposers.length > 0) {
+    const dispose = activeDisposers.pop()!;
+    await dispose();
+  }
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    await NodeFS.rm(dir, { recursive: true, force: true });
+  }
+});
+
+describe("Issue #61: New thread launch modes (Same as last vs Blank scratch workspace) and Historical Thread resume", () => {
+  it("tracks last-used project/provider/model across restarts, supports inline overrides, and never leaks lastLaunch into snapshot.json", async () => {
+    const dir = await makeTempDir("tomigarchy-new-chat-");
+    const projectA = Path.join(dir, "project-alpha");
+    const projectB = Path.join(dir, "project-beta");
+    await NodeFS.mkdir(projectA, { recursive: true });
+    await NodeFS.mkdir(projectB, { recursive: true });
+
+    const stateFile = Path.join(dir, "state", "companion.json");
+    const snapshotFile = Path.join(dir, "state", "snapshot.json");
+    const settingsFile = Path.join(dir, "config", "companion-settings.json");
+
+    const startedCalls: Array<any> = [];
+    const companion = createCompanion({ stateFile, snapshotFile, settingsFile });
+    activeDisposers.push(() => companion.dispose());
+
+    companion.setEngineStatus({
+      connected: true,
+      providers: [
+        { instanceId: "codex:default", providerId: "codex", setupMode: "existing", status: "ready" },
+        { instanceId: "claude:work", providerId: "claudeAgent", setupMode: "managed", status: "ready" },
+      ],
+    });
+    companion.registerSourceHandlers("t3-engine", {
+      start: async (input) => {
+        startedCalls.push(input);
+        return {
+          subjectKey: {
+            environmentId: "env-local",
+            kind: "agent-thread",
+            providerId: input.providerId,
+            providerInstanceId: input.providerInstanceId ?? input.providerId,
+            nativeId: `thread-${startedCalls.length}`,
+          },
+          model:
+            input.model ?? (input.providerId === "claudeAgent" ? "claude-opus-5-5" : "gpt-5.3-codex"),
+          projectTitle: Path.basename(input.cwd),
+        };
+      },
+    });
+
+    // 1. Initial Same-as-last without any prior launch or cwd fails cleanly
+    await expect(
+      companion.dispatch({
+        type: "start",
+        mode: "same-as-last",
+        prompt: "Hello",
+      }),
+    ).rejects.toMatchObject({ code: "capability_unavailable" });
+
+    // 2. First explicit start records lastLaunch (project, provider, instance, model)
+    await companion.dispatch({
+      type: "start",
+      cwd: projectA,
+      providerInstanceId: "claude:work",
+      model: "claude-sonnet-5-5",
+      prompt: "Audit routes",
+    });
+
+    expect(companion.getLastLaunchConfig()).toMatchObject({
+      cwd: projectA,
+      projectTitle: "project-alpha",
+      providerId: "claudeAgent",
+      providerInstanceId: "claude:work",
+      model: "claude-sonnet-5-5",
+    });
+
+    // snapshot.json must NOT contain raw lastLaunch cwd
+    const diskSnapshot = FS.readFileSync(snapshotFile, "utf8");
+    expect(diskSnapshot).not.toContain(projectA);
+
+    // 3. Same-as-last reuses prior project, provider, instance, and model without needing them
+    await companion.dispatch({
+      type: "start",
+      mode: "same-as-last",
+      prompt: "Follow up on audit",
+    });
+    expect(startedCalls[1]).toMatchObject({
+      mode: "same-as-last",
+      cwd: projectA,
+      providerId: "claudeAgent",
+      providerInstanceId: "claude:work",
+      model: "claude-sonnet-5-5",
+      prompt: "Follow up on audit",
+    });
+
+    // 4. Inline override of providerInstanceId clears mismatched model & engine resolves new provider default
+    await companion.dispatch({
+      type: "start",
+      mode: "same-as-last",
+      cwd: projectB,
+      providerInstanceId: "codex:default",
+      prompt: "Switch to codex in beta",
+    });
+    expect(startedCalls[2]).toMatchObject({
+      mode: "same-as-last",
+      cwd: projectB,
+      providerId: "codex",
+      providerInstanceId: "codex:default",
+    });
+    expect(startedCalls[2].model).toBeUndefined();
+    expect(companion.getLastLaunchConfig()).toMatchObject({
+      cwd: projectB,
+      projectTitle: "project-beta",
+      providerId: "codex",
+      providerInstanceId: "codex:default",
+      model: "gpt-5.3-codex",
+    });
+
+    // 5. Cross-provider switch when prior launch had no providerInstanceId must NOT carry over wrong model
+    const singleProviderCompanion = createCompanion({
+      stateFile: Path.join(dir, "state-cross", "companion.json"),
+    });
+    activeDisposers.push(() => singleProviderCompanion.dispose());
+    const crossCalls: Array<any> = [];
+    singleProviderCompanion.setEngineStatus({
+      connected: true,
+      providers: [
+        { instanceId: "claude:work", providerId: "claudeAgent", setupMode: "managed", status: "ready" },
+      ],
+    });
+    singleProviderCompanion.registerSourceHandlers("t3-engine", {
+      start: async (input) => {
+        crossCalls.push(input);
+        return {
+          subjectKey: {
+            environmentId: "env-local",
+            kind: "agent-thread",
+            providerId: input.providerId,
+            providerInstanceId: input.providerInstanceId ?? input.providerId,
+            nativeId: `cross-${crossCalls.length}`,
+          },
+          model:
+            input.model ?? (input.providerId === "claudeAgent" ? "claude-opus-5-5" : "gpt-5.3-codex"),
+          projectTitle: Path.basename(input.cwd),
+        };
+      },
+    });
+    // First start on codex (no codex provider in providers list -> providerInstanceId omitted)
+    await singleProviderCompanion.dispatch({
+      type: "start",
+      cwd: projectA,
+      providerId: "codex",
+      model: "gpt-5.3-codex",
+      prompt: "Codex run",
+    });
+    expect(singleProviderCompanion.getLastLaunchConfig()?.providerInstanceId).toBeUndefined();
+    // Same-as-last overriding providerInstanceId to claude:work must clear mismatched codex model & record claude default
+    await singleProviderCompanion.dispatch({
+      type: "start",
+      mode: "same-as-last",
+      providerInstanceId: "claude:work",
+      prompt: "Claude run",
+    });
+    expect(crossCalls[1]).toMatchObject({
+      providerId: "claudeAgent",
+      providerInstanceId: "claude:work",
+    });
+    expect(crossCalls[1].model).toBeUndefined();
+    expect(singleProviderCompanion.getLastLaunchConfig()).toMatchObject({
+      providerId: "claudeAgent",
+      providerInstanceId: "claude:work",
+      model: "claude-opus-5-5",
+    });
+
+    // 6. Secret-bearing model text is redacted in lastLaunch and getNewThreadContext
+    await companion.dispatch({
+      type: "start",
+      cwd: projectB,
+      providerInstanceId: "codex:default",
+      model: "custom-model Bearer super-secret-model-token-123",
+      prompt: "Secret model check",
+    });
+    expect(companion.getLastLaunchConfig()?.model).not.toContain("super-secret-model-token-123");
+    expect(companion.getLastLaunchConfig()?.model).toContain("[REDACTED]");
+    expect(companion.getNewThreadContext().lastLaunch?.model).not.toContain(
+      "super-secret-model-token-123",
+    );
+
+    // Restore clean model before persistence check
+    await companion.dispatch({
+      type: "start",
+      cwd: projectB,
+      providerInstanceId: "codex:default",
+      model: "gpt-5.3-codex",
+      prompt: "Clean model",
+    });
+
+    // 7. Persists across restart via settingsFile even when defaultProviderInstanceId is cleared
+    await companion.dispatch({
+      type: "setDefaultProviderInstance",
+      providerInstanceId: "claude:work",
+    });
+    await companion.dispatch({
+      type: "setDefaultProviderInstance",
+      providerInstanceId: null,
+    });
+    await companion.dispose();
+
+    const restored = createCompanion({ stateFile, snapshotFile, settingsFile });
+    activeDisposers.push(() => restored.dispose());
+    expect(restored.getLastLaunchConfig()).toMatchObject({
+      cwd: projectB,
+      projectTitle: "project-beta",
+      providerId: "codex",
+      providerInstanceId: "codex:default",
+      model: "gpt-5.3-codex",
+    });
+  });
+
+  it("provisions and reuses an isolated XDG scratch workspace for Blank mode without touching HOME or overwriting lastLaunch", async () => {
+    const dir = await makeTempDir("tomigarchy-blank-scratch-");
+    const realProject = Path.join(dir, "my-repo");
+    await NodeFS.mkdir(realProject, { recursive: true });
+    const stateFile = Path.join(dir, "state", "tomigarchy", "companion.json");
+    const scratchDir = Path.join(dir, "state", "tomigarchy", "scratch");
+
+    const startedCalls: Array<any> = [];
+    const companion = createCompanion({
+      stateFile,
+      scratchWorkspaceDir: scratchDir,
+    });
+    activeDisposers.push(() => companion.dispose());
+
+    companion.setEngineStatus({
+      connected: true,
+      providers: [
+        { instanceId: "codex:default", providerId: "codex", setupMode: "existing", status: "ready" },
+        { instanceId: "claude:work", providerId: "claudeAgent", setupMode: "managed", status: "ready" },
+      ],
+    });
+    await companion.dispatch({
+      type: "setDefaultProviderInstance",
+      providerInstanceId: "codex:default",
+    });
+    companion.registerSourceHandlers("t3-engine", {
+      start: async (input) => {
+        startedCalls.push(input);
+        return {
+          subjectKey: {
+            environmentId: "env-local",
+            kind: "agent-thread",
+            providerId: input.providerId,
+            providerInstanceId: input.providerInstanceId ?? input.providerId,
+            nativeId: `thread-blank-${startedCalls.length}`,
+          },
+          model:
+            input.model ?? (input.providerId === "claudeAgent" ? "claude-opus-5-5" : "gpt-5.3-codex"),
+        };
+      },
+    });
+
+    // Establish lastLaunch on claude:work + realProject
+    await companion.dispatch({
+      type: "start",
+      cwd: realProject,
+      providerInstanceId: "claude:work",
+      model: "claude-opus-5-5",
+      prompt: "Real work",
+    });
+
+    expect(FS.existsSync(scratchDir)).toBe(false);
+
+    // Blank chat provisions scratchDir (0700), uses default provider (codex:default), and ignores realProject
+    await companion.dispatch({
+      type: "start",
+      mode: "blank",
+      prompt: "Quick scratch question",
+    });
+
+    expect(FS.existsSync(scratchDir)).toBe(true);
+    expect(FS.statSync(scratchDir).isDirectory()).toBe(true);
+    expect(FS.statSync(scratchDir).mode & 0o777).toBe(0o700);
+    expect(startedCalls[1]).toMatchObject({
+      mode: "blank",
+      cwd: scratchDir,
+      providerId: "codex",
+      providerInstanceId: "codex:default",
+      prompt: "Quick scratch question",
+    });
+    expect(startedCalls[1].model).toBeUndefined();
+    expect(startedCalls[1].cwd).not.toBe(OS.homedir());
+    expect(startedCalls[1].cwd).not.toBe(realProject);
+
+    // lastLaunch MUST remain unchanged (still realProject + claude:work)
+    expect(companion.getLastLaunchConfig()).toMatchObject({
+      cwd: realProject,
+      providerId: "claudeAgent",
+      providerInstanceId: "claude:work",
+      model: "claude-opus-5-5",
+    });
+
+    // Blank chat with empty/whitespace prompt is rejected cleanly
+    await expect(
+      companion.dispatch({
+        type: "start",
+        mode: "blank",
+        prompt: "   ",
+      }),
+    ).rejects.toMatchObject({ code: "capability_unavailable" });
+
+    // Unsafe scratchWorkspaceDir pointing at HOME, process.cwd(), nested inside process.cwd(), or symlink to HOME is rejected
+    const homeSymlink = Path.join(dir, "symlink-to-home");
+    await NodeFS.symlink(OS.homedir(), homeSymlink);
+    const nestedInRepo = Path.join(process.cwd(), "tomigarchy", "scratch");
+    for (const unsafeDir of [OS.homedir(), process.cwd(), nestedInRepo, homeSymlink]) {
+      const unsafeCompanion = createCompanion({
+        scratchWorkspaceDir: unsafeDir,
+      });
+      activeDisposers.push(() => unsafeCompanion.dispose());
+      unsafeCompanion.registerSourceHandlers("t3-engine", {
+        start: async () => ({
+          environmentId: "env-local",
+          kind: "agent-thread",
+          providerId: "codex",
+          providerInstanceId: "codex",
+          nativeId: "nope",
+        }),
+      });
+      await expect(
+        unsafeCompanion.dispatch({ type: "start", mode: "blank", prompt: "unsafe" }),
+      ).rejects.toMatchObject({ code: "capability_unavailable" });
+    }
+
+    // Empty or relative XDG_STATE_HOME must fall back to HOME/.local/state (never process.cwd())
+    const prevXdgState = process.env.XDG_STATE_HOME;
+    try {
+      process.env.XDG_STATE_HOME = "";
+      const emptyEnvScratch = resolveDefaultScratchWorkspaceDir();
+      expect(emptyEnvScratch).toBe(Path.join(OS.homedir(), ".local", "state", "tomigarchy", "scratch"));
+      expect(emptyEnvScratch.startsWith(Path.resolve(process.cwd()) + Path.sep)).toBe(false);
+
+      process.env.XDG_STATE_HOME = "relative/state";
+      const relEnvScratch = resolveDefaultScratchWorkspaceDir();
+      expect(relEnvScratch).toBe(Path.join(OS.homedir(), ".local", "state", "tomigarchy", "scratch"));
+    } finally {
+      if (prevXdgState === undefined) {
+        delete process.env.XDG_STATE_HOME;
+      } else {
+        process.env.XDG_STATE_HOME = prevXdgState;
+      }
+    }
+  });
+
+  it("serves getNewThreadContext, searchHistorical, blank/same-as-last start, and resume over the daemon Unix socket", async () => {
+    const dir = await makeTempDir("tomigarchy-hist-sock-");
+    const sockDir = await NodeFS.mkdtemp("/tmp/tg-nc-");
+    tempDirs.push(sockDir);
+    const socketPath = Path.join(sockDir, "c.sock");
+    const snapshotFile = Path.join(dir, "snapshot.json");
+    const scratchDir = Path.join(dir, "scratch");
+    const projectDir = Path.join(dir, "workspace-repo");
+    await NodeFS.mkdir(projectDir, { recursive: true });
+
+    const companion = createCompanion({ snapshotFile, scratchWorkspaceDir: scratchDir });
+    const startedInputs: Array<any> = [];
+    const resumedCalls: Array<any> = [];
+
+    companion.setEngineStatus({
+      connected: true,
+      providers: [
+        { instanceId: "codex:main", providerId: "codex", setupMode: "existing", status: "ready" },
+      ],
+    });
+    companion.registerSourceHandlers("t3-engine", {
+      start: async (input) => {
+        startedInputs.push(input);
+        return {
+          subjectKey: {
+            environmentId: "env-local",
+            kind: "agent-thread",
+            providerId: input.providerId,
+            providerInstanceId: input.providerInstanceId ?? input.providerId,
+            nativeId: `started-${startedInputs.length}`,
+          },
+          model: input.model ?? "gpt-5.3-codex",
+          projectTitle: Path.basename(input.cwd),
+        };
+      },
+      resume: async (input) => {
+        resumedCalls.push(input);
+      },
+    });
+
+    const histKey1: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "claudeAgent",
+      providerInstanceId: "claude:work",
+      nativeId: "hist-billing",
+    };
+    const histKey2: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex:main",
+      nativeId: "hist-infra",
+    };
+    const activeKey: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex:main",
+      nativeId: "active-1",
+    };
+
+    companion.ingestSourceSnapshot({
+      sourceId: "t3-engine",
+      epoch: 1,
+      sequence: 1,
+      subjects: [
+        {
+          key: histKey1,
+          coverage: "historical",
+          freshness: "unknown",
+          execution: "unknown",
+          attention: [],
+          capabilities: ["resume"],
+          title: "Fix Stripe billing webhook Bearer secret-token-999",
+          workspaceLabel: "payments-api",
+          observedAt: "2026-11-20T12:00:00.000Z",
+        },
+        {
+          key: histKey2,
+          coverage: "historical",
+          freshness: "unknown",
+          execution: "unknown",
+          attention: [],
+          capabilities: ["resume"],
+          title: "Upgrade NixOS flake inputs",
+          workspaceLabel: "infra-ops",
+          observedAt: "2026-11-21T08:00:00.000Z",
+        },
+        {
+          key: activeKey,
+          coverage: "managed",
+          freshness: "current",
+          execution: "running",
+          attention: [],
+          capabilities: ["prompt", "stop"],
+          title: "Active billing work",
+          workspaceLabel: "payments-api",
+          observedAt: "2026-11-21T10:00:00.000Z",
+        },
+      ],
+    });
+
+    const server: Net.Server = createDaemonSocketServer(companion);
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(socketPath, resolve);
+    });
+    activeDisposers.push(
+      () =>
+        new Promise<void>((resolve) => {
+          server.close(() => resolve());
+        }).then(() => companion.dispose()),
+    );
+
+    // Seed lastLaunch via socket start
+    const start1 = await sendSocketCommand(socketPath, {
+      command: "start",
+      cwd: projectDir,
+      prompt: "Seed launch",
+      model: "gpt-5.3-codex",
+    });
+    expect(start1.ok).toBe(true);
+
+    // Query getNewThreadContext over socket
+    const ctxResp = await sendSocketCommand(socketPath, {
+      command: "getNewThreadContext",
+    });
+    expect(ctxResp.ok).toBe(true);
+    const context = ctxResp.context as NewThreadContext;
+    expect(context.lastLaunch?.cwd).toBe(projectDir);
+    expect(context.lastLaunch?.projectTitle).toBe("workspace-repo");
+    expect(context.lastLaunch?.model).toBe("gpt-5.3-codex");
+    expect(context.scratchWorkspaceDir).toBe(scratchDir);
+    // Ordered newest-first and contains ONLY historical threads (not active-1)
+    expect(context.historicalThreads.map((t) => t.key.nativeId)).toEqual([
+      "hist-infra",
+      "hist-billing",
+    ]);
+    // Secret in historical title must be redacted
+    expect(context.historicalThreads[1]!.title).not.toContain("secret-token-999");
+    expect(context.historicalThreads[1]!.title).toContain("[REDACTED]");
+
+    // Search historical threads by workspaceLabel
+    const searchByWs = await sendSocketCommand(socketPath, {
+      command: "searchHistorical",
+      query: "payments",
+    });
+    expect(searchByWs.ok).toBe(true);
+    const wsHist = searchByWs.historical as HistoricalThreadsResult;
+    expect(wsHist.total).toBe(1);
+    expect(wsHist.threads[0]!.key.nativeId).toBe("hist-billing");
+
+    // Search historical threads by title
+    const searchByTitle = await sendSocketCommand(socketPath, {
+      command: "searchHistorical",
+      query: "nixos",
+    });
+    expect(searchByTitle.ok).toBe(true);
+    const titleHist = searchByTitle.historical as HistoricalThreadsResult;
+    expect(titleHist.total).toBe(1);
+    expect(titleHist.threads[0]!.key.nativeId).toBe("hist-infra");
+
+    // Start Blank over socket without cwd
+    const blankResp = await sendSocketCommand(socketPath, {
+      command: "start",
+      mode: "blank",
+      prompt: "Scratch task",
+    });
+    expect(blankResp.ok).toBe(true);
+    expect(startedInputs[1]).toMatchObject({ mode: "blank", cwd: scratchDir, prompt: "Scratch task" });
+
+    // Start Same-as-last over socket without cwd
+    const sameResp = await sendSocketCommand(socketPath, {
+      command: "start",
+      mode: "same-as-last",
+      prompt: "Continue repo work",
+    });
+    expect(sameResp.ok).toBe(true);
+    expect(startedInputs[2]).toMatchObject({
+      mode: "same-as-last",
+      cwd: projectDir,
+      model: "gpt-5.3-codex",
+      prompt: "Continue repo work",
+    });
+
+    // Resume selected historical thread over socket
+    const resumeResp = await sendSocketCommand(socketPath, {
+      command: "resume",
+      subjectId: formatSubjectKey(histKey1),
+      prompt: "Resume Stripe fix",
+    });
+    expect(resumeResp.ok).toBe(true);
+    expect(resumedCalls).toHaveLength(1);
+    expect(resumedCalls[0]).toMatchObject({
+      subjectKey: histKey1,
+      prompt: "Resume Stripe fix",
+    });
+
+    // On-disk snapshot.json must NEVER leak raw launch paths, scratch paths, or unredacted secrets
+    const diskSnapshot = FS.readFileSync(snapshotFile, "utf8");
+    expect(diskSnapshot).not.toContain(projectDir);
+    expect(diskSnapshot).not.toContain(scratchDir);
+    expect(diskSnapshot).not.toContain("secret-token-999");
+
+    // Validation guards
+    expect(() => decodeStartRequest({ mode: "invalid-mode", prompt: "hi" })).toThrow("invalid_start_mode");
+    expect(() => decodeSearchHistoricalRequest({ limit: -5 })).toThrow("invalid_limit");
+    expect(decodeStartRequest({ mode: "blank", prompt: "hi" })).toEqual({
+      mode: "blank",
+      prompt: "hi",
+    });
+    expect(decodeStartRequest({ mode: "same-as-last", prompt: "hi" })).toEqual({
+      mode: "same-as-last",
+      prompt: "hi",
+    });
+  });
+
+  it("provisions and reuses the Scratch project and Same-as-last config against a live headless T3 engine", async () => {
+    const root = await makeTempDir("tomigarchy-live-newchat-");
+    const homeDir = Path.join(root, "home");
+    const projectDir = Path.join(root, "alpha-repo");
+    const binDir = Path.join(root, "bin");
+    await NodeFS.mkdir(homeDir, { recursive: true });
+    await NodeFS.mkdir(projectDir, { recursive: true });
+    await NodeFS.mkdir(binDir, { recursive: true });
+
+    const observedCwds: string[] = [];
+    const cwdLogFile = Path.join(root, "codex-cwds.log");
+
+    const mockCodexPath = Path.join(binDir, "codex");
+    const mockCodexScript = `#!${process.execPath}
+const fs = require("node:fs");
+const readline = require("node:readline");
+const args = process.argv.slice(2);
+if (args[0] === "--version") { process.stdout.write("codex-cli 0.166.0\\n"); process.exit(0); }
+if (args.includes("--help")) { process.stdout.write("Usage: codex app-server\\n"); process.exit(0); }
+const write = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+let threadCounter = 0;
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  let msg;
+  try { msg = JSON.parse(line); } catch { return; }
+  const { id, method, params } = msg;
+  if (method === "initialize") {
+    write({ id, result: { userAgent: "tomigarchy-mock/0.166.0", codexHome: "/tmp", platformFamily: "unix", platformOs: "linux" } });
+    return;
+  }
+  if (method === "account/read") { write({ id, result: { account: { type: "apiKey" }, requiresOpenaiAuth: false } }); return; }
+  if (method === "skills/list" || method === "model/list") { write({ id, result: { data: [] } }); return; }
+  if (method === "thread/start") {
+    threadCounter += 1;
+    const tid = "mock-codex-thread-" + threadCounter;
+    const cwd = (params && params.cwd) || "/tmp";
+    fs.appendFileSync(${JSON.stringify(cwdLogFile)}, cwd + "\\n");
+    write({
+      id,
+      result: {
+        thread: {
+          id: tid, extra: null, sessionId: tid, forkedFromId: null, parentThreadId: null,
+          preview: "", projectId: null, ephemeral: false, historyMode: "legacy", modelProvider: "openai",
+          createdAt: 1785898342, updatedAt: 1785898342, recencyAt: 1785898342, status: { type: "idle" },
+          path: "/tmp/mock-rollout.jsonl", cwd, cliVersion: "0.166.0", source: "vscode", canAcceptDirectInput: true,
+          threadSource: null, agentNickname: null, agentRole: null, gitInfo: null, name: null, turns: []
+        },
+        model: "gpt-5.3-codex", modelProvider: "openai", serviceTier: "default", cwd, runtimeWorkspaceRoots: [cwd],
+        instructionSources: [], approvalPolicy: "on-request", approvalsReviewer: "auto_review",
+        sandbox: { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false },
+        activePermissionProfile: null, reasoningEffort: "high", multiAgentMode: "explicitRequestOnly"
+      }
+    });
+    return;
+  }
+  if (method === "turn/start") {
+    const tid = params && params.threadId ? params.threadId : "mock-codex-thread-1";
+    const turnId = "turn-" + Date.now() + "-" + Math.random().toString(16).slice(2, 6);
+    const turn = { id: turnId, items: [], itemsView: "notLoaded", status: "inProgress", error: null, startedAt: 1785898342, completedAt: null, durationMs: null };
+    write({ id, result: { turn: { ...turn, startedAt: null } } });
+    write({ jsonrpc: "2.0", method: "thread/status/changed", params: { threadId: tid, status: { type: "active", activeFlags: [] } } });
+    write({ jsonrpc: "2.0", method: "turn/started", params: { threadId: tid, turn } });
+    write({ jsonrpc: "2.0", method: "thread/status/changed", params: { threadId: tid, status: { type: "idle" } } });
+    write({ jsonrpc: "2.0", method: "turn/completed", params: { threadId: tid, turn: { ...turn, status: "completed", completedAt: 1785898343, durationMs: 200 } } });
+    return;
+  }
+  if (id !== undefined) write({ id, result: {} });
+});
+`;
+    await NodeFS.writeFile(mockCodexPath, mockCodexScript, { mode: 0o755 });
+
+    const snapshotFile = Path.join(root, "snapshot.json");
+    const runtime = await startCompanionRuntime({
+      companionOptions: { snapshotFile },
+      engine: {
+        mode: "managed-headless",
+        homeDir,
+        cwd: projectDir,
+        env: { PATH: `${binDir}:${process.env.PATH ?? ""}` },
+      },
+    });
+    activeDisposers.push(() => runtime.dispose());
+
+    await waitForSnapshot(runtime, (s) => s.engine.connected && Boolean(s.engine.environmentId));
+    const codexHomeDir = Path.join(homeDir, ".codex");
+    await NodeFS.mkdir(codexHomeDir, { recursive: true });
+    await runtime.companion.dispatch({
+      type: "configureProvider",
+      providerId: "codex",
+      setupMode: "existing",
+      binaryPath: mockCodexPath,
+      homePath: codexHomeDir,
+    });
+
+    // 1. Start a chat in alpha-repo -> establishes lastLaunch
+    const first = await runtime.companion.dispatch({
+      type: "start",
+      providerId: "codex",
+      cwd: projectDir,
+      prompt: "Inspect alpha-repo",
+      title: "Alpha repo chat",
+    });
+    if (first.type !== "started") throw new Error("Expected started result");
+    await waitForSnapshot(runtime, (s) =>
+      s.subjects.some((subj) => subj.key.nativeId === first.subjectKey.nativeId && subj.execution === "idle"),
+    );
+
+    const lastAfterFirst = runtime.companion.getLastLaunchConfig();
+    expect(lastAfterFirst?.cwd).toBe(projectDir);
+    expect(lastAfterFirst?.providerId).toBe("codex");
+    expect(lastAfterFirst?.model).toBeTruthy();
+
+    // 2. Start a Blank chat -> provisions <homeDir>/.local/state/tomigarchy/scratch and registers Scratch project
+    const expectedScratchDir = runtime.companion.getScratchWorkspaceDir();
+    expect(expectedScratchDir).toBe(Path.join(homeDir, ".local", "state", "tomigarchy", "scratch"));
+    expect(expectedScratchDir).not.toBe(homeDir);
+    expect(expectedScratchDir).not.toBe(projectDir);
+
+    const blank1 = await runtime.companion.dispatch({
+      type: "start",
+      mode: "blank",
+      prompt: "Quick scratch note 1",
+    });
+    if (blank1.type !== "started") throw new Error("Expected started result for blank1");
+    await waitForSnapshot(runtime, (s) =>
+      s.subjects.some(
+        (subj) =>
+          subj.key.nativeId === blank1.subjectKey.nativeId &&
+          subj.workspaceLabel === "Scratch" &&
+          subj.execution === "idle",
+      ),
+    );
+    expect(FS.existsSync(expectedScratchDir)).toBe(true);
+
+    // 3. Start a second Blank chat with whitespace-only title & secret in prompt -> reuses Scratch and redacts derived title
+    const blank2 = await runtime.companion.dispatch({
+      type: "start",
+      mode: "blank",
+      title: "   ",
+      prompt: "Quick scratch note Bearer blank-secret-token-42",
+    });
+    if (blank2.type !== "started") throw new Error("Expected started result for blank2");
+    const snapAfterBlank2 = await waitForSnapshot(runtime, (s) =>
+      s.subjects.some(
+        (subj) =>
+          subj.key.nativeId === blank2.subjectKey.nativeId &&
+          subj.workspaceLabel === "Scratch" &&
+          subj.execution === "idle",
+      ),
+    );
+    const blank2Subject = snapAfterBlank2.subjects.find(
+      (subj) => subj.key.nativeId === blank2.subjectKey.nativeId,
+    );
+    expect(blank2Subject?.title).not.toContain("blank-secret-token-42");
+    expect(blank2Subject?.title).toContain("[REDACTED]");
+
+    // 4. Start Same-as-last -> targets alpha-repo (NOT scratch!)
+    const sameAsLast = await runtime.companion.dispatch({
+      type: "start",
+      mode: "same-as-last",
+      prompt: "Second alpha-repo task",
+    });
+    if (sameAsLast.type !== "started") throw new Error("Expected started result for sameAsLast");
+    await waitForSnapshot(runtime, (s) =>
+      s.subjects.some(
+        (subj) =>
+          subj.key.nativeId === sameAsLast.subjectKey.nativeId &&
+          subj.workspaceLabel === "alpha-repo" &&
+          subj.execution === "idle",
+      ),
+    );
+
+    const loggedCwds = (await NodeFS.readFile(cwdLogFile, "utf8")).trim().split("\n");
+    observedCwds.push(...loggedCwds);
+    expect(observedCwds).toEqual([projectDir, expectedScratchDir, expectedScratchDir, projectDir]);
+  }, 45_000);
+});

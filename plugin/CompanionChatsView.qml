@@ -17,6 +17,7 @@ Item {
 
   readonly property var subjectsList: Helpers.getActiveChats(root.snapshot)
   readonly property var selectedSubject: Helpers.findSubjectById(root.subjectsList, root.selectedSubjectId)
+    || Helpers.findSubjectById(root.snapshot && Array.isArray(root.snapshot.subjects) ? root.snapshot.subjects : [], root.selectedSubjectId)
   readonly property bool inConversationView: root.selectedSubjectId !== ""
   readonly property var providersList: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers
     ? root.snapshot.engine.providers
@@ -30,12 +31,6 @@ Item {
   signal selectSubjectRequested(string subjectId)
   signal clearSelectedSubjectRequested()
   signal closeRequested()
-
-  function submitThread(workspace, prompt) {
-    if (controller && typeof controller.startThread === "function") {
-      controller.startThread(workspace, prompt)
-    }
-  }
 
   implicitHeight: root.inConversationView ? root.conversationHeight : listCol.implicitHeight
 
@@ -252,75 +247,16 @@ Item {
       }
     }
 
-    // ---------------------------------- + New Chat Composer Drawer
-    Rectangle {
+    // ---------------------------------- + New Chat Composer & Historical Resume Drawer
+    CompanionNewChatDrawer {
       id: newThreadDrawer
-      visible: root.newThreadDrawerOpen
       width: parent.width
-      implicitHeight: visible ? (newThreadCol.implicitHeight + Commons.Style.space(16)) : 0
-      radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(6)
-      color: Commons.Util.alpha(Commons.Color.foreground, 0.04)
-      border.width: 1
-      border.color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
-
-      Column {
-        id: newThreadCol
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.margins: Commons.Style.space(8)
-        spacing: Commons.Style.space(6)
-
-        CompanionTextInput {
-          id: workspaceInput
-          width: parent.width
-          uiFont: root.uiFont
-          placeholder: "Workspace directory (e.g. ~/projects/my-app)"
-          onSubmitted: newChatPromptInput.triggerSubmit()
-        }
-
-        Row {
-          width: parent.width
-          spacing: Commons.Style.space(6)
-
-          CompanionTextInput {
-            id: newChatPromptInput
-            width: parent.width - launchBtn.width - Commons.Style.space(6)
-            uiFont: root.uiFont
-            placeholder: "Prompt (optional)"
-            onSubmitted: {
-              root.submitThread(workspaceInput.text.trim(), newChatPromptInput.text.trim())
-              workspaceInput.clear()
-              newChatPromptInput.clear()
-              root.newThreadDrawerOpen = false
-            }
-          }
-
-          Rectangle {
-            id: launchBtn
-            width: launchText.implicitWidth + Commons.Style.space(16)
-            height: Commons.Style.space(26)
-            radius: Commons.Style.space(4)
-            color: Commons.Color.accent
-
-            Text {
-              id: launchText
-              anchors.centerIn: parent
-              text: "Launch"
-              color: Commons.Color.background
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-              font.bold: true
-            }
-
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
-              onClicked: newChatPromptInput.triggerSubmit()
-            }
-          }
-        }
-      }
+      controller: root.controller
+      providersList: root.providersList
+      uiFont: root.uiFont
+      open: root.newThreadDrawerOpen
+      onCloseDrawerRequested: root.newThreadDrawerOpen = false
+      onChatResumed: function(subjectId) { root.selectSubjectRequested(subjectId) }
     }
 
     // ---------------------------------- Empty State
