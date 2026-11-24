@@ -105,6 +105,8 @@ FocusScope {
           anchors.verticalCenter: parent.verticalCenter
           manifest: root.activeAvatarManifest
           stateName: root.companionState
+          activityHint: root.controller ? root.controller.companionActivityHint : ""
+          reducedMotion: root.controller ? root.controller.reducedMotion : false
           targetSize: Commons.Style.space(44)
         }
 

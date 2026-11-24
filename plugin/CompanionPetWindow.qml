@@ -259,6 +259,9 @@ PanelWindow {
   function triggerLandPose() {
     var manifest = petWindow.controller ? petWindow.controller.activeAvatarManifest : null
     petWindow.petPoseOverride = "pet:land"
+    if (petWindow.controller && typeof petWindow.controller.playAvatarStateSound === "function") {
+      petWindow.controller.playAvatarStateSound("pet:land")
+    }
     landPoseTimer.interval = Helpers.resolveAnimationDurationMs(manifest, "pet:land", 180)
     landPoseTimer.restart()
   }
@@ -601,6 +604,8 @@ PanelWindow {
       stateName: petWindow.petPoseOverride !== ""
         ? petWindow.petPoseOverride
         : (petWindow.controller ? petWindow.controller.companionState : "idle")
+      activityHint: petWindow.controller ? petWindow.controller.companionActivityHint : ""
+      reducedMotion: petWindow.reducedMotion
       targetSize: petWindow.petSize
     }
 
