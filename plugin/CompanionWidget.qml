@@ -48,6 +48,11 @@ Panel {
   property int completedBubbleDurationMs: 4000
   property int _bubbleSeq: 0
   property var _dismissedBubbleKeys: ({})
+  property int _unresolvedBatchSeq: 0
+  property var _unresolvedArrivalSeqByKey: ({})
+  property string pendingFocusIntent: ""
+  property string pendingFocusRequestId: ""
+  property int focusRequestSeq: 0
   property var desktopNotificationsSent: []
   property int desktopNotificationCount: 0
   property int completedAnimationTriggerCount: 0
@@ -166,6 +171,9 @@ Panel {
     }
     function focusBubbleChoices(): string {
       return root.focusBubbleChoices() ? "ok" : "none"
+    }
+    function hotkey(): string {
+      return root.handleGlobalHotkey()
     }
     function detach(): void { root.detach() }
     function dock(): void { root.dock() }
@@ -330,8 +338,60 @@ Panel {
   function openSurfaceOverlay() {
     if (root.detached && petLoader.item) {
       petLoader.item.overlayOpen = true
+      if (typeof petLoader.item.primeKeyboardFocus === "function") {
+        petLoader.item.primeKeyboardFocus()
+      }
     } else {
       root.open()
+    }
+  }
+
+  function closeSurfaceOverlay() {
+    if (root.detached && petLoader.item) {
+      petLoader.item.overlayOpen = false
+    }
+    if (root.opened) {
+      root.close()
+    }
+  }
+
+  function isSurfaceOverlayOpen() {
+    if (root.detached && petLoader.item) {
+      return Boolean(petLoader.item.overlayOpen)
+    }
+    return Boolean(root.opened)
+  }
+
+  function activeTrayContent() {
+    if (root.detached && petLoader.item && petLoader.item.trayContentRef) {
+      return petLoader.item.trayContentRef
+    }
+    if (panel && panel.loadedContent && panel.loadedContent.trayContentRef) {
+      return panel.loadedContent.trayContentRef
+    }
+    return null
+  }
+
+  function isInNewChatMenu() {
+    if (root.activeTab !== "chats" || root.selectedChatId !== "") return false
+    var tray = root.activeTrayContent()
+    return Boolean(tray && tray.newThreadDrawerOpen)
+  }
+
+  function clearPendingFocus() {
+    root.pendingFocusIntent = ""
+    root.pendingFocusRequestId = ""
+  }
+
+  function requestCardFocus(intent, requestId) {
+    root.pendingFocusIntent = intent ? String(intent) : ""
+    root.pendingFocusRequestId = requestId ? String(requestId) : ""
+    root.focusRequestSeq += 1
+  }
+
+  function clearBubbleChoicesFocus() {
+    if (root.detached && petLoader.item && typeof petLoader.item.clearAllBubbleFocus === "function") {
+      petLoader.item.clearAllBubbleFocus()
     }
   }
 
@@ -340,6 +400,66 @@ Panel {
       return petLoader.item.focusFirstBubbleChoice()
     }
     return false
+  }
+
+  function trackUnresolvedArrivalSeq(data) {
+    var updated = Helpers.updateUnresolvedArrivalSeq(
+      root._unresolvedArrivalSeqByKey,
+      root._unresolvedBatchSeq,
+      data,
+      root.speechBubbles
+    )
+    root._unresolvedArrivalSeqByKey = updated.seqByKey
+    root._unresolvedBatchSeq = updated.batchSeq
+  }
+
+  function handleGlobalHotkey() {
+    var focusedBubble = (root.detached && petLoader.item && typeof petLoader.item.getFocusedBubbleInfo === "function")
+      ? petLoader.item.getFocusedBubbleInfo()
+      : null
+    var unresolvedItems = Helpers.collectUnresolvedItems(
+      root.snapshot,
+      root._unresolvedArrivalSeqByKey,
+      root.speechBubbles
+    )
+    var decision = Helpers.resolveGlobalHotkeyAction({
+      detachedOnFocusedMonitor: root.isDetachedOnFocusedMonitor,
+      overlayOpen: root.isSurfaceOverlayOpen(),
+      visibleBubbles: root.visibleSpeechBubbles,
+      focusedBubble: focusedBubble,
+      unresolvedItems: unresolvedItems,
+      inNewChatMenu: root.isInNewChatMenu()
+    })
+
+    if (decision.action === "focus_bubble") {
+      if (root.detached && petLoader.item && typeof petLoader.item.focusBubbleChoiceByKey === "function" &&
+          petLoader.item.focusBubbleChoiceByKey(decision.bubbleKey)) {
+        return "focus_bubble"
+      }
+      decision = {
+        action: "open_unresolved",
+        subjectId: decision.subjectId,
+        requestId: decision.requestId,
+        bubbleKey: decision.bubbleKey
+      }
+    }
+
+    if (decision.action === "open_unresolved" && decision.subjectId) {
+      root.openUnresolvedChat(decision.subjectId, decision.requestId || "", decision.bubbleKey)
+      return "open_unresolved"
+    }
+
+    if (decision.action === "close_card") {
+      root.closeSurfaceOverlay()
+      return "close_card"
+    }
+
+    root.clearBubbleChoicesFocus()
+    root.goBackToMenu()
+    root.activeTab = "chats"
+    root.requestCardFocus("new_chat", "")
+    root.openSurfaceOverlay()
+    return "open_new_chat"
   }
 
   function pruneExpiredBubbles() {
@@ -377,21 +497,40 @@ Panel {
     root.speechBubbles = Helpers.sortSpeechBubbles(kept)
   }
 
-  function openChatFromBubble(subjectId, bubbleKey) {
-    if (bubbleKey) {
-      for (var i = 0; i < root.speechBubbles.length; i++) {
-        var b = root.speechBubbles[i]
-        if (b && b.key === bubbleKey && b.tier !== "attention") {
-          root.dismissSpeechBubble(bubbleKey)
-          break
-        }
-      }
+  function findSpeechBubble(bubbleKey) {
+    if (!bubbleKey) return null
+    for (var i = 0; i < root.speechBubbles.length; i++) {
+      var b = root.speechBubbles[i]
+      if (b && b.key === bubbleKey) return b
     }
+    return null
+  }
+
+  function bubbleRequestId(bubbleKey) {
+    var b = root.findSpeechBubble(bubbleKey)
+    return b && b.requestId ? String(b.requestId) : ""
+  }
+
+  function dismissNonAttentionBubble(bubbleKey) {
+    var b = root.findSpeechBubble(bubbleKey)
+    if (b && b.tier !== "attention") {
+      root.dismissSpeechBubble(bubbleKey)
+    }
+  }
+
+  function openUnresolvedChat(subjectId, requestId, bubbleKey) {
+    root.dismissNonAttentionBubble(bubbleKey)
+    root.clearBubbleChoicesFocus()
     if (subjectId) {
       root.activeTab = "chats"
       root.openChat(subjectId)
+      root.requestCardFocus("chat_response", requestId || "")
     }
     root.openSurfaceOverlay()
+  }
+
+  function openChatFromBubble(subjectId, bubbleKey) {
+    root.openUnresolvedChat(subjectId, root.bubbleRequestId(bubbleKey), bubbleKey)
   }
 
   function openChatsMenuFromBubbleOverflow() {
@@ -440,6 +579,7 @@ Panel {
     if (!root.isPrimaryNotificationOwner || !data || !data.engine || data.engine.connected === false) {
       return
     }
+    root.trackUnresolvedArrivalSeq(data)
     var liveAttentionEvents = Helpers.collectLiveAttentionEvents(data)
     var unreadOutcomeEvents = Helpers.collectUnreadOutcomeEvents(data)
 
@@ -609,6 +749,7 @@ Panel {
       root.userSettings = ({})
     }
     onLoaded: {
+      if (settingsSaveDebounceTimer.running) return
       var conf = Helpers.safeJsonParse(text(), {})
       root.userSettings = (conf && typeof conf === "object" && !Array.isArray(conf)) ? conf : ({})
       root._diffCommandTouched = false
@@ -1439,6 +1580,7 @@ Panel {
 
     content: Rectangle {
       id: traySurface
+      readonly property alias trayContentRef: trayContent
       focus: true
       color: Commons.Color.popups ? Commons.Color.popups.background : Commons.Color.background
       radius: Commons.Style.cornerRadius
@@ -1447,11 +1589,11 @@ Panel {
       implicitHeight: trayContent.implicitHeight + Commons.Style.space(24)
 
       onActiveFocusChanged: {
-        if (activeFocus) trayContent.forceActiveFocus()
+        if (activeFocus) trayContent.applyPendingFocus()
       }
 
       Component.onCompleted: {
-        if (panel.open) trayContent.forceActiveFocus()
+        if (panel.open) trayContent.applyPendingFocus()
       }
 
       CompanionTrayContent {

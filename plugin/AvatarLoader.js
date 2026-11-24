@@ -729,6 +729,228 @@ function buildBubbleChoices(attention) {
   ];
 }
 
+function countDiscreteBubbleChoices(bubble) {
+  if (!bubble || typeof bubble !== "object" || bubble.tier !== "attention") return 0;
+  var choices = toList(bubble.choices);
+  var count = 0;
+  for (var i = 0; i < choices.length; i++) {
+    var c = choices[i];
+    if (c && (c.action === "approve" || c.action === "answer")) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function hasDiscreteBubbleChoices(bubble) {
+  var discreteCount = countDiscreteBubbleChoices(bubble);
+  return discreteCount >= 2 && discreteCount <= 3;
+}
+
+function parseTimestampMs(raw) {
+  if (typeof raw === "number" && isFinite(raw)) return raw;
+  if (typeof raw === "string" && raw.trim() !== "") {
+    var parsed = Date.parse(raw);
+    if (!isNaN(parsed)) return parsed;
+  }
+  return 0;
+}
+
+function attentionEventKey(subjectId, requestId) {
+  return "attention:" + String(subjectId || "") + ":" + String(requestId || "");
+}
+
+function outcomeEventKey(subjectId, turnId, result) {
+  return "outcome:" + String(subjectId || "") + ":" + String(turnId || "") + ":" + String(result || "completed");
+}
+
+function collectSnapshotUnresolvedEntries(snapshot) {
+  var entries = [];
+  var seenKeys = {};
+  var subjects = snapshot && Array.isArray(snapshot.subjects) ? snapshot.subjects : [];
+  var orderIdx = 0;
+  for (var i = 0; i < subjects.length; i++) {
+    var subj = subjects[i];
+    if (!subj || !subj.id || subj.coverage === "historical") continue;
+    var subjId = String(subj.id);
+    var obsMs = parseTimestampMs(subj.observedAt);
+
+    if (Array.isArray(subj.attention)) {
+      var liveAttn = filterLiveAttention(subj.attention);
+      for (var j = 0; j < liveAttn.length; j++) {
+        var attn = liveAttn[j];
+        if (!attn || !attn.requestId) continue;
+        var attnKey = attentionEventKey(subjId, attn.requestId);
+        if (seenKeys[attnKey]) continue;
+        seenKeys[attnKey] = true;
+        entries.push({
+          key: attnKey,
+          tier: "attention",
+          subjectId: subjId,
+          requestId: String(attn.requestId),
+          observedAtMs: obsMs,
+          index: orderIdx++
+        });
+      }
+    }
+
+    if (subj.unreadOutcome && subj.unreadOutcome.unread === true) {
+      var result = String(subj.unreadOutcome.result || "completed");
+      var turnId = subj.unreadOutcome.turnId ? String(subj.unreadOutcome.turnId) : "";
+      var outKey = outcomeEventKey(subjId, turnId, result);
+      if (!seenKeys[outKey]) {
+        seenKeys[outKey] = true;
+        entries.push({
+          key: outKey,
+          tier: result === "failed" ? "failed" : "completed",
+          subjectId: subjId,
+          requestId: "",
+          observedAtMs: obsMs,
+          index: orderIdx++
+        });
+      }
+    }
+  }
+  return entries;
+}
+
+function updateUnresolvedArrivalSeq(prevSeqByKey, currentBatchSeq, snapshot, speechBubbles) {
+  var prevSeq = prevSeqByKey && typeof prevSeqByKey === "object" ? prevSeqByKey : {};
+  var nextSeq = {};
+  var currentKeys = [];
+  var seen = {};
+  var entries = collectSnapshotUnresolvedEntries(snapshot);
+  for (var i = 0; i < entries.length; i++) {
+    if (!seen[entries[i].key]) {
+      seen[entries[i].key] = true;
+      currentKeys.push(entries[i].key);
+    }
+  }
+  var bubblesList = toList(speechBubbles);
+  for (var b = 0; b < bubblesList.length; b++) {
+    var bub = bubblesList[b];
+    if (bub && bub.key && !seen[bub.key]) {
+      seen[bub.key] = true;
+      currentKeys.push(String(bub.key));
+    }
+  }
+  var hasNew = false;
+  for (var k = 0; k < currentKeys.length; k++) {
+    if (typeof prevSeq[currentKeys[k]] !== "number") {
+      hasNew = true;
+      break;
+    }
+  }
+  var baseSeq = typeof currentBatchSeq === "number" ? currentBatchSeq : 0;
+  var batch = hasNew ? (baseSeq + 1) : baseSeq;
+  for (var m = 0; m < currentKeys.length; m++) {
+    var key = currentKeys[m];
+    nextSeq[key] = typeof prevSeq[key] === "number" ? prevSeq[key] : batch;
+  }
+  return { seqByKey: nextSeq, batchSeq: batch };
+}
+
+function collectUnresolvedItems(snapshot, arrivalSeqByKey, speechBubbles) {
+  var seqMap = arrivalSeqByKey && typeof arrivalSeqByKey === "object" ? arrivalSeqByKey : {};
+  var entries = collectSnapshotUnresolvedEntries(snapshot);
+  var items = [];
+  var seenKeys = {};
+  var orderIdx = 0;
+
+  for (var i = 0; i < entries.length; i++) {
+    var e = entries[i];
+    seenKeys[e.key] = true;
+    items.push({
+      key: e.key,
+      tier: e.tier,
+      subjectId: e.subjectId,
+      requestId: e.requestId,
+      seq: typeof seqMap[e.key] === "number" ? seqMap[e.key] : 0,
+      observedAtMs: e.observedAtMs,
+      index: orderIdx++
+    });
+  }
+
+  var bubblesList = toList(speechBubbles);
+  for (var k = 0; k < bubblesList.length; k++) {
+    var extra = bubblesList[k];
+    if (!extra || !extra.key || !extra.subjectId || seenKeys[extra.key]) continue;
+    var extraKey = String(extra.key);
+    seenKeys[extraKey] = true;
+    items.push({
+      key: extraKey,
+      tier: extra.tier ? String(extra.tier) : "completed",
+      subjectId: String(extra.subjectId),
+      requestId: extra.requestId ? String(extra.requestId) : "",
+      seq: typeof seqMap[extraKey] === "number" ? seqMap[extraKey] : 0,
+      observedAtMs: typeof extra.createdAtMs === "number" ? extra.createdAtMs : 0,
+      index: orderIdx++
+    });
+  }
+
+  items.sort(function(a, b) {
+    if (a.seq !== b.seq) return b.seq - a.seq;
+    if (a.observedAtMs !== b.observedAtMs) return b.observedAtMs - a.observedAtMs;
+    var ra = bubbleUrgencyRank(a.tier);
+    var rb = bubbleUrgencyRank(b.tier);
+    if (ra !== rb) return ra - rb;
+    return a.index - b.index;
+  });
+
+  return items;
+}
+
+function resolveGlobalHotkeyAction(ctx) {
+  var c = ctx && typeof ctx === "object" ? ctx : {};
+  var detachedOnFocused = c.detachedOnFocusedMonitor === true;
+  var overlayOpen = c.overlayOpen === true;
+  var visibleBubbles = toList(c.visibleBubbles);
+  var focusedBubble = c.focusedBubble && typeof c.focusedBubble === "object" ? c.focusedBubble : null;
+  var unresolvedItems = toList(c.unresolvedItems);
+  var inNewChatMenu = c.inNewChatMenu === true;
+
+  // Rule 1: If Detached Tomigarchy is displaying an unresolved Speech Bubble with 2-3 discrete options
+  // and the bubble's option list does not yet have focus, focus the bubble's inline options.
+  if (detachedOnFocused && !overlayOpen && visibleBubbles.length > 0) {
+    if (focusedBubble && focusedBubble.subjectId) {
+      // Pressing the global hotkey a second time while a bubble is focused opens the card directly to that chat.
+      return {
+        action: "open_unresolved",
+        subjectId: String(focusedBubble.subjectId),
+        requestId: focusedBubble.requestId ? String(focusedBubble.requestId) : "",
+        bubbleKey: focusedBubble.key ? String(focusedBubble.key) : ""
+      };
+    }
+    var topBubble = visibleBubbles[0];
+    if (topBubble && hasDiscreteBubbleChoices(topBubble)) {
+      return {
+        action: "focus_bubble",
+        bubbleKey: String(topBubble.key || ""),
+        subjectId: String(topBubble.subjectId || ""),
+        requestId: topBubble.requestId ? String(topBubble.requestId) : ""
+      };
+    }
+  }
+
+  // Rule 2: Otherwise, if any unresolved attention request or unacknowledged notification/Speech Bubble exists,
+  // open the card directly into the chat of the most recent unresolved item.
+  if (unresolvedItems.length > 0) {
+    var target = unresolvedItems[0];
+    return {
+      action: "open_unresolved",
+      subjectId: String(target.subjectId || ""),
+      requestId: target.requestId ? String(target.requestId) : "",
+      bubbleKey: target.key ? String(target.key) : ""
+    };
+  }
+
+  // Rule 3: No unresolved items — open (or toggle closed if already open on active-chat menu with New chat focused).
+  if (overlayOpen && inNewChatMenu) {
+    return { action: "close_card" };
+  }
+  return { action: "open_new_chat" };
+}
+
 function collectLiveAttentionEvents(snapshot) {
   var events = [];
   if (!snapshot || !Array.isArray(snapshot.subjects)) return events;
@@ -748,7 +970,7 @@ function collectLiveAttentionEvents(snapshot) {
         fallbackSummary
       );
       events.push({
-        key: "attention:" + String(subj.id) + ":" + String(attn.requestId),
+        key: attentionEventKey(subj.id, attn.requestId),
         tier: "attention",
         subjectId: String(subj.id),
         title: normalizeOneLineSummary(subj.title, "Untitled Chat"),
@@ -779,7 +1001,7 @@ function collectUnreadOutcomeEvents(snapshot) {
       fallback
     );
     events.push({
-      key: "outcome:" + String(subj.id) + ":" + turnId + ":" + result,
+      key: outcomeEventKey(subj.id, turnId, result),
       tier: result,
       subjectId: String(subj.id),
       title: normalizeOneLineSummary(subj.title, "Untitled Chat"),

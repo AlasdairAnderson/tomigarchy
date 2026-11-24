@@ -22,22 +22,84 @@ PanelWindow {
     if (!petWindow.bubblesVisible) return false
     for (var i = 0; i < petWindow.visibleBubbles.length; i++) {
       var b = petWindow.visibleBubbles[i]
-      if (b && b.choices && b.choices.length > 0) return true
+      if (Helpers.hasDiscreteBubbleChoices(b)) return true
     }
     return false
   }
   readonly property int avatarCompletedAnimationCount: avatarSprite.completedAnimationCount
   readonly property string avatarActiveClipState: avatarSprite.activeClipState
+  readonly property alias trayContentRef: trayContent
+  property bool focusPrimed: false
+  property bool releasingKeyboardFocus: false
 
-  function focusFirstBubbleChoice() {
+  Timer {
+    id: focusPrimeTimer
+    interval: 80
+    repeat: false
+    onTriggered: petWindow.focusPrimed = false
+  }
+
+  Timer {
+    id: focusReleaseTimer
+    interval: 50
+    repeat: false
+    onTriggered: petWindow.releasingKeyboardFocus = false
+  }
+
+  function primeKeyboardFocus() {
+    focusReleaseTimer.stop()
+    petWindow.releasingKeyboardFocus = false
+    petWindow.focusPrimed = true
+    focusPrimeTimer.restart()
+  }
+
+  function releaseKeyboardFocus() {
+    focusPrimeTimer.stop()
+    petWindow.focusPrimed = false
+    petWindow.releasingKeyboardFocus = true
+    focusReleaseTimer.restart()
+  }
+
+  function getFocusedBubbleInfo() {
+    if (!petWindow.bubblesVisible) return null
+    for (var i = 0; i < bubbleRepeater.count; i++) {
+      var item = bubbleRepeater.itemAt(i)
+      if (item && item.isChoicesFocused && item.bubble) {
+        return {
+          key: item.bubbleKey,
+          subjectId: item.subjectId,
+          requestId: item.bubble.requestId ? String(item.bubble.requestId) : ""
+        }
+      }
+    }
+    return null
+  }
+
+  function clearAllBubbleFocus() {
+    for (var i = 0; i < bubbleRepeater.count; i++) {
+      var item = bubbleRepeater.itemAt(i)
+      if (item && typeof item.clearChoiceFocus === "function") {
+        item.clearChoiceFocus()
+      }
+    }
+  }
+
+  function focusBubbleChoiceByKey(bubbleKey) {
     if (!petWindow.bubblesVisible) return false
     for (var i = 0; i < bubbleRepeater.count; i++) {
       var item = bubbleRepeater.itemAt(i)
-      if (item && item.choicesList && item.choicesList.length > 0 && item.focusChoices()) {
-        return true
+      if (item && item.hasDiscreteChoices && (!bubbleKey || item.bubbleKey === bubbleKey)) {
+        if (item.focusChoices()) {
+          petWindow.primeKeyboardFocus()
+          return true
+        }
       }
     }
     return false
+  }
+
+  function focusFirstBubbleChoice() {
+    return petWindow.focusBubbleChoiceByKey("")
   }
 
   // Configurable physics & motion state
@@ -110,15 +172,25 @@ PanelWindow {
     petWindow.width > petWindow.petSize + 40
   )
 
+  onBubblesVisibleChanged: {
+    if (!bubblesVisible) {
+      clearAllBubbleFocus()
+    }
+  }
+
   onOverlayOpenChanged: {
     if (overlayOpen) {
+      clearAllBubbleFocus()
       stopStroll()
+      primeKeyboardFocus()
       Qt.callLater(function() {
         if (petWindow.overlayOpen) {
-          trayContent.forceActiveFocus()
+          trayContent.applyPendingFocus()
         }
       })
     } else {
+      petWindow.focusPrimed = false
+      focusPrimeTimer.stop()
       syncStrollSchedule()
     }
   }
@@ -461,7 +533,11 @@ PanelWindow {
 
   WlrLayershell.namespace: "tomigarchy-pet"
   WlrLayershell.layer: WlrLayer.Top
-  WlrLayershell.keyboardFocus: (overlayOpen || hasFocusableBubbleChoices) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+  WlrLayershell.keyboardFocus: petWindow.releasingKeyboardFocus
+    ? WlrKeyboardFocus.None
+    : (petWindow.focusPrimed
+      ? WlrKeyboardFocus.Exclusive
+      : ((overlayOpen || hasFocusableBubbleChoices) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None))
 
   anchors {
     top: true
@@ -691,6 +767,7 @@ PanelWindow {
             petWindow.controller.dismissSpeechBubble(bubbleKey)
           }
         }
+        onFocusReleased: petWindow.releaseKeyboardFocus()
       }
     }
 

@@ -38,6 +38,52 @@ FocusScope {
   readonly property bool inConversationView: chatsView.inConversationView
   readonly property bool providerAlertVisible: chatsView.providerAlertVisible
   readonly property string providerAlertText: chatsView.providerAlertText
+  readonly property string detailLastFocusedControl: chatsView.detailLastFocusedControl
+  readonly property bool newChatInputFocused: chatsView.newChatInputFocused
+
+  function applyPendingFocus(fallbackToRoot) {
+    var intent = controller && typeof controller.pendingFocusIntent === "string"
+      ? controller.pendingFocusIntent
+      : ""
+    var reqId = controller && typeof controller.pendingFocusRequestId === "string"
+      ? controller.pendingFocusRequestId
+      : ""
+    var applied = false
+    if (intent === "chat_response") {
+      if (root.inConversationView) {
+        chatsView.focusActiveChatResponse(reqId)
+        applied = true
+      }
+    } else if (intent === "new_chat") {
+      if (!root.inConversationView && root.chatsTabVisible) {
+        chatsView.openAndFocusNewChat()
+        applied = true
+      }
+    }
+    if (applied) {
+      if (controller && typeof controller.clearPendingFocus === "function") {
+        controller.clearPendingFocus()
+      }
+      return true
+    }
+    if (fallbackToRoot !== false) {
+      root.forceActiveFocus()
+    }
+    return false
+  }
+
+  function schedulePendingFocus() {
+    if (root.controller && root.controller.pendingFocusIntent !== "") {
+      Qt.callLater(function() { root.applyPendingFocus(false) })
+    }
+  }
+
+  Connections {
+    target: root.controller
+    function onFocusRequestSeqChanged() { root.schedulePendingFocus() }
+  }
+
+  Component.onCompleted: root.schedulePendingFocus()
 
   function selectTab(tabName) {
     var nextTab = Helpers.resolveEffectiveTab(root.detached, tabName)
