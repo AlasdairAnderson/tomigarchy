@@ -426,7 +426,7 @@ ln -s "$OMARCHY_PATH/shell/Commons" "$TEST_DIR/Commons"
 ln -s "$OMARCHY_PATH/shell/Ui" "$TEST_DIR/Ui"
 cp -r "$REPO_DIR/plugin"/* "$TEST_DIR/"
 
-for fixture in dual_surface_smoke.qml dual_surface_65_smoke.qml pet_physics_73_smoke.qml speech_bubbles_62_smoke.qml; do
+for fixture in dual_surface_smoke.qml dual_surface_65_smoke.qml issue_66_smoke.qml pet_physics_73_smoke.qml speech_bubbles_62_smoke.qml; do
 cp "$REPO_DIR/tests/fixtures/$fixture" "$TEST_DIR/shell.qml"
 rm -f "$TEST_DIR/home/.config/tomigarchy/settings.json" "$TEST_DIR/home/.config/tomigarchy/companion-settings.json"
 rm -f "$TEST_DIR/cli_calls.log"
@@ -552,13 +552,30 @@ node - "$SETTINGS_FILE" <<'SETTINGS_CHECK'
 const fs = require('node:fs');
 const conf = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 if (conf.soundEnabled !== true) throw new Error('Expected soundEnabled=true, got ' + conf.soundEnabled);
-if ('petLocked' in conf) throw new Error('Unexpected out-of-scope petLocked key in companion-settings.json');
+if (conf.petLocked !== false) throw new Error('Expected default petLocked=false, got ' + conf.petLocked);
 if (conf.terminalCommand !== 'ghostty') throw new Error('Expected terminalCommand=ghostty, got ' + conf.terminalCommand);
 if (conf.diffCommand !== 'meld') throw new Error('Expected diffCommand=meld, got ' + conf.diffCommand);
 if (conf.petX !== 220 || conf.petY !== 340) throw new Error('Expected petX=220, petY=340');
 console.log('Settings persisted cleanly with 0600 permissions:', JSON.stringify(conf));
 SETTINGS_CHECK
 
+fi
+
+if [[ "$fixture" == issue_66_smoke.qml ]]; then
+echo "=== 3b. Verifying Issue #66 petLocked & soundEnabled persistence and 0700/0600 permissions ==="
+SETTINGS_DIR="$TEST_DIR/home/.config/tomigarchy"
+SETTINGS_FILE="$SETTINGS_DIR/companion-settings.json"
+[[ -f "$SETTINGS_FILE" ]] || { echo "FAIL: companion-settings.json not created in issue_66_smoke"; exit 1; }
+assert_mode "$SETTINGS_DIR" "700"
+assert_mode "$SETTINGS_FILE" "600"
+node - "$SETTINGS_FILE" <<'ISSUE66_SETTINGS_CHECK'
+const fs = require('node:fs');
+const conf = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+if (conf.petLocked !== true) throw new Error('Expected petLocked=true, got ' + conf.petLocked);
+if (conf.soundEnabled !== true) throw new Error('Expected soundEnabled=true, got ' + conf.soundEnabled);
+if (conf.avatarPack !== 'custom-cat') throw new Error('Expected avatarPack=custom-cat, got ' + conf.avatarPack);
+console.log('Issue #66 settings persisted cleanly with 0700/0600 permissions:', JSON.stringify(conf));
+ISSUE66_SETTINGS_CHECK
 fi
 
 if [[ "$fixture" == pet_physics_73_smoke.qml ]]; then

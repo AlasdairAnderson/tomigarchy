@@ -12,8 +12,19 @@ Item {
   property bool detached: false
   property string uiFont: Commons.Style.font.family
   property string selectedSubjectId: ""
-  property bool newThreadDrawerOpen: false
+  property bool _localNewThreadDrawerOpen: false
+  readonly property bool newThreadDrawerOpen: root.controller && typeof root.controller.newThreadDrawerOpen === "boolean"
+    ? root.controller.newThreadDrawerOpen
+    : root._localNewThreadDrawerOpen
   property real conversationHeight: Commons.Style.space(500)
+
+  function setNewThreadDrawerOpen(open) {
+    var next = !!open
+    root._localNewThreadDrawerOpen = next
+    if (root.controller && typeof root.controller.setNewThreadDrawerOpen === "function") {
+      root.controller.setNewThreadDrawerOpen(next)
+    }
+  }
 
   readonly property var subjectsList: Helpers.getActiveChats(root.snapshot)
   readonly property var selectedSubject: Helpers.findSubjectById(root.subjectsList, root.selectedSubjectId)
@@ -148,7 +159,7 @@ Item {
             objectName: "newChatMouseArea"
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
-            onClicked: root.newThreadDrawerOpen = !root.newThreadDrawerOpen
+            onClicked: root.setNewThreadDrawerOpen(!root.newThreadDrawerOpen)
           }
         }
 
@@ -255,7 +266,7 @@ Item {
       providersList: root.providersList
       uiFont: root.uiFont
       open: root.newThreadDrawerOpen
-      onCloseDrawerRequested: root.newThreadDrawerOpen = false
+      onCloseDrawerRequested: root.setNewThreadDrawerOpen(false)
       onChatResumed: function(subjectId) { root.selectSubjectRequested(subjectId) }
     }
 
