@@ -86,6 +86,7 @@ import {
   type ProviderInstanceLaunchConfig,
   type ProviderTarget,
   type SourceSubjectObservation,
+  type SubjectActivityHint,
   type SubjectCapability,
   type SubjectCoverage,
   type SubjectExecution,
@@ -99,7 +100,49 @@ import {
 
 export const T3_ENGINE_SOURCE_ID = "t3-engine";
 
-const LIVE_RUN_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
+const PONDERING_STATUSES = new Set(["preparing", "queued", "starting", "waiting", "thinking", "pondering"]);
+const TYPING_STATUSES = new Set(["running", "streaming", "generating", "typing"]);
+
+function classifyActivityStatus(rawStatus: unknown): SubjectActivityHint | undefined {
+  if (typeof rawStatus !== "string") return undefined;
+  const normalized = rawStatus.trim().toLowerCase();
+  if (!normalized) return undefined;
+  if (
+    normalized.includes("search") ||
+    normalized.includes("tool") ||
+    normalized === "command_execution" ||
+    normalized === "file_read" ||
+    normalized === "browsing"
+  ) {
+    return "searching";
+  }
+  if (PONDERING_STATUSES.has(normalized)) {
+    return "pondering";
+  }
+  if (TYPING_STATUSES.has(normalized)) {
+    return "typing";
+  }
+  return undefined;
+}
+
+export function deriveThreadActivityHint(
+  thread: Pick<OrchestrationV2ThreadShell, "status" | "activityRunStatus" | "activeRunId">,
+  isRunning: boolean,
+): SubjectActivityHint | undefined {
+  if (!isRunning) return undefined;
+  const statusHint = classifyActivityStatus(thread.status);
+  const activityHint = classifyActivityStatus(thread.activityRunStatus);
+  if (activityHint === "searching" || statusHint === "searching") {
+    return "searching";
+  }
+  if (activityHint !== undefined) {
+    return activityHint;
+  }
+  if (statusHint !== undefined) {
+    return statusHint;
+  }
+  return "pondering";
+}
 
 export interface ManagedHeadlessEngineConfig {
   readonly mode?: "managed-headless";
@@ -534,7 +577,7 @@ export function mapThreadShellToObservation(input: {
 
   const isRunning =
     !isHistoricalImport &&
-    (LIVE_RUN_STATUSES.has(thread.status) ||
+    (classifyActivityStatus(thread.status) !== undefined ||
       (thread.activityRunStatus ?? null) !== null ||
       thread.activeRunId !== null);
 
@@ -543,6 +586,8 @@ export function mapThreadShellToObservation(input: {
     : isRunning
       ? "running"
       : "idle";
+
+  const activityHint = deriveThreadActivityHint(thread, isRunning);
 
   const currentTurnId = isRunning
     ? (thread.activeRunId ?? thread.latestRunId ?? undefined)
@@ -675,6 +720,7 @@ export function mapThreadShellToObservation(input: {
     coverage,
     freshness,
     execution,
+    ...(activityHint !== undefined ? { activityHint } : {}),
     ...(currentTurnId !== undefined ? { currentTurnId } : {}),
     attention,
     ...(turnOutcome !== undefined ? { turnOutcome } : {}),

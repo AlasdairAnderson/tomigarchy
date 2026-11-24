@@ -28,6 +28,111 @@ function extractBaseState(stateKey) {
   return colonIdx > 0 ? stateKey.slice(0, colonIdx) : "";
 }
 
+function normalizeTopLevelState(stateKey) {
+  if (typeof stateKey !== "string" || stateKey.trim() === "") return "idle";
+  var base = extractBaseState(stateKey);
+  var top = base !== "" ? base : stateKey;
+  if (top === "unread") return "unread_outcome";
+  return top;
+}
+
+function hasExplicitAnimation(manifest, stateKey) {
+  if (!manifest || !manifest.animations || typeof stateKey !== "string" || stateKey === "") {
+    return false;
+  }
+  return Object.prototype.hasOwnProperty.call(manifest.animations, stateKey) &&
+    isValidAnimationDef(manifest.animations[stateKey]);
+}
+
+var ACTIVITY_HINTS = ["typing", "searching", "pondering"];
+
+function resolveActivityHint(snapshot) {
+  if (!snapshot || typeof snapshot !== "object") return "";
+  var agg = snapshot.aggregate || {};
+  var hint = agg.activityHint;
+  return ACTIVITY_HINTS.indexOf(hint) !== -1 ? hint : "";
+}
+
+function resolveRunningSubState(activityHint) {
+  return ACTIVITY_HINTS.indexOf(activityHint) !== -1 ? ("running:" + activityHint) : "running";
+}
+
+function nextRunningMicroCycleState(currentState, primaryHint, cycleStep) {
+  var cycle = [];
+  for (var c = 0; c < ACTIVITY_HINTS.length; c++) {
+    cycle.push("running:" + ACTIVITY_HINTS[c]);
+  }
+  var primary = resolveRunningSubState(primaryHint);
+  if (primary !== "running") {
+    if (currentState !== primary) {
+      return primary;
+    }
+    var others = [];
+    for (var i = 0; i < cycle.length; i++) {
+      if (cycle[i] !== primary) others.push(cycle[i]);
+    }
+    var step = typeof cycleStep === "number" && isFinite(cycleStep) && cycleStep >= 0 ? Math.floor(cycleStep) : 0;
+    return others[step % others.length];
+  }
+  var idx = cycle.indexOf(currentState);
+  if (idx === -1) {
+    return cycle[0];
+  }
+  return cycle[(idx + 1) % cycle.length];
+}
+
+function sameAnimation(a, b) {
+  if (!a || !b) return false;
+  if (a.effectiveState !== b.effectiveState ||
+      a.row !== b.row ||
+      a.frameCount !== b.frameCount ||
+      a.fps !== b.fps ||
+      a.loop !== b.loop ||
+      a.loopDelayMs !== b.loopDelayMs ||
+      a.flipX !== b.flipX) {
+    return false;
+  }
+  var da = a.frameDurations;
+  var db = b.frameDurations;
+  if (!da && !db) return true;
+  if (!da || !db || da.length !== db.length) return false;
+  for (var i = 0; i < da.length; i++) {
+    if (da[i] !== db[i]) return false;
+  }
+  return true;
+}
+
+function resolveStateSoundPath(manifest, stateKey, exactOnly) {
+  if (!manifest || !manifest.sounds || typeof manifest.sounds !== "object") return "";
+  if (typeof stateKey !== "string" || stateKey.trim() === "") return "";
+  var sounds = manifest.sounds;
+  function lookupSound(key) {
+    if (Object.prototype.hasOwnProperty.call(sounds, key) && typeof sounds[key] === "string") {
+      return sounds[key];
+    }
+    if (key === "unread_outcome" && Object.prototype.hasOwnProperty.call(sounds, "unread") && typeof sounds.unread === "string") {
+      return sounds.unread;
+    }
+    return "";
+  }
+  var direct = lookupSound(stateKey);
+  if (direct) return direct;
+  if (exactOnly === true) return "";
+  var base = extractBaseState(stateKey);
+  return base !== "" ? lookupSound(base) : "";
+}
+
+function shouldPlayPackSound(soundsEnabled, manifest, stateKey, cooldownActive, exactOnly) {
+  if (soundsEnabled !== true || cooldownActive === true) {
+    return { play: false, path: "" };
+  }
+  var path = resolveStateSoundPath(manifest, stateKey, exactOnly === true);
+  if (!path) {
+    return { play: false, path: "" };
+  }
+  return { play: true, path: path };
+}
+
 function isSmoothScaling(manifest) {
   if (!manifest) return false;
   if (manifest.scalingMode === "smooth") return true;
@@ -61,11 +166,15 @@ function isValidAnimationDef(def) {
     return false;
   }
   if (def.frameDurations !== undefined) {
-    if (!Array.isArray(def.frameDurations) || def.frameDurations.length !== def.frameCount) {
+    if (!def.frameDurations || typeof def.frameDurations !== "object" || (!Array.isArray(def.frameDurations) && typeof def.frameDurations.length !== "number")) {
       return false;
     }
-    for (var i = 0; i < def.frameDurations.length; i++) {
-      var dur = def.frameDurations[i];
+    var durations = toList(def.frameDurations);
+    if (durations.length !== def.frameCount) {
+      return false;
+    }
+    for (var i = 0; i < durations.length; i++) {
+      var dur = durations[i];
       if (typeof dur !== "number" || !isFinite(dur) || dur <= 0) {
         return false;
       }
@@ -120,7 +229,7 @@ function validateManifest(raw, sourceDir) {
       flipX: src.flipX !== undefined ? src.flipX : false
     };
     if (src.frameDurations !== undefined) {
-      entry.frameDurations = src.frameDurations.slice();
+      entry.frameDurations = toList(src.frameDurations).slice();
     }
     if (src.next !== undefined) {
       entry.next = src.next;
@@ -193,7 +302,7 @@ function formatResolvedAnimation(def, effectiveState, packFps, overrideFlipX) {
     effectiveState: effectiveState
   };
   if (def.frameDurations !== undefined) {
-    resolved.frameDurations = def.frameDurations.slice();
+    resolved.frameDurations = toList(def.frameDurations).slice();
   }
   if (def.next !== undefined) {
     resolved.next = def.next;
@@ -871,10 +980,11 @@ function resolveAnimationDurationMs(manifest, stateKey, fallbackMs) {
     return fallback;
   }
   var anim = manifest.animations[stateKey];
-  if (Array.isArray(anim.frameDurations) && anim.frameDurations.length > 0) {
+  var durations = toList(anim.frameDurations);
+  if (durations.length > 0) {
     var total = 0;
-    for (var i = 0; i < anim.frameDurations.length; i++) {
-      total += anim.frameDurations[i];
+    for (var i = 0; i < durations.length; i++) {
+      total += durations[i];
     }
     return Math.max(120, Math.min(1200, Math.round(total)));
   }
