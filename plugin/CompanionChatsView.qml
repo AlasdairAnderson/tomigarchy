@@ -37,6 +37,18 @@ Item {
   readonly property string providerAlertText: Helpers.providerAlertSummary(root.providersList)
   readonly property bool providerAlertVisible: root.unhealthyProvidersList.length > 0
   readonly property bool engineConnected: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
+  readonly property string detailLastFocusedControl: detailView.lastFocusedControl
+  readonly property bool newChatInputFocused: newThreadDrawer.primaryInputFocused
+
+  function focusActiveChatResponse(preferredRequestId) {
+    if (!root.inConversationView) return ""
+    return detailView.focusResponseControl(preferredRequestId || "")
+  }
+
+  function openAndFocusNewChat() {
+    root.setNewThreadDrawerOpen(true)
+    return newThreadDrawer.focusPrimaryInput()
+  }
 
   signal openSettingsRequested()
   signal selectSubjectRequested(string subjectId)

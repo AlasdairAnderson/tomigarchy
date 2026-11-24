@@ -34,6 +34,14 @@ Rectangle {
   signal closeDrawerRequested()
   signal chatResumed(string subjectId)
 
+  readonly property bool primaryInputFocused: Boolean(newChatPromptInput && newChatPromptInput.inputFocused)
+
+  function focusPrimaryInput() {
+    if (!newChatPromptInput) return false
+    newChatPromptInput.focusInput()
+    return true
+  }
+
   visible: root.open
   implicitHeight: visible ? (newThreadCol.implicitHeight + Commons.Style.space(16)) : 0
   radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(6)
