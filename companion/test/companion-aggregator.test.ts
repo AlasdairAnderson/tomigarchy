@@ -2,7 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   createCompanion,
+  deriveThreadActivityHint,
   formatSubjectKey,
+  mapThreadShellToObservation,
   type CompanionSnapshot,
   type SubjectKey,
 } from "../src/index.ts";
@@ -805,6 +807,239 @@ describe("Companion WatchedSubject normalization and priority reduction", () => 
       providerId: "claudeAgent",
       providerInstanceId: "claude_personal",
     });
+  });
+
+  it("derives semantic activityHint on running threads and reduces aggregate activityHint by typing > searching > pondering", () => {
+    const baseThread = {
+      id: "thread-1",
+      projectId: "proj-1",
+      title: "Work thread",
+      providerInstanceId: "codex",
+      status: "running",
+      activeRunId: "run-1",
+      latestRunId: "run-1",
+      activityRunStatus: null,
+      pendingRuntimeRequest: null,
+      deletedAt: null,
+      archivedAt: null,
+      lineage: { sideChat: false, parentThreadId: null },
+      updatedAt: new Date("2026-11-23T12:00:00.000Z"),
+    } as any;
+
+    const projectsById = new Map<string, any>([
+      ["proj-1", { id: "proj-1", title: "tomigarchy" }],
+    ]);
+
+    for (const ponderingStatus of ["preparing", "queued", "starting", "waiting"]) {
+      const obs = mapThreadShellToObservation({
+        environmentId: "env-local",
+        thread: { ...baseThread, status: ponderingStatus, activityRunStatus: null },
+        projectsById,
+      });
+      expect(obs?.execution).toBe("running");
+      expect(obs?.activityHint).toBe("pondering");
+    }
+
+    for (const searchStatus of ["searching", "tool_call", "tool_execution", "command_execution"]) {
+      const obs = mapThreadShellToObservation({
+        environmentId: "env-local",
+        thread: { ...baseThread, status: searchStatus, activityRunStatus: null, activeRunId: null },
+        projectsById,
+      });
+      expect(obs?.execution).toBe("running");
+      expect(obs?.activityHint).toBe("searching");
+    }
+
+    const typingObs = mapThreadShellToObservation({
+      environmentId: "env-local",
+      thread: { ...baseThread, status: "running", activityRunStatus: "running" },
+      projectsById,
+    });
+    expect(typingObs?.execution).toBe("running");
+    expect(typingObs?.activityHint).toBe("typing");
+
+    const waitingRunObs = mapThreadShellToObservation({
+      environmentId: "env-local",
+      thread: { ...baseThread, status: "running", activityRunStatus: "waiting" },
+      projectsById,
+    });
+    expect(waitingRunObs?.activityHint).toBe("pondering");
+
+    const idleObs = mapThreadShellToObservation({
+      environmentId: "env-local",
+      thread: { ...baseThread, status: "idle", activeRunId: null, activityRunStatus: null },
+      projectsById,
+    });
+    expect(idleObs?.execution).toBe("idle");
+    expect(idleObs?.activityHint).toBeUndefined();
+
+    expect(deriveThreadActivityHint({ status: "running", activityRunStatus: null, activeRunId: "r1" } as any, false)).toBeUndefined();
+
+    const companion = createCompanion();
+    const keyPonder: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex",
+      nativeId: "t-ponder",
+    };
+    const keySearch: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex",
+      nativeId: "t-search",
+    };
+    const keyType: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex",
+      nativeId: "t-type",
+    };
+
+    // Only pondering running -> aggregate.activityHint === "pondering"
+    companion.ingestSourceSnapshot({
+      sourceId: "t3-engine",
+      epoch: 1,
+      sequence: 1,
+      subjects: [
+        {
+          key: keyPonder,
+          coverage: "managed",
+          freshness: "current",
+          execution: "running",
+          activityHint: "pondering",
+          currentTurnId: "turn-p",
+          attention: [],
+          capabilities: ["prompt", "stop"],
+          title: "Pondering thread",
+        },
+        {
+          key: keySearch,
+          coverage: "managed",
+          freshness: "current",
+          execution: "idle",
+          // Non-running subject hint must be ignored
+          activityHint: "typing",
+          attention: [],
+          capabilities: ["prompt"],
+          title: "Idle thread",
+        },
+      ],
+    });
+    let snap = companion.getSnapshot();
+    expect(snap.aggregate.priority).toBe("running");
+    expect(snap.aggregate.activityHint).toBe("pondering");
+    expect(snap.subjects.find((s) => s.key.nativeId === "t-search")?.activityHint).toBeUndefined();
+
+    // Add searching running -> searching > pondering
+    companion.ingestSourceEvent({
+      sourceId: "t3-engine",
+      epoch: 1,
+      sequence: 2,
+      eventId: "evt-search",
+      kind: "subject.upsert",
+      subject: {
+        key: keySearch,
+        coverage: "managed",
+        freshness: "current",
+        execution: "running",
+        activityHint: "searching",
+        currentTurnId: "turn-s",
+        attention: [],
+        capabilities: ["prompt", "stop"],
+        title: "Searching thread",
+      },
+    });
+    snap = companion.getSnapshot();
+    expect(snap.aggregate.activityHint).toBe("searching");
+
+    // Add typing running -> typing > searching > pondering
+    companion.ingestSourceEvent({
+      sourceId: "t3-engine",
+      epoch: 1,
+      sequence: 3,
+      eventId: "evt-type",
+      kind: "subject.upsert",
+      subject: {
+        key: keyType,
+        coverage: "managed",
+        freshness: "current",
+        execution: "running",
+        activityHint: "typing",
+        currentTurnId: "turn-t",
+        attention: [],
+        capabilities: ["prompt", "stop"],
+        title: "Typing thread",
+      },
+    });
+    snap = companion.getSnapshot();
+    expect(snap.aggregate.activityHint).toBe("typing");
+
+    // Delayed old-turn outcome on typing thread preserves running + activityHint
+    companion.ingestSourceEvent({
+      sourceId: "t3-engine",
+      epoch: 1,
+      sequence: 4,
+      eventId: "evt-old-turn",
+      kind: "subject.upsert",
+      subject: {
+        key: keyType,
+        coverage: "managed",
+        freshness: "current",
+        execution: "idle",
+        attention: [],
+        turnOutcome: { turnId: "turn-old", result: "completed" },
+        capabilities: ["prompt"],
+        title: "Typing thread",
+      },
+    });
+    snap = companion.getSnapshot();
+    expect(snap.subjects.find((s) => s.key.nativeId === "t-type")?.activityHint).toBe("typing");
+    expect(snap.aggregate.activityHint).toBe("typing");
+
+    // Typing finishes -> drops back to searching
+    companion.ingestSourceEvent({
+      sourceId: "t3-engine",
+      epoch: 1,
+      sequence: 5,
+      eventId: "evt-type-done",
+      kind: "subject.upsert",
+      subject: {
+        key: keyType,
+        coverage: "managed",
+        freshness: "current",
+        execution: "idle",
+        attention: [],
+        turnOutcome: { turnId: "turn-t", result: "completed" },
+        capabilities: ["prompt"],
+        title: "Typing thread",
+      },
+    });
+    snap = companion.getSnapshot();
+    expect(snap.aggregate.activityHint).toBe("searching");
+
+    // All running subjects finish -> aggregate.activityHint becomes undefined
+    companion.ingestSourceSnapshot({
+      sourceId: "t3-engine",
+      epoch: 1,
+      sequence: 6,
+      subjects: [
+        {
+          key: keyPonder,
+          coverage: "managed",
+          freshness: "current",
+          execution: "idle",
+          attention: [],
+          capabilities: ["prompt"],
+          title: "Pondering thread",
+        },
+      ],
+    });
+    snap = companion.getSnapshot();
+    expect(snap.aggregate.priority).toBe("idle");
+    expect(snap.aggregate.activityHint).toBeUndefined();
   });
 });
 

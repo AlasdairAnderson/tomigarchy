@@ -54,6 +54,7 @@ import {
   type SourceEventInput,
   type SourceSnapshotInput,
   type SourceSubjectObservation,
+  type SubjectActivityHint,
   type SubjectCapability,
   type SubjectCommand,
   type SubjectCoverage,
@@ -181,6 +182,19 @@ function normalizeCapabilities(
   return Array.from(set);
 }
 
+const ACTIVITY_HINT_PRIORITY: Readonly<Record<SubjectActivityHint, number>> = {
+  pondering: 1,
+  searching: 2,
+  typing: 3,
+};
+
+function normalizeActivityHint(raw: unknown): SubjectActivityHint | undefined {
+  if (raw === "typing" || raw === "searching" || raw === "pondering") {
+    return raw;
+  }
+  return undefined;
+}
+
 function reduceAggregateStatus(
   subjects: ReadonlyArray<WatchedSubject>,
   engineConnected: boolean,
@@ -192,6 +206,7 @@ function reduceAggregateStatus(
   let idle = 0;
   let stale = 0;
   let unknown = 0;
+  let activityHint: SubjectActivityHint | undefined;
 
   for (const subject of subjects) {
     if (subject.attention.some((item) => item.live)) {
@@ -205,6 +220,13 @@ function reduceAggregateStatus(
     }
     if (subject.execution === "running") {
       running += 1;
+      const hint = normalizeActivityHint(subject.activityHint);
+      if (
+        hint !== undefined &&
+        (activityHint === undefined || ACTIVITY_HINT_PRIORITY[hint] > ACTIVITY_HINT_PRIORITY[activityHint])
+      ) {
+        activityHint = hint;
+      }
     } else if (subject.execution === "idle") {
       idle += 1;
     }
@@ -236,6 +258,7 @@ function reduceAggregateStatus(
 
   return {
     priority,
+    ...(activityHint !== undefined ? { activityHint } : {}),
     freshness,
     hasStaleSubjects,
     hasUnknownSubjects,
@@ -601,6 +624,8 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     const freshness: SubjectFreshness = isHistoricalOnly ? "unknown" : obs.freshness;
     let execution = isHistoricalOnly ? "unknown" : obs.execution;
     let currentTurnId = isHistoricalOnly ? undefined : obs.currentTurnId;
+    let activityHint: SubjectActivityHint | undefined =
+      isHistoricalOnly || execution !== "running" ? undefined : normalizeActivityHint(obs.activityHint);
 
     // Guard against delayed old-turn outcome clobbering an active newer turn
     if (
@@ -612,6 +637,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     ) {
       execution = existing.subject.execution;
       currentTurnId = existing.subject.currentTurnId;
+      activityHint = existing.subject.activityHint;
     }
 
     let unreadOutcome = existing?.subject.unreadOutcome;
@@ -651,6 +677,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       coverage: obs.coverage,
       freshness,
       execution,
+      ...(execution === "running" && activityHint !== undefined ? { activityHint } : {}),
       ...(currentTurnId !== undefined ? { currentTurnId } : {}),
       attention: sanitizedAttention,
       ...(unreadOutcome !== undefined ? { unreadOutcome } : {}),

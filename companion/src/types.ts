@@ -11,6 +11,7 @@ export interface SubjectKey {
 export type SubjectCoverage = "managed" | "observed" | "historical";
 export type SubjectFreshness = "current" | "stale" | "unknown";
 export type SubjectExecution = "running" | "idle" | "unknown";
+export type SubjectActivityHint = "typing" | "searching" | "pondering";
 export type TurnResult = "completed" | "failed" | "interrupted";
 export type AttentionKind = "approval" | "answer";
 export type SubjectCapability =
@@ -60,6 +61,7 @@ export interface WatchedSubject {
   readonly coverage: SubjectCoverage;
   readonly freshness: SubjectFreshness;
   readonly execution: SubjectExecution;
+  readonly activityHint?: SubjectActivityHint;
   readonly currentTurnId?: string;
   readonly attention: ReadonlyArray<AttentionRequest>;
   readonly unreadOutcome?: UnreadOutcome;
@@ -73,6 +75,7 @@ export type CompanionPriorityState = "attention" | "failed" | "unread_outcome" |
 
 export interface CompanionAggregateStatus {
   readonly priority: CompanionPriorityState;
+  readonly activityHint?: SubjectActivityHint;
   readonly freshness: SubjectFreshness;
   readonly hasStaleSubjects: boolean;
   readonly hasUnknownSubjects: boolean;
@@ -153,6 +156,7 @@ export interface SourceSubjectObservation {
   readonly coverage: SubjectCoverage;
   readonly freshness: SubjectFreshness;
   readonly execution: SubjectExecution;
+  readonly activityHint?: SubjectActivityHint;
   readonly currentTurnId?: string;
   readonly attention: ReadonlyArray<AttentionRequest>;
   readonly turnOutcome?: {
