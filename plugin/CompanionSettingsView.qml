@@ -292,7 +292,7 @@ Item {
             }
 
             Text {
-              text: "Play a subtle chime only when an approval or question arrives."
+              text: "Play a subtle chime only when an approval or question arrives (respects Do Not Disturb)."
               color: Commons.Color.muted
               font.family: root.uiFont
               font.pixelSize: Commons.Style.font.caption

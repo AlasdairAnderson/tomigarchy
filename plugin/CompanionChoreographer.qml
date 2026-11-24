@@ -130,7 +130,10 @@ Item {
     }
 
     if (topState === "attention") {
-      emitEntryState("attention:wave", emitSound, false)
+      var attnEntry = Helpers.hasExplicitAnimation(choreo.manifest, "attention:wave")
+        ? "attention:wave"
+        : "attention"
+      emitEntryState(attnEntry, emitSound, false)
       attentionBounceTimer.interval = Math.max(10, timing("attentionBounceDelayMs", 15000))
       attentionBounceTimer.restart()
       attentionTapGlassTimer.interval = Math.max(10, timing("attentionTapGlassDelayMs", 45000))
