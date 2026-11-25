@@ -54,6 +54,11 @@ Panel {
   property int completedBubbleDurationMs: 4000
   property int _bubbleSeq: 0
   property var _dismissedBubbleKeys: ({})
+  property int _unresolvedBatchSeq: 0
+  property var _unresolvedArrivalSeqByKey: ({})
+  property string pendingFocusIntent: ""
+  property string pendingFocusRequestId: ""
+  property int focusRequestSeq: 0
   property var desktopNotificationsSent: []
   property int desktopNotificationCount: 0
   property int completedAnimationTriggerCount: 0
@@ -123,6 +128,9 @@ Panel {
   // Dual surface & user settings state (Docked bar mode vs Detached desktop pet mode)
   readonly property var externalToolKeys: ["terminalCommand", "editorCommand", "fileManagerCommand", "diffCommand"]
   property bool detached: false
+  property bool petLocked: false
+  property bool newThreadDrawerOpen: false
+  property bool contextMenuOpen: false
   // soundEnabled: Attention Sound Chime UI toggle (Issue #65).
   // soundsEnabled: Opt-in avatar pack sound effects setting (Issue #70 / #73).
   property bool soundEnabled: false
@@ -139,6 +147,14 @@ Panel {
   property int petY: -1
   property var petScreen: root.screen || (root.bar ? root.bar.screen : null) || (Quickshell.screens && Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
   readonly property alias petWindowItem: petLoader.item
+  readonly property alias barButtonRef: button
+  readonly property alias dockedQuickMenuRef: dockedQuickMenu
+
+  onContextMenuOpenChanged: {
+    if (!contextMenuOpen) {
+      dockedQuickMenu.avatarSubmenuOpen = false
+    }
+  }
 
   readonly property string uiFont: bar ? bar.fontFamily : Commons.Style.font.family
   readonly property alias tooltipText: button.tooltipText
@@ -156,6 +172,7 @@ Panel {
 
     function open(): void { root.openSurfaceOverlay() }
     function close(): void {
+      root.closeContextMenus()
       if (root.detached && petLoader.item) {
         petLoader.item.overlayOpen = false
       }
@@ -164,14 +181,19 @@ Panel {
     function show(): void { open() }
     function hide(): void { close() }
     function toggle(): void {
+      root.closeContextMenus()
       if (root.detached && petLoader.item) {
         petLoader.item.overlayOpen = !petLoader.item.overlayOpen
       } else {
         root.toggle()
       }
     }
+    function openNewChat(): void { root.openNewChat() }
     function focusBubbleChoices(): string {
       return root.focusBubbleChoices() ? "ok" : "none"
+    }
+    function hotkey(): string {
+      return root.handleGlobalHotkey()
     }
     function detach(): void { root.detach() }
     function dock(): void { root.dock() }
@@ -379,11 +401,77 @@ Panel {
     root.speechBubbles = Helpers.sortSpeechBubbles(nextBubbles)
   }
 
+  function closeContextMenus() {
+    root.contextMenuOpen = false
+    if (petLoader.item) {
+      petLoader.item.contextMenuOpen = false
+    }
+  }
+
   function openSurfaceOverlay() {
+    root.closeContextMenus()
     if (root.detached && petLoader.item) {
-      petLoader.item.overlayOpen = true
+      if (typeof petLoader.item.focusOverlay === "function") {
+        petLoader.item.focusOverlay()
+      } else {
+        petLoader.item.overlayOpen = true
+      }
+      if (typeof petLoader.item.primeKeyboardFocus === "function") {
+        petLoader.item.primeKeyboardFocus()
+      }
+    } else if (root.detached && !root.isPrimaryNotificationOwner && Commons.IpcRegistry && typeof Commons.IpcRegistry.call === "function") {
+      Commons.IpcRegistry.call("tomigarchy.companion", "open", [])
     } else {
       root.open()
+    }
+  }
+
+  function closeSurfaceOverlay() {
+    if (root.detached && petLoader.item) {
+      petLoader.item.overlayOpen = false
+    }
+    if (root.opened) {
+      root.close()
+    }
+  }
+
+  function isSurfaceOverlayOpen() {
+    if (root.detached && petLoader.item) {
+      return Boolean(petLoader.item.overlayOpen)
+    }
+    return Boolean(root.opened)
+  }
+
+  function activeTrayContent() {
+    if (root.detached && petLoader.item && petLoader.item.trayContentRef) {
+      return petLoader.item.trayContentRef
+    }
+    if (panel && panel.loadedContent && panel.loadedContent.trayContentRef) {
+      return panel.loadedContent.trayContentRef
+    }
+    return null
+  }
+
+  function isInNewChatMenu() {
+    if (root.activeTab !== "chats" || root.selectedChatId !== "") return false
+    var tray = root.activeTrayContent()
+    return Boolean(tray && tray.newThreadDrawerOpen)
+  }
+
+  function clearPendingFocus() {
+    root.pendingFocusIntent = ""
+    root.pendingFocusRequestId = ""
+  }
+
+  function requestCardFocus(intent, requestId) {
+    root.pendingFocusIntent = intent ? String(intent) : ""
+    root.pendingFocusRequestId = requestId ? String(requestId) : ""
+    root.focusRequestSeq += 1
+  }
+
+  function clearBubbleChoicesFocus() {
+    if (root.detached && petLoader.item && typeof petLoader.item.clearAllBubbleFocus === "function") {
+      petLoader.item.clearAllBubbleFocus()
     }
   }
 
@@ -392,6 +480,66 @@ Panel {
       return petLoader.item.focusFirstBubbleChoice()
     }
     return false
+  }
+
+  function trackUnresolvedArrivalSeq(data) {
+    var updated = Helpers.updateUnresolvedArrivalSeq(
+      root._unresolvedArrivalSeqByKey,
+      root._unresolvedBatchSeq,
+      data,
+      root.speechBubbles
+    )
+    root._unresolvedArrivalSeqByKey = updated.seqByKey
+    root._unresolvedBatchSeq = updated.batchSeq
+  }
+
+  function handleGlobalHotkey() {
+    var focusedBubble = (root.detached && petLoader.item && typeof petLoader.item.getFocusedBubbleInfo === "function")
+      ? petLoader.item.getFocusedBubbleInfo()
+      : null
+    var unresolvedItems = Helpers.collectUnresolvedItems(
+      root.snapshot,
+      root._unresolvedArrivalSeqByKey,
+      root.speechBubbles
+    )
+    var decision = Helpers.resolveGlobalHotkeyAction({
+      detachedOnFocusedMonitor: root.isDetachedOnFocusedMonitor,
+      overlayOpen: root.isSurfaceOverlayOpen(),
+      visibleBubbles: root.visibleSpeechBubbles,
+      focusedBubble: focusedBubble,
+      unresolvedItems: unresolvedItems,
+      inNewChatMenu: root.isInNewChatMenu()
+    })
+
+    if (decision.action === "focus_bubble") {
+      if (root.detached && petLoader.item && typeof petLoader.item.focusBubbleChoiceByKey === "function" &&
+          petLoader.item.focusBubbleChoiceByKey(decision.bubbleKey)) {
+        return "focus_bubble"
+      }
+      decision = {
+        action: "open_unresolved",
+        subjectId: decision.subjectId,
+        requestId: decision.requestId,
+        bubbleKey: decision.bubbleKey
+      }
+    }
+
+    if (decision.action === "open_unresolved" && decision.subjectId) {
+      root.openUnresolvedChat(decision.subjectId, decision.requestId || "", decision.bubbleKey)
+      return "open_unresolved"
+    }
+
+    if (decision.action === "close_card") {
+      root.closeSurfaceOverlay()
+      return "close_card"
+    }
+
+    root.clearBubbleChoicesFocus()
+    root.goBackToMenu()
+    root.activeTab = "chats"
+    root.requestCardFocus("new_chat", "")
+    root.openSurfaceOverlay()
+    return "open_new_chat"
   }
 
   function pruneExpiredBubbles() {
@@ -429,21 +577,40 @@ Panel {
     root.speechBubbles = Helpers.sortSpeechBubbles(kept)
   }
 
-  function openChatFromBubble(subjectId, bubbleKey) {
-    if (bubbleKey) {
-      for (var i = 0; i < root.speechBubbles.length; i++) {
-        var b = root.speechBubbles[i]
-        if (b && b.key === bubbleKey && b.tier !== "attention") {
-          root.dismissSpeechBubble(bubbleKey)
-          break
-        }
-      }
+  function findSpeechBubble(bubbleKey) {
+    if (!bubbleKey) return null
+    for (var i = 0; i < root.speechBubbles.length; i++) {
+      var b = root.speechBubbles[i]
+      if (b && b.key === bubbleKey) return b
     }
+    return null
+  }
+
+  function bubbleRequestId(bubbleKey) {
+    var b = root.findSpeechBubble(bubbleKey)
+    return b && b.requestId ? String(b.requestId) : ""
+  }
+
+  function dismissNonAttentionBubble(bubbleKey) {
+    var b = root.findSpeechBubble(bubbleKey)
+    if (b && b.tier !== "attention") {
+      root.dismissSpeechBubble(bubbleKey)
+    }
+  }
+
+  function openUnresolvedChat(subjectId, requestId, bubbleKey) {
+    root.dismissNonAttentionBubble(bubbleKey)
+    root.clearBubbleChoicesFocus()
     if (subjectId) {
       root.activeTab = "chats"
       root.openChat(subjectId)
+      root.requestCardFocus("chat_response", requestId || "")
     }
     root.openSurfaceOverlay()
+  }
+
+  function openChatFromBubble(subjectId, bubbleKey) {
+    root.openUnresolvedChat(subjectId, root.bubbleRequestId(bubbleKey), bubbleKey)
   }
 
   function openChatsMenuFromBubbleOverflow() {
@@ -492,6 +659,7 @@ Panel {
     if (!root.isPrimaryNotificationOwner || !data || !data.engine || data.engine.connected === false) {
       return
     }
+    root.trackUnresolvedArrivalSeq(data)
     var liveAttentionEvents = Helpers.collectLiveAttentionEvents(data)
     var unreadOutcomeEvents = Helpers.collectUnreadOutcomeEvents(data)
 
@@ -655,6 +823,9 @@ Panel {
       root.userSettings = ({})
     }
     onLoaded: {
+      if (settingsSaveDebounceTimer.running || root._settingsSaveSeq > root._settingsSavedSeq) {
+        return
+      }
       var conf = Helpers.safeJsonParse(text(), {})
       root.userSettings = (conf && typeof conf === "object" && !Array.isArray(conf)) ? conf : ({})
       root._diffCommandTouched = false
@@ -664,6 +835,9 @@ Panel {
       }
       if (conf && typeof conf.detached === "boolean" && conf.detached !== root.detached) {
         root.detached = conf.detached
+      }
+      if (conf && typeof conf.petLocked === "boolean") {
+        root.petLocked = conf.petLocked
       }
       if (conf && typeof conf.petX === "number") {
         root.petX = conf.petX
@@ -722,11 +896,37 @@ Panel {
   }
 
   function openSettingsTab() {
+    root.closeContextMenus()
     root.activeTab = "settings"
     if (root.detached) {
       root.dock()
     }
     root.open()
+  }
+
+  function setNewThreadDrawerOpen(open) {
+    root.newThreadDrawerOpen = !!open
+  }
+
+  function openNewChat() {
+    root.closeContextMenus()
+    if (root.detached && !root.isPrimaryNotificationOwner && Commons.IpcRegistry && typeof Commons.IpcRegistry.call === "function") {
+      Commons.IpcRegistry.call("tomigarchy.companion", "openNewChat", [])
+      return
+    }
+    root.activeTab = "chats"
+    root.clearSelectedSubject()
+    root.newThreadDrawerOpen = true
+    root.openSurfaceOverlay()
+  }
+
+  function setPetLocked(locked) {
+    root.petLocked = !!locked
+    saveSettings()
+  }
+
+  function togglePetLocked() {
+    setPetLocked(!root.petLocked)
   }
 
   function setSoundEnabled(enabled) {
@@ -919,6 +1119,9 @@ Panel {
     userPackScanner.running = true
   }
 
+  property int _settingsSaveSeq: 0
+  property int _settingsSavedSeq: 0
+
   Timer {
     id: settingsSaveDebounceTimer
     interval: 80
@@ -927,14 +1130,18 @@ Panel {
   }
 
   function saveSettings() {
+    root._settingsSaveSeq += 1
     settingsSaveDebounceTimer.restart()
   }
 
   function performSaveSettings() {
+    settingsSaveDebounceTimer.stop()
+    var saveSeq = root._settingsSaveSeq
     // Enforce 0700 dir and 0600 file permissions matching ADR-0004 while preserving user keys on disk (e.g. diffCommand arrays)
     var updates = {
       avatarPack: root.selectedAvatarId,
       detached: root.detached,
+      petLocked: root.petLocked,
       soundEnabled: root.soundEnabled,
       soundsEnabled: root.soundsEnabled,
       reducedMotion: root.reducedMotion,
@@ -963,7 +1170,12 @@ Panel {
     proc.command = ["bash", "-c", script, root.settingsPath, updatesPayload, fallbackPayload]
     proc.onExited.connect(function(code) {
       proc.destroy()
-      settingsView.reload()
+      if (saveSeq > root._settingsSavedSeq) {
+        root._settingsSavedSeq = saveSeq
+      }
+      if (!settingsSaveDebounceTimer.running && root._settingsSaveSeq <= root._settingsSavedSeq) {
+        settingsView.reload()
+      }
     })
     proc.running = true
   }
@@ -992,6 +1204,7 @@ Panel {
   }
 
   function detach() {
+    root.closeContextMenus()
     root.detached = true
     root.activeTab = "chats"
     if (root.opened) root.close()
@@ -999,8 +1212,11 @@ Panel {
   }
 
   function dock() {
+    root.closeContextMenus()
     root.detached = false
-    if (petLoader.item) petLoader.item.overlayOpen = false
+    if (petLoader.item) {
+      petLoader.item.overlayOpen = false
+    }
     saveSettings()
   }
 
@@ -1488,18 +1704,29 @@ Panel {
   // ---------------------------------------------------- Bar Widget Surface
   WidgetButton {
     id: button
+    objectName: "dockedBarButton"
     anchors.fill: parent
     bar: root.bar
-    tooltipText: root.detached
-      ? ("Detached Tomigarchy · Click to dock to bar")
-      : ("Docked Tomigarchy · " + root.companionSummary)
+    tooltipText: (root.detached ? "Detached Tomigarchy · " : "Docked Tomigarchy · ") + root.companionSummary
     hasVisualContent: true
 
     onPressed: function(b) {
-      if (root.detached) {
-        root.dock()
-      } else {
-        root.toggle()
+      if (b === Qt.RightButton) {
+        if (root.opened) root.close()
+        if (petLoader.item) {
+          petLoader.item.overlayOpen = false
+          petLoader.item.contextMenuOpen = false
+        }
+        root.contextMenuOpen = !root.contextMenuOpen
+        return
+      }
+      if (b === Qt.LeftButton) {
+        root.contextMenuOpen = false
+        if (root.detached) {
+          root.openSurfaceOverlay()
+        } else {
+          root.toggle()
+        }
       }
     }
 
@@ -1543,6 +1770,7 @@ Panel {
 
     content: Rectangle {
       id: traySurface
+      readonly property alias trayContentRef: trayContent
       focus: true
       color: Commons.Color.popups ? Commons.Color.popups.background : Commons.Color.background
       radius: Commons.Style.cornerRadius
@@ -1551,11 +1779,11 @@ Panel {
       implicitHeight: trayContent.implicitHeight + Commons.Style.space(24)
 
       onActiveFocusChanged: {
-        if (activeFocus) trayContent.forceActiveFocus()
+        if (activeFocus) trayContent.applyPendingFocus()
       }
 
       Component.onCompleted: {
-        if (panel.open) trayContent.forceActiveFocus()
+        if (panel.open) trayContent.applyPendingFocus()
       }
 
       CompanionTrayContent {
@@ -1566,6 +1794,33 @@ Panel {
         controller: root
         onCloseRequested: root.close()
       }
+    }
+  }
+
+  // --------------------------------------------- Docked Quick Context Menu
+  QtObject {
+    id: contextMenuOwner
+    function close() { root.contextMenuOpen = false }
+  }
+
+  PopupCard {
+    id: dockedContextMenuPopup
+    anchorItem: button
+    owner: contextMenuOwner
+    bar: root.bar
+    open: root.contextMenuOpen
+    padding: Commons.Style.space(6)
+    contentWidth: dockedContextMenuPopup.fittedContentWidth(Commons.Style.space(236))
+    contentHeight: dockedContextMenuPopup.fittedContentHeight(dockedQuickMenu.implicitHeight)
+
+    CompanionQuickContextMenu {
+      id: dockedQuickMenu
+      width: parent.width
+      controller: root
+      detached: root.detached
+      screenCount: Quickshell.screens ? Quickshell.screens.length : 0
+      uiFont: root.uiFont
+      onCloseRequested: root.contextMenuOpen = false
     }
   }
 
