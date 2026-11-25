@@ -3,7 +3,7 @@ import * as Net from "node:net";
 import * as Path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { discoverAvatarPacks } from "./avatarPack.ts";
+import { deleteUserAvatarPack, discoverAvatarPacks } from "./avatarPack.ts";
 import {
   createCompanion,
   formatSubjectKey,
@@ -1394,6 +1394,19 @@ export async function runCli(args: string[]): Promise<void> {
     }
 
     case "avatars": {
+      if (args[1] === "delete") {
+        const packId = args[2];
+        if (!packId) {
+          console.error("Usage: tomigarchy companion avatars delete <pack-id>");
+          process.exit(1);
+        }
+        const res = deleteUserAvatarPack(packId, paths.userAvatarsDir, paths.bundledAvatarsDir);
+        console.log(JSON.stringify(res, null, 2));
+        if (!res.deleted) {
+          process.exit(1);
+        }
+        break;
+      }
       const packs = discoverAvatarPacks(paths.userAvatarsDir, paths.bundledAvatarsDir);
       console.log(JSON.stringify(packs, null, 2));
       break;

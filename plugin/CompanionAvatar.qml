@@ -26,11 +26,22 @@ Item {
 
   readonly property string effectiveRequestedState: root.activeClipState !== "" ? root.activeClipState : root.stateName
 
-  readonly property var currentAnimation: Helpers.resolveAnimation(root.manifest, root.effectiveRequestedState)
-  readonly property string effectiveState: currentAnimation.effectiveState || "idle"
   readonly property int frameWidth: root.manifest && root.manifest.frameWidth > 0 ? root.manifest.frameWidth : 32
   readonly property int frameHeight: root.manifest && root.manifest.frameHeight > 0 ? root.manifest.frameHeight : 32
   readonly property string spriteSource: root.manifest && root.manifest.spriteSheet ? root.manifest.spriteSheet : ""
+  readonly property var sheetMetrics: ({
+    frameWidth: root.frameWidth,
+    frameHeight: root.frameHeight,
+    sheetWidth: spriteImage.sourceSize.width,
+    sheetHeight: spriteImage.sourceSize.height
+  })
+
+  readonly property var currentAnimation: Helpers.resolveAnimation(
+    root.manifest,
+    root.effectiveRequestedState,
+    root.sheetMetrics
+  )
+  readonly property string effectiveState: currentAnimation.effectiveState || "idle"
 
   readonly property int totalFrames: currentAnimation.frameCount > 0 ? currentAnimation.frameCount : 1
   readonly property int animRow: currentAnimation.row >= 0 ? currentAnimation.row : 0
@@ -39,6 +50,11 @@ Item {
   readonly property int animLoopDelayMs: currentAnimation.loopDelayMs >= 0 ? currentAnimation.loopDelayMs : 0
   readonly property bool animFlipX: currentAnimation.flipX === true
   readonly property string animNext: typeof currentAnimation.next === "string" ? currentAnimation.next : ""
+  readonly property var frameCoords: Helpers.computeFrameCoords(
+    root.currentAnimation,
+    root.currentFrame,
+    root.sheetMetrics
+  )
 
   readonly property bool useSmoothScaling: Helpers.isSmoothScaling(root.manifest)
 
@@ -55,6 +71,15 @@ Item {
   property int completedAnimationCount: 0
   property real oneShotOffsetY: 0
   property real oneShotScale: 1.0
+
+  function replayAnimation() {
+    root.clearPendingSubState()
+    root.activeClipState = ""
+    root.currentFrame = 0
+    root.loopSleeping = false
+    root.clipCompleted = false
+    syncAnimTimer()
+  }
 
   function triggerCompletedTurnAnimation() {
     root.completedAnimationCount += 1
@@ -74,7 +99,7 @@ Item {
       ? d[root.currentFrame]
       : Math.round(1000 / root.animFps)
     var extra = root.loopSleeping ? root.animLoopDelayMs : 0
-    return Math.max(20, Math.round(base + extra))
+    return Math.max(16, Math.round(base + extra))
   }
 
   readonly property bool shouldAnimate: root.visible && (root.animLoop
@@ -335,8 +360,8 @@ Item {
       width: sourceSize.width * viewport.scaleRatio
       height: sourceSize.height * viewport.scaleRatio
 
-      x: -(root.currentFrame * root.frameWidth * viewport.scaleRatio)
-      y: -(root.animRow * root.frameHeight * viewport.scaleRatio)
+      x: -(root.frameCoords.col * root.frameWidth * viewport.scaleRatio)
+      y: -(root.frameCoords.row * root.frameHeight * viewport.scaleRatio)
     }
   }
 

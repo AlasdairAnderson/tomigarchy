@@ -49,10 +49,15 @@ An avatar pack folder contains:
 | `unread` | A thread turn completed with an unread outcome waiting for user review | Falls back to `idle`. |
 | `failed` | Agent run or turn failed or encountered an error | Falls back to `idle`. |
 | `stale` | Daemon disconnected, socket lost, or observation stream stale | Falls back to `idle`. |
+| `completed` | Optional one-shot celebratory animation (`loop: false` by default) | Falls back to `idle`. |
+| `dragging`, `dragging-left`, `dragging-right` | Optional detached drag poses | Falls back to `idle`. |
+| `waving`, `jumping`, `sleeping` | Optional extended behavioral animations | Falls back to `idle`. |
+
+Animations support unbounded row indices (`row >= 0`), `frameCount: 1..64`, `fps: 0.5..60`, optional multi-row wrapping (`rowSpan` / `columnsPerRow`), and per-pack `smooth: boolean` scaling (default `false` for crisp pixel art; `true` for smooth high-resolution packs).
 
 ### Validation & graceful fallback rules
 
-1. **Missing optional animation row:** If `running`, `attention`, `unread`, `failed`, or `stale` is not declared or has invalid row/frame numbers, the loader falls back to the pack's `idle` animation. Quickshell will never crash.
+1. **Missing optional animation row:** If any optional core or extended animation row is not declared or has invalid row/frame numbers, the loader falls back to the pack's `idle` animation. Quickshell will never crash.
 2. **Missing or malformed asset:** If the sprite sheet file is missing, unreadable, or invalid image format, the loader falls back to the bundled starter avatar pack (`starter-sentinel`).
 3. **Missing or malformed pack:** If a custom pack in `~/.local/share/tomigarchy/avatars/` has invalid JSON or an unreadable manifest, it is safely skipped during discovery and the active avatar falls back to the starter pack.
-4. **Boundary safety:** In Quickshell, frame clipping checks `(row + 1) * frameHeight <= image.height` and `frameCount * frameWidth <= image.width`. If an animation exceeds sheet bounds, it clamps or defaults to frame 0 of row 0.
+4. **Boundary safety:** In Quickshell, single-row and multi-row (`rowSpan` / `columnsPerRow`) animations are checked against the loaded sprite sheet dimensions. Out-of-bounds rows fall back cleanly to `idle` (or frame 0 of row 0).

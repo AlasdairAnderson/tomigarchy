@@ -123,7 +123,13 @@ export {
   type WatchedSubjectKind,
 } from "./types.ts";
 export {
+  DEFAULT_FALLBACK_AVATAR_ID,
+  EXTENDED_AVATAR_STATES,
+  MAX_AVATAR_FPS,
+  MAX_AVATAR_FRAME_COUNT,
   MAX_AVATAR_SOUND_BYTES,
+  MIN_AVATAR_FPS,
+  deleteUserAvatarPack,
   discoverAvatarPacks,
   isValidAnimationDef,
   resolveAvatarAnimation,
@@ -132,6 +138,8 @@ export {
   type AvatarManifest,
   type AvatarScalingMode,
   type AvatarState,
+  type DeleteAvatarPackResult,
+  type ExtendedAvatarState,
   type ResolvedAnimation,
   type ValidatedAvatarPack,
   type ValidationResult,
