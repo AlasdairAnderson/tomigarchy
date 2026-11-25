@@ -6,7 +6,7 @@ import "AvatarLoader.js" as Helpers
 FocusScope {
   id: root
   focus: true
-  Keys.priority: Keys.BeforeItem
+  Keys.priority: Keys.AfterItem
 
   property var controller: null
   signal closeRequested()
@@ -122,6 +122,12 @@ FocusScope {
   }
 
   implicitHeight: root.inConversationView ? Commons.Style.space(560) : trayColumn.implicitHeight
+
+  Keys.onPressed: function(event) {
+    if (root.chatsTabVisible && !root.inConversationView && chatsView.handleListKey(event.key, event.modifiers)) {
+      event.accepted = true
+    }
+  }
 
   // ========================================================= MENU VIEW
   Flickable {

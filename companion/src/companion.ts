@@ -40,6 +40,8 @@ import {
   type CompanionSnapshot,
   type GetThreadDetailInput,
   type GetThreadHistoryInput,
+  type GetWorkspaceDirInput,
+  type GetWorkspaceDirResult,
   type HistoricalThreadSummary,
   type HistoricalThreadsResult,
   type HistoryEntryKind,
@@ -1716,6 +1718,42 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         return { type: "resumed", subjectId };
       }
 
+      if (command.type === "fork") {
+        if (!engineStatus.connected) {
+          throw new CompanionCommandError(
+            "engine_unavailable",
+            "Cannot fork thread while the Tomigarchy engine is disconnected.",
+          );
+        }
+        if (subject.freshness === "stale") {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            "Cannot fork a stale subject until fresh state is restored.",
+          );
+        }
+        if (subject.coverage === "observed") {
+          throw new CompanionCommandError(
+            "ownership_rejected",
+            "Cannot fork an externally observed subject without lifecycle ownership.",
+          );
+        }
+        const forkHandler = handlersBySource.get(sourceId)?.fork;
+        if (!forkHandler) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            "Source adapter does not support forking threads.",
+          );
+        }
+        emitLog("info", "Routing fork to subject", {
+          subjectId,
+          ...(command.providerInstanceId ? { providerInstanceId: command.providerInstanceId } : {}),
+        });
+        const { type: _forkType, ...forkInput } = command;
+        const forkedKey = await forkHandler(forkInput);
+        const forkedSubjectId = formatSubjectKey(forkedKey);
+        return { type: "forked", subjectId: forkedSubjectId, subjectKey: forkedKey };
+      }
+
       const exhaustive: never = command;
       throw new Error(`Unhandled command: ${JSON.stringify(exhaustive)}`);
     },
@@ -1819,6 +1857,17 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       emitLog("info", "Launched external diff command", {
         subjectId,
       });
+      return {
+        subjectId,
+        workspaceDir: realWorkspaceDir,
+      };
+    },
+
+    async getWorkspaceDir(input: GetWorkspaceDirInput): Promise<GetWorkspaceDirResult> {
+      const { subjectId, realWorkspaceDir } = await resolveVerifiedWorkspaceDir(
+        input.subjectKey,
+        "resolve workspace directory",
+      );
       return {
         subjectId,
         workspaceDir: realWorkspaceDir,

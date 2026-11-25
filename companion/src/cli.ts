@@ -28,6 +28,7 @@ import {
   APPROVAL_DECISIONS,
   COMPANION_RUNTIME_MODES,
   START_THREAD_MODES,
+  type ForkThreadInput,
   isApprovalDecision,
   isCompanionRuntimeMode,
   isStartThreadMode,
@@ -339,11 +340,26 @@ export function decodeOpenArtifactRequest(req: Record<string, unknown>): {
   };
 }
 
-export function decodeOpenDiffRequest(req: Record<string, unknown>): {
+export function decodeSubjectKeyRequest(req: Record<string, unknown>): {
   subjectKey: SubjectKey;
 } {
   const subjectKey = parseSubjectKeyFromRequest(req);
   return { subjectKey };
+}
+
+export const decodeOpenDiffRequest = decodeSubjectKeyRequest;
+
+export function decodeForkRequest(req: Record<string, unknown>): ForkThreadInput {
+  const subjectKey = parseSubjectKeyFromRequest(req);
+  const providerId = readTrimmedString(req.providerId);
+  const providerInstanceId = readTrimmedString(req.providerInstanceId ?? req.instanceId);
+  const title = readTrimmedString(req.title);
+  return {
+    subjectKey,
+    ...(providerId ? { providerId } : {}),
+    ...(providerInstanceId ? { providerInstanceId } : {}),
+    ...(title ? { title } : {}),
+  };
 }
 function readTrimmedString(value: unknown): string {
   return value == null ? "" : String(value).trim();
@@ -858,6 +874,14 @@ export function createDaemonSocketServer(companion: ReturnType<typeof createComp
               ...(decoded.prompt !== undefined ? { prompt: decoded.prompt } : {}),
             });
           });
+        } else if (req.command === "fork") {
+          await handleDispatch(() => {
+            const decoded = decodeForkRequest(req);
+            return companion.dispatch({
+              type: "fork",
+              ...decoded,
+            });
+          });
         } else if (req.command === "configureProvider") {
           await handleDispatch(() => companion.dispatch({
             type: "configureProvider",
@@ -936,6 +960,10 @@ export function createDaemonSocketServer(companion: ReturnType<typeof createComp
             const decoded = decodeOpenDiffRequest(req);
             return companion.openDiff(decoded);
           });
+        } else if (req.command === "getWorkspace") {
+          const decoded = decodeSubjectKeyRequest(req);
+          const result = await companion.getWorkspaceDir(decoded);
+          socket.write(JSON.stringify({ ok: true, ...result }) + "\n");
         } else if (req.command === "status") {
           socket.write(JSON.stringify({ ok: true, engine: companion.getSnapshot().engine }) + "\n");
         } else {
@@ -1373,6 +1401,50 @@ export async function runCli(args: string[]): Promise<void> {
       break;
     }
 
+    case "workspace": {
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy [companion] workspace <subjectId>",
+      );
+      await executeSocketCommand(paths.socketPath, {
+        command: "getWorkspace",
+        subjectId,
+      });
+      break;
+    }
+
+    case "fork": {
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy [companion] fork <subjectId> [--instance=ID] [--provider=ID] [--title=TEXT]",
+      );
+      let instanceId: string | undefined;
+      let providerId: string | undefined;
+      let title: string | undefined;
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (!arg) continue;
+        if (arg.startsWith("--instance=") || arg.startsWith("--instance-id=")) {
+          const val = arg.slice(arg.indexOf("=") + 1).trim();
+          if (val) instanceId = val;
+        } else if (arg.startsWith("--provider=") || arg.startsWith("--provider-id=")) {
+          const val = arg.slice(arg.indexOf("=") + 1).trim();
+          if (val) providerId = val;
+        } else if (arg.startsWith("--title=")) {
+          const val = arg.slice("--title=".length).trim();
+          if (val) title = val;
+        }
+      }
+      await executeSocketCommand(paths.socketPath, {
+        command: "fork",
+        subjectId,
+        ...(instanceId !== undefined ? { instanceId } : {}),
+        ...(providerId !== undefined ? { providerId } : {}),
+        ...(title !== undefined ? { title } : {}),
+      });
+      break;
+    }
+
     case "auth": {
       const parsed = parseAuthCliArgs(args[1] || "status", args.slice(2));
       if (!parsed.ok) {
@@ -1425,6 +1497,8 @@ Commands:
   approve <subjectId> <reqId> <turnId>    Submit an approval decision (accept|acceptForSession|decline|cancel)
   answer <subjectId> <reqId> <turnId> <answer> [--question-id=ID] Answer a user question
   resume <subjectId> [message]            Resume an imported historical chat
+  fork <subjectId> [--instance=ID] [--provider=ID] [--title=TEXT] Fork a chat to another account
+  workspace <subjectId>                   Resolve the verified workspace directory for a chat
   historical [--query=TEXT] [--limit=N]   Search recent historical chats by title or workspace
   new-thread-context [--query=TEXT]       Fetch last launch config, scratch workspace, and recent historical chats
   provider list                           Show configured provider instances and status

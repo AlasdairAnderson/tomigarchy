@@ -3,6 +3,7 @@ import QtQuick.Controls
 import Quickshell
 import qs.Commons as Commons
 import "AvatarLoader.js" as Helpers
+import "ChatListHelpers.js" as ChatHelpers
 
 Item {
   id: root
@@ -18,6 +19,11 @@ Item {
     : root._localNewThreadDrawerOpen
   property real conversationHeight: Commons.Style.space(500)
 
+  // Issue #67: Search, filter & grouping state
+  property bool searchBarForcedOpen: false
+  property string searchQuery: ""
+  property string groupMode: "priority" // "priority" | "workspace"
+
   function setNewThreadDrawerOpen(open) {
     var next = !!open
     root._localNewThreadDrawerOpen = next
@@ -27,6 +33,15 @@ Item {
   }
 
   readonly property var subjectsList: Helpers.getActiveChats(root.snapshot)
+  readonly property var filteredSubjects: ChatHelpers.filterActiveChats(root.subjectsList, root.searchQuery)
+  readonly property var groupedSubjects: ChatHelpers.groupActiveChats(root.filteredSubjects, root.groupMode)
+  readonly property bool searchBarVisible: ChatHelpers.shouldShowChatFilterBar(
+    root.subjectsList.length,
+    root.searchBarForcedOpen,
+    root.searchQuery
+  )
+  readonly property bool hasDiffCommand: root.controller ? Boolean(root.controller.hasDiffCommand) : false
+
   readonly property var selectedSubject: Helpers.findSubjectById(root.subjectsList, root.selectedSubjectId)
     || Helpers.findSubjectById(root.snapshot && Array.isArray(root.snapshot.subjects) ? root.snapshot.subjects : [], root.selectedSubjectId)
   readonly property bool inConversationView: root.selectedSubjectId !== ""
@@ -37,6 +52,7 @@ Item {
   readonly property string providerAlertText: Helpers.providerAlertSummary(root.providersList)
   readonly property bool providerAlertVisible: root.unhealthyProvidersList.length > 0
   readonly property bool engineConnected: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
+  readonly property bool chatMenuOpen: chatActionMenu.open
   readonly property string detailLastFocusedControl: detailView.lastFocusedControl
   readonly property bool newChatInputFocused: newThreadDrawer.primaryInputFocused
 
@@ -55,7 +71,56 @@ Item {
   signal clearSelectedSubjectRequested()
   signal closeRequested()
 
-  implicitHeight: root.inConversationView ? root.conversationHeight : listCol.implicitHeight
+  function toggleSearchBar() {
+    if (root.searchBarVisible && root.searchQuery.trim() === "" && root.subjectsList.length <= 3) {
+      root.searchBarForcedOpen = false
+    } else {
+      root.searchBarForcedOpen = true
+      chatSearchInput.focusInput()
+    }
+  }
+
+  function setGroupMode(mode) {
+    root.groupMode = (mode === "workspace") ? "workspace" : "priority"
+  }
+
+  function openChatMenu(subj, anchorItem) {
+    if (!subj) return
+    var yPos = Commons.Style.space(32)
+    if (anchorItem) {
+      var mapped = anchorItem.mapToItem(root, 0, anchorItem.height)
+      if (mapped && typeof mapped.y === "number") {
+        yPos = mapped.y
+      }
+    }
+    chatActionMenu.openForSubject(subj, yPos)
+  }
+
+  function closeChatMenu() {
+    chatActionMenu.closeMenu()
+  }
+
+  function handleListKey(key, modifiers) {
+    if (root.inConversationView) return false
+    if (key === Qt.Key_Escape && chatActionMenu.open) {
+      chatActionMenu.closeMenu()
+      return true
+    }
+    if (root.newThreadDrawerOpen || chatSearchInput.inputActiveFocus) {
+      return false
+    }
+    var hasCtrlOrAlt = (modifiers & (Qt.ControlModifier | Qt.AltModifier)) !== 0
+    if (!hasCtrlOrAlt && key === Qt.Key_Slash) {
+      root.searchBarForcedOpen = true
+      chatSearchInput.focusInput()
+      return true
+    }
+    return false
+  }
+
+  implicitHeight: root.inConversationView
+    ? root.conversationHeight
+    : Math.max(listCol.implicitHeight, chatActionMenu.open ? Commons.Style.space(320) : 0)
 
   // =========================================================================
   // Single-Chat Conversation View (Drill-Down on Docked & Detached)
@@ -81,7 +146,7 @@ Item {
     id: listCol
     visible: !root.inConversationView
     width: parent.width
-    spacing: Commons.Style.space(10)
+    spacing: Commons.Style.space(8)
 
     // ---------------------------------- Compact Operational Header
     Column {
@@ -172,6 +237,39 @@ Item {
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
             onClicked: root.setNewThreadDrawerOpen(!root.newThreadDrawerOpen)
+          }
+        }
+
+        // Search / Filter Toggle Button (also triggered by '/')
+        Rectangle {
+          id: searchToggleBtn
+          objectName: "chatSearchToggleButton"
+          height: Commons.Style.space(22)
+          width: searchToggleText.implicitWidth + Commons.Style.space(12)
+          radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
+          color: root.searchBarVisible
+            ? Commons.Util.alpha(Commons.Color.accent, 0.2)
+            : Commons.Util.alpha(Commons.Color.foreground, 0.08)
+          border.width: 1
+          border.color: root.searchBarVisible
+            ? Commons.Color.accent
+            : Commons.Util.alpha(Commons.Color.foreground, 0.15)
+
+          Text {
+            id: searchToggleText
+            anchors.centerIn: parent
+            text: "Filter /"
+            color: root.searchBarVisible ? Commons.Color.accent : Commons.Color.foreground
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.caption
+            font.bold: root.searchBarVisible
+          }
+
+          MouseArea {
+            objectName: "chatSearchToggleMouseArea"
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.toggleSearchBar()
           }
         }
 
@@ -282,82 +380,414 @@ Item {
       onChatResumed: function(subjectId) { root.selectSubjectRequested(subjectId) }
     }
 
-    // ---------------------------------- Empty State
+    // ---------------------------------- Search, Filter & Grouping Bar
+    Column {
+      id: chatFilterBar
+      objectName: "chatFilterBar"
+      visible: root.searchBarVisible
+      width: parent.width
+      spacing: Commons.Style.space(6)
+
+      Row {
+        width: parent.width
+        spacing: Commons.Style.space(6)
+
+        CompanionTextInput {
+          id: chatSearchInput
+          objectName: "chatSearchInput"
+          width: parent.width - (clearFilterBtn.visible ? (clearFilterBtn.width + Commons.Style.space(6)) : 0)
+          uiFont: root.uiFont
+          placeholder: "Filter by title, workspace, or account…"
+          highlightOnFocus: true
+          syncExternalText: true
+          externalText: root.searchQuery
+          onTextEdited: root.searchQuery = text
+          onSubmitted: function(val) { root.searchQuery = val }
+          onEscapePressed: {
+            if (root.searchQuery !== "") {
+              root.searchQuery = ""
+              chatSearchInput.clear()
+            } else {
+              root.searchBarForcedOpen = false
+            }
+          }
+        }
+
+        Rectangle {
+          id: clearFilterBtn
+          objectName: "clearFilterButton"
+          visible: root.searchQuery.trim() !== ""
+          height: Commons.Style.space(26)
+          width: Commons.Style.space(26)
+          radius: Commons.Style.space(4)
+          color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
+          border.width: 1
+          border.color: Commons.Util.alpha(Commons.Color.foreground, 0.18)
+
+          Text {
+            anchors.centerIn: parent
+            text: "✕"
+            color: Commons.Color.foreground
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.caption
+            font.bold: true
+          }
+
+          MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+              root.searchQuery = ""
+              chatSearchInput.clear()
+            }
+          }
+        }
+      }
+
+      Row {
+        width: parent.width
+        spacing: Commons.Style.space(6)
+
+        Text {
+          anchors.verticalCenter: parent.verticalCenter
+          text: "Group:"
+          color: Commons.Color.muted
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.caption
+        }
+
+        Repeater {
+          model: [
+            { id: "priority", label: "Priority (Flat)", btnName: "groupModePriorityBtn", mouseName: "groupModePriorityMouseArea" },
+            { id: "workspace", label: "By Workspace", btnName: "groupModeWorkspaceBtn", mouseName: "groupModeWorkspaceMouseArea" }
+          ]
+
+          Rectangle {
+            id: groupModePill
+            required property var modelData
+            readonly property bool selected: root.groupMode === modelData.id
+            objectName: modelData.btnName
+            height: Commons.Style.space(20)
+            width: groupModePillTxt.implicitWidth + Commons.Style.space(12)
+            radius: Commons.Style.space(4)
+            color: groupModePill.selected
+              ? Commons.Util.alpha(Commons.Color.accent, 0.22)
+              : Commons.Util.alpha(Commons.Color.foreground, 0.06)
+            border.width: 1
+            border.color: groupModePill.selected
+              ? Commons.Color.accent
+              : Commons.Util.alpha(Commons.Color.foreground, 0.14)
+
+            Text {
+              id: groupModePillTxt
+              anchors.centerIn: parent
+              text: groupModePill.modelData.label
+              color: groupModePill.selected ? Commons.Color.accent : Commons.Color.muted
+              font.family: root.uiFont
+              font.pixelSize: Commons.Style.font.caption
+              font.bold: groupModePill.selected
+            }
+
+            MouseArea {
+              objectName: groupModePill.modelData.mouseName
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.setGroupMode(groupModePill.modelData.id)
+            }
+          }
+        }
+
+        Rectangle {
+          id: filterHistoryLinkBtn
+          objectName: "filterHistoryLinkButton"
+          height: Commons.Style.space(20)
+          width: filterHistoryLinkTxt.implicitWidth + Commons.Style.space(10)
+          radius: Commons.Style.space(4)
+          color: Commons.Util.alpha(Commons.Color.foreground, 0.06)
+          border.width: 1
+          border.color: Commons.Util.alpha(Commons.Color.foreground, 0.14)
+
+          Text {
+            id: filterHistoryLinkTxt
+            anchors.centerIn: parent
+            text: "History ↗"
+            color: Commons.Color.accent
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.caption
+            font.bold: true
+          }
+
+          MouseArea {
+            objectName: "filterHistoryLinkMouseArea"
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+              if (typeof newThreadDrawer.openHistoricalSearch === "function") {
+                newThreadDrawer.openHistoricalSearch(root.searchQuery)
+              }
+              if (!root.newThreadDrawerOpen) {
+                root.setNewThreadDrawerOpen(true)
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // ---------------------------------- Empty States
     Text {
+      objectName: "emptyActiveChatsText"
       visible: root.subjectsList.length === 0
-      text: "No active chats in companion snapshot."
+      text: "No active chats."
       color: Commons.Color.muted
       font.family: root.uiFont
       font.pixelSize: Commons.Style.font.body
     }
 
-    // ---------------------------------- Active Chats Cards
+    Text {
+      objectName: "emptyFilterStateText"
+      visible: root.subjectsList.length > 0 && root.filteredSubjects.length === 0
+      width: parent.width
+      text: "No chats match \"" + root.searchQuery.trim() + "\"."
+      color: Commons.Color.muted
+      font.family: root.uiFont
+      font.pixelSize: Commons.Style.font.caption
+      wrapMode: Text.WordWrap
+    }
+
+    // ---------------------------------- Grouped / Flat Active Chats List
     Repeater {
-      model: root.subjectsList
+      model: root.groupedSubjects
 
-      Rectangle {
-        id: subjectCard
+      Column {
+        id: groupSection
         required property var modelData
+        objectName: "chatGroup_" + modelData.key
         width: parent.width
-        implicitHeight: cardContent.implicitHeight + Commons.Style.space(16)
-        radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(8)
-        color: Commons.Util.alpha(Commons.Color.foreground, 0.04)
-        border.width: 1
-        border.color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
+        spacing: Commons.Style.space(6)
 
-        // Card background click opens Single-Chat Conversation View
-        MouseArea {
-          id: cardOpenMouseArea
-          objectName: "chatCardOpenMouseArea"
-          anchors.fill: parent
-          cursorShape: Qt.PointingHandCursor
-          onClicked: root.selectSubjectRequested(subjectCard.modelData.id)
-        }
-
-        Column {
-          id: cardContent
-          anchors.left: parent.left
-          anchors.right: parent.right
-          anchors.top: parent.top
-          anchors.margins: Commons.Style.space(8)
+        // Workspace Group Header (only in By Workspace mode)
+        Row {
+          visible: Boolean(groupSection.modelData.showHeader)
+          objectName: "workspaceGroupHeader_" + groupSection.modelData.key
+          width: parent.width
           spacing: Commons.Style.space(6)
 
-          // Title + Action Buttons
-          CompanionSubjectHeader {
-            width: parent.width
-            controller: root.controller
-            subject: subjectCard.modelData
-            uiFont: root.uiFont
+          Text {
+            text: String(groupSection.modelData.label || "Other").toUpperCase()
+            color: Commons.Color.muted
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.caption
+            font.bold: true
+            anchors.verticalCenter: parent.verticalCenter
           }
 
-          // Badges Row (includes ADR-0006 provider/profile badge)
-          CompanionSubjectBadges {
-            width: parent.width
-            subject: subjectCard.modelData
-            showAttentionBadge: true
-            showCoverageBadge: true
-            uiFont: root.uiFont
-          }
+          Rectangle {
+            height: Commons.Style.space(16)
+            width: groupCountTxt.implicitWidth + Commons.Style.space(8)
+            radius: Commons.Style.space(8)
+            color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
+            anchors.verticalCenter: parent.verticalCenter
 
-          // Actionable Attention Section
-          CompanionAttentionSection {
-            width: parent.width
-            controller: root.controller
-            subjectId: subjectCard.modelData.id
-            attentionList: subjectCard.modelData.attention || []
-            uiFont: root.uiFont
+            Text {
+              id: groupCountTxt
+              anchors.centerIn: parent
+              text: String(groupSection.modelData.subjects ? groupSection.modelData.subjects.length : 0)
+              color: Commons.Color.muted
+              font.family: root.uiFont
+              font.pixelSize: Commons.Style.font.caption
+              font.bold: true
+            }
           }
+        }
 
-          // Prompt / Active Turn Steering
-          CompanionPromptComposer {
+        // Chat Cards within Group
+        Repeater {
+          model: groupSection.modelData.subjects
+
+          Rectangle {
+            id: subjectCard
+            required property var modelData
+            readonly property bool expanded: ChatHelpers.isChatCardExpanded(subjectCard.modelData)
+            readonly property string urgencyTier: Helpers.chatUrgencyTier(subjectCard.modelData)
+            readonly property string providerBadgeLabel: subjectCard.modelData && subjectCard.modelData.key
+              ? Helpers.formatProviderBadge(subjectCard.modelData.key.providerId, subjectCard.modelData.key.providerInstanceId)
+              : ""
+            readonly property color urgencyAccentColor: urgencyTier === "attention" || urgencyTier === "failed"
+              ? Commons.Color.urgent
+              : Commons.Color.accent
+            objectName: "chatCard_" + subjectCard.modelData.id
             width: parent.width
-            controller: root.controller
-            subject: subjectCard.modelData
-            showPlaceholder: false
-            uiFont: root.uiFont
+            implicitHeight: cardContent.implicitHeight + (subjectCard.expanded ? Commons.Style.space(14) : Commons.Style.space(10))
+            radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(8)
+            color: subjectCard.expanded
+              ? Commons.Util.alpha(subjectCard.urgencyAccentColor, 0.07)
+              : Commons.Util.alpha(Commons.Color.foreground, 0.04)
+            border.width: 1
+            border.color: subjectCard.expanded
+              ? Commons.Util.alpha(subjectCard.urgencyAccentColor, 0.4)
+              : Commons.Util.alpha(Commons.Color.foreground, 0.08)
+
+            function openContextMenu() {
+              root.openChatMenu(subjectCard.modelData, subjectCard)
+            }
+
+            // Left-click opens Single-Chat Conversation View; Right-click opens Per-Chat Action Menu
+            MouseArea {
+              id: cardOpenMouseArea
+              objectName: "chatCardOpenMouseArea"
+              anchors.fill: parent
+              acceptedButtons: Qt.LeftButton | Qt.RightButton
+              cursorShape: Qt.PointingHandCursor
+              onClicked: function(mouse) {
+                if (mouse && mouse.button === Qt.RightButton) {
+                  subjectCard.openContextMenu()
+                } else {
+                  root.selectSubjectRequested(subjectCard.modelData.id)
+                }
+              }
+            }
+
+            Column {
+              id: cardContent
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.margins: subjectCard.expanded ? Commons.Style.space(7) : Commons.Style.space(5)
+              spacing: subjectCard.expanded ? Commons.Style.space(6) : Commons.Style.space(3)
+
+              // Row 1: Urgency Dot + Title + Inline Quick Actions (when expanded) + ⋯ Menu Button
+              Row {
+                id: cardTopRow
+                width: parent.width
+                spacing: Commons.Style.space(6)
+
+                Rectangle {
+                  width: Commons.Style.space(7)
+                  height: Commons.Style.space(7)
+                  radius: width / 2
+                  anchors.verticalCenter: parent.verticalCenter
+                  color: subjectCard.urgencyAccentColor
+                }
+
+                Text {
+                  width: Math.max(
+                    Commons.Style.space(60),
+                    cardTopRow.width
+                      - Commons.Style.space(7)
+                      - cardRightControls.width
+                      - Commons.Style.space(12)
+                  )
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: subjectCard.modelData ? (subjectCard.modelData.title || subjectCard.modelData.id) : ""
+                  color: Commons.Color.foreground
+                  font.family: root.uiFont
+                  font.pixelSize: Commons.Style.font.body
+                  font.bold: true
+                  elide: Text.ElideRight
+                }
+
+                Row {
+                  id: cardRightControls
+                  anchors.verticalCenter: parent.verticalCenter
+                  spacing: Commons.Style.space(4)
+
+                  // Inline Resume/Acknowledge actions surfaced automatically on expanded cards
+                  CompanionSubjectActions {
+                    id: cardInlineActions
+                    visible: subjectCard.expanded
+                    controller: root.controller
+                    subject: subjectCard.modelData
+                    uiFont: root.uiFont
+                  }
+
+                  // Per-Chat (⋯) Overflow Action Menu Button
+                  CompanionOverflowButton {
+                    id: overflowMenuBtn
+                    objectName: "chatMenuButton_" + subjectCard.modelData.id
+                    mouseAreaObjectName: "chatMenuMouseArea_" + subjectCard.modelData.id
+                    uiFont: root.uiFont
+                    onClicked: root.openChatMenu(subjectCard.modelData, overflowMenuBtn)
+                  }
+                }
+              }
+
+              // Row 2: Compact Summary Metadata Line (Workspace · Provider · Urgency Status)
+              Row {
+                id: cardMetaRow
+                width: parent.width
+                spacing: Commons.Style.space(6)
+
+                Text {
+                  visible: Boolean(subjectCard.modelData && subjectCard.modelData.workspaceLabel)
+                  text: subjectCard.modelData && subjectCard.modelData.workspaceLabel ? subjectCard.modelData.workspaceLabel : ""
+                  color: Commons.Color.muted
+                  font.family: root.uiFont
+                  font.pixelSize: Commons.Style.font.caption
+                  elide: Text.ElideRight
+                  width: Math.min(implicitWidth, Commons.Style.space(120))
+                  anchors.verticalCenter: parent.verticalCenter
+                }
+
+                Text {
+                  visible: subjectCard.providerBadgeLabel !== ""
+                  text: subjectCard.providerBadgeLabel
+                  color: Commons.Color.muted
+                  font.family: root.uiFont
+                  font.pixelSize: Commons.Style.font.caption
+                  elide: Text.ElideRight
+                  width: Math.min(implicitWidth, Commons.Style.space(130))
+                  anchors.verticalCenter: parent.verticalCenter
+                }
+
+                Rectangle {
+                  height: Commons.Style.space(16)
+                  width: statusPillText.implicitWidth + Commons.Style.space(8)
+                  radius: Commons.Style.space(3)
+                  anchors.verticalCenter: parent.verticalCenter
+                  color: Commons.Util.alpha(subjectCard.urgencyAccentColor, 0.18)
+
+                  Text {
+                    id: statusPillText
+                    anchors.centerIn: parent
+                    text: ChatHelpers.urgencyTierLabel(subjectCard.urgencyTier)
+                    color: subjectCard.urgencyAccentColor
+                    font.family: root.uiFont
+                    font.pixelSize: Commons.Style.font.caption
+                    font.bold: true
+                  }
+                }
+              }
+
+              // Expanded-Only Inline Attention Request Controls (approval / answer)
+              CompanionAttentionSection {
+                id: inlineAttentionSection
+                objectName: "chatCardAttentionSection_" + subjectCard.modelData.id
+                visible: subjectCard.expanded && subjectCard.urgencyTier === "attention"
+                width: parent.width
+                controller: root.controller
+                subjectId: subjectCard.modelData.id
+                attentionList: subjectCard.modelData.attention || []
+                uiFont: root.uiFont
+              }
+            }
           }
         }
       }
     }
+  }
+
+  // =========================================================================
+  // Per-Chat (⋯) / Right-Click Action Menu Overlay
+  // =========================================================================
+  CompanionChatActionMenu {
+    id: chatActionMenu
+    objectName: "chatsListActionMenu"
+    anchors.fill: parent
+    controller: root.controller
+    providersList: root.providersList
+    hasDiffCommand: root.hasDiffCommand
+    engineConnected: root.engineConnected
+    uiFont: root.uiFont
   }
 }

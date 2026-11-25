@@ -246,6 +246,14 @@ if [[ "\$SUBCMD" == "open-artifact" || "\$SUBCMD" == "open-diff" ]]; then
   printf '{"ok":true}\n'
   exit 0
 fi
+if [[ "\$SUBCMD" == "workspace" ]]; then
+  printf '{"ok":true,"subjectId":"%s","workspaceDir":"/tmp/mock-workspace"}\n' "\${1:-}"
+  exit 0
+fi
+if [[ "\$SUBCMD" == "fork" ]]; then
+  printf '{"ok":true,"result":{"type":"forked","subjectId":"env:agent-thread:claudeAgent:claude:work:forked-1"}}\n'
+  exit 0
+fi
 if [[ "\$SUBCMD" == "avatars" && "\${1:-}" == "delete" ]]; then
   exec node "$REPO_DIR/bin/tomigarchy" companion avatars "\$@"
 fi
@@ -429,7 +437,7 @@ ln -s "$OMARCHY_PATH/shell/Commons" "$TEST_DIR/Commons"
 ln -s "$OMARCHY_PATH/shell/Ui" "$TEST_DIR/Ui"
 cp -r "$REPO_DIR/plugin"/* "$TEST_DIR/"
 
-for fixture in dual_surface_smoke.qml dual_surface_65_smoke.qml issue_66_smoke.qml pet_physics_73_smoke.qml speech_bubbles_62_smoke.qml choreographer_72_smoke.qml global_hotkey_63_smoke.qml avatars_gallery_68_smoke.qml; do
+for fixture in dual_surface_smoke.qml dual_surface_65_smoke.qml issue_66_smoke.qml chat_urgency_shortcuts_67_smoke.qml pet_physics_73_smoke.qml speech_bubbles_62_smoke.qml choreographer_72_smoke.qml global_hotkey_63_smoke.qml avatars_gallery_68_smoke.qml; do
 cp "$REPO_DIR/tests/fixtures/$fixture" "$TEST_DIR/shell.qml"
 rm -f "$TEST_DIR/home/.config/tomigarchy/settings.json" "$TEST_DIR/home/.config/tomigarchy/companion-settings.json"
 rm -f "$TEST_DIR/cli_calls.log" "$TEST_DIR/pw_play_calls.log"

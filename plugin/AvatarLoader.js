@@ -535,9 +535,10 @@ function statusSummary(snapshot) {
 }
 
 function hasLiveAttention(subject) {
-  if (!subject || !Array.isArray(subject.attention)) return false;
-  for (var i = 0; i < subject.attention.length; i++) {
-    if (subject.attention[i] && subject.attention[i].live === true) {
+  if (!subject) return false;
+  var list = toList(subject.attention);
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && list[i].live === true) {
       return true;
     }
   }
@@ -553,13 +554,26 @@ function isActiveChat(subject) {
   return false;
 }
 
-function chatPriorityRank(subject) {
-  if (hasLiveAttention(subject)) return 0;
+var URGENCY_TIER_RANK = {
+  attention: 0,
+  failed: 1,
+  unread_outcome: 2,
+  running: 3,
+  idle: 4
+};
+
+function chatUrgencyTier(subject) {
+  if (hasLiveAttention(subject)) return "attention";
   if (subject && subject.unreadOutcome && subject.unreadOutcome.unread === true) {
-    return subject.unreadOutcome.result === "failed" ? 1 : 2;
+    return subject.unreadOutcome.result === "failed" ? "failed" : "unread_outcome";
   }
-  if (subject && subject.execution === "running") return 3;
-  return 4;
+  if (subject && subject.execution === "running") return "running";
+  return "idle";
+}
+
+function chatPriorityRank(subject) {
+  var tier = chatUrgencyTier(subject);
+  return Object.prototype.hasOwnProperty.call(URGENCY_TIER_RANK, tier) ? URGENCY_TIER_RANK[tier] : 4;
 }
 
 function sortActiveChats(subjects) {
@@ -860,10 +874,10 @@ function resolveEffectiveTab(detached, requestedTab) {
 }
 
 function filterLiveAttention(attentionList) {
-  if (!Array.isArray(attentionList)) return [];
+  var list = toList(attentionList);
   var out = [];
-  for (var i = 0; i < attentionList.length; i++) {
-    var item = attentionList[i];
+  for (var i = 0; i < list.length; i++) {
+    var item = list[i];
     if (item && item.live) {
       out.push(item);
     }
