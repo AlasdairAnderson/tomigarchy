@@ -194,6 +194,7 @@ Panel {
     function authLogoutInstance(instanceId: string, providerId: string): void { root.authLogout(instanceId, providerId) }
     function openArtifact(subjectId: string, path: string): void { root.openArtifact(subjectId, path) }
     function openDiff(subjectId: string): void { root.openDiff(subjectId) }
+    function fork(subjectId: string, instanceId: string, providerId: string): void { root.forkSubject(subjectId, instanceId, providerId) }
   }
 
   // ------------------------------------------------------- State Ingestion
@@ -1189,9 +1190,47 @@ Panel {
     dispatchCli(["open-artifact", subjectId, relativePath])
   }
 
+  // Daemon-backed open-diff (used by IPC, detail header button, and inline diff blocks)
   function openDiff(subjectId) {
     if (!subjectId || !root.hasDiffCommand) return
     dispatchCli(["open-diff", subjectId])
+  }
+
+  function forkSubject(subjectId, targetInstanceId, targetProviderId) {
+    if (!subjectId) return
+    var args = ["fork", String(subjectId)]
+    if (targetInstanceId && String(targetInstanceId).trim() !== "") {
+      args.push("--instance=" + String(targetInstanceId).trim())
+    }
+    if (targetProviderId && String(targetProviderId).trim() !== "") {
+      args.push("--provider=" + String(targetProviderId).trim())
+    }
+    dispatchCli(args)
+  }
+
+  property var localShortcutSpawnHook: null
+
+  CompanionShortcutRunner {
+    id: shortcutRunner
+    terminalCommand: root.terminalCommand
+    editorCommand: root.editorCommand
+    fileManagerCommand: root.fileManagerCommand
+    diffCommand: (root.diffCommand && root.diffCommand.trim() !== "")
+      ? root.diffCommand.trim()
+      : (root.userSettings && root.userSettings.diffCommand ? root.userSettings.diffCommand : "")
+    hasDiffCommand: root.hasDiffCommand
+    spawnHook: root.localShortcutSpawnHook
+    queryWorkspaceDir: function(subjectId, onResolved) {
+      root.runCliJson("workspace", ["workspace", subjectId], function(code, parsed) {
+        if (code === 0 && parsed && parsed.ok === true && typeof parsed.workspaceDir === "string") {
+          onResolved(parsed.workspaceDir)
+        }
+      })
+    }
+  }
+
+  function executeWorkspaceShortcut(subject, actionId) {
+    shortcutRunner.execute(subject, actionId)
   }
 
   function dispatchCli(actionArgs) {

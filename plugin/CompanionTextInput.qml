@@ -5,6 +5,7 @@ Rectangle {
   id: root
 
   property alias text: input.text
+  readonly property alias inputActiveFocus: input.activeFocus
   property string externalText: ""
   property bool syncExternalText: false
   property string placeholder: ""
@@ -18,9 +19,14 @@ Rectangle {
 
   signal submitted(string value)
   signal textEdited()
+  signal escapePressed()
 
   function clear() {
     input.text = ""
+  }
+
+  function focusInput() {
+    input.forceActiveFocus()
   }
 
   function triggerSubmit() {
@@ -78,6 +84,10 @@ Rectangle {
 
     onAccepted: {
       root.triggerSubmit()
+    }
+    Keys.onEscapePressed: function(event) {
+      root.escapePressed()
+      event.accepted = true
     }
     onEditingFinished: {
       if (root.syncExternalText && input.text !== root.externalText

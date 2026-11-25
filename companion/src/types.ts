@@ -237,6 +237,13 @@ export interface StartThreadInput {
   readonly model?: string;
 }
 
+export interface ForkThreadInput {
+  readonly subjectKey: SubjectKey;
+  readonly providerId?: string;
+  readonly providerInstanceId?: string;
+  readonly title?: string;
+}
+
 export type SubjectCommand =
   | {
       readonly type: "acknowledge";
@@ -275,7 +282,10 @@ export type SubjectCommand =
       readonly type: "resume";
       readonly subjectKey: SubjectKey;
       readonly prompt?: string;
-    };
+    }
+  | (ForkThreadInput & {
+      readonly type: "fork";
+    });
 
 export interface ProviderTarget {
   readonly providerId: string;
@@ -354,6 +364,7 @@ export type CompanionCommandResult =
     }
   | { readonly type: "started"; readonly subjectKey: SubjectKey }
   | { readonly type: "resumed"; readonly subjectId: string }
+  | { readonly type: "forked"; readonly subjectId: string; readonly subjectKey: SubjectKey }
   | (ProviderTarget & {
       readonly type: "provider_configured";
       readonly setupMode: CompanionProviderSetupMode;
@@ -487,6 +498,15 @@ export interface OpenDiffResult {
   readonly workspaceDir: string;
 }
 
+export interface GetWorkspaceDirInput {
+  readonly subjectKey: SubjectKey;
+}
+
+export interface GetWorkspaceDirResult {
+  readonly subjectId: string;
+  readonly workspaceDir: string;
+}
+
 export interface ThreadHistoryEntry {
   readonly id: string;
   readonly kind: HistoryEntryKind;
@@ -576,6 +596,7 @@ export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandle
     readonly subjectKey: SubjectKey;
     readonly prompt?: string;
   }) => Promise<void>;
+  readonly fork?: (input: ForkThreadInput) => Promise<SubjectKey>;
   readonly getHistory?: (input: GetThreadHistoryInput) => Promise<ThreadHistoryPage>;
   readonly getDetail?: (input: GetThreadDetailInput) => Promise<ThreadInspectionDetail>;
   readonly resolveWorkspaceDir?: (subjectKey: SubjectKey) => Promise<string | undefined>;
@@ -629,5 +650,6 @@ export interface Companion {
   getDetail(input: GetThreadDetailInput): Promise<ThreadInspectionDetail>;
   openArtifact(input: OpenArtifactInput): Promise<OpenArtifactResult>;
   openDiff(input: OpenDiffInput): Promise<OpenDiffResult>;
+  getWorkspaceDir(input: GetWorkspaceDirInput): Promise<GetWorkspaceDirResult>;
   dispose(): Promise<void>;
 }

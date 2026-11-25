@@ -53,6 +53,18 @@ Rectangle {
     root.selectedLaunchInstanceId = (cfg && cfg.providerInstanceId) ? cfg.providerInstanceId : ""
   }
 
+  function openHistoricalSearch(query) {
+    var q = typeof query === "string" ? query.trim() : ""
+    if (historicalSearchInput) {
+      historicalSearchInput.text = q
+    }
+    if (root.open) {
+      if (root.controller && typeof root.controller.searchHistoricalChats === "function") {
+        root.controller.searchHistoricalChats(q)
+      }
+    }
+  }
+
   onLastLaunchConfigChanged: syncLaunchFieldsFromLast()
 
   onNewChatModeChanged: {

@@ -700,6 +700,10 @@ FocusScope {
       if (key === Qt.Key_BracketLeft || key === Qt.Key_PageUp) {
         return root.cycleChat(-1) !== ""
       }
+      if (key === Qt.Key_Escape && detailChatActionMenu.open) {
+        detailChatActionMenu.closeMenu()
+        return true
+      }
       if (key === Qt.Key_Escape && root.effectiveSelectedChatId !== "") {
         root.goBack()
         return true
@@ -736,18 +740,39 @@ FocusScope {
       CompanionCloseButton { uiFont: root.uiFont; onCloseRequested: root.closeRequested() }
     }
 
+    function openHeaderContextMenu() {
+      if (root.selectedSubject) {
+        var mapped = detailChatMenuBtn.mapToItem(singleChatView, 0, detailChatMenuBtn.height)
+        detailChatActionMenu.openForSubject(root.selectedSubject, mapped ? mapped.y : Commons.Style.space(32))
+      }
+    }
+
     // Top Navigation & Actions Bar
     Column {
       id: chatHeader
+      objectName: "detailChatHeader"
       anchors.top: surfaceActions.bottom
       anchors.topMargin: surfaceActions.visible ? Commons.Style.space(6) : 0
       anchors.left: parent.left
       anchors.right: parent.right
       spacing: Commons.Style.space(6)
 
-      Row {
+      Item {
         width: parent.width
-        spacing: Commons.Style.space(6)
+        height: chatHeaderRow.implicitHeight
+
+        MouseArea {
+          id: detailHeaderRightClickMouseArea
+          objectName: "detailHeaderRightClickMouseArea"
+          anchors.fill: parent
+          acceptedButtons: Qt.RightButton
+          onClicked: singleChatView.openHeaderContextMenu()
+        }
+
+        Row {
+          id: chatHeaderRow
+          width: parent.width
+          spacing: Commons.Style.space(6)
 
         // Back button
         Rectangle {
@@ -934,6 +959,15 @@ FocusScope {
               onClicked: root.submitAcknowledge(root.effectiveSelectedChatId)
             }
           }
+
+          CompanionOverflowButton {
+            id: detailChatMenuBtn
+            objectName: "detailChatMenuButton"
+            mouseAreaObjectName: "detailChatMenuMouseArea"
+            uiFont: root.uiFont
+            onClicked: singleChatView.openHeaderContextMenu()
+          }
+        }
         }
       }
 
@@ -1388,6 +1422,19 @@ FocusScope {
           }
         }
       }
+    }
+
+    CompanionChatActionMenu {
+      id: detailChatActionMenu
+      objectName: "detailChatActionMenu"
+      anchors.fill: parent
+      controller: root.controller
+      providersList: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers
+        ? root.snapshot.engine.providers
+        : []
+      hasDiffCommand: root.hasDiffCommand
+      engineConnected: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
+      uiFont: root.uiFont
     }
   }
 }

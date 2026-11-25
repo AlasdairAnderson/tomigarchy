@@ -3172,6 +3172,82 @@ export async function startCompanionRuntime(
       const thread = requireManagedThread(subjectKey);
       return resolveThreadWorkspaceDir(thread, projectsById);
     },
+
+    fork: async (input) => {
+      const sourceThread = requireManagedThread(input.subjectKey);
+      const targetThreadId = ThreadId.make(NodeCrypto.randomUUID());
+      const forkTitle =
+        typeof input.title === "string" && input.title.trim().length > 0
+          ? sanitizeDisplayLabel(input.title, sourceThread.title)
+          : undefined;
+      try {
+        await Effect.runPromise(
+          rpcClient["orchestration.dispatchCommand"]({
+            type: "thread.fork",
+            createdBy: "user",
+            creationSource: "server",
+            commandId: CommandId.make(NodeCrypto.randomUUID()),
+            sourceThreadId: sourceThread.id,
+            targetThreadId,
+            sourcePoint: { type: "latest_stable" },
+            ...(forkTitle !== undefined ? { title: forkTitle } : {}),
+          }),
+        );
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Failed to fork thread: ${redactSecrets(err?.message || String(err))}`,
+        );
+      }
+
+      let targetProviderId = input.subjectKey.providerId;
+      let targetInstanceId = input.subjectKey.providerInstanceId;
+      const requestedInstance = input.providerInstanceId?.trim() || "";
+      const requestedProvider = input.providerId?.trim() || "";
+      if (requestedInstance !== "" || requestedProvider !== "") {
+        const resolved = resolveTargetInstance({
+          providerId: requestedProvider || targetProviderId,
+          ...(requestedInstance !== "" ? { instanceId: requestedInstance } : {}),
+        });
+        const registeredDriver = providerIdByInstanceId.get(resolved.resolvedInstanceId);
+        targetProviderId = registeredDriver ?? (requestedProvider || targetProviderId);
+        targetInstanceId = resolved.resolvedInstanceId;
+
+        if (String(sourceThread.providerInstanceId) !== String(resolved.instanceId)) {
+          const model = resolveDefaultModelForProvider({
+            providerId: targetProviderId,
+            instanceId: resolved.resolvedInstanceId,
+            providerModelsByInstanceId,
+          });
+          try {
+            await Effect.runPromise(
+              rpcClient["orchestration.dispatchCommand"]({
+                type: "provider.switch",
+                commandId: CommandId.make(NodeCrypto.randomUUID()),
+                threadId: targetThreadId,
+                modelSelection: {
+                  instanceId: resolved.instanceId,
+                  model,
+                },
+              }),
+            );
+          } catch (err: any) {
+            throw new CompanionCommandError(
+              "capability_unavailable",
+              `Failed to switch forked thread account: ${redactSecrets(err?.message || String(err))}`,
+            );
+          }
+        }
+      }
+
+      return {
+        environmentId,
+        kind: "agent-thread",
+        providerId: targetProviderId,
+        providerInstanceId: targetInstanceId,
+        nativeId: String(targetThreadId),
+      };
+    },
   });
 
   try {
