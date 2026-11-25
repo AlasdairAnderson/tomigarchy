@@ -29,6 +29,32 @@ FocusScope {
   property var localExpandedDetailKeys: ({})
   property var focusedTextInputs: []
   readonly property bool anyTextInputFocused: root.focusedTextInputs.length > 0
+  property string lastFocusedControl: ""
+  property string _focusedAttentionRequestId: ""
+
+  onEffectiveSelectedChatIdChanged: {
+    root._focusedAttentionRequestId = ""
+  }
+
+  onSelectedHistoryStateChanged: {
+    if (root._focusedAttentionRequestId === "" || root.effectiveSelectedChatId === "") {
+      return
+    }
+    var targetReqId = root._focusedAttentionRequestId
+    Qt.callLater(function() {
+      if (root._focusedAttentionRequestId !== targetReqId || root.effectiveSelectedChatId === "" || root.anyTextInputFocused) {
+        return
+      }
+      var liveCard = root.findLiveAttentionCard(targetReqId)
+      if (!liveCard) {
+        root._focusedAttentionRequestId = ""
+        return
+      }
+      if (!liveCard.isChoicesFocused && !liveCard.isInputFocused && !liveCard.activeFocus) {
+        root.focusResponseControl(targetReqId)
+      }
+    })
+  }
 
   function setInputFocused(inputItem, active) {
     if (!inputItem) return
@@ -287,6 +313,49 @@ FocusScope {
     })
     readonly property bool expanded: root.isDetailExpanded(attnCard.detailTarget)
     readonly property var detailState: root.getDetailState(attnCard.detailTarget)
+    readonly property var choicesList: Helpers.toList(attnData && attnData.choices)
+    property int focusedChoiceIndex: -1
+    readonly property bool isChoicesFocused: attnCard.focusedChoiceIndex >= 0 && (choicesScope.activeFocus || choicesScope.focus)
+    readonly property bool isInputFocused: attnAnswerInput.activeFocus || attnAnswerInput.focus
+
+    objectName: "inlineAttentionCard_" + attnCard.targetRequestId
+
+    function focusResponseControl() {
+      if (!attnCard.isLive) return ""
+      if (attnCard.choicesList.length > 0) {
+        attnCard.focusedChoiceIndex = 0
+        choicesScope.focus = true
+        choicesScope.forceActiveFocus()
+        return "attention_choices"
+      }
+      if (attnCard.attnData && attnCard.attnData.kind === "answer") {
+        attnAnswerInput.forceActiveFocus()
+        return "attention_input"
+      }
+      return ""
+    }
+
+    function clearChoiceFocus() {
+      attnCard.focusedChoiceIndex = -1
+      choicesScope.focus = false
+    }
+
+    function stepChoiceFocus(delta, event) {
+      if (attnCard.choicesList.length === 0) return
+      var cur = attnCard.focusedChoiceIndex >= 0 ? attnCard.focusedChoiceIndex : 0
+      attnCard.focusedChoiceIndex = (cur + delta + attnCard.choicesList.length) % attnCard.choicesList.length
+      if (event) event.accepted = true
+    }
+
+    function activateFocusedChoice(event) {
+      if (attnCard.focusedChoiceIndex >= 0 && attnCard.focusedChoiceIndex < attnCard.choicesList.length) {
+        var choice = attnCard.choicesList[attnCard.focusedChoiceIndex]
+        if (choice && choice.id !== undefined) {
+          attnCard.dispatchChoice(choice.id)
+          if (event) event.accepted = true
+        }
+      }
+    }
 
     width: parent ? parent.width : 0
     implicitHeight: visible ? (attnCol.implicitHeight + Commons.Style.space(12)) : 0
@@ -413,46 +482,82 @@ FocusScope {
         showOpenDiffAction: true
       }
 
-      Flow {
-        visible: Boolean(attnCard.isLive && attnCard.attnData && attnCard.attnData.choices && attnCard.attnData.choices.length > 0)
+      FocusScope {
+        id: choicesScope
+        objectName: "inlineAttentionChoicesScope_" + attnCard.targetRequestId
+        visible: Boolean(attnCard.isLive && attnCard.choicesList.length > 0)
         width: parent.width
-        spacing: Commons.Style.space(6)
+        implicitHeight: visible ? choicesFlow.implicitHeight : 0
+        activeFocusOnTab: true
 
-        Repeater {
-          model: attnCard.attnData && attnCard.attnData.choices ? attnCard.attnData.choices : []
+        onActiveFocusChanged: {
+          if (!activeFocus) {
+            attnCard.focusedChoiceIndex = -1
+          } else if (attnCard.focusedChoiceIndex < 0 && attnCard.choicesList.length > 0) {
+            attnCard.focusedChoiceIndex = 0
+          }
+        }
 
-          Rectangle {
-            id: attnChoiceBtn
-            required property var modelData
-            height: Commons.Style.space(24)
-            width: attnChoiceTxt.implicitWidth + Commons.Style.space(14)
-            radius: Commons.Style.space(4)
-            color: attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "urgent"
-              ? Commons.Util.alpha(Commons.Color.urgent, 0.25)
-              : (attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "accent"
-                ? Commons.Color.accent
-                : Commons.Util.alpha(Commons.Color.foreground, 0.15))
-            border.width: 1
-            border.color: attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "urgent"
-              ? Commons.Color.urgent
-              : (attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "accent" ? Commons.Color.accent : Commons.Util.alpha(Commons.Color.foreground, 0.1))
+        Keys.onLeftPressed: function(event) { attnCard.stepChoiceFocus(-1, event) }
+        Keys.onRightPressed: function(event) { attnCard.stepChoiceFocus(1, event) }
+        Keys.onUpPressed: function(event) { attnCard.stepChoiceFocus(-1, event) }
+        Keys.onDownPressed: function(event) { attnCard.stepChoiceFocus(1, event) }
+        Keys.onReturnPressed: function(event) { attnCard.activateFocusedChoice(event) }
+        Keys.onEnterPressed: function(event) { attnCard.activateFocusedChoice(event) }
+        Keys.onSpacePressed: function(event) { attnCard.activateFocusedChoice(event) }
+        Keys.onTabPressed: function(event) {
+          if (attnCard.attnData && attnCard.attnData.kind === "answer") {
+            attnCard.clearChoiceFocus()
+            attnAnswerInput.forceActiveFocus()
+            event.accepted = true
+          }
+        }
 
-            Text {
-              id: attnChoiceTxt
-              anchors.centerIn: parent
-              text: attnChoiceBtn.modelData ? attnChoiceBtn.modelData.label : ""
-              color: attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "accent"
-                ? Commons.Color.background
-                : (attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "urgent" ? Commons.Color.urgent : Commons.Color.foreground)
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-              font.bold: true
-            }
+        Flow {
+          id: choicesFlow
+          width: parent.width
+          spacing: Commons.Style.space(6)
 
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
-              onClicked: attnCard.dispatchChoice(attnChoiceBtn.modelData.id)
+          Repeater {
+            model: attnCard.choicesList
+
+            Rectangle {
+              id: attnChoiceBtn
+              required property var modelData
+              required property int index
+              readonly property bool isFocusedChoice: attnCard.isChoicesFocused && attnCard.focusedChoiceIndex === index
+              height: Commons.Style.space(24)
+              width: attnChoiceTxt.implicitWidth + Commons.Style.space(14)
+              radius: Commons.Style.space(4)
+              color: attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "urgent"
+                ? Commons.Util.alpha(Commons.Color.urgent, 0.25)
+                : (attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "accent"
+                  ? Commons.Color.accent
+                  : Commons.Util.alpha(Commons.Color.foreground, 0.15))
+              border.width: isFocusedChoice ? 2 : 1
+              border.color: isFocusedChoice
+                ? Commons.Color.foreground
+                : (attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "urgent"
+                  ? Commons.Color.urgent
+                  : (attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "accent" ? Commons.Color.accent : Commons.Util.alpha(Commons.Color.foreground, 0.1)))
+
+              Text {
+                id: attnChoiceTxt
+                anchors.centerIn: parent
+                text: attnChoiceBtn.modelData ? attnChoiceBtn.modelData.label : ""
+                color: attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "accent"
+                  ? Commons.Color.background
+                  : (attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "urgent" ? Commons.Color.urgent : Commons.Color.foreground)
+                font.family: root.uiFont
+                font.pixelSize: Commons.Style.font.caption
+                font.bold: true
+              }
+
+              MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: attnCard.dispatchChoice(attnChoiceBtn.modelData.id)
+              }
             }
           }
         }
@@ -473,6 +578,7 @@ FocusScope {
 
           TextInput {
             id: attnAnswerInput
+            objectName: "inlineAttentionAnswerInput_" + attnCard.targetRequestId
             anchors.fill: parent
             anchors.margins: Commons.Style.space(4)
             verticalAlignment: TextInput.AlignVCenter
@@ -578,6 +684,52 @@ FocusScope {
   }
 
   function goBack() { root.backRequested() }
+
+  function findLiveAttentionCard(preferredRequestId) {
+    var fallback = null
+    // Prefer unrendered live attention cards (most recent at the end)
+    for (var i = liveAttentionRepeater.count - 1; i >= 0; i--) {
+      var liveItem = liveAttentionRepeater.itemAt(i)
+      if (!liveItem || !liveItem.visible || !liveItem.isLive) continue
+      if (preferredRequestId && liveItem.targetRequestId === preferredRequestId) {
+        return liveItem
+      }
+      if (!fallback) fallback = liveItem
+    }
+    // Check live attention cards rendered inline inside history entries
+    for (var j = historyRepeater.count - 1; j >= 0; j--) {
+      var histItem = historyRepeater.itemAt(j)
+      var attnCard = histItem ? histItem.attnHistoryCardRef : null
+      if (!attnCard || !attnCard.visible || !attnCard.isLive) continue
+      if (preferredRequestId && attnCard.targetRequestId === preferredRequestId) {
+        return attnCard
+      }
+      if (!fallback) fallback = attnCard
+    }
+    return fallback
+  }
+
+  function focusResponseControl(preferredRequestId) {
+    if (root.effectiveSelectedChatId === "") return ""
+    var liveCard = root.findLiveAttentionCard(preferredRequestId || "")
+    if (liveCard) {
+      var focusedKind = liveCard.focusResponseControl()
+      if (focusedKind !== "") {
+        root._focusedAttentionRequestId = liveCard.targetRequestId || (preferredRequestId || "")
+        root.lastFocusedControl = focusedKind
+        return focusedKind
+      }
+    }
+    root._focusedAttentionRequestId = ""
+    if (composerArea.visible) {
+      chatPromptInput.forceActiveFocus()
+      root.lastFocusedControl = "prompt"
+      return "prompt"
+    }
+    root.forceActiveFocus()
+    root.lastFocusedControl = "card"
+    return "card"
+  }
 
   function cycleChat(delta) {
     if (root.controller && typeof root.controller.cycleActiveChat === "function") {
@@ -1058,6 +1210,7 @@ FocusScope {
 
         // History Entries
         Repeater {
+          id: historyRepeater
           model: root.selectedHistoryState && Array.isArray(root.selectedHistoryState.entries)
             ? root.selectedHistoryState.entries
             : []
@@ -1065,6 +1218,7 @@ FocusScope {
           Item {
             id: entryItem
             required property var modelData
+            readonly property alias attnHistoryCardRef: attnHistoryBox
             width: parent.width
             implicitHeight: {
               if (modelData.kind === "tool_activity") return toolRow.implicitHeight
@@ -1279,6 +1433,7 @@ FocusScope {
 
         // Live attention items from snapshot not already in history entries
         Repeater {
+          id: liveAttentionRepeater
           model: root.unrenderedLiveAttention
 
           InlineAttentionCard {
@@ -1313,6 +1468,7 @@ FocusScope {
 
         TextInput {
           id: chatPromptInput
+          objectName: "chatDetailPromptInput"
           anchors.fill: parent
           anchors.margins: Commons.Style.space(4)
           verticalAlignment: TextInput.AlignVCenter

@@ -127,7 +127,20 @@ systemctl --user status tomigarchy-companion.service
   - **Single Click**: Opens the attention and thread card overlay at the pet's position.
   - **Double Click** or **Click "Dock"**: Re-docks the avatar back to the Omarchy panel.
 
-### 5. CLI Commands
+### 5. Global Hotkey (Hyprland)
+
+Tomigarchy exposes a single contextual global shortcut IPC target (`omarchy-shell tomigarchy.companion hotkey`). Add a suggested keybinding to `~/.config/hypr/bindings.conf`:
+
+```ini
+bindd = SUPER SHIFT, T, Tomigarchy, exec, omarchy-shell tomigarchy.companion hotkey
+```
+
+Pressing the shortcut evaluates context in order:
+1. **Unfocused Speech Bubble (2–3 discrete options):** Focuses the bubble's inline choices (`Arrow` keys navigate, `Enter` accepts, `Esc` releases focus, `Open chat` or a second press opens the chat).
+2. **Most recent unresolved item:** Opens the card directly into the chat for the most recent unresolved attention request or unread outcome with keyboard focus in its response control or prompt field. After resolving it, pressing the shortcut again advances to the next unresolved item.
+3. **No unresolved items:** Opens (or toggles closed) the card to the active-chat menu with **New chat** preselected and ready for immediate keyboard input.
+
+### 6. CLI Commands
 
 The unified `tomigarchy` CLI provides complete control from any terminal:
 

@@ -4,6 +4,8 @@ import * as Path from "node:path";
 export interface AvatarAnimationDef {
   readonly row: number;
   readonly frameCount: number;
+  readonly rowSpan?: number;
+  readonly columnsPerRow?: number;
   readonly fps?: number;
   readonly loop?: boolean;
   readonly frameDurations?: ReadonlyArray<number>;
@@ -12,17 +14,35 @@ export interface AvatarAnimationDef {
   readonly flipX?: boolean;
 }
 
+export const EXTENDED_AVATAR_STATES = [
+  "completed",
+  "dragging",
+  "dragging-left",
+  "dragging-right",
+  "waving",
+  "jumping",
+  "sleeping",
+] as const;
+
+export type ExtendedAvatarState = (typeof EXTENDED_AVATAR_STATES)[number];
+
 export type AvatarState =
   | "idle"
   | "running"
   | "attention"
   | "unread_outcome"
+  | "unread"
   | "failed"
-  | "stale";
+  | "stale"
+  | ExtendedAvatarState;
 
 export type AvatarScalingMode = "pixel" | "smooth";
 
+export const MAX_AVATAR_FRAME_COUNT = 64;
+export const MIN_AVATAR_FPS = 0.5;
+export const MAX_AVATAR_FPS = 60;
 export const MAX_AVATAR_SOUND_BYTES = 524288;
+export const DEFAULT_FALLBACK_AVATAR_ID = "starter-sentinel";
 
 export interface AvatarManifest {
   readonly schemaVersion: 1;
@@ -45,9 +65,18 @@ export interface AvatarManifest {
 export interface ValidatedAvatarPack {
   readonly manifest: AvatarManifest;
   readonly manifestPath?: string;
+  readonly packDir?: string;
   readonly absoluteSpriteSheetPath?: string;
   readonly absoluteSoundPaths?: Readonly<Record<string, string>>;
   readonly isBundled: boolean;
+}
+
+export interface DeleteAvatarPackResult {
+  readonly deleted: boolean;
+  readonly packId: string;
+  readonly deletedDir?: string;
+  readonly fallbackAvatarId: string;
+  readonly error?: string;
 }
 
 export interface ValidationResult {
@@ -61,6 +90,8 @@ export interface ValidationResult {
 export interface ResolvedAnimation extends AvatarAnimationDef {
   readonly effectiveState: string;
   readonly effectiveFps: number;
+  readonly rowSpan: number;
+  readonly columnsPerRow: number;
   readonly loopDelayMs: number;
   readonly flipX: boolean;
 }
@@ -87,16 +118,37 @@ function isSafeRelativePath(candidate: string): boolean {
   return true;
 }
 
+function isIntInRange(val: unknown, min: number, max = Number.POSITIVE_INFINITY): val is number {
+  return typeof val === "number" && Number.isInteger(val) && val >= min && val <= max;
+}
+
+function isValidFps(val: unknown): val is number {
+  return typeof val === "number" && Number.isFinite(val) && val >= MIN_AVATAR_FPS && val <= MAX_AVATAR_FPS;
+}
+
 export function isValidAnimationDef(val: unknown): val is AvatarAnimationDef {
   if (!val || typeof val !== "object" || Array.isArray(val)) return false;
   const def = val as Record<string, unknown>;
-  if (typeof def.row !== "number" || !Number.isInteger(def.row) || def.row < 0) {
+  if (!isIntInRange(def.row, 0)) {
     return false;
   }
-  if (typeof def.frameCount !== "number" || !Number.isInteger(def.frameCount) || def.frameCount < 1) {
+  if (!isIntInRange(def.frameCount, 1, MAX_AVATAR_FRAME_COUNT)) {
     return false;
   }
-  if (def.fps !== undefined && (typeof def.fps !== "number" || !Number.isFinite(def.fps) || def.fps <= 0)) {
+  if (def.rowSpan !== undefined && !isIntInRange(def.rowSpan, 1)) {
+    return false;
+  }
+  if (def.columnsPerRow !== undefined && !isIntInRange(def.columnsPerRow, 1, MAX_AVATAR_FRAME_COUNT)) {
+    return false;
+  }
+  if (
+    typeof def.rowSpan === "number" &&
+    typeof def.columnsPerRow === "number" &&
+    def.frameCount > def.rowSpan * def.columnsPerRow
+  ) {
+    return false;
+  }
+  if (def.fps !== undefined && !isValidFps(def.fps)) {
     return false;
   }
   if (def.loop !== undefined && typeof def.loop !== "boolean") {
@@ -183,7 +235,14 @@ export function validateAvatarManifest(
     errors.push(`invalid 'smooth': expected boolean, got ${String(obj.smooth)}`);
   }
 
-  const defaultFps = typeof obj.fps === "number" && Number.isFinite(obj.fps) && obj.fps > 0 ? obj.fps : 8;
+  let defaultFps = 8;
+  if (obj.fps !== undefined) {
+    if (isValidFps(obj.fps)) {
+      defaultFps = obj.fps;
+    } else {
+      errors.push(`invalid 'fps': expected number between ${MIN_AVATAR_FPS} and ${MAX_AVATAR_FPS}, got ${String(obj.fps)}`);
+    }
+  }
   const resolvedScalingMode: AvatarScalingMode =
     obj.scalingMode === "smooth" || obj.scalingMode === "pixel"
       ? obj.scalingMode
@@ -205,6 +264,8 @@ export function validateAvatarManifest(
         animations[key] = {
           row: val.row,
           frameCount: val.frameCount,
+          ...(val.rowSpan !== undefined ? { rowSpan: val.rowSpan } : {}),
+          ...(val.columnsPerRow !== undefined ? { columnsPerRow: val.columnsPerRow } : {}),
           ...(val.fps !== undefined ? { fps: val.fps } : {}),
           ...(val.loop !== undefined ? { loop: val.loop } : {}),
           ...(val.frameDurations !== undefined ? { frameDurations: [...val.frameDurations] } : {}),
@@ -332,7 +393,7 @@ export function validateAvatarManifest(
     frameHeight: obj.frameHeight as number,
     fps: defaultFps,
     scalingMode: resolvedScalingMode,
-    ...(typeof obj.smooth === "boolean" ? { smooth: obj.smooth } : {}),
+    smooth: resolvedScalingMode === "smooth",
     ...(validatedSounds !== undefined ? { sounds: validatedSounds } : {}),
     animations,
   };
@@ -353,11 +414,26 @@ function formatResolvedAnimation(
   overrideFlipX?: boolean,
 ): ResolvedAnimation {
   const effectiveFps = def.fps ?? packFps;
+  const defaultLoop = effectiveState === "completed" ? false : true;
+  const columnsPerRow =
+    def.columnsPerRow !== undefined
+      ? def.columnsPerRow
+      : def.rowSpan !== undefined && def.rowSpan > 1
+        ? Math.ceil(def.frameCount / def.rowSpan)
+        : def.frameCount;
+  const rowSpan =
+    def.rowSpan !== undefined
+      ? def.rowSpan
+      : def.columnsPerRow !== undefined
+        ? Math.max(1, Math.ceil(def.frameCount / def.columnsPerRow))
+        : 1;
   return {
     row: def.row,
     frameCount: def.frameCount,
+    rowSpan,
+    columnsPerRow,
     fps: effectiveFps,
-    loop: def.loop ?? true,
+    loop: def.loop !== undefined ? def.loop : defaultLoop,
     ...(def.frameDurations !== undefined ? { frameDurations: [...def.frameDurations] } : {}),
     loopDelayMs: def.loopDelayMs ?? 0,
     ...(def.next !== undefined ? { next: def.next } : {}),
@@ -397,18 +473,24 @@ function extractBaseState(stateKey: string): string {
   return colonIdx > 0 ? stateKey.slice(0, colonIdx) : "";
 }
 
+function defaultResolvedAnimation(effectiveFps: number): ResolvedAnimation {
+  return {
+    ...DEFAULT_IDLE_ANIMATION,
+    rowSpan: 1,
+    columnsPerRow: DEFAULT_IDLE_ANIMATION.frameCount,
+    loopDelayMs: 0,
+    flipX: false,
+    effectiveState: "idle",
+    effectiveFps,
+  };
+}
+
 export function resolveAvatarAnimation(
   manifest: AvatarManifest | undefined,
   requestedState: string,
 ): ResolvedAnimation {
   if (!manifest || !manifest.animations) {
-    return {
-      ...DEFAULT_IDLE_ANIMATION,
-      loopDelayMs: 0,
-      flipX: false,
-      effectiveState: "idle",
-      effectiveFps: DEFAULT_IDLE_ANIMATION.fps ?? 2,
-    };
+    return defaultResolvedAnimation(DEFAULT_IDLE_ANIMATION.fps ?? 2);
   }
 
   const packFps = manifest.fps ?? 8;
@@ -450,26 +532,18 @@ export function resolveAvatarAnimation(
   }
 
   // 5. Safe default animation
-  return {
-    ...DEFAULT_IDLE_ANIMATION,
-    loopDelayMs: 0,
-    flipX: false,
-    effectiveState: "idle",
-    effectiveFps: packFps,
-  };
+  return defaultResolvedAnimation(packFps);
 }
 
 export function discoverAvatarPacks(
   userPacksDir?: string,
   bundledPacksDir?: string,
 ): ValidatedAvatarPack[] {
-  const packs: ValidatedAvatarPack[] = [];
-  const seenIds = new Set<string>();
-
-  const scanDirectory = (dir: string | undefined, isBundled: boolean) => {
-    if (!dir) return;
+  const readDirectory = (dir: string | undefined, isBundled: boolean): ValidatedAvatarPack[] => {
+    const found: ValidatedAvatarPack[] = [];
+    if (!dir) return found;
     try {
-      if (!FS.existsSync(dir) || !FS.statSync(dir).isDirectory()) return;
+      if (!FS.existsSync(dir) || !FS.statSync(dir).isDirectory()) return found;
       const entries = FS.readdirSync(dir, { withFileTypes: true });
       for (const entry of entries) {
         if (!entry.isDirectory()) continue;
@@ -482,11 +556,11 @@ export function discoverAvatarPacks(
             baseDir: subDir,
             checkFileExists: true,
           });
-          if (result.valid && result.manifest && !seenIds.has(result.manifest.id)) {
-            seenIds.add(result.manifest.id);
-            packs.push({
+          if (result.valid && result.manifest) {
+            found.push({
               manifest: result.manifest,
               manifestPath: manifestFile,
+              packDir: subDir,
               ...(result.absoluteSpriteSheetPath !== undefined
                 ? { absoluteSpriteSheetPath: result.absoluteSpriteSheetPath }
                 : {}),
@@ -503,11 +577,102 @@ export function discoverAvatarPacks(
     } catch {
       // Gracefully handle unreadable directories
     }
+    return found;
   };
 
-  // User packs take precedence if id matches, followed by bundled packs
-  scanDirectory(userPacksDir, false);
-  scanDirectory(bundledPacksDir, true);
+  const bundledPacks = readDirectory(bundledPacksDir, true);
+  const bundledIds = new Set<string>([
+    DEFAULT_FALLBACK_AVATAR_ID,
+    ...bundledPacks.map((p) => p.manifest.id),
+  ]);
+  const userPacks = readDirectory(userPacksDir, false);
+
+  const packs: ValidatedAvatarPack[] = [];
+  const seenIds = new Set<string>();
+
+  // User packs take precedence if id matches, while preserving isBundled: true for bundled pack IDs
+  for (const pack of userPacks) {
+    if (seenIds.has(pack.manifest.id)) continue;
+    seenIds.add(pack.manifest.id);
+    packs.push(
+      bundledIds.has(pack.manifest.id) ? { ...pack, isBundled: true } : pack,
+    );
+  }
+  for (const pack of bundledPacks) {
+    if (seenIds.has(pack.manifest.id)) continue;
+    seenIds.add(pack.manifest.id);
+    packs.push(pack);
+  }
 
   return packs;
+}
+
+export function deleteUserAvatarPack(
+  packId: string,
+  userPacksDir: string,
+  bundledPacksDir?: string,
+): DeleteAvatarPackResult {
+  const fail = (error: string): DeleteAvatarPackResult => ({
+    deleted: false,
+    packId,
+    fallbackAvatarId: DEFAULT_FALLBACK_AVATAR_ID,
+    error,
+  });
+
+  if (!/^[a-zA-Z0-9_-]+$/.test(packId)) {
+    return fail("Invalid avatar pack identifier");
+  }
+
+  if (packId === DEFAULT_FALLBACK_AVATAR_ID) {
+    return fail(`Cannot delete bundled avatar pack '${packId}'`);
+  }
+
+  const allPacks = discoverAvatarPacks(userPacksDir, bundledPacksDir);
+  const matchingPack = allPacks.find((p) => p.manifest.id === packId);
+  if (matchingPack?.isBundled) {
+    return fail(`Cannot delete bundled avatar pack '${packId}'`);
+  }
+  const matchingUserPack = matchingPack && !matchingPack.isBundled ? matchingPack : undefined;
+
+  if (!userPacksDir || !FS.existsSync(userPacksDir)) {
+    return fail(`User avatar pack '${packId}' not found`);
+  }
+
+  let realUserDir: string;
+  try {
+    realUserDir = FS.realpathSync(userPacksDir);
+    if (!FS.statSync(realUserDir).isDirectory()) {
+      return fail("User avatars path is not a directory");
+    }
+  } catch {
+    return fail("Unable to access user avatars directory");
+  }
+
+  const directPath = Path.join(realUserDir, packId);
+  const candidateDir =
+    matchingUserPack?.packDir ?? (FS.existsSync(directPath) ? directPath : undefined);
+
+  if (!candidateDir) {
+    return fail(`User avatar pack '${packId}' not found`);
+  }
+
+  try {
+    const lstat = FS.lstatSync(candidateDir);
+    if (lstat.isSymbolicLink() || !lstat.isDirectory()) {
+      return fail(`Refusing to delete non-directory or symlinked avatar pack '${packId}'`);
+    }
+    const realTarget = FS.realpathSync(candidateDir);
+    if (realTarget === realUserDir || Path.dirname(realTarget) !== realUserDir) {
+      return fail(`Avatar pack '${packId}' resolves outside user avatars directory`);
+    }
+    FS.rmSync(realTarget, { recursive: true, force: true });
+    return {
+      deleted: true,
+      packId,
+      deletedDir: realTarget,
+      fallbackAvatarId: DEFAULT_FALLBACK_AVATAR_ID,
+    };
+  } catch (err) {
+    return fail(err instanceof Error ? err.message : "Failed to delete avatar pack");
+  }
 }

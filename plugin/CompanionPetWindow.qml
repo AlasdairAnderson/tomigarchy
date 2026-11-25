@@ -13,31 +13,95 @@ PanelWindow {
 
   property var controller: null
   property bool overlayOpen: false
+  property bool contextMenuOpen: false
+  readonly property bool petLocked: controller ? (controller.petLocked === true) : false
   readonly property int petSize: Commons.Style.space(56)
   readonly property string uiFont: controller ? controller.uiFont : Commons.Style.font.family
   readonly property var visibleBubbles: controller && controller.visibleSpeechBubbles ? controller.visibleSpeechBubbles : []
   readonly property int overflowBubbleCount: controller && typeof controller.overflowSpeechBubbleCount === "number" ? controller.overflowSpeechBubbleCount : 0
-  readonly property bool bubblesVisible: !!(controller && controller.isDetachedOnFocusedMonitor && !petWindow.overlayOpen && petWindow.visibleBubbles.length > 0)
+  readonly property bool bubblesVisible: !!(controller && controller.isDetachedOnFocusedMonitor && !petWindow.overlayOpen && !petWindow.contextMenuOpen && petWindow.visibleBubbles.length > 0)
   readonly property bool hasFocusableBubbleChoices: {
     if (!petWindow.bubblesVisible) return false
     for (var i = 0; i < petWindow.visibleBubbles.length; i++) {
       var b = petWindow.visibleBubbles[i]
-      if (b && b.choices && b.choices.length > 0) return true
+      if (Helpers.hasDiscreteBubbleChoices(b)) return true
     }
     return false
   }
   readonly property int avatarCompletedAnimationCount: avatarSprite.completedAnimationCount
   readonly property string avatarActiveClipState: avatarSprite.activeClipState
+  readonly property alias trayContentRef: trayContent
+  property bool focusPrimed: false
+  property bool releasingKeyboardFocus: false
 
-  function focusFirstBubbleChoice() {
+  Timer {
+    id: focusPrimeTimer
+    interval: 80
+    repeat: false
+    onTriggered: petWindow.focusPrimed = false
+  }
+
+  Timer {
+    id: focusReleaseTimer
+    interval: 50
+    repeat: false
+    onTriggered: petWindow.releasingKeyboardFocus = false
+  }
+
+  function primeKeyboardFocus() {
+    focusReleaseTimer.stop()
+    petWindow.releasingKeyboardFocus = false
+    petWindow.focusPrimed = true
+    focusPrimeTimer.restart()
+  }
+
+  function releaseKeyboardFocus() {
+    focusPrimeTimer.stop()
+    petWindow.focusPrimed = false
+    petWindow.releasingKeyboardFocus = true
+    focusReleaseTimer.restart()
+  }
+
+  function getFocusedBubbleInfo() {
+    if (!petWindow.bubblesVisible) return null
+    for (var i = 0; i < bubbleRepeater.count; i++) {
+      var item = bubbleRepeater.itemAt(i)
+      if (item && item.isChoicesFocused && item.bubble) {
+        return {
+          key: item.bubbleKey,
+          subjectId: item.subjectId,
+          requestId: item.bubble.requestId ? String(item.bubble.requestId) : ""
+        }
+      }
+    }
+    return null
+  }
+
+  function clearAllBubbleFocus() {
+    for (var i = 0; i < bubbleRepeater.count; i++) {
+      var item = bubbleRepeater.itemAt(i)
+      if (item && typeof item.clearChoiceFocus === "function") {
+        item.clearChoiceFocus()
+      }
+    }
+  }
+
+  function focusBubbleChoiceByKey(bubbleKey) {
     if (!petWindow.bubblesVisible) return false
     for (var i = 0; i < bubbleRepeater.count; i++) {
       var item = bubbleRepeater.itemAt(i)
-      if (item && item.choicesList && item.choicesList.length > 0 && item.focusChoices()) {
-        return true
+      if (item && item.hasDiscreteChoices && (!bubbleKey || item.bubbleKey === bubbleKey)) {
+        if (item.focusChoices()) {
+          petWindow.primeKeyboardFocus()
+          return true
+        }
       }
     }
     return false
+  }
+
+  function focusFirstBubbleChoice() {
+    return petWindow.focusBubbleChoiceByKey("")
   }
 
   // Configurable physics & motion state
@@ -92,16 +156,54 @@ PanelWindow {
 
   readonly property alias petItemRef: petItem
   readonly property alias avatarSpriteRef: avatarSprite
+  readonly property alias petMouseRef: petMouse
+  readonly property alias overlayCardRef: overlayCard
+  readonly property alias contextMenuCardRef: contextMenuCard
+  readonly property alias detachedQuickMenuRef: detachedQuickMenu
+
+  readonly property var smartViewportRect: {
+    var margin = Commons.Style.space(12)
+    var left = Math.max(0, petWindow.leftBarOffset) + margin
+    var top = Math.max(0, petWindow.topBarOffset) + margin
+    return {
+      left: left,
+      top: top,
+      right: Math.max(left + 1, petWindow.width - Math.max(0, petWindow.rightBarOffset) - margin),
+      bottom: Math.max(top + 1, petWindow.height - Math.max(0, petWindow.bottomBarOffset) - margin)
+    }
+  }
+  readonly property var avatarGeometryRect: ({
+    x: petItem.x,
+    y: petItem.y,
+    width: petItem.width,
+    height: petItem.height
+  })
+  readonly property var overlayAnchor: Physics.computeSmartAnchorRect(
+    petWindow.avatarGeometryRect,
+    overlayCard.width,
+    overlayCard.height,
+    petWindow.smartViewportRect,
+    Commons.Style.space(12)
+  )
+  readonly property var contextMenuAnchor: Physics.computeSmartAnchorRect(
+    petWindow.avatarGeometryRect,
+    contextMenuCard.width,
+    contextMenuCard.height,
+    petWindow.smartViewportRect,
+    Commons.Style.space(10)
+  )
 
   readonly property bool canAutonomousStroll: Boolean(
     controller &&
     controller.detached === true &&
+    !petLocked &&
     petPhysicsMode === "perch" &&
     petPerchedEdge === "bottom" &&
     Math.abs(petItem.y - petWindow.floorY) <= 2 &&
     petStrollEnabled &&
     !reducedMotion &&
     !overlayOpen &&
+    !contextMenuOpen &&
     !petMouse.containsMouse &&
     !isDraggingPet &&
     !physicsActive &&
@@ -110,14 +212,62 @@ PanelWindow {
     petWindow.width > petWindow.petSize + 40
   )
 
-  onOverlayOpenChanged: {
-    if (overlayOpen) {
-      stopStroll()
+  onBubblesVisibleChanged: {
+    if (!bubblesVisible) {
+      clearAllBubbleFocus()
+    }
+  }
+
+  function focusOverlay() {
+    var wasOpen = petWindow.overlayOpen
+    petWindow.contextMenuOpen = false
+    petWindow.overlayOpen = true
+    if (wasOpen) {
+      primeKeyboardFocus()
       Qt.callLater(function() {
         if (petWindow.overlayOpen) {
-          trayContent.forceActiveFocus()
+          trayContent.applyPendingFocus()
         }
       })
+    }
+  }
+
+  onOverlayOpenChanged: {
+    if (overlayOpen) {
+      clearAllBubbleFocus()
+      contextMenuOpen = false
+      stopStroll()
+      primeKeyboardFocus()
+      Qt.callLater(function() {
+        if (petWindow.overlayOpen) {
+          trayContent.applyPendingFocus()
+        }
+      })
+    } else {
+      petWindow.focusPrimed = false
+      focusPrimeTimer.stop()
+      syncStrollSchedule()
+    }
+  }
+
+  onContextMenuOpenChanged: {
+    if (contextMenuOpen) {
+      overlayOpen = false
+      stopStroll()
+    } else {
+      detachedQuickMenu.avatarSubmenuOpen = false
+      syncStrollSchedule()
+    }
+  }
+
+  onPetLockedChanged: {
+    if (petLocked) {
+      stopStroll()
+      stopPhysics()
+      isDraggingPet = false
+      if (petPoseOverride === "pet:drag") {
+        petPoseOverride = ""
+      }
     } else {
       syncStrollSchedule()
     }
@@ -270,6 +420,7 @@ PanelWindow {
   }
 
   function beginDrag() {
+    if (petWindow.petLocked) return
     stopPhysics()
     stopStroll()
     stopLandPose()
@@ -464,7 +615,11 @@ PanelWindow {
 
   WlrLayershell.namespace: "tomigarchy-pet"
   WlrLayershell.layer: WlrLayer.Top
-  WlrLayershell.keyboardFocus: (overlayOpen || hasFocusableBubbleChoices) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+  WlrLayershell.keyboardFocus: petWindow.releasingKeyboardFocus
+    ? WlrKeyboardFocus.None
+    : (petWindow.focusPrimed
+      ? WlrKeyboardFocus.Exclusive
+      : ((overlayOpen || contextMenuOpen || hasFocusableBubbleChoices) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None))
 
   anchors {
     top: true
@@ -477,17 +632,21 @@ PanelWindow {
     Region { item: petItem }
     Region { item: petWindow.bubblesVisible ? speechBubbleStack : null }
     Region { item: petWindow.overlayOpen ? overlayCard : null }
-    Region { item: petWindow.overlayOpen ? dismissArea : null }
+    Region { item: petWindow.contextMenuOpen ? contextMenuCard : null }
+    Region { item: (petWindow.overlayOpen || petWindow.contextMenuOpen) ? dismissArea : null }
   }
 
-  // Outside-click dismissal for the detached pet overlay
+  // Outside-click dismissal for the detached pet overlay & quick context menu
   MouseArea {
     id: dismissArea
     anchors.fill: parent
-    visible: petWindow.overlayOpen
+    visible: petWindow.overlayOpen || petWindow.contextMenuOpen
     acceptedButtons: Qt.AllButtons
     hoverEnabled: true
-    onClicked: petWindow.overlayOpen = false
+    onClicked: {
+      petWindow.overlayOpen = false
+      petWindow.contextMenuOpen = false
+    }
   }
 
   // ---------------------------------------------------- Floating Avatar Pet
@@ -541,12 +700,15 @@ PanelWindow {
     // Drag and Click Controller
     MouseArea {
       id: petMouse
+      objectName: "detachedPetMouseArea"
       anchors.fill: parent
       hoverEnabled: true
-      cursorShape: drag.active ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+      cursorShape: petWindow.petLocked
+        ? Qt.PointingHandCursor
+        : (drag.active ? Qt.ClosedHandCursor : Qt.PointingHandCursor)
       acceptedButtons: Qt.LeftButton | Qt.RightButton
 
-      drag.target: petItem
+      drag.target: petWindow.petLocked ? null : petItem
       drag.axis: Drag.XAndYAxis
       drag.minimumX: petWindow.leftEdgeX
       drag.maximumX: petWindow.rightEdgeX
@@ -575,12 +737,20 @@ PanelWindow {
         interval: 220
         repeat: false
         onTriggered: {
+          petWindow.contextMenuOpen = false
           petWindow.overlayOpen = !petWindow.overlayOpen
         }
       }
 
       onPressed: function(mouse) {
         petWindow.stopStroll()
+        wasDragged = false
+        if (mouse && mouse.button === Qt.RightButton) {
+          return
+        }
+        if (petWindow.petLocked) {
+          return
+        }
         petWindow.stopPhysics()
         petWindow.stopLandPose()
         startX = petItem.x
@@ -590,11 +760,11 @@ PanelWindow {
         lastSampleMs = Date.now()
         sampledVx = 0
         sampledVy = 0
-        wasDragged = false
       }
 
       onPositionChanged: function(mouse) {
-        if (!pressed) return
+        if (!pressed || petWindow.petLocked) return
+        if (mouse && (mouse.buttons & Qt.LeftButton) === 0) return
         var now = Date.now()
         if (!wasDragged && (Math.abs(petItem.x - startX) > 4 || Math.abs(petItem.y - startY) > 4)) {
           wasDragged = true
@@ -614,12 +784,15 @@ PanelWindow {
       }
 
       onReleased: function(mouse) {
-        if (wasDragged) {
+        if (mouse && mouse.button === Qt.RightButton) {
+          return
+        }
+        if (wasDragged && !petWindow.petLocked) {
           var staleMs = Date.now() - lastSampleMs
           var releaseVx = staleMs > 120 ? 0 : sampledVx
           var releaseVy = staleMs > 120 ? 0 : sampledVy
           petWindow.releasePet(releaseVx, releaseVy)
-        } else if (petWindow.petPhysicsMode === "perch" && petWindow.petPerchedEdge === "bottom" && petItem.y < petWindow.floorY - 1) {
+        } else if (!petWindow.petLocked && petWindow.petPhysicsMode === "perch" && petWindow.petPerchedEdge === "bottom" && petItem.y < petWindow.floorY - 1) {
           petWindow.releasePet(0, 0)
         } else {
           petWindow.syncStrollSchedule()
@@ -635,21 +808,38 @@ PanelWindow {
       }
 
       onClicked: function(mouse) {
-        petWindow.stopStroll()
-        if (!wasDragged) {
-          clickDebounceTimer.restart()
-        }
+        petWindow.handlePetClick(mouse ? mouse.button : Qt.LeftButton)
       }
 
       onDoubleClicked: function(mouse) {
-        clickDebounceTimer.stop()
-        petWindow.stopStroll()
-        petWindow.stopPhysics()
-        petWindow.overlayOpen = false
-        if (petWindow.controller && typeof petWindow.controller.dock === "function") {
-          petWindow.controller.dock()
-        }
+        petWindow.handlePetDoubleClick(mouse ? mouse.button : Qt.LeftButton)
       }
+    }
+  }
+
+  function handlePetClick(button) {
+    petWindow.stopStroll()
+    if (button === Qt.RightButton) {
+      clickDebounceTimer.stop()
+      petWindow.overlayOpen = false
+      petWindow.contextMenuOpen = !petWindow.contextMenuOpen
+      return
+    }
+    if (button === Qt.LeftButton && !petMouse.wasDragged) {
+      petWindow.contextMenuOpen = false
+      clickDebounceTimer.restart()
+    }
+  }
+
+  function handlePetDoubleClick(button) {
+    if (button !== Qt.LeftButton) return
+    clickDebounceTimer.stop()
+    petWindow.stopStroll()
+    petWindow.stopPhysics()
+    petWindow.overlayOpen = false
+    petWindow.contextMenuOpen = false
+    if (petWindow.controller && typeof petWindow.controller.dock === "function") {
+      petWindow.controller.dock()
     }
   }
 
@@ -696,6 +886,7 @@ PanelWindow {
             petWindow.controller.dismissSpeechBubble(bubbleKey)
           }
         }
+        onFocusReleased: petWindow.releaseKeyboardFocus()
       }
     }
 
@@ -734,31 +925,32 @@ PanelWindow {
     }
   }
 
-  // --------------------------------------------- Detached Companion Overlay
-  Rectangle {
-    id: overlayCard
-    visible: petWindow.overlayOpen
-    z: 20
-
-    width: Math.min(petWindow.width - Commons.Style.space(32), Commons.Style.space(440))
-    height: Math.min(petWindow.height - Commons.Style.space(64), Commons.Style.space(560))
-
-    // Position adjacent to the pet avatar while keeping fully on screen
-    x: Math.max(Commons.Style.space(16), Math.min(petWindow.width - width - Commons.Style.space(16), petItem.x))
-    y: (petItem.y + petItem.height + Commons.Style.space(12) + height <= petWindow.height - Commons.Style.space(16))
-      ? (petItem.y + petItem.height + Commons.Style.space(12))
-      : Math.max(Commons.Style.space(16), petItem.y - height - Commons.Style.space(12))
-
+  component DetachedPopupSurface: Rectangle {
     color: Commons.Color.popups ? Commons.Color.popups.background : Commons.Color.background
     radius: Commons.Style.cornerRadius
     border.width: 1
     border.color: Commons.Color.popups ? Commons.Color.popups.border : Commons.Util.alpha(Commons.Color.foreground, 0.12)
 
-    // Absorb clicks inside card so they don't trigger outside dismissArea
+    // Absorb clicks inside surface so they don't trigger outside dismissArea
     MouseArea {
       anchors.fill: parent
       onClicked: function(mouse) { /* absorb */ }
     }
+  }
+
+  // --------------------------------------------- Detached Companion Overlay
+  DetachedPopupSurface {
+    id: overlayCard
+    objectName: "detachedOverlayCard"
+    visible: petWindow.overlayOpen
+    z: 20
+
+    width: Math.min(Math.max(Commons.Style.space(220), petWindow.smartViewportRect.right - petWindow.smartViewportRect.left), Commons.Style.space(440))
+    height: Math.min(Math.max(Commons.Style.space(240), petWindow.smartViewportRect.bottom - petWindow.smartViewportRect.top), Commons.Style.space(560))
+
+    // 4-quadrant smart anchoring around the floating avatar
+    x: petWindow.overlayAnchor.x
+    y: petWindow.overlayAnchor.y
 
     CompanionTrayContent {
       id: trayContent
@@ -766,6 +958,37 @@ PanelWindow {
       anchors.margins: Commons.Style.space(12)
       controller: petWindow.controller
       onCloseRequested: petWindow.overlayOpen = false
+    }
+  }
+
+  // ----------------------------------------- Detached Quick Context Menu
+  DetachedPopupSurface {
+    id: contextMenuCard
+    objectName: "detachedContextMenuCard"
+    visible: petWindow.contextMenuOpen
+    z: 25
+
+    width: Math.min(Math.max(Commons.Style.space(180), petWindow.smartViewportRect.right - petWindow.smartViewportRect.left), Commons.Style.space(248))
+    height: Math.min(
+      Math.max(Commons.Style.space(80), petWindow.smartViewportRect.bottom - petWindow.smartViewportRect.top),
+      detachedQuickMenu.implicitHeight + Commons.Style.space(12)
+    )
+
+    // 4-quadrant smart anchoring around the floating avatar
+    x: petWindow.contextMenuAnchor.x
+    y: petWindow.contextMenuAnchor.y
+
+    CompanionQuickContextMenu {
+      id: detachedQuickMenu
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.top: parent.top
+      anchors.margins: Commons.Style.space(6)
+      controller: petWindow.controller
+      detached: true
+      screenCount: petWindow.effectiveScreenCount
+      uiFont: petWindow.uiFont
+      onCloseRequested: petWindow.contextMenuOpen = false
     }
   }
 }

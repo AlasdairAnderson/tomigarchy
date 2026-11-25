@@ -112,3 +112,95 @@ function stepPerchGravity(x, y, vx, vy, dt, bounds) {
   }
   return { x: nextX, y: nextY, vx: nextVx, vy: nextVy, landed: false };
 }
+
+function rectsOverlap(a, b) {
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+}
+
+function overlapArea(a, b) {
+  var ox = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x));
+  var oy = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+  return ox * oy;
+}
+
+function computeSmartAnchorRect(avatarRect, popupWidth, popupHeight, viewportRect, gapPx) {
+  var gap = typeof gapPx === "number" && isFinite(gapPx) && gapPx >= 0 ? gapPx : 10;
+  var vLeft = viewportRect ? viewportRect.left : 0;
+  var vTop = viewportRect ? viewportRect.top : 0;
+  var vRight = viewportRect ? viewportRect.right : 1280;
+  var vBottom = viewportRect ? viewportRect.bottom : 720;
+  var viewW = Math.max(1, vRight - vLeft);
+  var viewH = Math.max(1, vBottom - vTop);
+
+  var pw = Math.min(Math.max(1, popupWidth || 1), viewW);
+  var ph = Math.min(Math.max(1, popupHeight || 1), viewH);
+
+  var avatar = {
+    x: avatarRect ? avatarRect.x : vLeft,
+    y: avatarRect ? avatarRect.y : vTop,
+    width: avatarRect ? avatarRect.width : 56,
+    height: avatarRect ? avatarRect.height : 56
+  };
+
+  var acx = avatar.x + avatar.width / 2;
+  var acy = avatar.y + avatar.height / 2;
+  var vcx = (vLeft + vRight) / 2;
+  var vcy = (vTop + vBottom) / 2;
+
+  var prefH = acx <= vcx ? "right" : "left";
+  var prefV = acy <= vcy ? "bottom" : "top";
+  var altH = prefH === "right" ? "left" : "right";
+  var altV = prefV === "bottom" ? "top" : "bottom";
+
+  var maxX = Math.max(vLeft, vRight - pw);
+  var maxY = Math.max(vTop, vBottom - ph);
+
+  function verticalCandidate(hDir, vDir) {
+    var x = hDir === "right" ? avatar.x : (avatar.x + avatar.width - pw);
+    x = clampNumber(x, vLeft, maxX);
+    var y = vDir === "bottom" ? (avatar.y + avatar.height + gap) : (avatar.y - gap - ph);
+    return { x: x, y: y, width: pw, height: ph, quadrant: vDir + "-" + hDir };
+  }
+
+  function horizontalCandidate(hDir, vDir) {
+    var x = hDir === "right" ? (avatar.x + avatar.width + gap) : (avatar.x - gap - pw);
+    var y = vDir === "bottom" ? avatar.y : (avatar.y + avatar.height - ph);
+    y = clampNumber(y, vTop, maxY);
+    return { x: x, y: y, width: pw, height: ph, quadrant: vDir + "-" + hDir };
+  }
+
+  var candidates = [
+    verticalCandidate(prefH, prefV),
+    horizontalCandidate(prefH, prefV),
+    verticalCandidate(prefH, altV),
+    horizontalCandidate(altH, prefV),
+    verticalCandidate(altH, altV),
+    horizontalCandidate(altH, altV)
+  ];
+
+  for (var i = 0; i < candidates.length; i++) {
+    var c = candidates[i];
+    var inBounds = c.x >= vLeft && (c.x + pw) <= vRight && c.y >= vTop && (c.y + ph) <= vBottom;
+    if (inBounds && !rectsOverlap(c, avatar)) {
+      return {
+        x: Math.round(c.x),
+        y: Math.round(c.y),
+        quadrant: c.quadrant
+      };
+    }
+  }
+
+  // Fallback for ultra-constrained viewports: stay strictly within bounds with minimal avatar overlap
+  var best = null;
+  var bestOverlap = Infinity;
+  for (var j = 0; j < candidates.length; j++) {
+    var fc = candidates[j];
+    var clamped = { x: clampNumber(fc.x, vLeft, maxX), y: clampNumber(fc.y, vTop, maxY), width: pw, height: ph };
+    var area = overlapArea(clamped, avatar);
+    if (area < bestOverlap) {
+      bestOverlap = area;
+      best = { x: Math.round(clamped.x), y: Math.round(clamped.y), quadrant: fc.quadrant };
+    }
+  }
+  return best || { x: Math.round(vLeft), y: Math.round(vTop), quadrant: prefV + "-" + prefH };
+}

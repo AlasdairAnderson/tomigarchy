@@ -66,7 +66,7 @@
     },
     "fps": {
       "type": "number",
-      "minimum": 1,
+      "minimum": 0.5,
       "maximum": 60,
       "default": 8,
       "description": "Default animation frame rate"
@@ -79,7 +79,8 @@
     },
     "smooth": {
       "type": "boolean",
-      "description": "Optional shorthand boolean for smooth bilinear filtering when scalingMode is omitted"
+      "default": false,
+      "description": "Optional per-pack smooth bilinear filtering hint (default false for crisp pixel art; true for high-res illustrated packs)"
     },
     "sounds": {
       "type": "object",
@@ -99,7 +100,23 @@
         "unread_outcome": { "$ref": "#/$defs/animationDef" },
         "unread": { "$ref": "#/$defs/animationDef" },
         "failed": { "$ref": "#/$defs/animationDef" },
-        "stale": { "$ref": "#/$defs/animationDef" }
+        "stale": { "$ref": "#/$defs/animationDef" },
+        "completed": {
+          "allOf": [{ "$ref": "#/$defs/animationDef" }],
+          "properties": {
+            "loop": {
+              "type": "boolean",
+              "default": false,
+              "description": "Whether the completed celebratory animation loops (defaults to false)"
+            }
+          }
+        },
+        "dragging": { "$ref": "#/$defs/animationDef" },
+        "dragging-left": { "$ref": "#/$defs/animationDef" },
+        "dragging-right": { "$ref": "#/$defs/animationDef" },
+        "waving": { "$ref": "#/$defs/animationDef" },
+        "jumping": { "$ref": "#/$defs/animationDef" },
+        "sleeping": { "$ref": "#/$defs/animationDef" }
       },
       "additionalProperties": { "$ref": "#/$defs/animationDef" }
     }
@@ -119,7 +136,18 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 64,
-          "description": "Number of horizontal frames in this animation"
+          "description": "Number of frames in this animation (1..64)"
+        },
+        "rowSpan": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Optional number of consecutive rows this animation spans when wrapping across multiple rows"
+        },
+        "columnsPerRow": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64,
+          "description": "Optional number of frame columns per row when wrapping a multi-row animation"
         },
         "fps": {
           "type": "number",

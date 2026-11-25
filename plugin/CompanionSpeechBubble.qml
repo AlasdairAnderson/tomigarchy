@@ -12,19 +12,22 @@ FocusScope {
 
   signal bubbleClicked(string subjectId, string bubbleKey)
   signal dismissRequested(string bubbleKey)
+  signal focusReleased()
 
   readonly property string tier: bubble && bubble.tier ? String(bubble.tier) : "completed"
   readonly property string bubbleKey: bubble && bubble.key ? String(bubble.key) : ""
   readonly property string subjectId: bubble && bubble.subjectId ? String(bubble.subjectId) : ""
   readonly property var choicesList: Helpers.toList(bubble && bubble.choices)
+  readonly property bool hasDiscreteChoices: Helpers.hasDiscreteBubbleChoices(root.bubble)
   readonly property bool isUrgentTier: root.tier === "attention" || root.tier === "failed"
   readonly property color accentTone: root.isUrgentTier ? Commons.Color.urgent : Commons.Color.accent
 
   property int focusedChoiceIndex: -1
+  readonly property bool isChoicesFocused: root.focusedChoiceIndex >= 0 && (root.activeFocus || root.focus)
   property bool fadingOut: false
 
   objectName: "speechBubble_" + root.bubbleKey
-  activeFocusOnTab: root.choicesList.length > 0
+  activeFocusOnTab: root.hasDiscreteChoices
   implicitHeight: bubbleCard.implicitHeight
   opacity: root.fadingOut ? 0.0 : 1.0
 
@@ -49,8 +52,9 @@ FocusScope {
   }
 
   function focusChoices() {
-    if (root.choicesList.length === 0) return false
+    if (!root.hasDiscreteChoices || root.choicesList.length === 0) return false
     root.focusedChoiceIndex = 0
+    root.focus = true
     root.forceActiveFocus()
     return true
   }
@@ -72,6 +76,12 @@ FocusScope {
       root.triggerChoice(root.choicesList[root.focusedChoiceIndex])
       event.accepted = true
     }
+  }
+
+  function releaseFocusOnEscape(event) {
+    root.clearChoiceFocus()
+    root.focusReleased()
+    if (event) event.accepted = true
   }
 
   function choicePalette(style) {
@@ -137,10 +147,7 @@ FocusScope {
   Keys.onReturnPressed: function(event) { root.activateFocusedChoice(event) }
   Keys.onEnterPressed: function(event) { root.activateFocusedChoice(event) }
   Keys.onSpacePressed: function(event) { root.activateFocusedChoice(event) }
-  Keys.onEscapePressed: function(event) {
-    root.clearChoiceFocus()
-    event.accepted = true
-  }
+  Keys.onEscapePressed: function(event) { root.releaseFocusOnEscape(event) }
 
   Rectangle {
     id: bubbleCard
@@ -148,8 +155,8 @@ FocusScope {
     implicitHeight: bubbleContent.implicitHeight + Commons.Style.space(14)
     radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(8)
     color: Commons.Color.popups ? Commons.Color.popups.background : Commons.Color.background
-    border.width: root.activeFocus ? 2 : 1
-    border.color: root.activeFocus
+    border.width: root.isChoicesFocused ? 2 : 1
+    border.color: root.isChoicesFocused
       ? root.accentTone
       : Commons.Util.alpha(root.accentTone, root.isUrgentTier ? 0.55 : 0.35)
 
@@ -264,7 +271,7 @@ FocusScope {
             id: choiceBtn
             required property var modelData
             required property int index
-            readonly property bool isFocusedChoice: root.activeFocus && root.focusedChoiceIndex === index
+            readonly property bool isFocusedChoice: root.isChoicesFocused && root.focusedChoiceIndex === index
             readonly property var palette: root.choicePalette(modelData ? modelData.style : "neutral")
             objectName: "speechBubbleChoice_" + root.bubbleKey + "_" + modelData.id
 

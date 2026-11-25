@@ -6,6 +6,7 @@ Rectangle {
 
   property alias text: input.text
   readonly property alias inputActiveFocus: input.activeFocus
+  readonly property bool inputFocused: input.activeFocus || input.focus
   property string externalText: ""
   property bool syncExternalText: false
   property string placeholder: ""
@@ -26,6 +27,7 @@ Rectangle {
   }
 
   function focusInput() {
+    input.focus = true
     input.forceActiveFocus()
   }
 

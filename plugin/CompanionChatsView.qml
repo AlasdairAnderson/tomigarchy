@@ -13,13 +13,24 @@ Item {
   property bool detached: false
   property string uiFont: Commons.Style.font.family
   property string selectedSubjectId: ""
-  property bool newThreadDrawerOpen: false
+  property bool _localNewThreadDrawerOpen: false
+  readonly property bool newThreadDrawerOpen: root.controller && typeof root.controller.newThreadDrawerOpen === "boolean"
+    ? root.controller.newThreadDrawerOpen
+    : root._localNewThreadDrawerOpen
   property real conversationHeight: Commons.Style.space(500)
 
   // Issue #67: Search, filter & grouping state
   property bool searchBarForcedOpen: false
   property string searchQuery: ""
   property string groupMode: "priority" // "priority" | "workspace"
+
+  function setNewThreadDrawerOpen(open) {
+    var next = !!open
+    root._localNewThreadDrawerOpen = next
+    if (root.controller && typeof root.controller.setNewThreadDrawerOpen === "function") {
+      root.controller.setNewThreadDrawerOpen(next)
+    }
+  }
 
   readonly property var subjectsList: Helpers.getActiveChats(root.snapshot)
   readonly property var filteredSubjects: ChatHelpers.filterActiveChats(root.subjectsList, root.searchQuery)
@@ -42,6 +53,18 @@ Item {
   readonly property bool providerAlertVisible: root.unhealthyProvidersList.length > 0
   readonly property bool engineConnected: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
   readonly property bool chatMenuOpen: chatActionMenu.open
+  readonly property string detailLastFocusedControl: detailView.lastFocusedControl
+  readonly property bool newChatInputFocused: newThreadDrawer.primaryInputFocused
+
+  function focusActiveChatResponse(preferredRequestId) {
+    if (!root.inConversationView) return ""
+    return detailView.focusResponseControl(preferredRequestId || "")
+  }
+
+  function openAndFocusNewChat() {
+    root.setNewThreadDrawerOpen(true)
+    return newThreadDrawer.focusPrimaryInput()
+  }
 
   signal openSettingsRequested()
   signal selectSubjectRequested(string subjectId)
@@ -213,7 +236,7 @@ Item {
             objectName: "newChatMouseArea"
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
-            onClicked: root.newThreadDrawerOpen = !root.newThreadDrawerOpen
+            onClicked: root.setNewThreadDrawerOpen(!root.newThreadDrawerOpen)
           }
         }
 
@@ -353,7 +376,7 @@ Item {
       providersList: root.providersList
       uiFont: root.uiFont
       open: root.newThreadDrawerOpen
-      onCloseDrawerRequested: root.newThreadDrawerOpen = false
+      onCloseDrawerRequested: root.setNewThreadDrawerOpen(false)
       onChatResumed: function(subjectId) { root.selectSubjectRequested(subjectId) }
     }
 
@@ -503,7 +526,7 @@ Item {
                 newThreadDrawer.openHistoricalSearch(root.searchQuery)
               }
               if (!root.newThreadDrawerOpen) {
-                root.newThreadDrawerOpen = true
+                root.setNewThreadDrawerOpen(true)
               }
             }
           }
