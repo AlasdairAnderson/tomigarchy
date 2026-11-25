@@ -246,6 +246,9 @@ if [[ "\$SUBCMD" == "open-artifact" || "\$SUBCMD" == "open-diff" ]]; then
   printf '{"ok":true}\n'
   exit 0
 fi
+if [[ "\$SUBCMD" == "avatars" && "\${1:-}" == "delete" ]]; then
+  exec node "$REPO_DIR/bin/tomigarchy" companion avatars "\$@"
+fi
 printf '{"ok":true}\n'
 MOCK_CLI
 chmod +x "$TEST_DIR/bin/tomigarchy"
@@ -426,12 +429,52 @@ ln -s "$OMARCHY_PATH/shell/Commons" "$TEST_DIR/Commons"
 ln -s "$OMARCHY_PATH/shell/Ui" "$TEST_DIR/Ui"
 cp -r "$REPO_DIR/plugin"/* "$TEST_DIR/"
 
-for fixture in dual_surface_smoke.qml dual_surface_65_smoke.qml issue_66_smoke.qml pet_physics_73_smoke.qml speech_bubbles_62_smoke.qml choreographer_72_smoke.qml global_hotkey_63_smoke.qml; do
+for fixture in dual_surface_smoke.qml dual_surface_65_smoke.qml issue_66_smoke.qml pet_physics_73_smoke.qml speech_bubbles_62_smoke.qml choreographer_72_smoke.qml global_hotkey_63_smoke.qml avatars_gallery_68_smoke.qml; do
 cp "$REPO_DIR/tests/fixtures/$fixture" "$TEST_DIR/shell.qml"
 rm -f "$TEST_DIR/home/.config/tomigarchy/settings.json" "$TEST_DIR/home/.config/tomigarchy/companion-settings.json"
 rm -f "$TEST_DIR/cli_calls.log" "$TEST_DIR/pw_play_calls.log"
+rm -rf "$TEST_DIR/home/.local/share/tomigarchy/avatars/custom-highres-pack"
 
 DISABLE_AUDIO_VAL="1"
+if [[ "$fixture" == avatars_gallery_68_smoke.qml ]]; then
+  # Mirror install-omarchy-plugin.sh copying bundled starter into XDG_DATA_HOME/tomigarchy/avatars/starter (VF-1 regression)
+  rm -rf "$TEST_DIR/home/.local/share/tomigarchy/avatars/starter"
+  cp -r "$REPO_DIR/plugin/avatars/starter" "$TEST_DIR/home/.local/share/tomigarchy/avatars/starter"
+  CUSTOM_PACK_DIR="$TEST_DIR/home/.local/share/tomigarchy/avatars/custom-highres-pack"
+  mkdir -p "$CUSTOM_PACK_DIR"
+  cp "$REPO_DIR/plugin/avatars/starter/sprites.png" "$CUSTOM_PACK_DIR/sprites.png"
+  cat > "$CUSTOM_PACK_DIR/avatar.json" <<'CUSTOM_MANIFEST'
+{
+  "schemaVersion": 1,
+  "id": "custom-highres-pack",
+  "name": "High-Res Multi-Row Mascot",
+  "version": "1.2.0",
+  "author": "Community Artist",
+  "license": "MIT",
+  "description": "High-resolution illustrated mascot with extended behavioral rows",
+  "spriteSheet": "sprites.png",
+  "frameWidth": 32,
+  "frameHeight": 32,
+  "fps": 8,
+  "smooth": true,
+  "animations": {
+    "idle": { "row": 0, "frameCount": 4, "fps": 4, "loop": true },
+    "running": { "row": 1, "frameCount": 4, "fps": 8, "loop": true },
+    "attention": { "row": 2, "frameCount": 4, "fps": 6, "loop": true },
+    "unread_outcome": { "row": 3, "frameCount": 4, "fps": 6, "loop": true },
+    "failed": { "row": 4, "frameCount": 4, "fps": 4, "loop": true },
+    "stale": { "row": 5, "frameCount": 4, "fps": 2, "loop": true },
+    "completed": { "row": 6, "frameCount": 8, "rowSpan": 2, "columnsPerRow": 4, "fps": 10 },
+    "dragging": { "row": 8, "frameCount": 4, "fps": 8, "loop": true },
+    "dragging-left": { "row": 9, "frameCount": 4, "fps": 8, "loop": true },
+    "dragging-right": { "row": 10, "frameCount": 4, "fps": 8, "loop": true },
+    "waving": { "row": 11, "frameCount": 4, "fps": 8, "loop": true },
+    "jumping": { "row": 12, "frameCount": 4, "fps": 12, "loop": true },
+    "sleeping": { "row": 13, "frameCount": 4, "fps": 2, "loop": true }
+  }
+}
+CUSTOM_MANIFEST
+fi
 if [[ "$fixture" == choreographer_72_smoke.qml ]]; then
   DISABLE_AUDIO_VAL="0"
   # Create tiny valid dummy wav files and mock pw-play to verify non-blocking audio subprocess invocation
@@ -626,5 +669,23 @@ if ! grep -q "test-cue.wav" "$TEST_DIR/pw_play_calls.log"; then
   exit 1
 fi
 echo "Issue #72 PipeWire audio invocation and 5s cooldown verified ($PW_CALL_COUNT calls)."
+fi
+
+if [[ "$fixture" == avatars_gallery_68_smoke.qml ]]; then
+echo "=== 6. Verifying Issue #68 custom avatar pack deletion & starter-sentinel fallback persistence ==="
+if [[ -d "$TEST_DIR/home/.local/share/tomigarchy/avatars/custom-highres-pack" ]]; then
+  echo "FAIL: custom-highres-pack directory was not deleted from XDG_DATA_HOME/tomigarchy/avatars/"
+  exit 1
+fi
+SETTINGS_FILE="$TEST_DIR/home/.config/tomigarchy/companion-settings.json"
+[[ -f "$SETTINGS_FILE" ]] || { echo "FAIL: companion-settings.json not created in avatars_gallery_68_smoke"; exit 1; }
+node - "$SETTINGS_FILE" <<'AVATAR_SETTINGS_CHECK'
+const fs = require('node:fs');
+const conf = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+if (conf.avatarPack !== 'starter-sentinel') {
+  throw new Error('Expected avatarPack fallback to starter-sentinel, got ' + conf.avatarPack);
+}
+console.log('Issue #68 custom pack deletion & starter-sentinel fallback verified:', JSON.stringify(conf));
+AVATAR_SETTINGS_CHECK
 fi
 done

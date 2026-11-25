@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import qs.Commons as Commons
+import "AvatarLoader.js" as Helpers
 
 Item {
   id: root
@@ -11,6 +12,8 @@ Item {
   property var activeAvatarManifest: null
   property string companionState: "idle"
   property string uiFont: Commons.Style.font.family
+
+  readonly property bool activeIsSmooth: Helpers.isSmoothScaling(root.activeAvatarManifest)
 
   implicitHeight: avatarsCol.implicitHeight
 
@@ -49,20 +52,40 @@ Item {
         Column {
           width: parent.width - previewAvatar.width - Commons.Style.space(12)
           anchors.verticalCenter: parent.verticalCenter
-          spacing: Commons.Style.space(2)
+          spacing: Commons.Style.space(3)
 
-          Text {
-            text: root.activeAvatarManifest ? root.activeAvatarManifest.name : "Tomigarchy Sentinel"
-            color: Commons.Color.foreground
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.body
-            font.bold: true
-            elide: Text.ElideRight
+          Row {
             width: parent.width
+            spacing: Commons.Style.space(6)
+
+            Text {
+              width: Math.min(implicitWidth, Math.max(0, parent.width - activeScalingBadge.width - parent.spacing))
+              text: root.activeAvatarManifest ? root.activeAvatarManifest.name : "Tomigarchy Sentinel"
+              color: Commons.Color.foreground
+              font.family: root.uiFont
+              font.pixelSize: Commons.Style.font.body
+              font.bold: true
+              elide: Text.ElideRight
+              anchors.verticalCenter: parent.verticalCenter
+            }
+
+            CompanionAvatarPill {
+              id: activeScalingBadge
+              anchors.verticalCenter: parent.verticalCenter
+              pillHeight: Commons.Style.space(18)
+              horizontalPadding: Commons.Style.space(10)
+              text: root.activeIsSmooth ? "Smooth" : "Pixel"
+              uiFont: root.uiFont
+              bold: true
+              textColor: root.activeIsSmooth ? Commons.Color.accent : Commons.Color.muted
+              color: root.activeIsSmooth
+                ? Commons.Util.alpha(Commons.Color.accent, 0.18)
+                : Commons.Util.alpha(Commons.Color.foreground, 0.08)
+            }
           }
 
           Text {
-            text: "State: " + root.companionState
+            text: "Live State: " + root.companionState
             color: Commons.Color.accent
             font.family: root.uiFont
             font.pixelSize: Commons.Style.font.caption
@@ -82,10 +105,10 @@ Item {
       }
     }
 
-    // ---------------------------------- Installed & User Avatar Packs
+    // ---------------------------------- Installed & User Avatar Packs Gallery
     Column {
       width: parent.width
-      spacing: Commons.Style.space(6)
+      spacing: Commons.Style.space(8)
 
       Text {
         text: "AVATAR PACKS"
@@ -103,42 +126,29 @@ Item {
         font.pixelSize: Commons.Style.font.body
       }
 
-      Flow {
+      Column {
+        id: galleryList
         width: parent.width
-        spacing: Commons.Style.space(6)
+        spacing: Commons.Style.space(8)
 
         Repeater {
           model: root.availablePacks
 
-          Rectangle {
+          CompanionAvatarPackCard {
             required property var modelData
-            readonly property bool isSelected: root.selectedAvatarId === modelData.manifest.id
-            height: Commons.Style.space(28)
-            width: packLabel.implicitWidth + Commons.Style.space(16)
-            radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(14)
-            color: isSelected
-              ? Commons.Util.alpha(Commons.Color.accent, 0.25)
-              : Commons.Util.alpha(Commons.Color.foreground, 0.08)
-            border.width: isSelected ? 1 : 0
-            border.color: Commons.Color.accent
-
-            Text {
-              id: packLabel
-              anchors.centerIn: parent
-              text: modelData.manifest.name + (modelData.isBundled ? " (Starter)" : "")
-              color: isSelected ? Commons.Color.accent : Commons.Color.foreground
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-              font.bold: isSelected
+            width: galleryList.width
+            packData: modelData
+            isSelected: !!(modelData && modelData.manifest && root.selectedAvatarId === modelData.manifest.id)
+            reducedMotion: root.controller ? root.controller.reducedMotion : false
+            uiFont: root.uiFont
+            onSelectRequested: function(packId) {
+              if (root.controller && typeof root.controller.selectAvatarPack === "function") {
+                root.controller.selectAvatarPack(packId)
+              }
             }
-
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
-              onClicked: {
-                if (root.controller && typeof root.controller.selectAvatarPack === "function") {
-                  root.controller.selectAvatarPack(modelData.manifest.id)
-                }
+            onDeleteRequested: function(packId) {
+              if (root.controller && typeof root.controller.deleteAvatarPack === "function") {
+                root.controller.deleteAvatarPack(packId)
               }
             }
           }
@@ -174,7 +184,7 @@ Item {
         Text {
           width: parent.width
           wrapMode: Text.WordWrap
-          text: "Custom packs placed in ~/.local/share/tomigarchy/avatars/ appear here automatically."
+          text: "Custom packs placed in ~/.local/share/tomigarchy/avatars/ appear here automatically. Preview states live on any card before selecting."
           color: Commons.Color.muted
           font.family: root.uiFont
           font.pixelSize: Commons.Style.font.caption

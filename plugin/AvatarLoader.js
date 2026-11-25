@@ -2,10 +2,16 @@
 .pragma library
 
 var MAX_AVATAR_SOUND_BYTES = 524288;
+var MAX_AVATAR_FRAME_COUNT = 64;
+var MIN_AVATAR_FPS = 0.5;
+var MAX_AVATAR_FPS = 60;
+var DEFAULT_FALLBACK_AVATAR_ID = "starter-sentinel";
 
 var DEFAULT_ANIMATION = {
   row: 0,
   frameCount: 1,
+  rowSpan: 1,
+  columnsPerRow: 1,
   fps: 2,
   loop: true,
   loopDelayMs: 0,
@@ -86,6 +92,8 @@ function sameAnimation(a, b) {
   if (a.effectiveState !== b.effectiveState ||
       a.row !== b.row ||
       a.frameCount !== b.frameCount ||
+      a.rowSpan !== b.rowSpan ||
+      a.columnsPerRow !== b.columnsPerRow ||
       a.fps !== b.fps ||
       a.loop !== b.loop ||
       a.loopDelayMs !== b.loopDelayMs ||
@@ -151,15 +159,32 @@ function isSafeRelativePath(candidate) {
   return true;
 }
 
+function isIntInRange(val, min, max) {
+  return typeof val === "number" && isFinite(val) && Math.floor(val) === val && val >= min && (max === undefined || val <= max);
+}
+
+function isValidFps(val) {
+  return typeof val === "number" && isFinite(val) && val >= MIN_AVATAR_FPS && val <= MAX_AVATAR_FPS;
+}
+
 function isValidAnimationDef(def) {
   if (!def || typeof def !== "object" || Array.isArray(def)) return false;
-  if (typeof def.row !== "number" || !isFinite(def.row) || def.row < 0 || Math.floor(def.row) !== def.row) {
+  if (!isIntInRange(def.row, 0)) {
     return false;
   }
-  if (typeof def.frameCount !== "number" || !isFinite(def.frameCount) || def.frameCount < 1 || Math.floor(def.frameCount) !== def.frameCount) {
+  if (!isIntInRange(def.frameCount, 1, MAX_AVATAR_FRAME_COUNT)) {
     return false;
   }
-  if (def.fps !== undefined && (typeof def.fps !== "number" || !isFinite(def.fps) || def.fps <= 0)) {
+  if (def.rowSpan !== undefined && !isIntInRange(def.rowSpan, 1)) {
+    return false;
+  }
+  if (def.columnsPerRow !== undefined && !isIntInRange(def.columnsPerRow, 1, MAX_AVATAR_FRAME_COUNT)) {
+    return false;
+  }
+  if (typeof def.rowSpan === "number" && typeof def.columnsPerRow === "number" && def.frameCount > def.rowSpan * def.columnsPerRow) {
+    return false;
+  }
+  if (def.fps !== undefined && !isValidFps(def.fps)) {
     return false;
   }
   if (def.loop !== undefined && typeof def.loop !== "boolean") {
@@ -202,6 +227,9 @@ function validateManifest(raw, sourceDir) {
   if (typeof raw.frameWidth !== "number" || !isFinite(raw.frameWidth) || raw.frameWidth <= 0) return null;
   if (typeof raw.frameHeight !== "number" || !isFinite(raw.frameHeight) || raw.frameHeight <= 0) return null;
 
+  if (raw.fps !== undefined && !isValidFps(raw.fps)) {
+    return null;
+  }
   if (raw.scalingMode !== undefined && raw.scalingMode !== "pixel" && raw.scalingMode !== "smooth") {
     return null;
   }
@@ -224,10 +252,16 @@ function validateManifest(raw, sourceDir) {
       row: src.row,
       frameCount: src.frameCount,
       fps: src.fps !== undefined ? src.fps : (raw.fps || 8),
-      loop: src.loop !== undefined ? src.loop : true,
+      loop: src.loop !== undefined ? src.loop : defaultLoopForState(key),
       loopDelayMs: src.loopDelayMs !== undefined ? src.loopDelayMs : 0,
       flipX: src.flipX !== undefined ? src.flipX : false
     };
+    if (src.rowSpan !== undefined) {
+      entry.rowSpan = src.rowSpan;
+    }
+    if (src.columnsPerRow !== undefined) {
+      entry.columnsPerRow = src.columnsPerRow;
+    }
     if (src.frameDurations !== undefined) {
       entry.frameDurations = toList(src.frameDurations).slice();
     }
@@ -276,14 +310,12 @@ function validateManifest(raw, sourceDir) {
     spriteSheet: spritePath,
     frameWidth: Math.floor(raw.frameWidth),
     frameHeight: Math.floor(raw.frameHeight),
-    fps: raw.fps && raw.fps > 0 ? raw.fps : 8,
+    fps: raw.fps && raw.fps >= MIN_AVATAR_FPS ? raw.fps : 8,
     scalingMode: resolvedScalingMode,
+    smooth: resolvedScalingMode === "smooth",
     animations: validAnims
   };
 
-  if (typeof raw.smooth === "boolean") {
-    manifest.smooth = raw.smooth;
-  }
   if (validSounds !== undefined) {
     manifest.sounds = validSounds;
   }
@@ -291,12 +323,35 @@ function validateManifest(raw, sourceDir) {
   return manifest;
 }
 
+function defaultLoopForState(stateKey) {
+  return stateKey === "completed" ? false : true;
+}
+
+function resolveColumnsPerRow(def) {
+  var fc = def && def.frameCount > 0 ? Math.floor(def.frameCount) : 1;
+  if (def && typeof def.columnsPerRow === "number" && def.columnsPerRow > 0) {
+    return Math.floor(def.columnsPerRow);
+  }
+  if (def && typeof def.rowSpan === "number" && def.rowSpan > 1) {
+    return Math.max(1, Math.ceil(fc / def.rowSpan));
+  }
+  return fc;
+}
+
 function formatResolvedAnimation(def, effectiveState, packFps, overrideFlipX) {
+  var colsPerRow = resolveColumnsPerRow(def);
+  var rowSpan = (typeof def.rowSpan === "number" && def.rowSpan > 0)
+    ? Math.floor(def.rowSpan)
+    : ((typeof def.columnsPerRow === "number" && def.columnsPerRow > 0)
+      ? Math.max(1, Math.ceil(def.frameCount / colsPerRow))
+      : 1);
   var resolved = {
     row: def.row,
     frameCount: def.frameCount,
+    rowSpan: rowSpan,
+    columnsPerRow: colsPerRow,
     fps: def.fps || packFps,
-    loop: def.loop !== undefined ? def.loop : true,
+    loop: def.loop !== undefined ? def.loop : defaultLoopForState(effectiveState),
     loopDelayMs: def.loopDelayMs !== undefined ? def.loopDelayMs : 0,
     flipX: overrideFlipX !== undefined ? overrideFlipX : (def.flipX === true),
     effectiveState: effectiveState
@@ -308,6 +363,51 @@ function formatResolvedAnimation(def, effectiveState, packFps, overrideFlipX) {
     resolved.next = def.next;
   }
   return resolved;
+}
+
+function hasSheetMetrics(metrics) {
+  return !!(metrics && metrics.sheetWidth > 0 && metrics.sheetHeight > 0);
+}
+
+function isAnimationInSheetBounds(anim, metrics) {
+  if (!hasSheetMetrics(metrics)) return true;
+  var fw = metrics.frameWidth > 0 ? metrics.frameWidth : 32;
+  var fh = metrics.frameHeight > 0 ? metrics.frameHeight : 32;
+  var sheetCols = Math.floor(metrics.sheetWidth / fw);
+  var sheetRows = Math.floor(metrics.sheetHeight / fh);
+  if (!anim || sheetCols <= 0 || sheetRows <= 0) return false;
+  var startRow = anim.row >= 0 ? Math.floor(anim.row) : -1;
+  if (startRow < 0) return false;
+  var fc = anim.frameCount > 0 ? Math.floor(anim.frameCount) : 1;
+  var cols = resolveColumnsPerRow(anim);
+  var rowsNeeded = Math.max(1, Math.ceil(fc / Math.max(1, cols)));
+  var usedCols = rowsNeeded > 1 ? cols : Math.min(fc, cols);
+  return (startRow + rowsNeeded) <= sheetRows && usedCols <= sheetCols;
+}
+
+function computeFrameCoords(anim, frameIndex, metrics) {
+  var active = anim || DEFAULT_ANIMATION;
+
+  if (hasSheetMetrics(metrics) && !isAnimationInSheetBounds(active, metrics)) {
+    return {
+      col: 0,
+      row: 0,
+      outOfBounds: true
+    };
+  }
+
+  var fc = active.frameCount > 0 ? Math.floor(active.frameCount) : 1;
+  var colsPerRow = Math.max(1, resolveColumnsPerRow(active));
+  var rawIdx = typeof frameIndex === "number" && isFinite(frameIndex) ? Math.floor(frameIndex) : 0;
+  var idx = Math.max(0, Math.min(rawIdx, fc - 1));
+  var col = idx % colsPerRow;
+  var row = (active.row >= 0 ? Math.floor(active.row) : 0) + Math.floor(idx / colsPerRow);
+
+  return {
+    col: col,
+    row: row,
+    outOfBounds: false
+  };
 }
 
 function findAnimationWithUnreadAlias(anims, stateKey) {
@@ -323,7 +423,7 @@ function findAnimationWithUnreadAlias(anims, stateKey) {
   return null;
 }
 
-function resolveAnimation(manifest, requestedState) {
+function resolveAnimation(manifest, requestedState, sheetMetrics) {
   if (!manifest || !manifest.animations) {
     return DEFAULT_ANIMATION;
   }
@@ -331,11 +431,20 @@ function resolveAnimation(manifest, requestedState) {
   var packFps = manifest.fps || 8;
   var anims = manifest.animations;
   var req = typeof requestedState === "string" ? requestedState : "idle";
+  var checkBounds = hasSheetMetrics(sheetMetrics);
+
+  function pickIfInBounds(resolved) {
+    if (!checkBounds || isAnimationInSheetBounds(resolved, sheetMetrics)) {
+      return resolved;
+    }
+    return null;
+  }
 
   // 1. Exact match (with top-level unread_outcome <-> unread alias)
   var exact = findAnimationWithUnreadAlias(anims, req);
   if (exact) {
-    return formatResolvedAnimation(exact.def, exact.key, packFps);
+    var exactRes = pickIfInBounds(formatResolvedAnimation(exact.def, exact.key, packFps));
+    if (exactRes) return exactRes;
   }
 
   // 2. Directional walk fallback from pet:walk
@@ -344,7 +453,8 @@ function resolveAnimation(manifest, requestedState) {
       isValidAnimationDef(anims["pet:walk"])) {
     var petWalk = anims["pet:walk"];
     var flipX = req === "pet:walk_left" ? !(petWalk.flipX === true) : (petWalk.flipX === true);
-    return formatResolvedAnimation(petWalk, "pet:walk", packFps, flipX);
+    var walkRes = pickIfInBounds(formatResolvedAnimation(petWalk, "pet:walk", packFps, flipX));
+    if (walkRes) return walkRes;
   }
 
   // 3. Hierarchical <state>:<substate> fallback to base state
@@ -352,13 +462,15 @@ function resolveAnimation(manifest, requestedState) {
   if (baseState !== "") {
     var baseMatch = findAnimationWithUnreadAlias(anims, baseState);
     if (baseMatch) {
-      return formatResolvedAnimation(baseMatch.def, baseMatch.key, packFps);
+      var baseRes = pickIfInBounds(formatResolvedAnimation(baseMatch.def, baseMatch.key, packFps));
+      if (baseRes) return baseRes;
     }
   }
 
   // 4. Fallback to idle
   if (Object.prototype.hasOwnProperty.call(anims, "idle") && isValidAnimationDef(anims.idle)) {
-    return formatResolvedAnimation(anims.idle, "idle", packFps);
+    var idleRes = pickIfInBounds(formatResolvedAnimation(anims.idle, "idle", packFps));
+    if (idleRes) return idleRes;
   }
 
   // 5. Safe default

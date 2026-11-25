@@ -829,7 +829,7 @@ Panel {
       var conf = Helpers.safeJsonParse(text(), {})
       root.userSettings = (conf && typeof conf === "object" && !Array.isArray(conf)) ? conf : ({})
       root._diffCommandTouched = false
-      if (conf && conf.avatarPack && conf.avatarPack !== root.selectedAvatarId) {
+      if (conf && conf.avatarPack && conf.avatarPack !== root.selectedAvatarId && !settingsSaveDebounceTimer.running) {
         root.selectedAvatarId = conf.avatarPack
         root.refreshActiveAvatar()
       }
@@ -960,10 +960,61 @@ Panel {
         return
       }
     }
-    // Fall back to first available pack
+    // Prefer bundled starter-sentinel fallback before first available pack
+    for (var j = 0; j < availablePacks.length; j++) {
+      if (availablePacks[j].manifest.id === Helpers.DEFAULT_FALLBACK_AVATAR_ID) {
+        root.activeAvatarManifest = availablePacks[j].manifest
+        return
+      }
+    }
     if (availablePacks.length > 0) {
       root.activeAvatarManifest = availablePacks[0].manifest
     }
+  }
+
+  function deleteAvatarPack(packId) {
+    if (typeof packId !== "string" || packId.trim() === "" || packId === Helpers.DEFAULT_FALLBACK_AVATAR_ID) {
+      return false
+    }
+    var targetPack = null
+    for (var i = 0; i < root.availablePacks.length; i++) {
+      var entry = root.availablePacks[i]
+      if (entry && entry.manifest && entry.manifest.id === packId) {
+        targetPack = entry
+        break
+      }
+    }
+    if (!targetPack || targetPack.isBundled === true) {
+      return false
+    }
+
+    runCliJson("delete-avatar-pack", ["avatars", "delete", packId], function(code, parsed) {
+      if (code !== 0 || !parsed || parsed.deleted !== true) {
+        return
+      }
+      var fallbackId = (typeof parsed.fallbackAvatarId === "string" && parsed.fallbackAvatarId !== "")
+        ? parsed.fallbackAvatarId
+        : Helpers.DEFAULT_FALLBACK_AVATAR_ID
+
+      var nextList = []
+      for (var k = 0; k < root.availablePacks.length; k++) {
+        var cur = root.availablePacks[k]
+        if (!cur || !cur.manifest || cur.manifest.id !== packId) {
+          nextList.push(cur)
+        }
+      }
+      root.availablePacks = nextList
+
+      if (root.selectedAvatarId === packId) {
+        root.selectedAvatarId = fallbackId
+        root.refreshActiveAvatar()
+        settingsSaveDebounceTimer.stop()
+        performSaveSettings()
+      } else {
+        root.refreshActiveAvatar()
+      }
+    })
+    return true
   }
 
   function loadBundledStarter() {
@@ -1032,15 +1083,16 @@ Panel {
 
   function addPack(manifest, isBundled) {
     var list = root.availablePacks.slice()
+    var effectiveBundled = Boolean(isBundled === true || manifest.id === Helpers.DEFAULT_FALLBACK_AVATAR_ID)
     for (var i = 0; i < list.length; i++) {
       if (list[i].manifest.id === manifest.id) {
-        list[i] = { manifest: manifest, isBundled: isBundled }
+        list[i] = { manifest: manifest, isBundled: Boolean(effectiveBundled || list[i].isBundled === true) }
         root.availablePacks = list
         refreshActiveAvatar()
         return
       }
     }
-    list.push({ manifest: manifest, isBundled: isBundled })
+    list.push({ manifest: manifest, isBundled: effectiveBundled })
     root.availablePacks = list
     refreshActiveAvatar()
   }

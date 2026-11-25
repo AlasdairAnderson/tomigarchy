@@ -4,6 +4,9 @@ import * as Path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
+  DEFAULT_FALLBACK_AVATAR_ID,
+  EXTENDED_AVATAR_STATES,
+  deleteUserAvatarPack,
   discoverAvatarPacks,
   isValidAnimationDef,
   resolveAvatarAnimation,
@@ -539,5 +542,177 @@ describe("Avatar pack manifest validation, animation resolution, and fallback sa
     expect(soundPattern.test("C:sound.wav")).toBe(false);
     expect(soundPattern.test("file://sound.ogg")).toBe(false);
     expect(soundPattern.test("sfx/bad.mp3")).toBe(false);
+  });
+
+  it("validates >6-row sprite sheets, up to 64 frames, fps 0.5..60, rowSpan/columnsPerRow, and smooth default false", () => {
+    const multiRowManifest = {
+      ...validStarterManifest,
+      id: "highres-multi-row",
+      fps: 0.5,
+      smooth: true,
+      animations: {
+        idle: { row: 0, frameCount: 8, fps: 12, loop: true },
+        running: { row: 1, frameCount: 64, rowSpan: 4, columnsPerRow: 16, fps: 60, loop: true },
+        attention: { row: 5, frameCount: 12, rowSpan: 2, columnsPerRow: 6, fps: 8, loop: true },
+        completed: { row: 7, frameCount: 10, rowSpan: 2, columnsPerRow: 5, fps: 12 },
+        dragging: { row: 9, frameCount: 6, fps: 10 },
+        "dragging-left": { row: 10, frameCount: 6, fps: 10 },
+        "dragging-right": { row: 11, frameCount: 6, fps: 10 },
+        waving: { row: 12, frameCount: 8, fps: 10 },
+        jumping: { row: 13, frameCount: 8, fps: 12 },
+        sleeping: { row: 14, frameCount: 4, fps: 0.5 },
+      },
+    };
+
+    const res = validateAvatarManifest(multiRowManifest);
+    expect(res.valid).toBe(true);
+    expect(res.manifest?.smooth).toBe(true);
+    expect(res.manifest?.scalingMode).toBe("smooth");
+    expect(res.manifest?.animations.running?.frameCount).toBe(64);
+    expect(res.manifest?.animations.running?.rowSpan).toBe(4);
+    expect(res.manifest?.animations.running?.columnsPerRow).toBe(16);
+    expect(res.manifest?.animations.sleeping?.row).toBe(14);
+
+    // Default smooth is false when omitted
+    const defaultRes = validateAvatarManifest(validStarterManifest);
+    expect(defaultRes.valid).toBe(true);
+    expect(defaultRes.manifest?.smooth).toBe(false);
+    expect(defaultRes.manifest?.scalingMode).toBe("pixel");
+
+    // Reject frameCount > 64
+    expect(isValidAnimationDef({ row: 0, frameCount: 65 })).toBe(false);
+
+    // Reject fps outside 0.5..60
+    expect(isValidAnimationDef({ row: 0, frameCount: 4, fps: 0.4 })).toBe(false);
+    expect(isValidAnimationDef({ row: 0, frameCount: 4, fps: 61 })).toBe(false);
+    expect(validateAvatarManifest({ ...validStarterManifest, fps: 0.25 }).valid).toBe(false);
+    expect(validateAvatarManifest({ ...validStarterManifest, fps: 120 }).valid).toBe(false);
+
+    // Reject invalid rowSpan / columnsPerRow or insufficient capacity
+    expect(isValidAnimationDef({ row: 0, frameCount: 4, rowSpan: 0 })).toBe(false);
+    expect(isValidAnimationDef({ row: 0, frameCount: 4, columnsPerRow: 0 })).toBe(false);
+    expect(isValidAnimationDef({ row: 0, frameCount: 4, columnsPerRow: 65 })).toBe(false);
+    expect(isValidAnimationDef({ row: 0, frameCount: 10, rowSpan: 2, columnsPerRow: 4 })).toBe(false);
+  });
+
+  it("resolves extended behavioral states with completed defaulting to loop:false and falls back to idle when omitted", () => {
+    const extendedManifest: AvatarManifest = {
+      ...validStarterManifest,
+      animations: {
+        idle: { row: 0, frameCount: 4, fps: 4, loop: true },
+        completed: { row: 6, frameCount: 8, rowSpan: 2, columnsPerRow: 4, fps: 10 },
+        dragging: { row: 8, frameCount: 4, fps: 8 },
+        "dragging-left": { row: 9, frameCount: 4, fps: 8 },
+        "dragging-right": { row: 10, frameCount: 4, fps: 8 },
+        waving: { row: 11, frameCount: 6, fps: 8 },
+        jumping: { row: 12, frameCount: 6, fps: 12 },
+        sleeping: { row: 13, frameCount: 4, fps: 2 },
+      },
+    };
+
+    const completed = resolveAvatarAnimation(extendedManifest, "completed");
+    expect(completed.effectiveState).toBe("completed");
+    expect(completed.row).toBe(6);
+    expect(completed.rowSpan).toBe(2);
+    expect(completed.columnsPerRow).toBe(4);
+    expect(completed.loop).toBe(false);
+
+    for (const state of EXTENDED_AVATAR_STATES) {
+      const resolved = resolveAvatarAnimation(extendedManifest, state);
+      expect(resolved.effectiveState).toBe(state);
+    }
+
+    // Minimal manifest falls back gracefully to idle for all extended states
+    const minimalManifest: AvatarManifest = {
+      ...validStarterManifest,
+      animations: {
+        idle: { row: 0, frameCount: 4, fps: 4, loop: true },
+      },
+    };
+    for (const state of EXTENDED_AVATAR_STATES) {
+      const fallback = resolveAvatarAnimation(minimalManifest, state);
+      expect(fallback.effectiveState).toBe("idle");
+      expect(fallback.row).toBe(0);
+    }
+  });
+
+  it("deletes custom user avatar packs safely and refuses bundled packs or path traversal", () => {
+    const bundledDir = Path.join(tempDir, "bundled");
+    const userDir = Path.join(tempDir, "user");
+
+    const starterDir = Path.join(bundledDir, "starter");
+    FS.mkdirSync(starterDir, { recursive: true });
+    FS.writeFileSync(Path.join(starterDir, "sprites.png"), "bundled");
+    FS.writeFileSync(
+      Path.join(starterDir, "avatar.json"),
+      JSON.stringify({ ...validStarterManifest, id: DEFAULT_FALLBACK_AVATAR_ID }),
+    );
+
+    const customDir = Path.join(userDir, "my-custom-pack");
+    FS.mkdirSync(customDir, { recursive: true });
+    FS.writeFileSync(Path.join(customDir, "sprites.png"), "custom");
+    FS.writeFileSync(
+      Path.join(customDir, "avatar.json"),
+      JSON.stringify({ ...validStarterManifest, id: "my-custom-pack" }),
+    );
+
+    // Refuses to delete bundled pack
+    const bundledRes = deleteUserAvatarPack(DEFAULT_FALLBACK_AVATAR_ID, userDir, bundledDir);
+    expect(bundledRes.deleted).toBe(false);
+    expect(FS.existsSync(starterDir)).toBe(true);
+
+    // Installer layout regression (VF-1): starter-sentinel copied into userDir/starter must still be isBundled:true and undeletable
+    const userStarterCopy = Path.join(userDir, "starter");
+    FS.mkdirSync(userStarterCopy, { recursive: true });
+    FS.writeFileSync(Path.join(userStarterCopy, "sprites.png"), "bundled-copy");
+    FS.writeFileSync(
+      Path.join(userStarterCopy, "avatar.json"),
+      JSON.stringify({ ...validStarterManifest, id: DEFAULT_FALLBACK_AVATAR_ID }),
+    );
+    const installedPacks = discoverAvatarPacks(userDir, bundledDir);
+    const installedStarter = installedPacks.find((p) => p.manifest.id === DEFAULT_FALLBACK_AVATAR_ID);
+    expect(installedStarter?.isBundled).toBe(true);
+    expect(deleteUserAvatarPack(DEFAULT_FALLBACK_AVATAR_ID, userDir, bundledDir).deleted).toBe(false);
+    expect(FS.existsSync(userStarterCopy)).toBe(true);
+
+    // Refuses invalid / path-traversal pack IDs
+    expect(deleteUserAvatarPack("../bundled", userDir, bundledDir).deleted).toBe(false);
+    expect(deleteUserAvatarPack("foo/bar", userDir, bundledDir).deleted).toBe(false);
+
+    // Refuses symlink escaping userDir
+    const outsideDir = Path.join(tempDir, "outside-dir");
+    FS.mkdirSync(outsideDir, { recursive: true });
+    FS.symlinkSync(outsideDir, Path.join(userDir, "symlink-pack"));
+    const symlinkRes = deleteUserAvatarPack("symlink-pack", userDir, bundledDir);
+    expect(symlinkRes.deleted).toBe(false);
+    expect(FS.existsSync(outsideDir)).toBe(true);
+
+    // Deletes valid custom user pack and returns starter-sentinel fallback
+    const okRes = deleteUserAvatarPack("my-custom-pack", userDir, bundledDir);
+    expect(okRes.deleted).toBe(true);
+    expect(okRes.fallbackAvatarId).toBe(DEFAULT_FALLBACK_AVATAR_ID);
+    expect(FS.existsSync(customDir)).toBe(false);
+    expect(FS.existsSync(starterDir)).toBe(true);
+  });
+
+  it("declares extended behavioral states and multi-row fields in avatars/schema.json", () => {
+    const schemaPath = Path.resolve(__dirname, "../../avatars/schema.json");
+    const schema = JSON.parse(FS.readFileSync(schemaPath, "utf8")) as {
+      properties: {
+        fps: { minimum: number; maximum: number };
+        smooth: { default: boolean };
+        animations: { properties: Record<string, unknown> };
+      };
+      $defs: { animationDef: { properties: Record<string, unknown> } };
+    };
+
+    expect(schema.properties.fps.minimum).toBe(0.5);
+    expect(schema.properties.fps.maximum).toBe(60);
+    expect(schema.properties.smooth.default).toBe(false);
+    expect(schema.$defs.animationDef.properties.rowSpan).toBeDefined();
+    expect(schema.$defs.animationDef.properties.columnsPerRow).toBeDefined();
+    for (const state of EXTENDED_AVATAR_STATES) {
+      expect(schema.properties.animations.properties[state]).toBeDefined();
+    }
   });
 });
