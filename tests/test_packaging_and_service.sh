@@ -71,6 +71,136 @@ echo "  ✓ Unified CLI entrypoint responds to help and canonical commands"
 [[ ! -e "$HOME/.local/bin/tomigarchy" ]] || { echo "FAIL: tomigarchy binary link not removed on uninstall"; exit 1; }
 echo "  ✓ Plugin uninstaller cleanly removes all registered components including avatar assets"
 
+# 2.5 Test --enable and --disable on a fresh home (with stateful sandboxed mocks, never touching host bus)
+run_isolated_installer() {
+  local target_home="$1"
+  local mock_bin="$2"
+  shift 2
+  env -u DBUS_SESSION_BUS_ADDRESS \
+    HOME="$target_home" \
+    XDG_CONFIG_HOME="$target_home/.config" \
+    XDG_DATA_HOME="$target_home/.local/share" \
+    XDG_STATE_HOME="$target_home/.local/state" \
+    XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
+    PATH="$mock_bin:$PATH" \
+    "$REPO_DIR/install-omarchy-plugin.sh" "$@"
+}
+
+write_plugin_mocks() {
+  local mock_bin="$1"
+  local log_file="$2"
+  cat > "$mock_bin/omarchy-plugin-enable" <<EOF
+#!/usr/bin/env bash
+printf 'enable %s\n' "\$*" >> "$log_file"
+exit 0
+EOF
+  chmod +x "$mock_bin/omarchy-plugin-enable"
+
+  cat > "$mock_bin/omarchy-plugin-disable" <<EOF
+#!/usr/bin/env bash
+printf 'disable %s\n' "\$*" >> "$log_file"
+exit 0
+EOF
+  chmod +x "$mock_bin/omarchy-plugin-disable"
+}
+
+FRESH_HOME="$SANDBOX_DIR/fresh-home"
+FRESH_MOCK_BIN="$SANDBOX_DIR/fresh-mock-bin"
+SYSTEMCTL_LOG="$SANDBOX_DIR/fresh-systemctl.log"
+SYSTEMCTL_STATE="$SANDBOX_DIR/fresh-service-active"
+PLUGIN_LOG="$SANDBOX_DIR/fresh-plugin-cmds.log"
+mkdir -p "$FRESH_HOME/.local/bin" "$FRESH_MOCK_BIN"
+
+cat > "$FRESH_MOCK_BIN/systemctl" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$SYSTEMCTL_LOG"
+case "\$*" in
+  "--user show-environment"|"--user is-system-running")
+    exit 0
+    ;;
+  "--user daemon-reload")
+    exit 0
+    ;;
+  "--user enable --now tomigarchy-companion.service")
+    touch "$SYSTEMCTL_STATE"
+    exit 0
+    ;;
+  "--user disable --now tomigarchy-companion.service")
+    rm -f "$SYSTEMCTL_STATE"
+    exit 0
+    ;;
+  "--user is-active --quiet tomigarchy-companion.service")
+    [[ -f "$SYSTEMCTL_STATE" ]]
+    exit \$?
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+EOF
+chmod +x "$FRESH_MOCK_BIN/systemctl"
+
+write_plugin_mocks "$FRESH_MOCK_BIN" "$PLUGIN_LOG"
+
+run_isolated_installer "$FRESH_HOME" "$FRESH_MOCK_BIN" --enable
+
+# Verify --enable installed everything on the fresh host
+[[ -x "$FRESH_HOME/.local/bin/tomigarchy" ]] || { echo "FAIL: --enable did not install tomigarchy binary"; exit 1; }
+[[ -f "$FRESH_HOME/.config/omarchy/plugins/tomigarchy/manifest.json" ]] || { echo "FAIL: --enable did not register plugin"; exit 1; }
+[[ -L "$FRESH_HOME/.config/omarchy/plugins/tomigarchy.companion" ]] || { echo "FAIL: --enable did not register plugin alias"; exit 1; }
+[[ -f "$FRESH_HOME/.local/share/tomigarchy/avatars/starter/avatar.json" ]] || { echo "FAIL: --enable did not install starter avatar pack"; exit 1; }
+[[ -f "$FRESH_HOME/.config/systemd/user/tomigarchy-companion.service" ]] || { echo "FAIL: --enable did not install systemd unit"; exit 1; }
+
+# Verify --enable enabled bar widget and enabled/started service
+grep -q "^enable tomigarchy.companion" "$PLUGIN_LOG" || { echo "FAIL: --enable did not call omarchy-plugin-enable"; cat "$PLUGIN_LOG" 2>/dev/null || true; exit 1; }
+grep -qx -- "--user daemon-reload" "$SYSTEMCTL_LOG" || { echo "FAIL: --enable did not reload systemd"; cat "$SYSTEMCTL_LOG" 2>/dev/null || true; exit 1; }
+grep -qx -- "--user enable --now tomigarchy-companion.service" "$SYSTEMCTL_LOG" || { echo "FAIL: --enable did not enable/start service"; cat "$SYSTEMCTL_LOG" 2>/dev/null || true; exit 1; }
+
+ENABLE_STATUS=$(run_isolated_installer "$FRESH_HOME" "$FRESH_MOCK_BIN" --status)
+echo "$ENABLE_STATUS" | grep -q "Active (running)" || { echo "FAIL: --status did not report active service after --enable"; echo "$ENABLE_STATUS"; exit 1; }
+
+# Verify --disable mirrors --enable (disables widget, stops & disables service, preserves installed files)
+run_isolated_installer "$FRESH_HOME" "$FRESH_MOCK_BIN" --disable
+
+grep -q "^disable tomigarchy.companion" "$PLUGIN_LOG" || { echo "FAIL: --disable did not call omarchy-plugin-disable"; cat "$PLUGIN_LOG" 2>/dev/null || true; exit 1; }
+grep -qx -- "--user disable --now tomigarchy-companion.service" "$SYSTEMCTL_LOG" || { echo "FAIL: --disable did not stop/disable service"; cat "$SYSTEMCTL_LOG" 2>/dev/null || true; exit 1; }
+[[ -f "$FRESH_HOME/.config/systemd/user/tomigarchy-companion.service" ]] || { echo "FAIL: --disable should not remove installed service unit"; exit 1; }
+
+DISABLE_STATUS=$(run_isolated_installer "$FRESH_HOME" "$FRESH_MOCK_BIN" --status)
+echo "$DISABLE_STATUS" | grep -q "Inactive (stopped)" || { echo "FAIL: --status did not report inactive service after --disable"; echo "$DISABLE_STATUS"; exit 1; }
+
+# Verify --enable and --disable degrade gracefully when no user systemd session is available
+NOSYS_HOME="$SANDBOX_DIR/nosys-home"
+NOSYS_MOCK_BIN="$SANDBOX_DIR/nosys-mock-bin"
+NOSYS_LOG="$SANDBOX_DIR/nosys-systemctl.log"
+NOSYS_PLUGIN_LOG="$SANDBOX_DIR/nosys-plugin-cmds.log"
+mkdir -p "$NOSYS_HOME/.local/bin" "$NOSYS_MOCK_BIN"
+cat > "$NOSYS_MOCK_BIN/systemctl" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$NOSYS_LOG"
+exit 1
+EOF
+chmod +x "$NOSYS_MOCK_BIN/systemctl"
+write_plugin_mocks "$NOSYS_MOCK_BIN" "$NOSYS_PLUGIN_LOG"
+
+run_isolated_installer "$NOSYS_HOME" "$NOSYS_MOCK_BIN" --enable
+[[ -f "$NOSYS_HOME/.config/omarchy/plugins/tomigarchy/manifest.json" ]] || { echo "FAIL: --enable without systemd session did not register plugin"; exit 1; }
+grep -q "^enable tomigarchy.companion" "$NOSYS_PLUGIN_LOG" || { echo "FAIL: --enable without systemd session did not enable bar widget"; exit 1; }
+if grep -q "enable --now" "$NOSYS_LOG"; then
+  echo "FAIL: --enable should not invoke systemctl enable --now when user systemd session is unavailable"
+  cat "$NOSYS_LOG"
+  exit 1
+fi
+
+run_isolated_installer "$NOSYS_HOME" "$NOSYS_MOCK_BIN" --disable
+grep -q "^disable tomigarchy.companion" "$NOSYS_PLUGIN_LOG" || { echo "FAIL: --disable without systemd session did not disable bar widget"; exit 1; }
+if grep -q "disable --now" "$NOSYS_LOG"; then
+  echo "FAIL: --disable should not invoke systemctl disable --now when user systemd session is unavailable"
+  cat "$NOSYS_LOG"
+  exit 1
+fi
+echo "  ✓ --enable installs, enables widget, and starts service (and --disable mirrors it cleanly)"
+
 echo "=== 3. Testing systemctl --user service lifecycle CLI (sandboxed mock, never touches host bus) ==="
 MOCK_SYS_BIN="$SANDBOX_DIR/mock-sys-bin"
 mkdir -p "$MOCK_SYS_BIN"

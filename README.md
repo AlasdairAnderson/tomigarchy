@@ -84,9 +84,10 @@ Run the automated installer script:
 
 ```bash
 # Register plugin, install starter avatar pack, link user binaries, and install user service
+# (without enabling the bar widget or starting the service)
 ./install-omarchy-plugin.sh --install
 
-# Or install and immediately enable in Omarchy bar and start background service
+# Or install everything above, enable the Omarchy bar widget, and enable/start the background service
 ./install-omarchy-plugin.sh --enable
 ```
 
@@ -96,6 +97,12 @@ Check installation status:
 ./install-omarchy-plugin.sh --status
 # Or via CLI
 tomigarchy plugin status
+```
+
+To disable the bar widget and stop/disable the background service without uninstalling:
+
+```bash
+./install-omarchy-plugin.sh --disable
 ```
 
 To uninstall and cleanly remove all components:
