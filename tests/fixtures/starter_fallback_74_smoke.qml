@@ -71,13 +71,15 @@ ShellRoot {
         targetSize: 48
       });
 
-      harness.fallbackAvatarRef.onFallbackEyesClosedChanged.connect(function() {
+      function checkFallbackBlinkSlit() {
         if (harness.fallbackAvatarRef && harness.fallbackAvatarRef.fallbackBlinkActive && harness.fallbackAvatarRef.fallbackEyesClosed) {
           if (harness.fallbackAvatarRef.fallbackLeftEyeWidth > harness.fallbackAvatarRef.fallbackLeftEyeHeight) {
             harness.sawFallbackBlinkClosed = true;
           }
         }
-      });
+      }
+      harness.fallbackAvatarRef.onFallbackEyesClosedChanged.connect(checkFallbackBlinkSlit);
+      harness.fallbackAvatarRef.onFallbackLeftEyeWidthChanged.connect(checkFallbackBlinkSlit);
 
       harness.fallbackAvatarRef.onFallbackSpringScaleYChanged.connect(function() {
         if (harness.fallbackAvatarRef && harness.fallbackAvatarRef.fallbackSpringScaleY > 1.01) {

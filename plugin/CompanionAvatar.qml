@@ -65,10 +65,13 @@ Item {
   readonly property alias spriteMipmap: spriteImage.mipmap
   readonly property alias viewportFlipScaleX: viewportFlipTransform.xScale
   readonly property alias viewportSpringScaleY: viewportSpringTransform.yScale
-  readonly property alias fallbackSpringScaleY: fallbackSpringTransform.yScale
+  readonly property alias fallbackSpringScaleY: fallbackAvatar.springTransformYScale
   readonly property alias fallbackVisible: fallbackAvatar.visible
-  readonly property alias fallbackLeftEyeWidth: fallbackLeftEye.width
-  readonly property alias fallbackLeftEyeHeight: fallbackLeftEye.height
+  readonly property alias fallbackLeftEyeWidth: fallbackAvatar.leftEyeWidth
+  readonly property alias fallbackLeftEyeHeight: fallbackAvatar.leftEyeHeight
+  readonly property alias fallbackBlinkActive: fallbackAvatar.blinkActive
+  readonly property alias fallbackBlinkCount: fallbackAvatar.blinkCount
+  readonly property bool fallbackEyesClosed: fallbackAvatar.eyesClosed
   readonly property alias viewportOpacity: viewport.opacity
   readonly property alias springAnimRunning: prioritySpringAnim.running
 
@@ -79,26 +82,6 @@ Item {
   property real oneShotOffsetY: 0
   property real oneShotScale: 1.0
   property real springScaleY: 1.0
-  property bool fallbackBlinkActive: false
-  property int fallbackBlinkCount: 0
-
-  readonly property string fallbackTopState: Helpers.normalizeTopLevelState(root.stateName)
-  readonly property bool fallbackIsSleepingOrStale:
-    root.effectiveRequestedState === "idle:sleep" ||
-    root.effectiveState === "idle:sleep" ||
-    root.stateName === "idle:sleep" ||
-    root.effectiveRequestedState === "stale" ||
-    root.effectiveState === "stale" ||
-    root.stateName === "stale"
-  readonly property bool fallbackIsIdleAwake:
-    root.fallbackTopState === "idle" &&
-    !root.fallbackIsSleepingOrStale &&
-    root.effectiveRequestedState !== "idle:wake"
-  readonly property bool fallbackEyesClosed:
-    root.fallbackIsSleepingOrStale ||
-    root.fallbackBlinkActive
-  readonly property bool shouldFallbackBlink:
-    root.visible && fallbackAvatar.visible && root.fallbackIsIdleAwake && !root.reducedMotion
 
   function replayAnimation() {
     root.clearPendingSubState()
@@ -168,22 +151,6 @@ Item {
   function resetPrioritySpring() {
     prioritySpringAnim.stop()
     root.springScaleY = 1.0
-  }
-
-  function syncFallbackBlinkTimer() {
-    if (!root.shouldFallbackBlink) {
-      fallbackBlinkScheduleTimer.stop()
-      fallbackBlinkDurationTimer.stop()
-      root.fallbackBlinkActive = false
-      return
-    }
-    if (!fallbackBlinkScheduleTimer.running && !fallbackBlinkDurationTimer.running) {
-      var customInterval = Helpers.resolveTimingMs(root.choreoTimings, "fallbackBlinkIntervalMs", 0)
-      fallbackBlinkScheduleTimer.interval = customInterval > 0
-        ? customInterval
-        : (3200 + Math.floor(Math.random() * 2401))
-      fallbackBlinkScheduleTimer.restart()
-    }
   }
 
   function triggerPrioritySpring() {
@@ -298,14 +265,9 @@ Item {
     syncAnimTimer()
   }
 
-  onShouldFallbackBlinkChanged: {
-    syncFallbackBlinkTimer()
-  }
-
   Component.onCompleted: {
     choreographer.manifest = root.manifest
     choreographer.syncState(root.stateName, true)
-    syncFallbackBlinkTimer()
   }
 
   // 120ms vertical squash/stretch micro-spring for top-level priority state changes
@@ -313,30 +275,6 @@ Item {
     id: prioritySpringAnim
     NumberAnimation { target: root; property: "springScaleY"; to: 1.08; duration: 50; easing.type: Easing.OutQuad }
     NumberAnimation { target: root; property: "springScaleY"; to: 1.0; duration: 70; easing.type: Easing.OutQuad }
-  }
-
-  Timer {
-    id: fallbackBlinkScheduleTimer
-    repeat: false
-    onTriggered: {
-      if (!root.shouldFallbackBlink) {
-        root.fallbackBlinkActive = false
-        return
-      }
-      root.fallbackBlinkActive = true
-      root.fallbackBlinkCount += 1
-      fallbackBlinkDurationTimer.interval = Math.max(20, Helpers.resolveTimingMs(root.choreoTimings, "fallbackBlinkDurationMs", 140))
-      fallbackBlinkDurationTimer.restart()
-    }
-  }
-
-  Timer {
-    id: fallbackBlinkDurationTimer
-    repeat: false
-    onTriggered: {
-      root.fallbackBlinkActive = false
-      root.syncFallbackBlinkTimer()
-    }
   }
 
   Timer {
@@ -447,52 +385,20 @@ Item {
   }
 
   // Fallback procedural avatar if asset failed to load or is missing
-  Rectangle {
+  CompanionFallbackAvatar {
     id: fallbackAvatar
     visible: spriteImage.status !== Image.Ready
+    hostVisible: root.visible
     anchors.horizontalCenter: parent.horizontalCenter
     anchors.verticalCenter: parent.verticalCenter
     anchors.verticalCenterOffset: root.oneShotOffsetY
     scale: root.oneShotScale
-    width: root.targetSize
-    height: root.targetSize
-    radius: Math.round(root.targetSize * 0.28)
-    color: (root.fallbackTopState === "failed" || root.fallbackTopState === "attention")
-      ? Commons.Color.urgent
-      : (root.fallbackTopState === "unread_outcome"
-        ? Commons.Color.accent
-        : (root.fallbackTopState === "stale"
-          ? Commons.Color.muted
-          : Commons.Color.foreground))
-
-    opacity: root.fallbackTopState === "stale" ? 0.6 : (root.fallbackIsSleepingOrStale ? 0.85 : 0.95)
-
-    transform: Scale {
-      id: fallbackSpringTransform
-      origin.x: fallbackAvatar.width / 2
-      origin.y: fallbackAvatar.height
-      xScale: 1.0
-      yScale: root.springScaleY
-    }
-
-    readonly property int baseEyeSize: Math.max(Commons.Style.space(2), Math.round(root.targetSize * 0.15))
-    readonly property int slitEyeWidth: Math.max(baseEyeSize + 2, Math.round(root.targetSize * 0.22))
-    readonly property int slitEyeHeight: Math.max(2, Math.round(baseEyeSize * 0.35))
-
-    component FallbackEye: Rectangle {
-      anchors.verticalCenter: parent ? parent.verticalCenter : undefined
-      width: root.fallbackEyesClosed ? fallbackAvatar.slitEyeWidth : fallbackAvatar.baseEyeSize
-      height: root.fallbackEyesClosed ? fallbackAvatar.slitEyeHeight : fallbackAvatar.baseEyeSize
-      radius: Math.max(1, Math.round(height / 2))
-      color: Commons.Color.background
-    }
-
-    // Expressive procedural eyes: circular dots when awake, horizontal slits (- -) when blinking or sleeping/stale
-    Row {
-      anchors.centerIn: parent
-      spacing: Math.max(Commons.Style.space(2), Math.round(root.targetSize * 0.15))
-      FallbackEye { id: fallbackLeftEye }
-      FallbackEye { id: fallbackRightEye }
-    }
+    targetSize: root.targetSize
+    stateName: root.stateName
+    effectiveRequestedState: root.effectiveRequestedState
+    effectiveState: root.effectiveState
+    springScaleY: root.springScaleY
+    reducedMotion: root.reducedMotion
+    choreoTimings: root.choreoTimings
   }
 }
