@@ -3,7 +3,21 @@ import * as Net from "node:net";
 import * as Path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { deleteUserAvatarPack, discoverAvatarPacks } from "./avatarPack.ts";
+import {
+  isAvatarArtStyle,
+  isAvatarBuilderPresetId,
+  isAvatarRowSet,
+  launchAvatarBuilderThread,
+  MAX_AVATAR_FRAME_SIZE,
+  MIN_AVATAR_FRAME_SIZE,
+  parseAvatarGenerateCliArgs,
+  sanitizeThemePalette,
+  type AvatarArtStyle,
+  type AvatarBuilderPresetId,
+  type AvatarBuilderRequest,
+  type AvatarRowSet,
+} from "./avatarBuilder.ts";
+import { deleteUserAvatarPack, discoverAvatarPacks, MAX_AVATAR_FPS, MIN_AVATAR_FPS } from "./avatarPack.ts";
 import {
   createCompanion,
   formatSubjectKey,
@@ -64,6 +78,7 @@ export function resolveXdgPaths(): {
   companionSettingsPath: string;
   socketPath: string;
   userAvatarsDir: string;
+  avatarStudioDir: string;
   bundledAvatarsDir: string;
 } {
   const home = resolveHomeDir();
@@ -84,6 +99,7 @@ export function resolveXdgPaths(): {
   const companionSettingsPath = Path.join(configDir, "companion-settings.json");
   const socketPath = Path.join(runtimeDir, "companion.sock");
   const userAvatarsDir = Path.join(dataDir, "avatars");
+  const avatarStudioDir = Path.join(dataDir, "avatar-studio");
 
   // Locate bundled avatars relative to this file or repository root
   const currentDir = Path.dirname(fileURLToPath(import.meta.url));
@@ -103,6 +119,7 @@ export function resolveXdgPaths(): {
     companionSettingsPath,
     socketPath,
     userAvatarsDir,
+    avatarStudioDir,
     bundledAvatarsDir,
   };
 }
@@ -359,6 +376,109 @@ export function decodeForkRequest(req: Record<string, unknown>): ForkThreadInput
     ...(providerId ? { providerId } : {}),
     ...(providerInstanceId ? { providerInstanceId } : {}),
     ...(title ? { title } : {}),
+  };
+}
+
+export function decodeAvatarGenerateRequest(req: Record<string, unknown>): AvatarBuilderRequest {
+  const prompt = readTrimmedString(req.prompt);
+  if (!prompt) {
+    throw new Error("missing_avatar_prompt");
+  }
+  const displayName = readTrimmedString(req.displayName ?? req.name);
+
+  let preset: AvatarBuilderPresetId | undefined;
+  if (req.preset !== undefined && req.preset !== null && req.preset !== "") {
+    const rawPreset = readTrimmedString(req.preset);
+    if (!isAvatarBuilderPresetId(rawPreset)) {
+      throw new Error("invalid_avatar_preset");
+    }
+    preset = rawPreset;
+  }
+
+  let artStyle: AvatarArtStyle | undefined;
+  if (req.artStyle !== undefined && req.artStyle !== null && req.artStyle !== "") {
+    const rawStyle = readTrimmedString(req.artStyle);
+    if (!isAvatarArtStyle(rawStyle)) {
+      throw new Error("invalid_avatar_art_style");
+    }
+    artStyle = rawStyle;
+  }
+
+  let rowSet: AvatarRowSet | undefined;
+  if (req.rowSet !== undefined && req.rowSet !== null && req.rowSet !== "") {
+    const rawRowSet = readTrimmedString(req.rowSet);
+    if (!isAvatarRowSet(rawRowSet)) {
+      throw new Error("invalid_avatar_row_set");
+    }
+    rowSet = rawRowSet;
+  }
+
+  let frameWidth: number | undefined;
+  if (req.frameWidth !== undefined && req.frameWidth !== null && req.frameWidth !== "") {
+    const num = Number(req.frameWidth);
+    if (!Number.isInteger(num) || num < MIN_AVATAR_FRAME_SIZE || num > MAX_AVATAR_FRAME_SIZE) {
+      throw new Error("invalid_avatar_frame_width");
+    }
+    frameWidth = num;
+  }
+
+  let frameHeight: number | undefined;
+  if (req.frameHeight !== undefined && req.frameHeight !== null && req.frameHeight !== "") {
+    const num = Number(req.frameHeight);
+    if (!Number.isInteger(num) || num < MIN_AVATAR_FRAME_SIZE || num > MAX_AVATAR_FRAME_SIZE) {
+      throw new Error("invalid_avatar_frame_height");
+    }
+    frameHeight = num;
+  }
+
+  let fps: number | undefined;
+  if (req.fps !== undefined && req.fps !== null && req.fps !== "") {
+    const num = Number(req.fps);
+    if (!Number.isFinite(num) || num < MIN_AVATAR_FPS || num > MAX_AVATAR_FPS) {
+      throw new Error("invalid_avatar_fps");
+    }
+    fps = num;
+  }
+
+  let smooth: boolean | undefined;
+  if (req.smooth !== undefined && req.smooth !== null) {
+    if (typeof req.smooth !== "boolean") {
+      throw new Error("invalid_avatar_smooth");
+    }
+    smooth = req.smooth;
+  }
+
+  const seedFromOmarchyTheme = req.seedFromOmarchyTheme === true;
+  const themePalette = sanitizeThemePalette(req.themePalette);
+  const providerId = readTrimmedString(req.providerId);
+  const providerInstanceId = readTrimmedString(req.providerInstanceId ?? req.instanceId);
+  const model = readTrimmedString(req.model);
+
+  let runtimeMode: CompanionRuntimeMode | undefined;
+  if (req.runtimeMode !== undefined && req.runtimeMode !== null && req.runtimeMode !== "") {
+    const rawRuntimeMode = readTrimmedString(req.runtimeMode);
+    if (!isCompanionRuntimeMode(rawRuntimeMode)) {
+      throw new Error("invalid_runtime_mode");
+    }
+    runtimeMode = rawRuntimeMode;
+  }
+
+  return {
+    prompt,
+    ...(displayName ? { displayName } : {}),
+    ...(preset !== undefined ? { preset } : {}),
+    ...(artStyle !== undefined ? { artStyle } : {}),
+    ...(rowSet !== undefined ? { rowSet } : {}),
+    ...(frameWidth !== undefined ? { frameWidth } : {}),
+    ...(frameHeight !== undefined ? { frameHeight } : {}),
+    ...(fps !== undefined ? { fps } : {}),
+    ...(smooth !== undefined ? { smooth } : {}),
+    seedFromOmarchyTheme,
+    ...(themePalette ? { themePalette } : {}),
+    ...(providerId ? { providerId } : {}),
+    ...(providerInstanceId ? { providerInstanceId } : {}),
+    ...(model ? { model } : {}),
+    ...(runtimeMode ? { runtimeMode } : {}),
   };
 }
 function readTrimmedString(value: unknown): string {
@@ -880,6 +1000,17 @@ export function createDaemonSocketServer(companion: ReturnType<typeof createComp
             return companion.dispatch({
               type: "fork",
               ...decoded,
+            });
+          });
+        } else if (req.command === "avatarGenerate") {
+          await handleDispatch(() => {
+            const decoded = decodeAvatarGenerateRequest(req);
+            const xdg = resolveXdgPaths();
+            return launchAvatarBuilderThread({
+              companion,
+              request: decoded,
+              studioDir: xdg.avatarStudioDir,
+              userAvatarsDir: xdg.userAvatarsDir,
             });
           });
         } else if (req.command === "configureProvider") {
@@ -1466,6 +1597,15 @@ export async function runCli(args: string[]): Promise<void> {
     }
 
     case "avatars": {
+      if (args[1] === "generate") {
+        const parsed = parseAvatarGenerateCliArgs(args.slice(2));
+        if (!parsed.ok) {
+          console.error(parsed.error);
+          process.exit(1);
+        }
+        await executeSocketCommand(paths.socketPath, parsed.payload);
+        break;
+      }
       if (args[1] === "delete") {
         const packId = args[2];
         if (!packId) {
@@ -1516,6 +1656,8 @@ Commands:
   auth logout [--provider=ID] [--instance=ID] Log out a provider instance
   snapshot                                Print the current public presentation snapshot
   avatars                                 List available bundled and user avatar packs
+  avatars generate --prompt=TEXT [opts]   Provision Avatar Studio and start a Tomigarchy Builder chat
+  avatars delete <pack-id>                Delete a custom user avatar pack
 `);
       break;
     }
