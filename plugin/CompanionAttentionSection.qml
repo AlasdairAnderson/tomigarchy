@@ -54,7 +54,7 @@ Column {
           spacing: Commons.Style.space(6)
 
           Text {
-            text: attnCard.modelData.kind === "answer" ? "QUESTION" : "APPROVAL REQUIRED"
+            text: Helpers.attentionKindMeta(attnCard.modelData.kind).liveTitle
             color: Commons.Color.urgent
             font.family: root.uiFont
             font.pixelSize: Commons.Style.font.caption
@@ -126,7 +126,15 @@ Column {
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
                   if (!root.subjectId || !root.controller) return
-                  if (attnCard.modelData.kind === "answer") {
+                  if (attnCard.modelData.kind === "remediation") {
+                    Helpers.dispatchRemediationChoice(
+                      root.controller,
+                      root.subjectId,
+                      attnCard.modelData.requestId || "",
+                      choiceBtn.modelData,
+                      ""
+                    )
+                  } else if (attnCard.modelData.kind === "answer") {
                     attnCard.submitAnswer(choiceBtn.modelData.id)
                   } else if (typeof root.controller.approveSubject === "function") {
                     root.controller.approveSubject(

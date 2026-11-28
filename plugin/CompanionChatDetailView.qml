@@ -370,6 +370,23 @@ FocusScope {
 
     function dispatchChoice(choiceId) {
       if (!attnCard.attnData || !root.controller) return
+      if (attnCard.attnData.kind === "remediation") {
+        var matched = null
+        for (var i = 0; i < attnCard.choicesList.length; i++) {
+          if (attnCard.choicesList[i] && attnCard.choicesList[i].id === choiceId) {
+            matched = attnCard.choicesList[i]
+            break
+          }
+        }
+        Helpers.dispatchRemediationChoice(
+          root.controller,
+          root.effectiveSelectedChatId,
+          attnCard.attnData.requestId || "",
+          matched,
+          choiceId
+        )
+        return
+      }
       if (attnCard.attnData.kind === "answer") {
         if (typeof root.controller.answerSubject === "function") {
           root.controller.answerSubject(
@@ -404,11 +421,8 @@ FocusScope {
 
         Text {
           text: {
-            var isAnswer = attnCard.attnData && attnCard.attnData.kind === "answer"
-            if (!attnCard.isLive) {
-              return isAnswer ? "RESOLVED QUESTION" : "RESOLVED APPROVAL"
-            }
-            return isAnswer ? "QUESTION" : "APPROVAL REQUIRED"
+            var meta = Helpers.attentionKindMeta(attnCard.attnData ? attnCard.attnData.kind : "")
+            return attnCard.isLive ? meta.liveTitle : meta.resolvedTitle
           }
           color: attnCard.isLive ? Commons.Color.urgent : Commons.Color.muted
           font.family: root.uiFont
@@ -432,7 +446,10 @@ FocusScope {
         Rectangle {
           id: attnInspectBtn
           objectName: "inspectAttentionBtn"
-          visible: Boolean(attnCard.targetRequestId !== "" || attnCard.entryItemId !== "")
+          visible: Boolean(
+            (!attnCard.attnData || attnCard.attnData.kind !== "remediation") &&
+            (attnCard.targetRequestId !== "" || attnCard.entryItemId !== "")
+          )
           height: Commons.Style.space(20)
           width: attnInspectTxt.implicitWidth + Commons.Style.space(10)
           radius: Commons.Style.space(4)

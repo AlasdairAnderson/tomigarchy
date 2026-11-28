@@ -2567,27 +2567,48 @@ export async function startCompanionRuntime(
     };
   };
 
+  const resolveValidatedProviderTarget = (input: {
+    readonly providerId: string;
+    readonly instanceId?: string;
+    readonly validateRequestedProvider?: boolean;
+  }): {
+    readonly resolvedInstanceId: string;
+    readonly instanceId: ProviderInstanceId;
+    readonly effectiveProviderId: string;
+  } => {
+    const resolved = resolveTargetInstance({
+      providerId: input.providerId,
+      ...(input.instanceId !== undefined ? { instanceId: input.instanceId } : {}),
+    });
+    const registeredDriver = providerIdByInstanceId.get(resolved.resolvedInstanceId);
+    if (
+      registeredDriver !== undefined &&
+      input.validateRequestedProvider !== false &&
+      knownEngineDrivers.has(input.providerId) &&
+      input.providerId !== registeredDriver
+    ) {
+      throw new CompanionCommandError(
+        "identity_mismatch",
+        `Provider instance "${resolved.resolvedInstanceId}" uses driver "${registeredDriver}", not "${input.providerId}".`,
+      );
+    }
+    const effectiveProviderId =
+      registeredDriver && (!knownEngineDrivers.has(input.providerId) || input.validateRequestedProvider === false)
+        ? registeredDriver
+        : input.providerId;
+    return {
+      ...resolved,
+      effectiveProviderId,
+    };
+  };
+
   const unregisterHandlers = companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
     start: async (input) => {
-      const { resolvedInstanceId, instanceId } = resolveTargetInstance({
-        providerId: input.providerId,
-        ...(input.providerInstanceId !== undefined ? { instanceId: input.providerInstanceId } : {}),
-      });
-      const registeredDriver = providerIdByInstanceId.get(resolvedInstanceId);
-      if (
-        registeredDriver !== undefined &&
-        knownEngineDrivers.has(input.providerId) &&
-        input.providerId !== registeredDriver
-      ) {
-        throw new CompanionCommandError(
-          "identity_mismatch",
-          `Provider instance "${resolvedInstanceId}" uses driver "${registeredDriver}", not "${input.providerId}".`,
-        );
-      }
-      const effectiveProviderId =
-        registeredDriver && !knownEngineDrivers.has(input.providerId)
-          ? registeredDriver
-          : input.providerId;
+      const { resolvedInstanceId, instanceId, effectiveProviderId } =
+        resolveValidatedProviderTarget({
+          providerId: input.providerId,
+          ...(input.providerInstanceId !== undefined ? { instanceId: input.providerInstanceId } : {}),
+        });
       if (!knownEngineDrivers.has(effectiveProviderId)) {
         throw new CompanionCommandError(
           "capability_unavailable",
@@ -3175,6 +3196,36 @@ export async function startCompanionRuntime(
 
     fork: async (input) => {
       const sourceThread = requireManagedThread(input.subjectKey);
+      const requestedInstance = input.providerInstanceId?.trim() || "";
+      const requestedProvider = input.providerId?.trim() || "";
+      let targetProviderId = input.subjectKey.providerId;
+      let targetInstanceId = input.subjectKey.providerInstanceId;
+      let switchSelection:
+        | { readonly instanceId: ProviderInstanceId; readonly model: string }
+        | undefined;
+
+      // Validate target provider/instance BEFORE dispatching thread.fork so invalid requests never leave orphaned threads.
+      if (requestedInstance !== "" || requestedProvider !== "") {
+        const resolved = resolveValidatedProviderTarget({
+          providerId: requestedProvider || targetProviderId,
+          ...(requestedInstance !== "" ? { instanceId: requestedInstance } : {}),
+          validateRequestedProvider: requestedProvider !== "",
+        });
+        targetProviderId = resolved.effectiveProviderId;
+        targetInstanceId = resolved.resolvedInstanceId;
+
+        if (String(sourceThread.providerInstanceId) !== String(resolved.instanceId)) {
+          switchSelection = {
+            instanceId: resolved.instanceId,
+            model: resolveDefaultModelForProvider({
+              providerId: targetProviderId,
+              instanceId: resolved.resolvedInstanceId,
+              providerModelsByInstanceId,
+            }),
+          };
+        }
+      }
+
       const targetThreadId = ThreadId.make(NodeCrypto.randomUUID());
       const forkTitle =
         typeof input.title === "string" && input.title.trim().length > 0
@@ -3200,43 +3251,21 @@ export async function startCompanionRuntime(
         );
       }
 
-      let targetProviderId = input.subjectKey.providerId;
-      let targetInstanceId = input.subjectKey.providerInstanceId;
-      const requestedInstance = input.providerInstanceId?.trim() || "";
-      const requestedProvider = input.providerId?.trim() || "";
-      if (requestedInstance !== "" || requestedProvider !== "") {
-        const resolved = resolveTargetInstance({
-          providerId: requestedProvider || targetProviderId,
-          ...(requestedInstance !== "" ? { instanceId: requestedInstance } : {}),
-        });
-        const registeredDriver = providerIdByInstanceId.get(resolved.resolvedInstanceId);
-        targetProviderId = registeredDriver ?? (requestedProvider || targetProviderId);
-        targetInstanceId = resolved.resolvedInstanceId;
-
-        if (String(sourceThread.providerInstanceId) !== String(resolved.instanceId)) {
-          const model = resolveDefaultModelForProvider({
-            providerId: targetProviderId,
-            instanceId: resolved.resolvedInstanceId,
-            providerModelsByInstanceId,
-          });
-          try {
-            await Effect.runPromise(
-              rpcClient["orchestration.dispatchCommand"]({
-                type: "provider.switch",
-                commandId: CommandId.make(NodeCrypto.randomUUID()),
-                threadId: targetThreadId,
-                modelSelection: {
-                  instanceId: resolved.instanceId,
-                  model,
-                },
-              }),
-            );
-          } catch (err: any) {
-            throw new CompanionCommandError(
-              "capability_unavailable",
-              `Failed to switch forked thread account: ${redactSecrets(err?.message || String(err))}`,
-            );
-          }
+      if (switchSelection) {
+        try {
+          await Effect.runPromise(
+            rpcClient["orchestration.dispatchCommand"]({
+              type: "provider.switch",
+              commandId: CommandId.make(NodeCrypto.randomUUID()),
+              threadId: targetThreadId,
+              modelSelection: switchSelection,
+            }),
+          );
+        } catch (err: any) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            `Failed to switch forked thread account: ${redactSecrets(err?.message || String(err))}`,
+          );
         }
       }
 

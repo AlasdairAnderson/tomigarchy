@@ -179,6 +179,8 @@ export {
   decodeAnswerRequest,
   decodeApproveRequest,
   decodeAvatarGenerateRequest,
+  decodeDismissRemediationRequest,
+  decodeForkRequest,
   decodeMutateProviderInstanceRequest,
   decodeGetDetailRequest,
   decodeGetHistoryRequest,

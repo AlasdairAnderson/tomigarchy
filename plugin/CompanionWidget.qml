@@ -1339,6 +1339,15 @@ Panel {
     dispatchCli(args)
   }
 
+  function dismissRemediation(subjectId, requestId) {
+    if (!subjectId) return
+    var args = ["dismiss-remediation", String(subjectId)]
+    if (requestId && String(requestId).trim() !== "") {
+      args.push("--request-id=" + String(requestId).trim())
+    }
+    dispatchCli(args)
+  }
+
   property var localShortcutSpawnHook: null
 
   CompanionShortcutRunner {

@@ -318,9 +318,17 @@ function sanitizeAttentionRequest(
   const choices = item.choices?.map((c) => ({
     id: c.id,
     label: sanitizeDisplayLabel(c.label, c.id),
+    ...(c.style !== undefined ? { style: c.style } : {}),
+    ...(c.action !== undefined ? { action: c.action } : {}),
+    ...(c.targetProviderId !== undefined ? { targetProviderId: c.targetProviderId } : {}),
+    ...(c.targetInstanceId !== undefined ? { targetInstanceId: c.targetInstanceId } : {}),
   }));
   const questionId = item.questionId;
   const questionHeader = sanitizeOptionalLabel(item.questionHeader);
+  const rateLimitResetAt =
+    typeof item.rateLimitResetAt === "string" && item.rateLimitResetAt.trim().length > 0
+      ? item.rateLimitResetAt.trim()
+      : undefined;
   return {
     ...(item.id !== undefined ? { id: item.id } : {}),
     requestId,
@@ -335,6 +343,7 @@ function sanitizeAttentionRequest(
     ...(choices !== undefined ? { choices } : {}),
     ...(questionId !== undefined ? { questionId } : {}),
     ...(questionHeader !== undefined ? { questionHeader } : {}),
+    ...(rateLimitResetAt !== undefined ? { rateLimitResetAt } : {}),
   };
 }
 
@@ -413,6 +422,10 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
   const handlersBySource = new Map<string, SubjectSourceCommandHandlers>();
   const listeners = new Set<(snapshot: CompanionSnapshot) => void>();
   const disposers: Array<() => Promise<void>> = [];
+  const dismissedRateLimitWindows = new Map<
+    string,
+    { readonly instanceId: string; readonly resetAt: string }
+  >();
 
   let engineStatus: CompanionEngineStatus = {
     mode: options.engineMode ?? "custom",
@@ -502,8 +515,128 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     });
   };
 
+  const providerDisplayLabel = (provider: {
+    readonly instanceId: string;
+    readonly label?: string;
+    readonly accountLabel?: string;
+  }): string => provider.label || provider.accountLabel || provider.instanceId;
+
+  const resolveRateLimitRemediation = (
+    subject: WatchedSubject,
+  ):
+    | {
+        readonly request: AttentionRequest;
+        readonly window: { readonly instanceId: string; readonly resetAt: string };
+      }
+    | undefined => {
+    if (!engineStatus.connected) return undefined;
+    if (subject.coverage !== "managed" || subject.freshness !== "current") return undefined;
+    const isActiveOrRateLimitFailed =
+      subject.execution === "running" ||
+      (subject.unreadOutcome?.unread === true && subject.unreadOutcome.result === "failed");
+    if (!isActiveOrRateLimitFailed) return undefined;
+
+    const providers = engineStatus.providers ?? [];
+    const boundProvider = providers.find((p) => p.instanceId === subject.key.providerInstanceId);
+    if (!boundProvider || boundProvider.status !== "rate_limited") return undefined;
+
+    const window = {
+      instanceId: boundProvider.instanceId,
+      resetAt: boundProvider.rateLimitResetAt ?? "active",
+    } as const;
+    const dismissed = dismissedRateLimitWindows.get(subject.id);
+    if (
+      dismissed &&
+      dismissed.instanceId === window.instanceId &&
+      dismissed.resetAt === window.resetAt
+    ) {
+      return undefined;
+    }
+
+    const alternateProviders = providers
+      .filter((p) => p.instanceId !== boundProvider.instanceId && p.status === "ready")
+      .sort((a, b) => {
+        const aSameDriver = a.providerId === boundProvider.providerId ? 0 : 1;
+        const bSameDriver = b.providerId === boundProvider.providerId ? 0 : 1;
+        if (aSameDriver !== bSameDriver) return aSameDriver - bSameDriver;
+        return providerDisplayLabel(a).localeCompare(providerDisplayLabel(b));
+      });
+
+    const choices: Array<{
+      readonly id: string;
+      readonly label: string;
+      readonly style: "accent" | "neutral";
+      readonly action: "fork" | "wait";
+      readonly targetProviderId?: string;
+      readonly targetInstanceId?: string;
+    }> = alternateProviders.map((alt) => {
+      const altLabel = sanitizeDisplayLabel(providerDisplayLabel(alt), alt.instanceId);
+      return {
+        id: `fork:${alt.instanceId}`,
+        label: sanitizeDisplayLabel(`Fork to ${altLabel}`, `Fork to ${alt.instanceId}`),
+        style: "accent",
+        action: "fork",
+        targetProviderId: alt.providerId,
+        targetInstanceId: alt.instanceId,
+      };
+    });
+    choices.push({
+      id: "wait",
+      label: "Wait for reset",
+      style: "neutral",
+      action: "wait",
+    });
+
+    const resource = sanitizeDisplayLabel(
+      providerDisplayLabel(boundProvider),
+      boundProvider.instanceId,
+    );
+    const resetClause = boundProvider.rateLimitResetAt
+      ? ` (resets at ${boundProvider.rateLimitResetAt})`
+      : "";
+    const promptText =
+      alternateProviders.length > 0
+        ? `Provider ${resource} is rate-limited${resetClause}. Wait for reset or fork this chat to an alternate account profile.`
+        : `Provider ${resource} is rate-limited${resetClause}. Wait for reset or configure another account profile in Settings to fork.`;
+    const requestId = `rate-limit:${boundProvider.instanceId}`;
+    const turnId = subject.currentTurnId ?? subject.unreadOutcome?.turnId;
+
+    return {
+      window,
+      request: sanitizeAttentionRequest(
+        {
+          id: requestId,
+          requestId,
+          kind: "remediation",
+          ...(turnId !== undefined ? { turnId } : {}),
+          live: true,
+          summary: `Rate limit reached on ${resource}`,
+          operation: "rate_limit",
+          resource,
+          scope: "provider",
+          prompt: promptText,
+          choices,
+          ...(boundProvider.rateLimitResetAt !== undefined
+            ? { rateLimitResetAt: boundProvider.rateLimitResetAt }
+            : {}),
+        },
+        true,
+      ),
+    };
+  };
+
   const buildSnapshot = (nextRevision: number): CompanionSnapshot => {
-    const subjects = Array.from(records.values(), (entry) => entry.subject);
+    const subjects = Array.from(records.values(), (entry) => {
+      const remediation = resolveRateLimitRemediation(entry.subject);
+      if (!remediation) return entry.subject;
+      if (entry.subject.attention.some((item) => item.requestId === remediation.request.requestId)) {
+        return entry.subject;
+      }
+      return {
+        ...entry.subject,
+        attention: [...entry.subject.attention, remediation.request],
+      };
+    });
     return {
       schemaVersion: 1,
       revision: nextRevision,
@@ -1010,6 +1143,18 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
             ? { providers: engineStatus.providers }
             : {}),
       };
+      if (status.providers !== undefined && dismissedRateLimitWindows.size > 0) {
+        const activeRateLimitedInstances = new Set(
+          (engineStatus.providers ?? [])
+            .filter((p) => p.status === "rate_limited")
+            .map((p) => p.instanceId),
+        );
+        for (const [subjectId, dismissed] of dismissedRateLimitWindows.entries()) {
+          if (!activeRateLimitedInstances.has(dismissed.instanceId)) {
+            dismissedRateLimitWindows.delete(subjectId);
+          }
+        }
+      }
       publish();
     },
 
@@ -1752,6 +1897,32 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         const forkedKey = await forkHandler(forkInput);
         const forkedSubjectId = formatSubjectKey(forkedKey);
         return { type: "forked", subjectId: forkedSubjectId, subjectKey: forkedKey };
+      }
+
+      if (command.type === "dismissRemediation") {
+        const remediation = resolveRateLimitRemediation(subject);
+        if (
+          !remediation ||
+          (command.requestId !== undefined &&
+            command.requestId.trim() !== "" &&
+            remediation.request.requestId !== command.requestId.trim())
+        ) {
+          throw new CompanionCommandError(
+            "expired_attention_handle",
+            `No active remediation card matches subject ${subjectId}.`,
+          );
+        }
+        dismissedRateLimitWindows.set(subjectId, remediation.window);
+        emitLog("info", "Dismissed rate-limit remediation card", {
+          subjectId,
+          requestId: remediation.request.requestId,
+        });
+        publish();
+        return {
+          type: "remediation_dismissed",
+          subjectId,
+          requestId: remediation.request.requestId,
+        };
       }
 
       const exhaustive: never = command;
