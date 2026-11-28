@@ -37,7 +37,7 @@ Item {
 
       Text {
         visible: root.providersList.length === 0
-        text: "No provider instances reported by companion daemon."
+        text: "No provider instances reported by Tomigarchy Daemon."
         color: Commons.Color.muted
         font.family: root.uiFont
         font.pixelSize: Commons.Style.font.body

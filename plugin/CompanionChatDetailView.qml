@@ -911,7 +911,7 @@ FocusScope {
 
       Item {
         width: parent.width
-        height: chatHeaderRow.implicitHeight
+        height: chatHeaderStack.implicitHeight
 
         MouseArea {
           id: detailHeaderRightClickMouseArea
@@ -921,205 +921,218 @@ FocusScope {
           onClicked: singleChatView.openHeaderContextMenu()
         }
 
-        Row {
-          id: chatHeaderRow
+        Column {
+          id: chatHeaderStack
           width: parent.width
           spacing: Commons.Style.space(6)
 
-        // Back button
-        Rectangle {
-          id: backBtn
-          objectName: "backToChatsButton"
-          height: Commons.Style.space(24)
-          width: backText.implicitWidth + Commons.Style.space(12)
-          radius: Commons.Style.space(4)
-          color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
-          border.width: 1
-          border.color: Commons.Util.alpha(Commons.Color.foreground, 0.18)
+          Item {
+            id: chatHeaderRow
+            width: parent.width
+            implicitHeight: Math.max(backBtn.height, rightHeaderControls.implicitHeight)
 
-          Text {
-            id: backText
-            anchors.centerIn: parent
-            text: root.backButtonText
-            color: Commons.Color.foreground
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.caption
-            font.bold: true
+            // Back button
+            Rectangle {
+              id: backBtn
+              objectName: "backToChatsButton"
+              anchors.left: parent.left
+              anchors.verticalCenter: parent.verticalCenter
+              height: Commons.Style.space(24)
+              width: backText.implicitWidth + Commons.Style.space(12)
+              radius: Commons.Style.space(4)
+              color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
+              border.width: 1
+              border.color: Commons.Util.alpha(Commons.Color.foreground, 0.18)
+
+              Text {
+                id: backText
+                anchors.centerIn: parent
+                text: root.backButtonText
+                color: Commons.Color.foreground
+                font.family: root.uiFont
+                font.pixelSize: Commons.Style.font.caption
+                font.bold: true
+              }
+
+              MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                objectName: "backToChatsMouseArea"
+                onClicked: root.goBack()
+              }
+            }
+
+            Row {
+              id: rightHeaderControls
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Commons.Style.space(6)
+
+            // Prev / Next active chat cycle controls
+            Row {
+              id: cycleGroup
+              visible: root.activeChats.length > 0
+              spacing: Commons.Style.space(4)
+              anchors.verticalCenter: parent.verticalCenter
+
+              Rectangle {
+                height: Commons.Style.space(22)
+                width: Commons.Style.space(22)
+                radius: Commons.Style.space(4)
+                color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
+                border.width: 1
+                border.color: Commons.Util.alpha(Commons.Color.foreground, 0.15)
+
+                Text {
+                  anchors.centerIn: parent
+                  text: "‹"
+                  color: Commons.Color.foreground
+                  font.family: root.uiFont
+                  font.pixelSize: Commons.Style.font.body
+                  font.bold: true
+                }
+
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.cycleChat(-1)
+                }
+              }
+
+              Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: (root.activeChatIndex >= 0 ? (root.activeChatIndex + 1) : "-") + "/" + root.activeChats.length
+                color: Commons.Color.muted
+                font.family: root.uiFont
+                font.pixelSize: Commons.Style.font.caption
+              }
+
+              Rectangle {
+                height: Commons.Style.space(22)
+                width: Commons.Style.space(22)
+                radius: Commons.Style.space(4)
+                color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
+                border.width: 1
+                border.color: Commons.Util.alpha(Commons.Color.foreground, 0.15)
+
+                Text {
+                  anchors.centerIn: parent
+                  text: "›"
+                  color: Commons.Color.foreground
+                  font.family: root.uiFont
+                  font.pixelSize: Commons.Style.font.body
+                  font.bold: true
+                }
+
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.cycleChat(1)
+                }
+              }
+            }
+
+            // Open diff / Stop / Acknowledge quick controls
+            Row {
+              id: chatHeaderActions
+              spacing: Commons.Style.space(4)
+              anchors.verticalCenter: parent.verticalCenter
+
+              Rectangle {
+                id: openDiffHeaderBtn
+                objectName: "openDiffHeaderBtn"
+                visible: root.hasDiffCommand
+                height: Commons.Style.space(22)
+                width: chatDiffText.implicitWidth + Commons.Style.space(10)
+                radius: Commons.Style.space(4)
+                color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
+                border.width: 1
+                border.color: Commons.Util.alpha(Commons.Color.foreground, 0.22)
+
+                Text {
+                  id: chatDiffText
+                  anchors.centerIn: parent
+                  text: "Open diff"
+                  color: Commons.Color.foreground
+                  font.family: root.uiFont
+                  font.pixelSize: Commons.Style.font.caption
+                  font.bold: true
+                }
+
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.openDiff(root.effectiveSelectedChatId)
+                }
+              }
+
+              Rectangle {
+                visible: singleChatView.hasStop
+                height: Commons.Style.space(22)
+                width: chatStopText.implicitWidth + Commons.Style.space(10)
+                radius: Commons.Style.space(4)
+                color: Commons.Util.alpha(Commons.Color.urgent, 0.2)
+                border.width: 1
+                border.color: Commons.Color.urgent
+
+                Text {
+                  id: chatStopText
+                  anchors.centerIn: parent
+                  text: "Stop"
+                  color: Commons.Color.urgent
+                  font.family: root.uiFont
+                  font.pixelSize: Commons.Style.font.caption
+                  font.bold: true
+                }
+
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.submitStop(root.effectiveSelectedChatId)
+                }
+              }
+
+              Rectangle {
+                visible: singleChatView.hasAck
+                height: Commons.Style.space(22)
+                width: chatAckText.implicitWidth + Commons.Style.space(10)
+                radius: Commons.Style.space(4)
+                color: Commons.Color.accent
+
+                Text {
+                  id: chatAckText
+                  anchors.centerIn: parent
+                  text: "Acknowledge"
+                  color: Commons.Color.background
+                  font.family: root.uiFont
+                  font.pixelSize: Commons.Style.font.caption
+                  font.bold: true
+                }
+
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.submitAcknowledge(root.effectiveSelectedChatId)
+                }
+              }
+
+              CompanionOverflowButton {
+                id: detailChatMenuBtn
+                objectName: "detailChatMenuButton"
+                mouseAreaObjectName: "detailChatMenuMouseArea"
+                uiFont: root.uiFont
+                onClicked: singleChatView.openHeaderContextMenu()
+              }
+            }
+            }
           }
 
-          MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            objectName: "backToChatsMouseArea"
-            onClicked: root.goBack()
-          }
-        }
-
-        // Preserve the shared subject header and external-tool actions.
-        CompanionSubjectHeader {
-          width: Math.max(Commons.Style.space(80), parent.width - backBtn.width - cycleGroup.width - chatHeaderActions.width - Commons.Style.space(18))
-          anchors.verticalCenter: parent.verticalCenter
-          controller: root.controller
-          subject: root.selectedSubject
-          uiFont: root.uiFont
-        }
-
-        // Prev / Next active chat cycle controls
-        Row {
-          id: cycleGroup
-          visible: root.activeChats.length > 0
-          spacing: Commons.Style.space(4)
-          anchors.verticalCenter: parent.verticalCenter
-
-          Rectangle {
-            height: Commons.Style.space(22)
-            width: Commons.Style.space(22)
-            radius: Commons.Style.space(4)
-            color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
-            border.width: 1
-            border.color: Commons.Util.alpha(Commons.Color.foreground, 0.15)
-
-            Text {
-              anchors.centerIn: parent
-              text: "‹"
-              color: Commons.Color.foreground
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.body
-              font.bold: true
-            }
-
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
-              onClicked: root.cycleChat(-1)
-            }
-          }
-
-          Text {
-            anchors.verticalCenter: parent.verticalCenter
-            text: (root.activeChatIndex >= 0 ? (root.activeChatIndex + 1) : "-") + "/" + root.activeChats.length
-            color: Commons.Color.muted
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.caption
-          }
-
-          Rectangle {
-            height: Commons.Style.space(22)
-            width: Commons.Style.space(22)
-            radius: Commons.Style.space(4)
-            color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
-            border.width: 1
-            border.color: Commons.Util.alpha(Commons.Color.foreground, 0.15)
-
-            Text {
-              anchors.centerIn: parent
-              text: "›"
-              color: Commons.Color.foreground
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.body
-              font.bold: true
-            }
-
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
-              onClicked: root.cycleChat(1)
-            }
-          }
-        }
-
-        // Open diff / Stop / Acknowledge quick controls
-        Row {
-          id: chatHeaderActions
-          spacing: Commons.Style.space(4)
-          anchors.verticalCenter: parent.verticalCenter
-
-          Rectangle {
-            id: openDiffHeaderBtn
-            objectName: "openDiffHeaderBtn"
-            visible: root.hasDiffCommand
-            height: Commons.Style.space(22)
-            width: chatDiffText.implicitWidth + Commons.Style.space(10)
-            radius: Commons.Style.space(4)
-            color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
-            border.width: 1
-            border.color: Commons.Util.alpha(Commons.Color.foreground, 0.22)
-
-            Text {
-              id: chatDiffText
-              anchors.centerIn: parent
-              text: "Open diff"
-              color: Commons.Color.foreground
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-              font.bold: true
-            }
-
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
-              onClicked: root.openDiff(root.effectiveSelectedChatId)
-            }
-          }
-
-          Rectangle {
-            visible: singleChatView.hasStop
-            height: Commons.Style.space(22)
-            width: chatStopText.implicitWidth + Commons.Style.space(10)
-            radius: Commons.Style.space(4)
-            color: Commons.Util.alpha(Commons.Color.urgent, 0.2)
-            border.width: 1
-            border.color: Commons.Color.urgent
-
-            Text {
-              id: chatStopText
-              anchors.centerIn: parent
-              text: "Stop"
-              color: Commons.Color.urgent
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-              font.bold: true
-            }
-
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
-              onClicked: root.submitStop(root.effectiveSelectedChatId)
-            }
-          }
-
-          Rectangle {
-            visible: singleChatView.hasAck
-            height: Commons.Style.space(22)
-            width: chatAckText.implicitWidth + Commons.Style.space(10)
-            radius: Commons.Style.space(4)
-            color: Commons.Color.accent
-
-            Text {
-              id: chatAckText
-              anchors.centerIn: parent
-              text: "Acknowledge"
-              color: Commons.Color.background
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-              font.bold: true
-            }
-
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
-              onClicked: root.submitAcknowledge(root.effectiveSelectedChatId)
-            }
-          }
-
-          CompanionOverflowButton {
-            id: detailChatMenuBtn
-            objectName: "detailChatMenuButton"
-            mouseAreaObjectName: "detailChatMenuMouseArea"
+          // Full-width chat title and workspace label (actions live in chatHeaderActions above)
+          CompanionSubjectHeader {
+            width: parent.width
+            subject: root.selectedSubject
             uiFont: root.uiFont
-            onClicked: singleChatView.openHeaderContextMenu()
           }
-        }
         }
       }
 

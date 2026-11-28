@@ -3,15 +3,15 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 const homeDir = process.env.HOME;
-const xdgConfigHome = process.env.XDG_CONFIG_HOME || NodePath.join(homeDir, ".config");
-const xdgStateHome = process.env.XDG_STATE_HOME || NodePath.join(homeDir, ".local/state");
-const omarchyPath = process.env.OMARCHY_PATH || "/usr/share/omarchy";
-const themeName = process.env.TOMIGARCHY_SANDBOX_THEME || "tokyo-night";
-
 if (!homeDir) {
   console.error("seed-omarchy: HOME must be set");
   process.exit(1);
 }
+
+const xdgConfigHome = process.env.XDG_CONFIG_HOME || NodePath.join(homeDir, ".config");
+const xdgStateHome = process.env.XDG_STATE_HOME || NodePath.join(homeDir, ".local/state");
+const omarchyPath = process.env.OMARCHY_PATH || "/usr/share/omarchy";
+const themeName = process.env.TOMIGARCHY_SANDBOX_THEME || "tokyo-night";
 
 const omarchyConfigDir = NodePath.join(xdgConfigHome, "omarchy");
 const omarchyThemeDir = NodePath.join(xdgStateHome, "omarchy", "current", "theme");
@@ -66,7 +66,7 @@ const shellConfig = {
           verticalFormat: "HH\nmm",
         },
       ],
-      right: [{ id: "tomigarchy" }],
+      right: [{ id: "tomigarchy.companion" }],
     },
   },
 };
