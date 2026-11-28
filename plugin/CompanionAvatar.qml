@@ -29,6 +29,9 @@ Item {
   readonly property int frameWidth: root.manifest && root.manifest.frameWidth > 0 ? root.manifest.frameWidth : 32
   readonly property int frameHeight: root.manifest && root.manifest.frameHeight > 0 ? root.manifest.frameHeight : 32
   readonly property string spriteSource: root.manifest && root.manifest.spriteSheet ? root.manifest.spriteSheet : ""
+  readonly property int manifestReloadToken: root.manifest && typeof root.manifest._reloadToken === "number" ? root.manifest._reloadToken : 0
+  readonly property string resolvedSpriteUrl: root.spriteSource !== "" ? (root.spriteSource.indexOf(":") === -1 ? "file://" + root.spriteSource : root.spriteSource) : ""
+  property bool _reloadingSprite: false
   readonly property var sheetMetrics: ({
     frameWidth: root.frameWidth,
     frameHeight: root.frameHeight,
@@ -223,6 +226,13 @@ Item {
     choreographer.syncState(root.stateName, true)
   }
 
+  onManifestReloadTokenChanged: {
+    if (root.resolvedSpriteUrl !== "") {
+      root._reloadingSprite = true
+      root._reloadingSprite = false
+    }
+  }
+
   onStateNameChanged: {
     choreographer.syncState(root.stateName, false)
   }
@@ -351,7 +361,8 @@ Item {
 
     Image {
       id: spriteImage
-      source: root.spriteSource !== "" ? (root.spriteSource.indexOf(":") === -1 ? "file://" + root.spriteSource : root.spriteSource) : ""
+      source: root._reloadingSprite ? "" : root.resolvedSpriteUrl
+      cache: false
       asynchronous: true
       smooth: root.useSmoothScaling
       mipmap: root.useSmoothScaling
