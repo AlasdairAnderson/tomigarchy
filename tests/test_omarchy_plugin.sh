@@ -257,6 +257,10 @@ fi
 if [[ "\$SUBCMD" == "avatars" && "\${1:-}" == "delete" ]]; then
   exec node "$REPO_DIR/bin/tomigarchy" companion avatars "\$@"
 fi
+if [[ "\$SUBCMD" == "avatars" && "\${1:-}" == "generate" ]]; then
+  printf '{"ok":true,"result":{"type":"started","subjectId":"env:agent-thread:codex:main:avatar-builder-1","packId":"cyber-fox","preset":"custom"}}\n'
+  exit 0
+fi
 printf '{"ok":true}\n'
 MOCK_CLI
 chmod +x "$TEST_DIR/bin/tomigarchy"
@@ -437,11 +441,11 @@ ln -s "$OMARCHY_PATH/shell/Commons" "$TEST_DIR/Commons"
 ln -s "$OMARCHY_PATH/shell/Ui" "$TEST_DIR/Ui"
 cp -r "$REPO_DIR/plugin"/* "$TEST_DIR/"
 
-for fixture in dual_surface_smoke.qml dual_surface_65_smoke.qml issue_66_smoke.qml chat_urgency_shortcuts_67_smoke.qml pet_physics_73_smoke.qml speech_bubbles_62_smoke.qml choreographer_72_smoke.qml global_hotkey_63_smoke.qml avatars_gallery_68_smoke.qml starter_fallback_74_smoke.qml; do
+for fixture in dual_surface_smoke.qml dual_surface_65_smoke.qml issue_66_smoke.qml chat_urgency_shortcuts_67_smoke.qml pet_physics_73_smoke.qml speech_bubbles_62_smoke.qml choreographer_72_smoke.qml global_hotkey_63_smoke.qml avatars_gallery_68_smoke.qml avatar_builder_69_smoke.qml starter_fallback_74_smoke.qml; do
 cp "$REPO_DIR/tests/fixtures/$fixture" "$TEST_DIR/shell.qml"
 rm -f "$TEST_DIR/home/.config/tomigarchy/settings.json" "$TEST_DIR/home/.config/tomigarchy/companion-settings.json"
 rm -f "$TEST_DIR/cli_calls.log" "$TEST_DIR/pw_play_calls.log"
-rm -rf "$TEST_DIR/home/.local/share/tomigarchy/avatars/custom-highres-pack"
+rm -rf "$TEST_DIR/home/.local/share/tomigarchy/avatars/custom-highres-pack" "$TEST_DIR/home/.local/share/tomigarchy/avatars/cyber-fox" "$TEST_DIR/home/.local/share/tomigarchy/avatars/neon-owl"
 
 DISABLE_AUDIO_VAL="1"
 if [[ "$fixture" == avatars_gallery_68_smoke.qml ]]; then
@@ -695,5 +699,29 @@ if (conf.avatarPack !== 'starter-sentinel') {
 }
 console.log('Issue #68 custom pack deletion & starter-sentinel fallback verified:', JSON.stringify(conf));
 AVATAR_SETTINGS_CHECK
+fi
+
+if [[ "$fixture" == avatar_builder_69_smoke.qml ]]; then
+echo "=== 7. Verifying Issue #69 Avatar Builder CLI dispatch arguments ==="
+[[ -f "$TEST_DIR/cli_calls.log" ]] || { echo "FAIL: cli_calls.log not created in avatar_builder_69_smoke"; exit 1; }
+for expected in \
+  "companion avatars generate" \
+  "--prompt=Cyberpunk fox with glowing visor" \
+  "--name=Cyber Fox" \
+  "--preset=custom" \
+  "--art-style=clean-vector" \
+  "--frame-width=128" \
+  "--frame-height=128" \
+  "--fps=24" \
+  "--row-set=extended-10+" \
+  "--seed-theme" \
+  "--theme-palette="; do
+  if ! grep -Fq -- "$expected" "$TEST_DIR/cli_calls.log"; then
+    echo "FAIL: avatar builder CLI log missing expected argument: $expected"
+    cat "$TEST_DIR/cli_calls.log"
+    exit 1
+  fi
+done
+echo "Issue #69 Avatar Builder CLI invocation, conversation drill-down, and live hot-reload verified."
 fi
 done
