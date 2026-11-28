@@ -190,7 +190,15 @@ describe("Avatar pack manifest validation, animation resolution, and fallback sa
 
   it("verifies bundled starter avatar in repository", () => {
     const repoStarterPath = Path.resolve(__dirname, "../../avatars/starter/avatar.json");
+    const pluginStarterPath = Path.resolve(__dirname, "../../plugin/avatars/starter/avatar.json");
     expect(FS.existsSync(repoStarterPath)).toBe(true);
+    expect(FS.existsSync(pluginStarterPath)).toBe(true);
+
+    // Both avatars/starter/ and plugin/avatars/starter/ must stay in sync
+    expect(FS.readFileSync(pluginStarterPath, "utf8")).toBe(FS.readFileSync(repoStarterPath, "utf8"));
+    const repoSpriteBuf = FS.readFileSync(Path.resolve(__dirname, "../../avatars/starter/sprites.png"));
+    const pluginSpriteBuf = FS.readFileSync(Path.resolve(__dirname, "../../plugin/avatars/starter/sprites.png"));
+    expect(pluginSpriteBuf.equals(repoSpriteBuf)).toBe(true);
 
     const raw = JSON.parse(FS.readFileSync(repoStarterPath, "utf8"));
     const res = validateAvatarManifest(raw, {
@@ -200,12 +208,62 @@ describe("Avatar pack manifest validation, animation resolution, and fallback sa
 
     expect(res.valid).toBe(true);
     expect(res.manifest?.id).toBe("starter-sentinel");
-    expect(res.manifest?.animations.idle).toBeDefined();
-    expect(res.manifest?.animations.running).toBeDefined();
-    expect(res.manifest?.animations.attention).toBeDefined();
-    expect(res.manifest?.animations.unread).toBeDefined();
-    expect(res.manifest?.animations.failed).toBeDefined();
-    expect(res.manifest?.animations.stale).toBeDefined();
+    expect(res.manifest?.scalingMode).toBe("pixel");
+
+    const requiredStates = [
+      "idle",
+      "idle:blink",
+      "idle:fidget",
+      "idle:read",
+      "idle:sleep",
+      "idle:wake",
+      "stale",
+      "running",
+      "running:typing",
+      "running:searching",
+      "running:pondering",
+      "attention",
+      "attention:wave",
+      "attention:bounce",
+      "attention:tap_glass",
+      "unread_outcome",
+      "unread",
+      "unread_outcome:celebrate",
+      "failed",
+      "failed:dizzy",
+      "pet:drag",
+      "pet:fall",
+      "pet:land",
+      "pet:walk",
+    ];
+    for (const state of requiredStates) {
+      expect(res.manifest?.animations[state]).toBeDefined();
+    }
+
+    // Verify loopDelayMs, one-shot next chaining, and directional pet:walk mirroring
+    expect(res.manifest?.animations.idle?.loopDelayMs).toBeGreaterThan(0);
+    expect(res.manifest?.animations["idle:wake"]?.loop).toBe(false);
+    expect(res.manifest?.animations["idle:wake"]?.next).toBe("idle");
+    expect(res.manifest?.animations["unread_outcome:celebrate"]?.loop).toBe(false);
+    expect(res.manifest?.animations["unread_outcome:celebrate"]?.next).toBe("unread_outcome");
+    expect(res.manifest?.animations["failed:dizzy"]?.loop).toBe(false);
+    expect(res.manifest?.animations["failed:dizzy"]?.next).toBe("failed");
+    expect(res.manifest?.animations["pet:land"]?.loop).toBe(false);
+    expect(res.manifest?.animations["pet:land"]?.next).toBe("idle");
+
+    const walkLeft = resolveAvatarAnimation(res.manifest, "pet:walk_left");
+    const walkRight = resolveAvatarAnimation(res.manifest, "pet:walk_right");
+    expect(walkLeft.effectiveState).toBe("pet:walk");
+    expect(walkLeft.flipX).toBe(true);
+    expect(walkRight.effectiveState).toBe("pet:walk");
+    expect(walkRight.flipX).toBe(false);
+
+    // Verify PNG header dimensions cover all declared rows
+    const pngWidth = repoSpriteBuf.readUInt32BE(16);
+    const pngHeight = repoSpriteBuf.readUInt32BE(20);
+    const maxRow = Math.max(...Object.values(res.manifest!.animations).map((a) => a.row));
+    expect(pngWidth).toBeGreaterThanOrEqual(res.manifest!.frameWidth * 4);
+    expect(pngHeight).toBeGreaterThanOrEqual((maxRow + 1) * res.manifest!.frameHeight);
   });
 
   it("validates extended animationDef properties (frameDurations, loopDelayMs, next, flipX)", () => {

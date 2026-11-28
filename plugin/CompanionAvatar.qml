@@ -65,6 +65,13 @@ Item {
   readonly property alias spriteMipmap: spriteImage.mipmap
   readonly property alias viewportFlipScaleX: viewportFlipTransform.xScale
   readonly property alias viewportSpringScaleY: viewportSpringTransform.yScale
+  readonly property alias fallbackSpringScaleY: fallbackAvatar.springTransformYScale
+  readonly property alias fallbackVisible: fallbackAvatar.visible
+  readonly property alias fallbackLeftEyeWidth: fallbackAvatar.leftEyeWidth
+  readonly property alias fallbackLeftEyeHeight: fallbackAvatar.leftEyeHeight
+  readonly property alias fallbackBlinkActive: fallbackAvatar.blinkActive
+  readonly property alias fallbackBlinkCount: fallbackAvatar.blinkCount
+  readonly property bool fallbackEyesClosed: fallbackAvatar.eyesClosed
   readonly property alias viewportOpacity: viewport.opacity
   readonly property alias springAnimRunning: prioritySpringAnim.running
 
@@ -74,6 +81,7 @@ Item {
   property int completedAnimationCount: 0
   property real oneShotOffsetY: 0
   property real oneShotScale: 1.0
+  property real springScaleY: 1.0
 
   function replayAnimation() {
     root.clearPendingSubState()
@@ -142,7 +150,7 @@ Item {
 
   function resetPrioritySpring() {
     prioritySpringAnim.stop()
-    viewportSpringTransform.yScale = 1.0
+    root.springScaleY = 1.0
   }
 
   function triggerPrioritySpring() {
@@ -265,8 +273,8 @@ Item {
   // 120ms vertical squash/stretch micro-spring for top-level priority state changes
   SequentialAnimation {
     id: prioritySpringAnim
-    NumberAnimation { target: viewportSpringTransform; property: "yScale"; to: 1.08; duration: 50; easing.type: Easing.OutQuad }
-    NumberAnimation { target: viewportSpringTransform; property: "yScale"; to: 1.0; duration: 70; easing.type: Easing.OutQuad }
+    NumberAnimation { target: root; property: "springScaleY"; to: 1.08; duration: 50; easing.type: Easing.OutQuad }
+    NumberAnimation { target: root; property: "springScaleY"; to: 1.0; duration: 70; easing.type: Easing.OutQuad }
   }
 
   Timer {
@@ -350,7 +358,7 @@ Item {
         origin.x: viewport.width / 2
         origin.y: viewport.height
         xScale: 1.0
-        yScale: 1.0
+        yScale: root.springScaleY
       }
     ]
 
@@ -377,42 +385,20 @@ Item {
   }
 
   // Fallback procedural avatar if asset failed to load or is missing
-  Rectangle {
+  CompanionFallbackAvatar {
     id: fallbackAvatar
     visible: spriteImage.status !== Image.Ready
+    hostVisible: root.visible
     anchors.horizontalCenter: parent.horizontalCenter
     anchors.verticalCenter: parent.verticalCenter
     anchors.verticalCenterOffset: root.oneShotOffsetY
     scale: root.oneShotScale
-    width: root.targetSize
-    height: root.targetSize
-    radius: Math.round(root.targetSize * 0.28)
-    color: (root.stateName === "failed" || root.stateName === "attention")
-      ? Commons.Color.urgent
-      : (root.stateName === "unread_outcome" || root.stateName === "unread"
-        ? Commons.Color.accent
-        : (root.stateName === "stale"
-          ? Commons.Color.muted
-          : Commons.Color.foreground))
-
-    opacity: root.stateName === "stale" ? 0.6 : 0.95
-
-    // Eye dots
-    Row {
-      anchors.centerIn: parent
-      spacing: Math.max(Commons.Style.space(2), Math.round(root.targetSize * 0.15))
-      Rectangle {
-        width: Math.max(Commons.Style.space(2), Math.round(root.targetSize * 0.15))
-        height: Math.max(Commons.Style.space(2), Math.round(root.targetSize * 0.15))
-        radius: width / 2
-        color: Commons.Color.background
-      }
-      Rectangle {
-        width: Math.max(Commons.Style.space(2), Math.round(root.targetSize * 0.15))
-        height: Math.max(Commons.Style.space(2), Math.round(root.targetSize * 0.15))
-        radius: width / 2
-        color: Commons.Color.background
-      }
-    }
+    targetSize: root.targetSize
+    stateName: root.stateName
+    effectiveRequestedState: root.effectiveRequestedState
+    effectiveState: root.effectiveState
+    springScaleY: root.springScaleY
+    reducedMotion: root.reducedMotion
+    choreoTimings: root.choreoTimings
   }
 }

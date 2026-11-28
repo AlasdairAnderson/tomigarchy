@@ -170,11 +170,15 @@ ShellRoot {
       // onStateNameChanged does not clear the one-shot completed-turn sprite clip.
       Qt.callLater(function() {
         var realComp = Qt.createComponent(Qt.resolvedUrl("CompanionWidget.qml"));
-        var wReal = realComp.createObject(scene, { moduleName: "tomigarchy.companion" });
+        var wReal = realComp.createObject(scene, {
+          moduleName: "tomigarchy.companion",
+          snapshotPath: "",
+          selectedAvatarId: "test-completed-pack"
+        });
         if (!wReal) {
           harness.fail("Could not instantiate real CompanionWidget for SPEC-2 regression");
         } else {
-          wReal.activeAvatarManifest = {
+          var testCompletedManifest = {
             schemaVersion: 1,
             id: "test-completed-pack",
             name: "Test Pack",
@@ -189,6 +193,8 @@ ShellRoot {
               completed: { row: 3, frameCount: 2, fps: 40, loop: false }
             }
           };
+          wReal.availablePacks = [{ manifest: testCompletedManifest, isBundled: true }];
+          wReal.activeAvatarManifest = testCompletedManifest;
           wReal.detach();
           wReal.parseSnapshot(JSON.stringify(harness.makeSnap(1, "running", [
             harness.makeSubject("s-clip", "Clip Chat", { execution: "running" })

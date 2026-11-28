@@ -33,13 +33,7 @@ Item {
   signal stateSoundTriggered(string stateKey, bool exactOnly)
 
   function timing(key, fallback) {
-    if (choreo.timings && typeof choreo.timings === "object") {
-      var val = choreo.timings[key]
-      if (typeof val === "number" && isFinite(val) && val > 0) {
-        return Math.round(val)
-      }
-    }
-    return fallback
+    return Helpers.resolveTimingMs(choreo.timings, key, fallback)
   }
 
   function isExplicitSubState(name) {

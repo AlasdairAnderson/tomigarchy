@@ -28,6 +28,16 @@ function safeJsonParse(text, fallback) {
   }
 }
 
+function resolveTimingMs(timings, key, fallback) {
+  if (timings && typeof timings === "object") {
+    var val = timings[key];
+    if (typeof val === "number" && isFinite(val) && val > 0) {
+      return Math.round(val);
+    }
+  }
+  return fallback;
+}
+
 function extractBaseState(stateKey) {
   if (typeof stateKey !== "string") return "";
   var colonIdx = stateKey.indexOf(":");

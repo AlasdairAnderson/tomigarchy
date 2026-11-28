@@ -3,21 +3,198 @@
   "schemaVersion": 1,
   "id": "starter-sentinel",
   "name": "Tomigarchy Sentinel",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "author": "Tomigarchy",
   "license": "CC0-1.0",
-  "description": "Original pixel-art Tomigarchy sentinel with live state animations",
+  "description": "Original pixel-art Tomigarchy sentinel with live sub-state animations and detached poses",
   "spriteSheet": "sprites.png",
   "frameWidth": 32,
   "frameHeight": 32,
   "fps": 6,
+  "scalingMode": "pixel",
   "animations": {
-    "idle": { "row": 0, "frameCount": 4, "fps": 3, "loop": true },
-    "running": { "row": 1, "frameCount": 4, "fps": 6, "loop": true },
-    "attention": { "row": 2, "frameCount": 4, "fps": 5, "loop": true },
-    "unread_outcome": { "row": 3, "frameCount": 4, "fps": 4, "loop": true },
-    "unread": { "row": 3, "frameCount": 4, "fps": 4, "loop": true },
-    "failed": { "row": 4, "frameCount": 4, "fps": 3, "loop": true },
-    "stale": { "row": 5, "frameCount": 4, "fps": 2, "loop": true }
+    "idle": {
+      "row": 0,
+      "frameCount": 4,
+      "fps": 3,
+      "loop": true,
+      "loopDelayMs": 1800
+    },
+    "running": {
+      "row": 1,
+      "frameCount": 4,
+      "fps": 6,
+      "loop": true
+    },
+    "attention": {
+      "row": 2,
+      "frameCount": 4,
+      "fps": 5,
+      "loop": true
+    },
+    "unread_outcome": {
+      "row": 3,
+      "frameCount": 4,
+      "fps": 4,
+      "loop": true
+    },
+    "unread": {
+      "row": 3,
+      "frameCount": 4,
+      "fps": 4,
+      "loop": true
+    },
+    "failed": {
+      "row": 4,
+      "frameCount": 4,
+      "fps": 3,
+      "loop": true
+    },
+    "stale": {
+      "row": 5,
+      "frameCount": 4,
+      "fps": 2,
+      "loop": true
+    },
+    "idle:blink": {
+      "row": 6,
+      "frameCount": 4,
+      "frameDurations": [
+        70,
+        90,
+        70,
+        60
+      ],
+      "loop": false,
+      "next": "idle"
+    },
+    "idle:fidget": {
+      "row": 7,
+      "frameCount": 4,
+      "fps": 5,
+      "loop": false,
+      "next": "idle"
+    },
+    "idle:read": {
+      "row": 8,
+      "frameCount": 4,
+      "fps": 3,
+      "loop": true
+    },
+    "idle:sleep": {
+      "row": 9,
+      "frameCount": 4,
+      "fps": 2,
+      "loop": true,
+      "loopDelayMs": 400
+    },
+    "idle:wake": {
+      "row": 10,
+      "frameCount": 4,
+      "frameDurations": [
+        110,
+        90,
+        90,
+        120
+      ],
+      "loop": false,
+      "next": "idle"
+    },
+    "running:typing": {
+      "row": 11,
+      "frameCount": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "running:searching": {
+      "row": 12,
+      "frameCount": 4,
+      "fps": 6,
+      "loop": true
+    },
+    "running:pondering": {
+      "row": 13,
+      "frameCount": 4,
+      "fps": 4,
+      "loop": true
+    },
+    "attention:wave": {
+      "row": 14,
+      "frameCount": 4,
+      "fps": 6,
+      "loop": true
+    },
+    "attention:bounce": {
+      "row": 15,
+      "frameCount": 4,
+      "fps": 7,
+      "loop": true
+    },
+    "attention:tap_glass": {
+      "row": 16,
+      "frameCount": 4,
+      "frameDurations": [
+        140,
+        90,
+        140,
+        220
+      ],
+      "loop": true
+    },
+    "unread_outcome:celebrate": {
+      "row": 17,
+      "frameCount": 4,
+      "frameDurations": [
+        100,
+        110,
+        110,
+        140
+      ],
+      "loop": false,
+      "next": "unread_outcome"
+    },
+    "failed:dizzy": {
+      "row": 18,
+      "frameCount": 4,
+      "frameDurations": [
+        110,
+        110,
+        110,
+        140
+      ],
+      "loop": false,
+      "next": "failed"
+    },
+    "pet:drag": {
+      "row": 19,
+      "frameCount": 4,
+      "fps": 6,
+      "loop": true
+    },
+    "pet:fall": {
+      "row": 20,
+      "frameCount": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "pet:land": {
+      "row": 21,
+      "frameCount": 4,
+      "frameDurations": [
+        80,
+        110,
+        90,
+        80
+      ],
+      "loop": false,
+      "next": "idle"
+    },
+    "pet:walk": {
+      "row": 22,
+      "frameCount": 4,
+      "fps": 8,
+      "loop": true,
+      "flipX": false
+    }
   }
 }

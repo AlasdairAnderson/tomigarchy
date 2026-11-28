@@ -114,15 +114,12 @@ ShellRoot {
               if (customPreview.stateName !== st) {
                 harness.fail("Clicking preview chip '" + st + "' failed to update stateName=" + customPreview.stateName);
               }
-              // Note: custom-highres-pack uses starter's 6-row sprites.png; rows 0..5 resolve directly,
-              // while rows >= 6 cleanly fall back to idle (effectiveState, totalFrames, animLoop).
-              var expectIdleFallback = (st === "completed" || st === "dragging" || st === "waving" || st === "jumping" || st === "sleeping");
-              var expectedEffective = expectIdleFallback ? "idle" : st;
-              if (customPreview.effectiveState !== expectedEffective) {
-                harness.fail("Preview chip '" + st + "' expected effectiveState=" + expectedEffective + ", got " + customPreview.effectiveState);
+              // custom-highres-pack uses starter's 23-row sprites.png; rows 0..13 all resolve directly.
+              if (customPreview.effectiveState !== st) {
+                harness.fail("Preview chip '" + st + "' expected effectiveState=" + st + ", got " + customPreview.effectiveState);
               }
-              if (expectIdleFallback && customPreview.animLoop !== true) {
-                harness.fail("Out-of-bounds fallback for '" + st + "' must inherit idle animLoop=true");
+              if (st === "completed" && customPreview.animLoop !== false) {
+                harness.fail("Preview chip 'completed' must default to animLoop=false");
               }
             }
           }
