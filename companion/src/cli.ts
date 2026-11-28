@@ -361,6 +361,18 @@ export function decodeForkRequest(req: Record<string, unknown>): ForkThreadInput
     ...(title ? { title } : {}),
   };
 }
+
+export function decodeDismissRemediationRequest(req: Record<string, unknown>): {
+  readonly subjectKey: SubjectKey;
+  readonly requestId?: string;
+} {
+  const subjectKey = parseSubjectKeyFromRequest(req);
+  const requestId = readTrimmedString(req.requestId);
+  return {
+    subjectKey,
+    ...(requestId ? { requestId } : {}),
+  };
+}
 function readTrimmedString(value: unknown): string {
   return value == null ? "" : String(value).trim();
 }
@@ -879,6 +891,14 @@ export function createDaemonSocketServer(companion: ReturnType<typeof createComp
             const decoded = decodeForkRequest(req);
             return companion.dispatch({
               type: "fork",
+              ...decoded,
+            });
+          });
+        } else if (req.command === "dismissRemediation") {
+          await handleDispatch(() => {
+            const decoded = decodeDismissRemediationRequest(req);
+            return companion.dispatch({
+              type: "dismissRemediation",
               ...decoded,
             });
           });
@@ -1441,6 +1461,28 @@ export async function runCli(args: string[]): Promise<void> {
         ...(instanceId !== undefined ? { instanceId } : {}),
         ...(providerId !== undefined ? { providerId } : {}),
         ...(title !== undefined ? { title } : {}),
+      });
+      break;
+    }
+
+    case "dismiss-remediation": {
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy [companion] dismiss-remediation <subjectId> [--request-id=ID]",
+      );
+      let requestId: string | undefined;
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (!arg) continue;
+        if (arg.startsWith("--request-id=")) {
+          const val = arg.slice("--request-id=".length).trim();
+          if (val) requestId = val;
+        }
+      }
+      await executeSocketCommand(paths.socketPath, {
+        command: "dismissRemediation",
+        subjectId,
+        ...(requestId !== undefined ? { requestId } : {}),
       });
       break;
     }

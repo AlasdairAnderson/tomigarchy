@@ -927,6 +927,65 @@ function normalizeOneLineSummary(text, fallback) {
   return cleaned !== "" ? cleaned : String(fallback || "");
 }
 
+var ATTENTION_KIND_META = {
+  approval: {
+    kind: "approval",
+    liveTitle: "APPROVAL REQUIRED",
+    resolvedTitle: "RESOLVED APPROVAL",
+    fallbackSummary: "Approval required",
+    notificationPrefix: "Tomigarchy · Approval: "
+  },
+  answer: {
+    kind: "answer",
+    liveTitle: "QUESTION",
+    resolvedTitle: "RESOLVED QUESTION",
+    fallbackSummary: "Question waiting for answer",
+    notificationPrefix: "Tomigarchy · Question: "
+  },
+  remediation: {
+    kind: "remediation",
+    liveTitle: "RATE LIMIT REMEDIATION",
+    resolvedTitle: "RESOLVED REMEDIATION",
+    fallbackSummary: "Rate limit reached",
+    notificationPrefix: "Tomigarchy · Rate Limit: "
+  }
+};
+
+function attentionKindMeta(kind) {
+  return ATTENTION_KIND_META[kind] || ATTENTION_KIND_META.approval;
+}
+
+function parseRemediationChoice(choice, fallbackId) {
+  var id = choice && choice.id !== undefined && choice.id !== null
+    ? String(choice.id).trim()
+    : String(fallbackId || "").trim();
+  if (id === "") return null;
+  var isFork = (choice && choice.action === "fork") || id.indexOf("fork:") === 0;
+  return {
+    id: id,
+    label: normalizeOneLineSummary(choice && choice.label, id),
+    action: isFork ? "fork" : "wait",
+    style: choice && typeof choice.style === "string" ? choice.style : (isFork ? "accent" : "neutral"),
+    targetProviderId: choice && choice.targetProviderId ? String(choice.targetProviderId) : "",
+    targetInstanceId: choice && choice.targetInstanceId
+      ? String(choice.targetInstanceId)
+      : (isFork ? id.slice(5) : "")
+  };
+}
+
+function dispatchRemediationChoice(controller, subjectId, requestId, choice, fallbackId) {
+  if (!controller || !subjectId) return;
+  var parsed = parseRemediationChoice(choice, fallbackId);
+  if (!parsed) return;
+  if (parsed.action === "fork") {
+    if (typeof controller.forkSubject === "function") {
+      controller.forkSubject(subjectId, parsed.targetInstanceId, parsed.targetProviderId);
+    }
+  } else if (typeof controller.dismissRemediation === "function") {
+    controller.dismissRemediation(subjectId, requestId || "");
+  }
+}
+
 function buildBubbleChoices(attention) {
   if (!attention || typeof attention !== "object") return [];
   if (attention.kind === "approval") {
@@ -959,6 +1018,16 @@ function buildBubbleChoices(attention) {
       { id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" }
     ];
   }
+  if (attention.kind === "remediation") {
+    var remChoices = toList(attention.choices);
+    var bubbleChoices = [];
+    for (var r = 0; r < remChoices.length && bubbleChoices.length < 3; r++) {
+      var parsed = parseRemediationChoice(remChoices[r], "");
+      if (parsed) bubbleChoices.push(parsed);
+    }
+    bubbleChoices.push({ id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" });
+    return bubbleChoices;
+  }
   return [
     { id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" }
   ];
@@ -970,7 +1039,7 @@ function countDiscreteBubbleChoices(bubble) {
   var count = 0;
   for (var i = 0; i < choices.length; i++) {
     var c = choices[i];
-    if (c && (c.action === "approve" || c.action === "answer")) {
+    if (c && (c.action === "approve" || c.action === "answer" || c.action === "fork" || c.action === "wait")) {
       count += 1;
     }
   }
@@ -1199,10 +1268,10 @@ function collectLiveAttentionEvents(snapshot) {
       var opSummary = attn.operation
         ? (String(attn.operation) + (attn.resource ? (" on " + String(attn.resource)) : ""))
         : "";
-      var fallbackSummary = attn.kind === "answer" ? "Question waiting for answer" : "Approval required";
+      var kindMeta = attentionKindMeta(attn.kind);
       var summary = normalizeOneLineSummary(
         attn.prompt || attn.summary || attn.questionHeader || opSummary,
-        fallbackSummary
+        kindMeta.fallbackSummary
       );
       events.push({
         key: attentionEventKey(subj.id, attn.requestId),
@@ -1213,7 +1282,7 @@ function collectLiveAttentionEvents(snapshot) {
         requestId: String(attn.requestId),
         turnId: attn.turnId ? String(attn.turnId) : "",
         questionId: attn.questionId ? String(attn.questionId) : "",
-        attentionKind: attn.kind === "answer" ? "answer" : "approval",
+        attentionKind: kindMeta.kind,
         choices: buildBubbleChoices(attn)
       });
     }
@@ -1308,7 +1377,7 @@ function formatDesktopNotification(tier, event) {
   var titleText = event && event.title ? String(event.title) : "Chat";
   var summaryText = event && event.summary ? String(event.summary) : "";
   if (tier === "attention") {
-    var prefix = event && event.attentionKind === "answer" ? "Tomigarchy · Question: " : "Tomigarchy · Approval: ";
+    var prefix = attentionKindMeta(event && event.attentionKind).notificationPrefix;
     return {
       urgency: "normal",
       title: prefix + titleText,

@@ -13,7 +13,7 @@ export type SubjectFreshness = "current" | "stale" | "unknown";
 export type SubjectExecution = "running" | "idle" | "unknown";
 export type SubjectActivityHint = "typing" | "searching" | "pondering";
 export type TurnResult = "completed" | "failed" | "interrupted";
-export type AttentionKind = "approval" | "answer";
+export type AttentionKind = "approval" | "answer" | "remediation";
 export type SubjectCapability =
   | "acknowledge"
   | "prompt"
@@ -28,6 +28,10 @@ export type PromptDeliveryMode = "steer" | "queue";
 export interface AttentionChoice {
   readonly id: string;
   readonly label: string;
+  readonly style?: "accent" | "urgent" | "neutral";
+  readonly action?: "wait" | "fork";
+  readonly targetProviderId?: string;
+  readonly targetInstanceId?: string;
 }
 
 export interface AttentionRequest {
@@ -44,6 +48,7 @@ export interface AttentionRequest {
   readonly choices?: ReadonlyArray<AttentionChoice>;
   readonly questionId?: string;
   readonly questionHeader?: string;
+  readonly rateLimitResetAt?: string;
 }
 
 export interface UnreadOutcome {
@@ -285,7 +290,12 @@ export type SubjectCommand =
     }
   | (ForkThreadInput & {
       readonly type: "fork";
-    });
+    })
+  | {
+      readonly type: "dismissRemediation";
+      readonly subjectKey: SubjectKey;
+      readonly requestId?: string;
+    };
 
 export interface ProviderTarget {
   readonly providerId: string;
@@ -365,6 +375,7 @@ export type CompanionCommandResult =
   | { readonly type: "started"; readonly subjectKey: SubjectKey }
   | { readonly type: "resumed"; readonly subjectId: string }
   | { readonly type: "forked"; readonly subjectId: string; readonly subjectKey: SubjectKey }
+  | { readonly type: "remediation_dismissed"; readonly subjectId: string; readonly requestId: string }
   | (ProviderTarget & {
       readonly type: "provider_configured";
       readonly setupMode: CompanionProviderSetupMode;

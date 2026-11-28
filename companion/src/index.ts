@@ -148,6 +148,8 @@ export {
   createDaemonSocketServer,
   decodeAnswerRequest,
   decodeApproveRequest,
+  decodeDismissRemediationRequest,
+  decodeForkRequest,
   decodeMutateProviderInstanceRequest,
   decodeGetDetailRequest,
   decodeGetHistoryRequest,

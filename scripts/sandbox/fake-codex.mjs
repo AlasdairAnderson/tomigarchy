@@ -160,6 +160,12 @@ function resolveTurnSpec(promptText, index) {
       ],
     };
   }
+  if (/\[rate_limit\]/i.test(promptText)) {
+    return {
+      mode: "rate_limit",
+      delayMs: 60000,
+    };
+  }
   if (/\[slow\]/i.test(promptText)) {
     return {
       mode: "slow",
@@ -256,6 +262,34 @@ function startTurnBehavior(threadId, turn, promptText, spec) {
         ],
       },
     });
+    return;
+  }
+
+  if (mode === "rate_limit") {
+    const resetAtSec =
+      typeof spec.resetsAt === "number"
+        ? spec.resetsAt
+        : Math.floor(Date.parse("2099-06-01T15:00:00.000Z") / 1000);
+    write({
+      jsonrpc: "2.0",
+      method: "account/rateLimits/updated",
+      params: {
+        rateLimits: {
+          limitId: "codex",
+          rateLimitReachedType: "rate_limit_reached",
+          primary: {
+            usedPercent: 100,
+            resetsAt: resetAtSec,
+            windowDurationMins: 300,
+          },
+        },
+      },
+    });
+    const delayMs = typeof spec.delayMs === "number" ? spec.delayMs : 60000;
+    state.timer = setTimeout(() => {
+      emitAssistantMessage(threadId, turn.id, spec.reply || `Completed after rate limit: ${promptText}`);
+      finishTurn(threadId, "completed");
+    }, delayMs);
     return;
   }
 
@@ -385,7 +419,19 @@ rl.on("line", (line) => {
   }
 
   if (method === "account/rateLimits/read") {
-    write({ id, result: { rateLimits: null } });
+    if (scenario.account && scenario.account.type === "chatgpt") {
+      write({
+        id,
+        result: {
+          rateLimits: {
+            limitId: "codex",
+            primary: { usedPercent: 0, windowDurationMins: 300 },
+          },
+        },
+      });
+    } else {
+      write({ id, result: { rateLimits: null } });
+    }
     return;
   }
 

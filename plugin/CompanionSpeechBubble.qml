@@ -127,6 +127,14 @@ FocusScope {
           root.bubble.questionId || ""
         )
       }
+    } else if (choice.action === "fork" || choice.action === "wait") {
+      Helpers.dispatchRemediationChoice(
+        root.controller,
+        root.subjectId,
+        root.bubble.requestId || "",
+        choice,
+        choice.id || ""
+      )
     } else if (choice.action === "open_chat") {
       root.bubbleClicked(root.subjectId, root.bubbleKey)
     }
