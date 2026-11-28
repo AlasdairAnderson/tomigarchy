@@ -4,25 +4,25 @@
 
 # Tomigarchy
 
-A native Linux / Omarchy desktop companion for coding agents, featuring a dual-surface Quickshell UI (docked Omarchy bar widget and detachable transparent desktop pet) running above an **upstream-tracked headless T3 Code engine** (`vendor/t3code`).
+A native Linux / Omarchy desktop character and multi-chat steering surface for coding agents, featuring a dual-surface Quickshell UI (**Docked Tomigarchy** in the Omarchy panel and **Detached Tomigarchy** on the desktop) running above an **upstream-tracked headless T3 Code engine** (`vendor/t3code`).
 
-Architectural authority is established by [ADR-0005](docs/adr/0005-t3code-engine-orchestration-and-omarchy-companion.md), superseding ADR-0001, ADR-0002, and ADR-0003, and operationalizing ADR-0004.
+Architectural authority is established by [ADR-0005](docs/adr/0005-t3code-engine-orchestration-and-omarchy-companion.md), [ADR-0006](docs/adr/0006-claude-code-and-multi-account-management.md), and [ADR-0007](docs/adr/0007-mid-turn-steering-stop-and-tomigarchy-vocabulary.md), superseding ADR-0001, ADR-0002, and ADR-0003, and operationalizing ADR-0004.
 
 ---
 
-## Architecture Overview (ADR-0005)
+## Architecture Overview (ADR-0005 / ADR-0007)
 
 Tomigarchy divides responsibilities cleanly across three layers:
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                 Omarchy Presentation Plugin                 │
-│              (Native Quickshell Bar & Desktop Pet)          │
+│           (Docked Tomigarchy & Detached Tomigarchy)         │
 └──────────────────────────────┬──────────────────────────────┘
                                │ Reads snapshot.json
                                │ Sends socket commands
 ┌──────────────────────────────▼──────────────────────────────┐
-│                    Tomigarchy Companion                     │
+│                      Tomigarchy Daemon                      │
 │                  (@tomigarchy/companion)                    │
 │   • Presentation Aggregator    • Priority State Machine     │
 │   • Strict Turn & Action Gate  • Avatar Pack Resolver       │
@@ -39,22 +39,22 @@ Tomigarchy divides responsibilities cleanly across three layers:
 
 1. **Headless T3 Code Engine (`vendor/t3code/`)**:
    - The authoritative orchestration engine (MIT-licensed from `pingdotgg/t3code`, trimmed of Electron/React/mobile apps).
-   - Manages threads, workspaces, turns, provider instances (Codex, etc.), and runtime requests (`user_input` questions and permission approvals).
+   - Manages threads, workspaces, turns, provider instances (Codex, Claude Code, etc.), and runtime requests (`user_input` questions and permission approvals).
    - Upstream vendor seam remains **100% clean and unpatched**.
-2. **Companion Aggregator (`companion/`)**:
+2. **Tomigarchy Daemon (`companion/`)**:
    - Headless background daemon (`@tomigarchy/companion`).
-   - Connects to the T3 engine via Effect RPC / WebSocket, projects live thread states into an atomic presentation `snapshot.json`, and routes UI commands (`start`, `prompt`, `approve`, `answer`, `resume`, `auth`) back to the engine.
+   - Connects to the T3 engine via Effect RPC / WebSocket, projects live thread states into an atomic presentation `snapshot.json`, and routes UI commands (`start`, `prompt`, `stop`, `approve`, `answer`, `resume`, `auth`) back to the engine.
    - Enforces strict capability gating and turn binding. Decouples permission approvals (`approve`) and user-input questions (`answer`), binding responses to question schema keys.
    - Uses Tomigarchy's private XDG paths (`~/.config/tomigarchy/`, `~/.local/state/tomigarchy/`, `~/.local/share/tomigarchy/`, `$XDG_RUNTIME_DIR/tomigarchy/`) with `0700` directory and `0600` socket permissions.
 3. **Omarchy Presentation Plugin (`plugin/`)**:
    - Native Quickshell plugin for Omarchy.
    - Dual-surface experience:
-     - **Docked Bar Mode**: Avatar and state badge embedded in the Omarchy top panel.
-     - **Detachable Desktop Pet**: Transparent, borderless layer-shell window displaying the animated avatar freely positioned and draggable on the desktop. Clicking opens the companion card overlay; double-clicking or clicking "dock" returns it to the panel.
+     - **Docked Tomigarchy**: Avatar and state badge embedded in the Omarchy top panel.
+     - **Detached Tomigarchy**: Transparent, borderless layer-shell window displaying the animated character freely positioned and draggable on the desktop. Clicking opens the Tomigarchy card overlay; double-clicking or clicking "Dock" returns it to the panel.
    - Priority state animations: `attention` > `failed` > `unread_outcome` > `running` > `idle` (or `stale`).
 
 ### Retired Legacy Seams
-Foreign terminal window-focus jumping (`focus` capability), window-address tracking, and external CLI hook tracking from earlier explorations are completely retired. Thread capabilities are strictly: `acknowledge`, `prompt`, `approve`, `answer`, `start`, and `resume`. (The earlier Python stdio bridge remains solely as an archival reference).
+Foreign terminal window-focus jumping (`focus` capability), window-address tracking, and external CLI hook tracking from earlier explorations are completely retired. Thread capabilities are strictly: `acknowledge`, `prompt`, `stop`, `approve`, `answer`, `start`, and `resume`. (The earlier Python stdio bridge remains solely as an archival reference).
 
 ---
 
@@ -113,7 +113,7 @@ To uninstall and cleanly remove all components:
 
 ### 3. Systemd Background Service
 
-The companion runs as a systemd user service (`packaging/systemd/user/tomigarchy-companion.service`), binding to `$XDG_RUNTIME_DIR/tomigarchy/companion.sock` and writing `$XDG_STATE_HOME/tomigarchy/snapshot.json`:
+The Tomigarchy Daemon runs as a systemd user service (`packaging/systemd/user/tomigarchy-companion.service`), binding to `$XDG_RUNTIME_DIR/tomigarchy/companion.sock` and writing `$XDG_STATE_HOME/tomigarchy/snapshot.json`:
 
 ```bash
 # Start / stop / restart / check status via CLI
@@ -126,13 +126,13 @@ tomigarchy service stop
 systemctl --user status tomigarchy-companion.service
 ```
 
-### 4. Dual-Surface Companion Usage
+### 4. Dual-Surface Tomigarchy Usage
 
-- **Bar Widget**: The companion lives in the Omarchy bar. The avatar animates based on active thread priority, and the badge indicates unread turns or pending requests. Clicking opens the tray drawer for thread creation, prompt dispatch, approvals, and question answering.
-- **Detach to Desktop Pet**: Click "Detach" in the drawer header. The avatar tears off into a transparent, borderless layer-shell pet on your desktop. Drag it anywhere.
-- **Interact with Pet**:
-  - **Single Click**: Opens the attention and thread card overlay at the pet's position.
-  - **Double Click** or **Click "Dock"**: Re-docks the avatar back to the Omarchy panel.
+- **Docked Tomigarchy**: Tomigarchy lives in the Omarchy panel. The avatar animates based on active chat priority, and the badge indicates unread outcomes or pending attention requests. Clicking opens the card for starting chats, steering or queueing follow-ups, stopping running turns, approving permissions, and answering questions.
+- **Detached Tomigarchy**: Click "Detach to Desktop" in the card header. Tomigarchy detaches into a transparent, borderless layer-shell character on your desktop. Drag it anywhere.
+- **Interact with Detached Tomigarchy**:
+  - **Single Click**: Opens the active-chat card overlay anchored to Tomigarchy.
+  - **Double Click** or **Click "Dock to Bar"**: Returns Tomigarchy to the Omarchy panel.
 
 ### 5. Global Hotkey (Hyprland)
 
@@ -208,7 +208,7 @@ Each avatar pack directory contains:
   "version": "1.0.0",
   "author": "Tomigarchy Team",
   "license": "MIT",
-  "description": "Default pixel companion for Omarchy",
+  "description": "Default pixel character for Omarchy",
   "spriteSheet": "sprites.png",
   "frameWidth": 32,
   "frameHeight": 32,
@@ -256,7 +256,7 @@ Each avatar pack directory contains:
 
 ### Animation States & Priority Hierarchy
 
-The companion evaluates all watched threads and animates the highest priority state:
+Tomigarchy evaluates all watched threads and animates the highest priority state:
 1. **`attention`**: A thread has a pending permission approval or question waiting for user interaction.
 2. **`failed`**: A thread encountered a fatal execution or tool failure.
 3. **`unread_outcome`**: A thread completed work that has not yet been acknowledged by the user.
