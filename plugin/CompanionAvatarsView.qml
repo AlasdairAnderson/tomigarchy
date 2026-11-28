@@ -105,6 +105,20 @@ Item {
       }
     }
 
+    // ---------------------------------- Tomigarchy Builder (+ Generate New Tomigarchy)
+    CompanionAvatarBuilder {
+      id: avatarBuilder
+      width: parent.width
+      uiFont: root.uiFont
+      onGenerateRequested: function(payload, onResult) {
+        if (root.controller && typeof root.controller.generateAvatarPack === "function") {
+          root.controller.generateAvatarPack(payload, onResult)
+        } else if (typeof onResult === "function") {
+          onResult(false, "Avatar builder unavailable")
+        }
+      }
+    }
+
     // ---------------------------------- Installed & User Avatar Packs Gallery
     Column {
       width: parent.width
@@ -184,7 +198,7 @@ Item {
         Text {
           width: parent.width
           wrapMode: Text.WordWrap
-          text: "Custom packs placed in ~/.local/share/tomigarchy/avatars/ appear here automatically. Preview states live on any card before selecting."
+          text: "Generated and custom packs in ~/.local/share/tomigarchy/avatars/ hot-reload automatically as builder turns settle. Preview states live on any card before selecting."
           color: Commons.Color.muted
           font.family: root.uiFont
           font.pixelSize: Commons.Style.font.caption

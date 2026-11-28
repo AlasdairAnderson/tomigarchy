@@ -120,10 +120,26 @@ Panel {
   property string historicalSearchQuery: ""
   property int _historicalRequestSeq: 0
 
-  // Avatar pack inventory
-  property var availablePacks: []
-  property string selectedAvatarId: "starter-sentinel"
-  property var activeAvatarManifest: null
+  // Avatar pack inventory & live hot-reload registry
+  property alias availablePacks: avatarRegistry.availablePacks
+  property alias selectedAvatarId: avatarRegistry.selectedAvatarId
+  property alias activeAvatarManifest: avatarRegistry.activeAvatarManifest
+  property int _lastSnapshotRunningCount: 0
+
+  CompanionAvatarRegistry {
+    id: avatarRegistry
+    userAvatarsDir: root.userAvatarsDir
+    pluginSourceDir: root.pluginSourceDir
+    runCliJsonFn: root.runCliJson
+    onSettingsSaveNeeded: function(immediate) {
+      if (immediate) {
+        settingsSaveDebounceTimer.stop()
+        root.performSaveSettings()
+      } else {
+        root.saveSettings()
+      }
+    }
+  }
 
   // Dual surface & user settings state (Docked bar mode vs Detached desktop pet mode)
   readonly property var externalToolKeys: ["terminalCommand", "editorCommand", "fileManagerCommand", "diffCommand"]
@@ -239,6 +255,7 @@ Panel {
       snapshotView.reload()
       settingsView.reload()
       root.probeDesktopDnd()
+      root.checkUserPacksHotReload(false)
     }
   }
 
@@ -744,6 +761,9 @@ Panel {
     }
 
     // Route newly arrived failed / completed turn outcomes
+    if (newOutcomeKeys.length > 0) {
+      root.checkUserPacksHotReload(false)
+    }
     for (var no = 0; no < unreadOutcomeEvents.length; no++) {
       var outEv = unreadOutcomeEvents[no]
       if (newOutcomeSet[outEv.key] !== true) continue
@@ -804,12 +824,20 @@ Panel {
       return
     }
     var prevRevision = root.snapshot && typeof root.snapshot.revision === "number" ? root.snapshot.revision : -1
+    var nextRunningCount = (data.aggregate && data.aggregate.counts && typeof data.aggregate.counts.running === "number")
+      ? data.aggregate.counts.running
+      : 0
+    var turnSettled = data.revision !== prevRevision && nextRunningCount < root._lastSnapshotRunningCount
+    root._lastSnapshotRunningCount = nextRunningCount
     root.companionActivityHint = Helpers.resolveActivityHint(data)
     root.companionState = Helpers.resolveCompanionState(data)
     root.companionSummary = Helpers.statusSummary(data)
     root.snapshot = data
     if (root.selectedChatId !== "" && data.revision !== prevRevision) {
       refreshOpenChatHistory()
+    }
+    if (turnSettled) {
+      root.checkUserPacksHotReload(false)
     }
   }
 
@@ -948,177 +976,12 @@ Panel {
     saveSettings()
   }
 
-  function selectAvatarPack(packId) {
-    root.selectedAvatarId = packId
-    root.refreshActiveAvatar()
-    saveSettings()
-  }
-
-  function refreshActiveAvatar() {
-    for (var i = 0; i < availablePacks.length; i++) {
-      if (availablePacks[i].manifest.id === root.selectedAvatarId) {
-        root.activeAvatarManifest = availablePacks[i].manifest
-        return
-      }
-    }
-    // Prefer bundled starter-sentinel fallback before first available pack
-    for (var j = 0; j < availablePacks.length; j++) {
-      if (availablePacks[j].manifest.id === Helpers.DEFAULT_FALLBACK_AVATAR_ID) {
-        root.activeAvatarManifest = availablePacks[j].manifest
-        return
-      }
-    }
-    if (availablePacks.length > 0) {
-      root.activeAvatarManifest = availablePacks[0].manifest
-    }
-  }
-
-  function deleteAvatarPack(packId) {
-    if (typeof packId !== "string" || packId.trim() === "" || packId === Helpers.DEFAULT_FALLBACK_AVATAR_ID) {
-      return false
-    }
-    var targetPack = null
-    for (var i = 0; i < root.availablePacks.length; i++) {
-      var entry = root.availablePacks[i]
-      if (entry && entry.manifest && entry.manifest.id === packId) {
-        targetPack = entry
-        break
-      }
-    }
-    if (!targetPack || targetPack.isBundled === true) {
-      return false
-    }
-
-    runCliJson("delete-avatar-pack", ["avatars", "delete", packId], function(code, parsed) {
-      if (code !== 0 || !parsed || parsed.deleted !== true) {
-        return
-      }
-      var fallbackId = (typeof parsed.fallbackAvatarId === "string" && parsed.fallbackAvatarId !== "")
-        ? parsed.fallbackAvatarId
-        : Helpers.DEFAULT_FALLBACK_AVATAR_ID
-
-      var nextList = []
-      for (var k = 0; k < root.availablePacks.length; k++) {
-        var cur = root.availablePacks[k]
-        if (!cur || !cur.manifest || cur.manifest.id !== packId) {
-          nextList.push(cur)
-        }
-      }
-      root.availablePacks = nextList
-
-      if (root.selectedAvatarId === packId) {
-        root.selectedAvatarId = fallbackId
-        root.refreshActiveAvatar()
-        settingsSaveDebounceTimer.stop()
-        performSaveSettings()
-      } else {
-        root.refreshActiveAvatar()
-      }
-    })
-    return true
-  }
-
-  function loadBundledStarter() {
-    var starterDir = root.pluginSourceDir + "/avatars/starter"
-    loadManifestFromDir(starterDir, true)
-  }
-
-  function verifyPackSoundsAndAdd(dirPath, validated, isBundled) {
-    if (!validated.sounds || Object.keys(validated.sounds).length === 0) {
-      addPack(validated, isBundled)
-      return
-    }
-    var keys = Object.keys(validated.sounds)
-    var paths = []
-    for (var i = 0; i < keys.length; i++) {
-      paths.push(validated.sounds[keys[i]])
-    }
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
-    proc.stdout = collector
-    var script = 'BASE=$(readlink -f -- "$1" 2>/dev/null || true); shift; for f in "$@"; do ' +
-      'if [[ -n "$BASE" && -f "$f" ]]; then REAL=$(readlink -f -- "$f" 2>/dev/null || true); ' +
-      'case "$REAL" in "$BASE"/*) SZ=$(stat -c %s -- "$REAL" 2>/dev/null || echo 999999); ' +
-      'if [[ "$SZ" -le ' + Helpers.MAX_AVATAR_SOUND_BYTES + ' ]]; then echo "1"; else echo "0"; fi ;; ' +
-      '*) echo "0" ;; esac; else echo "0"; fi; done'
-    proc.command = ["bash", "-c", script, "verify", dirPath].concat(paths)
-    proc.onExited.connect(function(code) {
-      var allValid = false
-      if (code === 0 && collector.text) {
-        var lines = String(collector.text).trim().split("\n")
-        if (lines.length === keys.length) {
-          allValid = true
-          for (var j = 0; j < keys.length; j++) {
-            if (!lines[j] || lines[j].trim() !== "1") {
-              allValid = false
-              break
-            }
-          }
-        }
-      }
-      if (allValid) {
-        addPack(validated, isBundled)
-      }
-      proc.destroy()
-    })
-    proc.running = true
-  }
-
-  function loadManifestFromDir(dirPath, isBundled) {
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
-    proc.stdout = collector
-    proc.command = ["cat", dirPath + "/avatar.json"]
-    proc.onExited.connect(function(code) {
-      if (code === 0 && collector.text) {
-        var raw = Helpers.safeJsonParse(collector.text, null)
-        var validated = Helpers.validateManifest(raw, dirPath)
-        if (validated) {
-          verifyPackSoundsAndAdd(dirPath, validated, isBundled)
-        }
-      }
-      proc.destroy()
-    })
-    proc.running = true
-  }
-
-  function addPack(manifest, isBundled) {
-    var list = root.availablePacks.slice()
-    var effectiveBundled = Boolean(isBundled === true || manifest.id === Helpers.DEFAULT_FALLBACK_AVATAR_ID)
-    for (var i = 0; i < list.length; i++) {
-      if (list[i].manifest.id === manifest.id) {
-        list[i] = { manifest: manifest, isBundled: Boolean(effectiveBundled || list[i].isBundled === true) }
-        root.availablePacks = list
-        refreshActiveAvatar()
-        return
-      }
-    }
-    list.push({ manifest: manifest, isBundled: effectiveBundled })
-    root.availablePacks = list
-    refreshActiveAvatar()
-  }
-
-  Process {
-    id: userPackScanner
-    command: [
-      "bash", "-c",
-      "mkdir -m 700 -p \"$0\" 2>/dev/null; for d in \"$0\"/*/; do [[ -f \"$d/avatar.json\" ]] && printf '%s\\n' \"${d%/}\"; done; true",
-      root.userAvatarsDir
-    ]
-    stdout: SplitParser {
-      onRead: function(line) {
-        var dir = String(line || "").trim()
-        if (dir !== "") {
-          loadManifestFromDir(dir, false)
-        }
-      }
-    }
-  }
-
-  function scanUserPacks() {
-    loadBundledStarter()
-    userPackScanner.running = true
-  }
+  function selectAvatarPack(packId) { avatarRegistry.selectAvatarPack(packId) }
+  function refreshActiveAvatar() { avatarRegistry.refreshActiveAvatar() }
+  function deleteAvatarPack(packId) { return avatarRegistry.deleteAvatarPack(packId) }
+  function addPack(manifest, isBundled) { avatarRegistry.addPack(manifest, isBundled) }
+  function checkUserPacksHotReload(forceRescan) { avatarRegistry.checkUserPacksHotReload(forceRescan) }
+  function scanUserPacks() { avatarRegistry.scanUserPacks() }
 
   property int _settingsSaveSeq: 0
   property int _settingsSavedSeq: 0
@@ -1657,6 +1520,75 @@ Panel {
     }
 
     dispatchCliWithResult("start", args, "Could not start chat", onResult)
+  }
+
+  function generateAvatarPack(options, onResult) {
+    var opts = options && typeof options === "object" ? options : {}
+    var prompt = opts.prompt ? String(opts.prompt).trim() : ""
+    if (prompt === "") {
+      if (typeof onResult === "function") {
+        onResult(false, "Describe your Tomigarchy character before generating.")
+      }
+      return
+    }
+    var args = ["avatars", "generate", "--prompt=" + prompt]
+    if (opts.displayName && String(opts.displayName).trim() !== "") {
+      args.push("--name=" + String(opts.displayName).trim())
+    }
+    if (opts.preset && String(opts.preset).trim() !== "") {
+      args.push("--preset=" + String(opts.preset).trim())
+    }
+    if (opts.artStyle && String(opts.artStyle).trim() !== "") {
+      args.push("--art-style=" + String(opts.artStyle).trim())
+    }
+    if (opts.frameWidth !== undefined && opts.frameWidth !== null && Number(opts.frameWidth) > 0) {
+      args.push("--frame-width=" + String(opts.frameWidth))
+    }
+    if (opts.frameHeight !== undefined && opts.frameHeight !== null && Number(opts.frameHeight) > 0) {
+      args.push("--frame-height=" + String(opts.frameHeight))
+    }
+    if (opts.fps !== undefined && opts.fps !== null && Number(opts.fps) > 0) {
+      args.push("--fps=" + String(opts.fps))
+    }
+    if (opts.rowSet && String(opts.rowSet).trim() !== "") {
+      args.push("--row-set=" + String(opts.rowSet).trim())
+    }
+    if (opts.seedFromOmarchyTheme === true) {
+      args.push("--seed-theme")
+      if (opts.themePalette && typeof opts.themePalette === "object") {
+        args.push("--theme-palette=" + JSON.stringify(opts.themePalette))
+      }
+    }
+
+    runCliJson("avatar-generate", args, function(code, parsed) {
+      var ok = Boolean(code === 0 && parsed && parsed.ok === true && parsed.result)
+      if (!ok) {
+        var errMsg = formatUiError(
+          parsed && parsed.error ? parsed.error : "",
+          "Could not start Tomigarchy Builder chat"
+        )
+        if (typeof onResult === "function") {
+          onResult(false, errMsg)
+        }
+        return
+      }
+      var res = parsed.result
+      var subjectId = typeof res.subjectId === "string" ? res.subjectId.trim() : ""
+      if (!subjectId && res.subjectKey && typeof res.subjectKey === "object") {
+        var k = res.subjectKey
+        if (k.environmentId && k.kind && k.providerId && k.providerInstanceId && k.nativeId) {
+          subjectId = k.environmentId + ":" + k.kind + ":" + k.providerId + ":" + k.providerInstanceId + ":" + k.nativeId
+        }
+      }
+      snapshotView.reload()
+      if (subjectId !== "") {
+        root.selectSubject(subjectId)
+      }
+      root.checkUserPacksHotReload(false)
+      if (typeof onResult === "function") {
+        onResult(true, "")
+      }
+    })
   }
 
   function runHistoricalQuery(subcmd, query, onSuccess, fallbackError) {
