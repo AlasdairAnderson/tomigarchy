@@ -39,12 +39,19 @@ user service into Omarchy.
 Options:
   --install, -i     Install and register plugin, binaries, avatars, and service (default)
   --uninstall, -u   Remove plugin registration, systemd service, and binary links
-  --enable, -e      Enable Omarchy bar widget
-  --disable, -d     Disable Omarchy bar widget
+  --enable, -e      Install plugin and service, enable Omarchy bar widget, and enable/start service
+  --disable, -d     Disable Omarchy bar widget and stop/disable background service
   --status, -s      Check installation and runtime status
   --validate, -v    Validate plugin manifest and structure against Omarchy schema
   --help, -h        Show this help message
 HELP
+}
+
+has_user_systemd() {
+  command -v systemctl >/dev/null 2>&1 && (
+    systemctl --user show-environment >/dev/null 2>&1 ||
+    systemctl --user is-system-running >/dev/null 2>&1
+  )
 }
 
 validate_plugin() {
@@ -107,7 +114,7 @@ install_plugin() {
   fi
 
   # Reload systemd if available
-  if systemctl --user is-system-running >/dev/null 2>&1 || systemctl --user status >/dev/null 2>&1; then
+  if has_user_systemd; then
     systemctl --user daemon-reload || true
     echo "  ✓ Reloaded systemd user daemon"
   fi
@@ -190,10 +197,20 @@ uninstall_plugin() {
 }
 
 enable_plugin() {
+  install_plugin
+
   # Enable Omarchy plugin in the bar
   if command -v omarchy-plugin-enable >/dev/null 2>&1; then
     omarchy-plugin-enable "tomigarchy.companion" --section right 2>/dev/null || omarchy-plugin-enable "tomigarchy.companion" 2>/dev/null || true
     echo "  ✓ Enabled plugin in Omarchy bar"
+  fi
+
+  # Enable and start systemd user service when a user systemd session is available
+  if has_user_systemd; then
+    systemctl --user enable --now "$SERVICE_NAME"
+    echo "  ✓ Enabled and started $SERVICE_NAME"
+  else
+    echo "  ! User systemd session unavailable; skipping $SERVICE_NAME enable/start"
   fi
 }
 
@@ -201,6 +218,13 @@ disable_plugin() {
   if command -v omarchy-plugin-disable >/dev/null 2>&1; then
     omarchy-plugin-disable "tomigarchy.companion" 2>/dev/null || true
     echo "  ✓ Disabled plugin in Omarchy bar"
+  fi
+
+  if has_user_systemd; then
+    systemctl --user disable --now "$SERVICE_NAME" 2>/dev/null || true
+    echo "  ✓ Stopped and disabled $SERVICE_NAME"
+  else
+    echo "  ! User systemd session unavailable; skipping $SERVICE_NAME stop/disable"
   fi
 }
 
