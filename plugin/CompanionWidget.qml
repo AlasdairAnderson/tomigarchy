@@ -15,6 +15,9 @@ Panel {
   ipcTarget: "tomigarchy.companion"
   manageIpc: false
 
+  implicitWidth: button.implicitWidth
+  implicitHeight: button.implicitHeight
+
   readonly property string homeDir: Quickshell.env("HOME") || "/home"
   readonly property string xdgStateHome: Quickshell.env("XDG_STATE_HOME") || (homeDir + "/.local/state")
   readonly property string xdgDataHome: Quickshell.env("XDG_DATA_HOME") || (homeDir + "/.local/share")
@@ -164,6 +167,8 @@ Panel {
   property var petScreen: root.screen || (root.bar ? root.bar.screen : null) || (Quickshell.screens && Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
   readonly property alias petWindowItem: petLoader.item
   readonly property alias barButtonRef: button
+  readonly property alias barAvatarRef: barAvatar
+  readonly property alias barBadgeRef: barBadge
   readonly property alias dockedQuickMenuRef: dockedQuickMenu
 
   onContextMenuOpenChanged: {
@@ -1687,6 +1692,13 @@ Panel {
     objectName: "dockedBarButton"
     anchors.fill: parent
     bar: root.bar
+    labelVisible: false
+    readonly property int slotSize: Math.max(
+      Commons.Style.bar.iconSlot,
+      barAvatar.targetSize + Commons.Style.space(6)
+    )
+    fixedWidth: vertical ? -1 : slotSize
+    fixedHeight: vertical ? slotSize : -1
     tooltipText: (root.detached ? "Detached Tomigarchy · " : "Docked Tomigarchy · ") + root.companionSummary
     hasVisualContent: true
 
@@ -1712,12 +1724,13 @@ Panel {
 
     CompanionAvatar {
       id: barAvatar
+      objectName: "dockedBarAvatar"
       anchors.centerIn: parent
       manifest: root.activeAvatarManifest
       stateName: root.companionState
       activityHint: root.companionActivityHint
       reducedMotion: root.reducedMotion
-      targetSize: root.bar && root.bar.vertical ? Commons.Style.space(24) : Commons.Style.space(26)
+      targetSize: Math.max(1, Math.min(button.barSize, button.vertical ? Commons.Style.space(24) : Commons.Style.space(26)))
       opacity: root.detached ? 0.35 : 1.0
       onStateSoundTriggered: function(stateKey, exactOnly) {
         root.playAvatarStateSound(stateKey, exactOnly)
@@ -1726,6 +1739,8 @@ Panel {
 
     // Badge showing unread count or detached status
     CompanionBadge {
+      id: barBadge
+      objectName: "dockedBarBadge"
       anchors.top: parent.top
       anchors.right: parent.right
       anchors.topMargin: Commons.Style.space(2)
