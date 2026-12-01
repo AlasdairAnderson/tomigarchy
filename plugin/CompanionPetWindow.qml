@@ -129,16 +129,22 @@ PanelWindow {
   readonly property int leftBarOffset: Physics.resolveBarThickness(controller ? controller.bar : null, activeScreenName, "left", fallbackBarH, fallbackBarV)
   readonly property int rightBarOffset: Physics.resolveBarThickness(controller ? controller.bar : null, activeScreenName, "right", fallbackBarH, fallbackBarV)
 
-  readonly property real leftEdgeX: Math.max(0, leftBarOffset)
-  readonly property real rightEdgeX: Math.max(leftEdgeX, petWindow.width - petWindow.petSize - Math.max(0, rightBarOffset))
-  readonly property real topEdgeY: Math.max(0, topBarOffset)
-  readonly property real floorY: Math.max(topEdgeY, petWindow.height - petWindow.petSize - Math.max(0, bottomBarOffset))
-  readonly property var petBounds: ({
-    left: leftEdgeX,
-    right: rightEdgeX,
-    top: topEdgeY,
-    bottom: floorY
+  readonly property var barOffsets: ({
+    left: leftBarOffset,
+    right: rightBarOffset,
+    top: topBarOffset,
+    bottom: bottomBarOffset
   })
+  readonly property var petBounds: Physics.computePetBounds(
+    petWindow.width,
+    petWindow.height,
+    petWindow.petSize,
+    barOffsets
+  )
+  readonly property real leftEdgeX: petBounds.left
+  readonly property real rightEdgeX: petBounds.right
+  readonly property real topEdgeY: petBounds.top
+  readonly property real floorY: petBounds.bottom
 
   // Physics simulation state
   property string petPoseOverride: ""
@@ -150,6 +156,10 @@ PanelWindow {
   property real strollTargetX: 0
   property bool isDraggingPet: false
   property bool _initialPositionApplied: false
+  property bool _userMovedPet: false
+  property bool _edgeAnchored: true
+  property real _appliedLayoutWidth: 0
+  property real _appliedLayoutHeight: 0
   property double _lastPhysicsMs: 0
   property double _freeSettleStartMs: 0
   property double _lastStrollStepMs: 0
@@ -289,37 +299,82 @@ PanelWindow {
     }
   }
 
+  // Compute directly from live dimensions so onWidthChanged/onHeightChanged never read stale QML bindings
+  function computeCurrentBounds() {
+    return Physics.computePetBounds(
+      petWindow.width,
+      petWindow.height,
+      petWindow.petSize,
+      petWindow.barOffsets
+    )
+  }
+
+  function snapToEdge(edge, bounds) {
+    if (edge === "bottom") {
+      petItem.y = bounds.bottom
+    } else if (edge === "top") {
+      petItem.y = bounds.top
+    } else if (edge === "left") {
+      petItem.x = bounds.left
+    } else if (edge === "right") {
+      petItem.x = bounds.right
+    }
+  }
+
   function clampToBounds() {
-    petItem.x = Physics.clampNumber(petItem.x, petWindow.leftEdgeX, petWindow.rightEdgeX)
-    petItem.y = Physics.clampNumber(petItem.y, petWindow.topEdgeY, petWindow.floorY)
+    var b = computeCurrentBounds()
+    petItem.x = Physics.clampNumber(petItem.x, b.left, b.right)
+    petItem.y = Physics.clampNumber(petItem.y, b.top, b.bottom)
   }
 
   function applyInitialPositionIfReady() {
     if (petWindow.width <= 0 || petWindow.height <= 0) return
-    if (_initialPositionApplied) {
-      if (!isDraggingPet && !physicsActive) {
-        clampToBounds()
-      }
+    // Wait for Wayland layer-shell full-screen configure before locking initial placement
+    var scr = petWindow.screen
+    var preConfigureSize = Boolean(
+      scr &&
+      typeof scr.width === "number" && scr.width > 0 &&
+      typeof scr.height === "number" && scr.height > 0 &&
+      (petWindow.width < scr.width * 0.5 || petWindow.height < scr.height * 0.5)
+    )
+    if (preConfigureSize && !petWindow._userMovedPet) {
       return
     }
-    _initialPositionApplied = true
-    if (controller && typeof controller.petX === "number" && controller.petX >= 0) {
-      petItem.x = controller.petX
-    } else {
-      petItem.x = petWindow.width - petWindow.petSize - Commons.Style.space(48)
+    var b = computeCurrentBounds()
+    var shouldReapplyInitial = !petWindow._initialPositionApplied || (
+      !petWindow._userMovedPet &&
+      !isDraggingPet &&
+      !physicsActive &&
+      !strollingActive &&
+      (petWindow.width > petWindow._appliedLayoutWidth || petWindow.height > petWindow._appliedLayoutHeight)
+    )
+    if (shouldReapplyInitial) {
+      petWindow._initialPositionApplied = true
+      petWindow._appliedLayoutWidth = petWindow.width
+      petWindow._appliedLayoutHeight = petWindow.height
+      petWindow._edgeAnchored = (petWindow.petPhysicsMode === "perch")
+      if (controller && typeof controller.petX === "number" && controller.petX >= 0) {
+        petItem.x = controller.petX
+      } else {
+        petItem.x = petWindow.width - petWindow.petSize - Commons.Style.space(48)
+      }
+      if (controller && typeof controller.petY === "number" && controller.petY >= 0) {
+        petItem.y = controller.petY
+      } else {
+        petItem.y = petWindow.height - petWindow.petSize - Commons.Style.space(96)
+      }
+    } else if (isDraggingPet || physicsActive) {
+      return
     }
-    if (controller && typeof controller.petY === "number" && controller.petY >= 0) {
-      petItem.y = controller.petY
-    } else if (petWindow.petPhysicsMode === "perch" && petWindow.petPerchedEdge === "bottom") {
-      petItem.y = petWindow.floorY
-    } else {
-      petItem.y = petWindow.height - petWindow.petSize - Commons.Style.space(96)
+    if (petWindow.petPhysicsMode === "perch" && petWindow._edgeAnchored) {
+      snapToEdge(petWindow.petPerchedEdge, b)
     }
     clampToBounds()
     syncStrollSchedule()
   }
 
   function persistPetState(edge) {
+    petWindow._userMovedPet = true
     if (petWindow.controller && typeof petWindow.controller.updatePetPosition === "function") {
       if (edge) {
         petWindow.controller.updatePetPosition(petItem.x, petItem.y, edge)
@@ -421,6 +476,7 @@ PanelWindow {
 
   function beginDrag() {
     if (petWindow.petLocked) return
+    petWindow._userMovedPet = true
     stopPhysics()
     stopStroll()
     stopLandPose()
@@ -436,20 +492,30 @@ PanelWindow {
     // 1. Multi-monitor horizontal edge handoff first (relative to usable horizontal edges so vertical bars never block handoff)
     var handoffThreshold = 12
     if (petWindow.effectiveScreenCount > 1 && petWindow.controller && typeof petWindow.controller.cyclePetScreen === "function") {
+      var handoffDir = ""
       if (petItem.x >= petWindow.rightEdgeX - handoffThreshold) {
-        petWindow.controller.cyclePetScreen()
-        petItem.x = Math.max(petWindow.leftEdgeX, Commons.Style.space(20))
-        petWindow.petPoseOverride = ""
-        persistPetState()
-        syncStrollSchedule()
-        return "handoff-right"
+        handoffDir = "right"
       } else if (petItem.x <= petWindow.leftEdgeX + handoffThreshold) {
+        handoffDir = "left"
+      }
+      if (handoffDir !== "") {
         petWindow.controller.cyclePetScreen()
-        petItem.x = Math.min(petWindow.rightEdgeX, Math.max(Commons.Style.space(20), petWindow.width - petItem.width - Commons.Style.space(24)))
+        petItem.x = handoffDir === "right"
+          ? Math.max(petWindow.leftEdgeX, Commons.Style.space(20))
+          : Math.min(petWindow.rightEdgeX, Math.max(Commons.Style.space(20), petWindow.width - petItem.width - Commons.Style.space(24)))
         petWindow.petPoseOverride = ""
-        persistPetState()
+        var nextEdge = ""
+        if (petWindow.petPhysicsMode === "perch" && (petWindow.petPerchedEdge === "left" || petWindow.petPerchedEdge === "right")) {
+          nextEdge = handoffDir === "right" ? "left" : "right"
+          petWindow.controller.petPerchedEdge = nextEdge
+          petWindow._edgeAnchored = true
+        } else {
+          // Preserve mid-air vertical position if the target monitor has different dimensions
+          petWindow._edgeAnchored = false
+        }
+        persistPetState(nextEdge)
         syncStrollSchedule()
-        return "handoff-left"
+        return "handoff-" + handoffDir
       }
     }
 
@@ -476,13 +542,8 @@ PanelWindow {
     var latchedEdge = Physics.detectPerchEdgeLatch(petItem.x, petItem.y, petWindow.petBounds, 24)
     if (latchedEdge !== "") {
       stopPhysics()
-      if (latchedEdge === "top") {
-        petItem.y = petWindow.topEdgeY
-      } else if (latchedEdge === "left") {
-        petItem.x = petWindow.leftEdgeX
-      } else if (latchedEdge === "right") {
-        petItem.x = petWindow.rightEdgeX
-      }
+      petWindow._edgeAnchored = true
+      snapToEdge(latchedEdge, petWindow.petBounds)
       clampToBounds()
       if (petWindow.controller) {
         petWindow.controller.petPerchedEdge = latchedEdge
@@ -499,6 +560,7 @@ PanelWindow {
     petItem.x = Physics.clampNumber(petItem.x, petWindow.leftEdgeX, petWindow.rightEdgeX)
     if (petItem.y >= petWindow.floorY && throwVy >= 0) {
       stopPhysics()
+      petWindow._edgeAnchored = true
       petItem.y = petWindow.floorY
       triggerLandPose()
       persistPetState("bottom")
@@ -560,6 +622,7 @@ PanelWindow {
       petWindow.velocityY = perchStep.vy
       if (perchStep.landed) {
         petWindow.stopPhysics()
+        petWindow._edgeAnchored = true
         petWindow.triggerLandPose()
         petWindow.persistPetState("bottom")
       }

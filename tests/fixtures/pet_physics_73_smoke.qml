@@ -79,6 +79,21 @@ ShellRoot {
           harness.observedPoses.push(pw.petPoseOverride);
         });
 
+        // --- Test 0: Fresh detach initial placement perches on bottom floor (Issue #70 F-1 regression) ---
+        console.log("Issue #73: Verifying initial detached perch placement on bottom floor...");
+        if (Math.abs(pw.petItemRef.y - pw.floorY) > 1.0) {
+          harness.fail("Fresh detached pet in perch/bottom mode must land on floorY=" + pw.floorY + ", got y=" + pw.petItemRef.y);
+        }
+        if (pw.petItemRef.x <= pw.leftEdgeX + 40) {
+          harness.fail("Fresh detached pet must not be pinned to left edge, got x=" + pw.petItemRef.x + " (width=" + pw.width + ", rightEdgeX=" + pw.rightEdgeX + ")");
+        }
+        var prevState = w.companionState;
+        w.companionState = "idle";
+        if (!pw.canAutonomousStroll) {
+          harness.fail("Fresh detached idle pet perched on bottom floor must allow autonomous strolling");
+        }
+        w.companionState = prevState;
+
         // --- Test 1: Perch mode drag + throw velocity + gravity drop onto bar-aware floor ---
         console.log("Issue #73: Testing perch mode drag, gravity drop, and bar-aware floor...");
         mockBar.position = "bottom";
