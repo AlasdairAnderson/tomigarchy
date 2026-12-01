@@ -19,10 +19,16 @@ ShellRoot {
     }
   }
 
-  QtObject {
-    id: mockHorizontalBar
+  function assertContained(item, container, label) {
+    if (item.x < 0 || item.y < 0 || (item.x + item.width) > container.width || (item.y + item.height) > container.height) {
+      fail(label + ": bounds (" + item.x + "," + item.y + " " + item.width + "x" + item.height
+        + ") clipped outside container (" + container.width + "x" + container.height + ")");
+    }
+  }
+
+  component MockBar: QtObject {
     property bool vertical: false
-    property int barSize: Commons.Style.bar.sizeHorizontal
+    property int barSize: vertical ? Commons.Style.bar.sizeVertical : Commons.Style.bar.sizeHorizontal
     property string fontFamily: Commons.Style.font.family
     property color barForeground: Commons.Color.foreground
     property color foreground: Commons.Color.foreground
@@ -40,31 +46,9 @@ ShellRoot {
     }
   }
 
-  QtObject {
-    id: mockCompactHorizontalBar
-    property bool vertical: false
-    property int barSize: 22
-    property string fontFamily: Commons.Style.font.family
-    property color barForeground: Commons.Color.foreground
-    property color foreground: Commons.Color.foreground
-    property color urgent: Commons.Color.urgent
-    property bool foregroundAnimationEnabled: false
-    function showTooltip(target, text) {}
-    function hideTooltip(target) {}
-  }
-
-  QtObject {
-    id: mockVerticalBar
-    property bool vertical: true
-    property int barSize: Commons.Style.bar.sizeVertical
-    property string fontFamily: Commons.Style.font.family
-    property color barForeground: Commons.Color.foreground
-    property color foreground: Commons.Color.foreground
-    property color urgent: Commons.Color.urgent
-    property bool foregroundAnimationEnabled: false
-    function showTooltip(target, text) {}
-    function hideTooltip(target) {}
-  }
+  MockBar { id: mockHorizontalBar }
+  MockBar { id: mockCompactHorizontalBar; barSize: 22 }
+  MockBar { id: mockVerticalBar; vertical: true }
 
   function verifyWidgetGeometry(widget, barObj, orientationLabel) {
     // Mimic Bar.qml ModuleSlot sizing the active widget from its implicit dimensions
@@ -89,29 +73,22 @@ ShellRoot {
 
     if (widget.implicitWidth !== btn.implicitWidth || widget.implicitHeight !== btn.implicitHeight) {
       fail(orientationLabel + ": root implicit size (" + widget.implicitWidth + "x" + widget.implicitHeight
-        + ") must match button implicit size (" + btn.implicitWidth + "x" + btn.implicitHeight + ")");
+        + ") must match button implicit size (" + btn.width + "x" + btn.height + ")");
     }
 
-    if (barObj.vertical) {
-      if (widget.implicitWidth !== barObj.barSize) {
-        fail(orientationLabel + ": vertical implicitWidth (" + widget.implicitWidth + ") must equal barSize (" + barObj.barSize + ")");
-      }
-      if (widget.implicitHeight < Commons.Style.bar.iconSlot) {
-        fail(orientationLabel + ": vertical implicitHeight (" + widget.implicitHeight + ") must be >= Style.bar.iconSlot (" + Commons.Style.bar.iconSlot + ")");
-      }
-      if (widget.implicitHeight <= avatar.targetSize) {
-        fail(orientationLabel + ": vertical implicitHeight (" + widget.implicitHeight + ") must exceed avatar.targetSize (" + avatar.targetSize + ")");
-      }
-    } else {
-      if (widget.implicitHeight !== barObj.barSize) {
-        fail(orientationLabel + ": horizontal implicitHeight (" + widget.implicitHeight + ") must equal barSize (" + barObj.barSize + ")");
-      }
-      if (widget.implicitWidth < Commons.Style.bar.iconSlot) {
-        fail(orientationLabel + ": horizontal implicitWidth (" + widget.implicitWidth + ") must be >= Style.bar.iconSlot (" + Commons.Style.bar.iconSlot + ")");
-      }
-      if (widget.implicitWidth <= avatar.targetSize) {
-        fail(orientationLabel + ": horizontal implicitWidth (" + widget.implicitWidth + ") must exceed avatar.targetSize (" + avatar.targetSize + ")");
-      }
+    var crossAxis = barObj.vertical ? widget.implicitWidth : widget.implicitHeight;
+    var primaryAxis = barObj.vertical ? widget.implicitHeight : widget.implicitWidth;
+    var crossLabel = barObj.vertical ? "implicitWidth" : "implicitHeight";
+    var primaryLabel = barObj.vertical ? "implicitHeight" : "implicitWidth";
+
+    if (crossAxis !== barObj.barSize) {
+      fail(orientationLabel + ": " + crossLabel + " (" + crossAxis + ") must equal barSize (" + barObj.barSize + ")");
+    }
+    if (primaryAxis < Commons.Style.bar.iconSlot) {
+      fail(orientationLabel + ": " + primaryLabel + " (" + primaryAxis + ") must be >= Style.bar.iconSlot (" + Commons.Style.bar.iconSlot + ")");
+    }
+    if (primaryAxis <= avatar.targetSize) {
+      fail(orientationLabel + ": " + primaryLabel + " (" + primaryAxis + ") must exceed avatar.targetSize (" + avatar.targetSize + ")");
     }
 
     if (btn.width !== widget.implicitWidth || btn.height !== widget.implicitHeight) {
@@ -121,10 +98,7 @@ ShellRoot {
     if (avatar.width <= 0 || avatar.height <= 0) {
       fail(orientationLabel + ": avatar must have positive size");
     }
-    if (avatar.x < 0 || avatar.y < 0 || (avatar.x + avatar.width) > btn.width || (avatar.y + avatar.height) > btn.height) {
-      fail(orientationLabel + ": avatar bounds (" + avatar.x + "," + avatar.y + " " + avatar.width + "x" + avatar.height
-        + ") clipped outside button (" + btn.width + "x" + btn.height + ")");
-    }
+    assertContained(avatar, btn, orientationLabel + " avatar");
 
     assertNear(avatar.x + avatar.width / 2, btn.width / 2, 0.5, orientationLabel + " avatar horizontal center");
     assertNear(avatar.y + avatar.height / 2, btn.height / 2, 0.5, orientationLabel + " avatar vertical center");
@@ -194,10 +168,7 @@ ShellRoot {
     if (!hBadge.visible || hWidget.unreadCount !== 2) {
       fail("AC3: expected unread badge visible with unreadCount=2, got visible=" + hBadge.visible + " count=" + hWidget.unreadCount);
     }
-    if (hBadge.x < 0 || hBadge.y < 0 || (hBadge.x + hBadge.width) > hBtn.width || (hBadge.y + hBadge.height) > hBtn.height) {
-      fail("AC3: unread badge bounds (" + hBadge.x + "," + hBadge.y + " " + hBadge.width + "x" + hBadge.height
-        + ") out of button (" + hBtn.width + "x" + hBtn.height + ")");
-    }
+    assertContained(hBadge, hBtn, "AC3 unread badge");
 
     // Detached dot-only badge check
     hWidget.snapshot = {
@@ -215,9 +186,7 @@ ShellRoot {
     if (!hBadge.visible || !hBadge.dotOnly) {
       fail("AC3: expected detached dot-only badge visible when unreadCount=0 and detached=true");
     }
-    if (hBadge.x < 0 || hBadge.y < 0 || (hBadge.x + hBadge.width) > hBtn.width || (hBadge.y + hBadge.height) > hBtn.height) {
-      fail("AC3: detached dot badge bounds out of button");
-    }
+    assertContained(hBadge, hBtn, "AC3 detached dot badge");
     hWidget.dock();
 
     // Tooltip text & full-slot MouseArea coverage check
