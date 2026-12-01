@@ -96,7 +96,7 @@ describe("Tomigarchy Avatar Builder, presets, studio workspace provisioning, and
     });
   });
 
-  it("derives unique safe pack IDs avoiding starter-sentinel and existing directories", () => {
+  it("derives unique safe pack IDs avoiding starter-tomigarchy, starter-sentinel, and existing directories", () => {
     const userAvatarsDir = Path.join(tempDir, "avatars");
     FS.mkdirSync(userAvatarsDir, { recursive: true });
 
@@ -105,6 +105,9 @@ describe("Tomigarchy Avatar Builder, presets, studio workspace provisioning, and
     ).toBe("cyber-fox");
 
     // Never collides with reserved starter IDs
+    expect(
+      deriveAvatarPackId({ displayName: "starter-tomigarchy", prompt: "bot", userAvatarsDir }),
+    ).toBe("custom-tomigarchy");
     expect(
       deriveAvatarPackId({ displayName: "starter-sentinel", prompt: "bot", userAvatarsDir }),
     ).toBe("custom-tomigarchy");
@@ -151,30 +154,32 @@ describe("Tomigarchy Avatar Builder, presets, studio workspace provisioning, and
     const discovered = discoverAvatarPacks(userAvatarsDir);
     expect(discovered.some((p) => p.manifest.id === "generated-panda")).toBe(true);
 
-    // Reserved starter-sentinel id must be rejected by validator
-    const reservedPackDir = Path.join(userAvatarsDir, "reserved-pack");
-    FS.mkdirSync(reservedPackDir, { recursive: true });
-    FS.copyFileSync(Path.join(testPackDir, "sprites.png"), Path.join(reservedPackDir, "sprites.png"));
-    FS.writeFileSync(
-      Path.join(reservedPackDir, "avatar.json"),
-      JSON.stringify({
-        schemaVersion: 1,
-        id: "starter-sentinel",
-        name: "Fake Starter",
-        version: "1.0.0",
-        author: "Test",
-        license: "MIT",
-        spriteSheet: "sprites.png",
-        frameWidth: 32,
-        frameHeight: 32,
-        animations: { idle: { row: 0, frameCount: 4 } },
-      }),
-    );
-    const reservedVal = ChildProcess.spawnSync("python3", [studio.validatorScriptPath, reservedPackDir], {
-      encoding: "utf8",
-    });
-    expect(reservedVal.status).toBe(1);
-    expect(reservedVal.stderr).toContain("Reserved pack id");
+    // Reserved starter-tomigarchy and legacy starter-sentinel IDs must both be rejected by validator
+    for (const reservedId of ["starter-tomigarchy", "starter-sentinel"]) {
+      const reservedPackDir = Path.join(userAvatarsDir, `reserved-${reservedId}`);
+      FS.mkdirSync(reservedPackDir, { recursive: true });
+      FS.copyFileSync(Path.join(testPackDir, "sprites.png"), Path.join(reservedPackDir, "sprites.png"));
+      FS.writeFileSync(
+        Path.join(reservedPackDir, "avatar.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          id: reservedId,
+          name: "Fake Starter",
+          version: "1.0.0",
+          author: "Test",
+          license: "MIT",
+          spriteSheet: "sprites.png",
+          frameWidth: 32,
+          frameHeight: 32,
+          animations: { idle: { row: 0, frameCount: 4 } },
+        }),
+      );
+      const reservedVal = ChildProcess.spawnSync("python3", [studio.validatorScriptPath, reservedPackDir], {
+        encoding: "utf8",
+      });
+      expect(reservedVal.status).toBe(1);
+      expect(reservedVal.stderr).toContain("Reserved pack id");
+    }
 
     // Out-of-bounds row must be rejected by validator
     const badPackDir = Path.join(userAvatarsDir, "oob-pack");

@@ -171,6 +171,9 @@ uninstall_plugin() {
   if [[ -d "$AVATARS_DATA_DIR/starter-sentinel" ]]; then
     rm -rf "$AVATARS_DATA_DIR/starter-sentinel"
   fi
+  if [[ -d "$AVATARS_DATA_DIR/starter-tomigarchy" ]]; then
+    rm -rf "$AVATARS_DATA_DIR/starter-tomigarchy"
+  fi
   rmdir "$AVATARS_DATA_DIR" 2>/dev/null || true
 
   # 6. Remove binary symlink if pointing to this repo
@@ -246,7 +249,7 @@ check_status() {
   fi
 
   # Avatar Assets
-  if [[ -d "$AVATARS_DATA_DIR/starter" || -d "$AVATARS_DATA_DIR/starter-sentinel" ]]; then
+  if [[ -d "$AVATARS_DATA_DIR/starter" || -d "$AVATARS_DATA_DIR/starter-tomigarchy" || -d "$AVATARS_DATA_DIR/starter-sentinel" ]]; then
     echo "Avatar Packs:       Available ($AVATARS_DATA_DIR)"
   else
     echo "Avatar Packs:       Not found in $AVATARS_DATA_DIR"

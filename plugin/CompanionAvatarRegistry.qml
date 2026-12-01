@@ -54,12 +54,17 @@ QtObject {
   }
 
   function selectAvatarPack(packId) {
-    registry.selectedAvatarId = packId
+    var normalized = Helpers.normalizeAvatarPackId(packId)
+    registry.selectedAvatarId = normalized !== "" ? normalized : Helpers.DEFAULT_FALLBACK_AVATAR_ID
     registry.refreshActiveAvatar()
     registry.settingsSaveNeeded(false)
   }
 
   function refreshActiveAvatar() {
+    var targetId = Helpers.normalizeAvatarPackId(registry.selectedAvatarId)
+    if (targetId !== "" && targetId !== registry.selectedAvatarId) {
+      registry.selectedAvatarId = targetId
+    }
     for (var i = 0; i < registry.availablePacks.length; i++) {
       if (registry.availablePacks[i].manifest.id === registry.selectedAvatarId) {
         registry.activeAvatarManifest = registry.availablePacks[i].manifest
@@ -78,7 +83,7 @@ QtObject {
   }
 
   function deleteAvatarPack(packId) {
-    if (typeof packId !== "string" || packId.trim() === "" || packId === Helpers.DEFAULT_FALLBACK_AVATAR_ID) {
+    if (typeof packId !== "string" || packId.trim() === "" || Helpers.isBundledDefaultAvatarId(packId)) {
       return false
     }
     var targetPack = null
@@ -216,7 +221,7 @@ QtObject {
 
   function addPack(manifest, isBundled) {
     var list = registry.availablePacks.slice()
-    var effectiveBundled = Boolean(isBundled === true || manifest.id === Helpers.DEFAULT_FALLBACK_AVATAR_ID)
+    var effectiveBundled = Boolean(isBundled === true || Helpers.isBundledDefaultAvatarId(manifest.id))
     for (var i = 0; i < list.length; i++) {
       if (list[i].manifest.id === manifest.id) {
         list[i] = { manifest: manifest, isBundled: Boolean(effectiveBundled || list[i].isBundled === true) }
@@ -234,13 +239,21 @@ QtObject {
     var nextList = []
     var seenIds = {}
     var nextDiskIds = {}
+    var hasBundledDefault = Boolean(
+      registry._bundledStarterPack &&
+      registry._bundledStarterPack.manifest &&
+      registry._bundledStarterPack.manifest.id === Helpers.DEFAULT_FALLBACK_AVATAR_ID
+    )
     for (var i = 0; i < userPacks.length; i++) {
       var uPack = userPacks[i]
       if (!uPack || !uPack.manifest || !uPack.manifest.id) continue
       var id = uPack.manifest.id
+      if (hasBundledDefault && Helpers.LEGACY_DEFAULT_AVATAR_IDS.indexOf(id) !== -1) {
+        continue
+      }
       if (seenIds[id]) continue
       seenIds[id] = true
-      var isBundledId = (id === Helpers.DEFAULT_FALLBACK_AVATAR_ID)
+      var isBundledId = Helpers.isBundledDefaultAvatarId(id)
       if (!isBundledId) {
         nextDiskIds[id] = true
       }

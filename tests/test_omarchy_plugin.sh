@@ -684,7 +684,7 @@ echo "Issue #72 PipeWire audio invocation and 5s cooldown verified ($PW_CALL_COU
 fi
 
 if [[ "$fixture" == avatars_gallery_68_smoke.qml ]]; then
-echo "=== 6. Verifying Issue #68 custom avatar pack deletion & starter-sentinel fallback persistence ==="
+echo "=== 6. Verifying Issue #68 custom avatar pack deletion & starter-tomigarchy fallback persistence ==="
 if [[ -d "$TEST_DIR/home/.local/share/tomigarchy/avatars/custom-highres-pack" ]]; then
   echo "FAIL: custom-highres-pack directory was not deleted from XDG_DATA_HOME/tomigarchy/avatars/"
   exit 1
@@ -694,10 +694,10 @@ SETTINGS_FILE="$TEST_DIR/home/.config/tomigarchy/companion-settings.json"
 node - "$SETTINGS_FILE" <<'AVATAR_SETTINGS_CHECK'
 const fs = require('node:fs');
 const conf = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-if (conf.avatarPack !== 'starter-sentinel') {
-  throw new Error('Expected avatarPack fallback to starter-sentinel, got ' + conf.avatarPack);
+if (conf.avatarPack !== 'starter-tomigarchy') {
+  throw new Error('Expected avatarPack fallback to starter-tomigarchy, got ' + conf.avatarPack);
 }
-console.log('Issue #68 custom pack deletion & starter-sentinel fallback verified:', JSON.stringify(conf));
+console.log('Issue #68 custom pack deletion & starter-tomigarchy fallback verified:', JSON.stringify(conf));
 AVATAR_SETTINGS_CHECK
 fi
 

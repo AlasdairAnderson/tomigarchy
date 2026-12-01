@@ -177,7 +177,7 @@ FocusScope {
 
             Text {
               width: Math.min(implicitWidth, Math.max(0, heroTitleRow.width - heroConnBadge.width - heroTitleRow.spacing))
-              text: root.activeAvatarManifest ? root.activeAvatarManifest.name : "Tomigarchy Sentinel"
+              text: root.activeAvatarManifest ? root.activeAvatarManifest.name : "Starter Tomigarchy"
               color: Commons.Color.foreground
               font.family: root.uiFont
               font.pixelSize: Commons.Style.font.heading

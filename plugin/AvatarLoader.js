@@ -6,7 +6,22 @@ var MAX_AVATAR_SOUND_BYTES = 524288;
 var MAX_AVATAR_FRAME_COUNT = 64;
 var MIN_AVATAR_FPS = 0.5;
 var MAX_AVATAR_FPS = 60;
-var DEFAULT_FALLBACK_AVATAR_ID = "starter-sentinel";
+var DEFAULT_FALLBACK_AVATAR_ID = "starter-tomigarchy";
+var LEGACY_DEFAULT_AVATAR_IDS = ["starter-sentinel"];
+
+function normalizeAvatarPackId(packId) {
+  if (typeof packId !== "string") return "";
+  var trimmed = packId.trim();
+  if (trimmed === "") return "";
+  if (LEGACY_DEFAULT_AVATAR_IDS.indexOf(trimmed) !== -1) {
+    return DEFAULT_FALLBACK_AVATAR_ID;
+  }
+  return trimmed;
+}
+
+function isBundledDefaultAvatarId(packId) {
+  return normalizeAvatarPackId(packId) === DEFAULT_FALLBACK_AVATAR_ID;
+}
 
 var DEFAULT_ANIMATION = {
   row: 0,

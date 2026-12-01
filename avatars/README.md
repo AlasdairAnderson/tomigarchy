@@ -4,7 +4,7 @@ Custom avatar packs let artists and users replace the docked and detached Tomiga
 
 ## Directory layout
 
-- **Bundled reference starter avatar:** Shipped with Tomigarchy at `avatars/starter/` (and mirrored inside the Quickshell plugin at `plugin/avatars/starter/`). Regenerate both copies from `scripts/generate_starter_avatar.py`:
+- **Bundled Starter Tomigarchy:** Shipped with Tomigarchy at `avatars/starter/` (and mirrored inside the Quickshell plugin at `plugin/avatars/starter/`). Regenerate both copies from `scripts/generate_starter_avatar.py`:
   ```bash
   python3 scripts/generate_starter_avatar.py
   ```
@@ -24,15 +24,15 @@ Schema: [`avatars/schema.json`](schema.json) (`schemaVersion: 1`).
 {
   "$schema": "https://tomigarchy.dev/schemas/avatar-v1.json",
   "schemaVersion": 1,
-  "id": "starter-sentinel",
-  "name": "Tomigarchy Sentinel",
-  "version": "2.0.0",
+  "id": "starter-tomigarchy",
+  "name": "Starter Tomigarchy",
+  "version": "3.0.0",
   "author": "Tomigarchy",
   "license": "CC0-1.0",
-  "description": "Original pixel-art Tomigarchy sentinel with live sub-state animations and detached poses",
+  "description": "Original pixel-art Starter Tomigarchy with live sub-state animations and detached poses",
   "spriteSheet": "sprites.png",
-  "frameWidth": 32,
-  "frameHeight": 32,
+  "frameWidth": 64,
+  "frameHeight": 64,
   "fps": 6,
   "scalingMode": "pixel",
   "sounds": {
