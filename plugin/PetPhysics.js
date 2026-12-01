@@ -24,6 +24,15 @@ function clampNumber(val, minVal, maxVal) {
   return val;
 }
 
+function computePetBounds(width, height, petSize, barOffsets) {
+  var bars = barOffsets || {};
+  var left = Math.max(0, bars.left || 0);
+  var right = Math.max(left, (width || 0) - (petSize || 0) - Math.max(0, bars.right || 0));
+  var top = Math.max(0, bars.top || 0);
+  var bottom = Math.max(top, (height || 0) - (petSize || 0) - Math.max(0, bars.bottom || 0));
+  return { left: left, right: right, top: top, bottom: bottom };
+}
+
 function computeStepDt(lastMs, nowMs) {
   var dt = lastMs > 0 ? ((nowMs - lastMs) / 1000.0) : 0.016;
   return clampNumber(dt, 0.008, 0.05);
