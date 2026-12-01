@@ -1,6 +1,7 @@
 import QtQuick
 import qs.Commons as Commons
 import "AvatarLoader.js" as Helpers
+import "ProviderHelpers.js" as ProviderHelpers
 
 Flow {
   id: root
@@ -16,17 +17,20 @@ Flow {
 
   // Provider & Profile Badge (ADR-0006)
   Rectangle {
+    objectName: "subjectProviderBadge"
     visible: !!(root.subject && root.subject.key && root.subject.key.providerId)
     height: Commons.Style.space(20)
     width: provBadgeText.implicitWidth + Commons.Style.space(8)
     radius: Commons.Style.space(4)
     color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
+    border.width: 1
+    border.color: Commons.Util.alpha(Commons.Color.foreground, 0.14)
 
     Text {
       id: provBadgeText
       anchors.centerIn: parent
       text: root.subject && root.subject.key
-        ? Helpers.formatProviderBadge(root.subject.key.providerId, root.subject.key.providerInstanceId)
+        ? ProviderHelpers.formatProviderBadge(root.subject.key.providerId, root.subject.key.providerInstanceId)
         : ""
       color: Commons.Color.foreground
       font.family: root.uiFont

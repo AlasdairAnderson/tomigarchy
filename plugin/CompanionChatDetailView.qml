@@ -370,41 +370,20 @@ FocusScope {
 
     function dispatchChoice(choiceId) {
       if (!attnCard.attnData || !root.controller) return
-      if (attnCard.attnData.kind === "remediation") {
-        var matched = null
-        for (var i = 0; i < attnCard.choicesList.length; i++) {
-          if (attnCard.choicesList[i] && attnCard.choicesList[i].id === choiceId) {
-            matched = attnCard.choicesList[i]
-            break
-          }
+      var matched = null
+      for (var i = 0; i < attnCard.choicesList.length; i++) {
+        if (attnCard.choicesList[i] && attnCard.choicesList[i].id === choiceId) {
+          matched = attnCard.choicesList[i]
+          break
         }
-        Helpers.dispatchRemediationChoice(
-          root.controller,
-          root.effectiveSelectedChatId,
-          attnCard.attnData.requestId || "",
-          matched,
-          choiceId
-        )
-        return
       }
-      if (attnCard.attnData.kind === "answer") {
-        if (typeof root.controller.answerSubject === "function") {
-          root.controller.answerSubject(
-            root.effectiveSelectedChatId,
-            attnCard.attnData.requestId,
-            attnCard.attnData.turnId || "",
-            choiceId,
-            attnCard.attnData.questionId || ""
-          )
-        }
-      } else if (typeof root.controller.approveSubject === "function") {
-        root.controller.approveSubject(
-          root.effectiveSelectedChatId,
-          attnCard.attnData.requestId,
-          attnCard.attnData.turnId || "",
-          choiceId
-        )
-      }
+      Helpers.dispatchAttentionChoice(
+        root.controller,
+        root.effectiveSelectedChatId,
+        attnCard.attnData,
+        matched,
+        choiceId
+      )
     }
 
     Column {
@@ -491,6 +470,14 @@ FocusScope {
         wrapMode: Text.Wrap
       }
 
+      CompanionRateLimitCountdown {
+        objectName: "inlineAttentionRateLimitCountdown_" + attnCard.targetRequestId
+        width: parent.width
+        active: attnCard.isLive
+        rateLimitResetAt: attnCard.attnData && attnCard.attnData.rateLimitResetAt ? attnCard.attnData.rateLimitResetAt : ""
+        uiFont: root.uiFont
+      }
+
       InspectionDetailPanel {
         visible: attnCard.expanded
         width: parent.width
@@ -538,43 +525,16 @@ FocusScope {
           Repeater {
             model: attnCard.choicesList
 
-            Rectangle {
+            CompanionChoiceButton {
               id: attnChoiceBtn
               required property var modelData
               required property int index
-              readonly property bool isFocusedChoice: attnCard.isChoicesFocused && attnCard.focusedChoiceIndex === index
-              height: Commons.Style.space(24)
-              width: attnChoiceTxt.implicitWidth + Commons.Style.space(14)
-              radius: Commons.Style.space(4)
-              color: attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "urgent"
-                ? Commons.Util.alpha(Commons.Color.urgent, 0.25)
-                : (attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "accent"
-                  ? Commons.Color.accent
-                  : Commons.Util.alpha(Commons.Color.foreground, 0.15))
-              border.width: isFocusedChoice ? 2 : 1
-              border.color: isFocusedChoice
-                ? Commons.Color.foreground
-                : (attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "urgent"
-                  ? Commons.Color.urgent
-                  : (attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "accent" ? Commons.Color.accent : Commons.Util.alpha(Commons.Color.foreground, 0.1)))
-
-              Text {
-                id: attnChoiceTxt
-                anchors.centerIn: parent
-                text: attnChoiceBtn.modelData ? attnChoiceBtn.modelData.label : ""
-                color: attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "accent"
-                  ? Commons.Color.background
-                  : (attnChoiceBtn.modelData && attnChoiceBtn.modelData.style === "urgent" ? Commons.Color.urgent : Commons.Color.foreground)
-                font.family: root.uiFont
-                font.pixelSize: Commons.Style.font.caption
-                font.bold: true
-              }
-
-              MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: attnCard.dispatchChoice(attnChoiceBtn.modelData.id)
-              }
+              objectName: "inlineAttentionChoiceBtn_" + (attnChoiceBtn.modelData ? attnChoiceBtn.modelData.id : "")
+              mouseAreaObjectName: "inlineAttentionChoiceMouse_" + (attnChoiceBtn.modelData ? attnChoiceBtn.modelData.id : "")
+              choiceData: attnChoiceBtn.modelData
+              focused: attnCard.isChoicesFocused && attnCard.focusedChoiceIndex === index
+              uiFont: root.uiFont
+              onClicked: attnCard.dispatchChoice(attnChoiceBtn.modelData.id)
             }
           }
         }

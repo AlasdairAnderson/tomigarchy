@@ -1,5 +1,6 @@
 // Pure JS helpers for avatar manifest validation, animation resolution, and companion status logic.
 .pragma library
+.import "ProviderHelpers.js" as ProviderHelpers
 
 var MAX_AVATAR_SOUND_BYTES = 524288;
 var MAX_AVATAR_FRAME_COUNT = 64;
@@ -776,95 +777,6 @@ function mergeSettingsPayload(existingSettings, updates) {
   return out;
 }
 
-function providerAlertKind(provider) {
-  if (!provider || typeof provider !== "object") return "";
-  var status = String(provider.status || "").toLowerCase();
-  if (status === "rate_limited") {
-    return "rate_limited";
-  }
-  if (status === "unauthenticated") {
-    return "unauthenticated";
-  }
-  if (status === "error") {
-    return "error";
-  }
-  return "";
-}
-
-function isProviderAlert(provider) {
-  return providerAlertKind(provider) !== "";
-}
-
-function unhealthyProviders(providers) {
-  if (!Array.isArray(providers)) return [];
-  var out = [];
-  for (var i = 0; i < providers.length; i++) {
-    if (isProviderAlert(providers[i])) {
-      out.push(providers[i]);
-    }
-  }
-  return out;
-}
-
-function providerAlertSummary(providers) {
-  var list = unhealthyProviders(providers);
-  if (list.length === 0) return "";
-  if (list.length === 1) {
-    var p = list[0];
-    var label = p.label ? String(p.label) : formatProviderName(p.providerId || "Provider");
-    if (!p.label && p.accountLabel) label += " (" + p.accountLabel + ")";
-    var kind = providerAlertKind(p);
-    var suffixByKind = {
-      rate_limited: " rate-limited — Open Settings",
-      unauthenticated: " unauthenticated — Open Settings",
-      error: " error — Open Settings"
-    };
-    return label + (suffixByKind[kind] || " error — Open Settings");
-  }
-  return list.length + " providers need attention — Open Settings";
-}
-
-function capitalizeWord(word) {
-  var s = String(word || "").trim();
-  if (!s) return "";
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
-
-function formatProviderName(providerId) {
-  var raw = String(providerId || "").trim();
-  var lower = raw.toLowerCase();
-  if (lower === "claudeagent" || lower === "claude") return "Claude";
-  if (lower === "codex") return "Codex";
-  return capitalizeWord(raw);
-}
-
-function formatProviderBadge(providerId, providerInstanceId) {
-  var pName = formatProviderName(providerId);
-  var iid = String(providerInstanceId || "").trim();
-  if (!pName && !iid) return "";
-  if (!iid) return pName;
-  var profile = iid;
-  var colonIdx = iid.indexOf(":");
-  if (colonIdx !== -1) {
-    var prefix = iid.slice(0, colonIdx).trim();
-    if (!pName && prefix) {
-      pName = formatProviderName(prefix);
-    }
-    profile = iid.slice(colonIdx + 1).trim();
-  }
-  if (!profile || profile.toLowerCase() === String(providerId || "").trim().toLowerCase() || profile.toLowerCase() === pName.toLowerCase()) {
-    return pName;
-  }
-  var parts = profile.split(/[-_]+/);
-  var formattedParts = [];
-  for (var i = 0; i < parts.length; i++) {
-    var part = capitalizeWord(parts[i]);
-    if (part) formattedParts.push(part);
-  }
-  var profileLabel = formattedParts.join(" ") || capitalizeWord(profile);
-  return pName ? (pName + " (" + profileLabel + ")") : profileLabel;
-}
-
 function findSubjectById(subjects, subjectId) {
   if (!Array.isArray(subjects) || !subjectId) return null;
   for (var i = 0; i < subjects.length; i++) {
@@ -993,6 +905,37 @@ function dispatchRemediationChoice(controller, subjectId, requestId, choice, fal
     }
   } else if (typeof controller.dismissRemediation === "function") {
     controller.dismissRemediation(subjectId, requestId || "");
+  }
+}
+
+function dispatchAttentionChoice(controller, subjectId, attnData, choice, fallbackId) {
+  if (!controller || !subjectId || !attnData) return;
+  var choiceId = choice && choice.id !== undefined && choice.id !== null
+    ? String(choice.id)
+    : String(fallbackId || "");
+  if (attnData.kind === "remediation") {
+    dispatchRemediationChoice(controller, subjectId, attnData.requestId || "", choice, choiceId);
+    return;
+  }
+  if (attnData.kind === "answer") {
+    if (typeof controller.answerSubject === "function") {
+      controller.answerSubject(
+        subjectId,
+        attnData.requestId,
+        attnData.turnId || "",
+        choiceId,
+        attnData.questionId || ""
+      );
+    }
+    return;
+  }
+  if (typeof controller.approveSubject === "function") {
+    controller.approveSubject(
+      subjectId,
+      attnData.requestId,
+      attnData.turnId || "",
+      choiceId
+    );
   }
 }
 
@@ -1447,7 +1390,7 @@ function formatLaunchSummary(lastLaunch) {
     var segs = cfg.cwd.replace(/\/+$/, "").split("/");
     parts.push(segs[segs.length - 1] || cfg.cwd);
   }
-  var provBadge = formatProviderBadge(cfg.providerId, cfg.providerInstanceId);
+  var provBadge = ProviderHelpers.formatProviderBadge(cfg.providerId, cfg.providerInstanceId);
   if (provBadge) parts.push(provBadge);
   if (cfg.model) parts.push(cfg.model);
   return parts.join(" · ");
