@@ -1,6 +1,7 @@
 import QtQuick
 import qs.Commons as Commons
 import "AvatarLoader.js" as Helpers
+import "ProviderHelpers.js" as ProviderHelpers
 
 Rectangle {
   id: root
@@ -284,7 +285,7 @@ Rectangle {
             height: Commons.Style.space(20)
             width: implicitWidth
             selected: root.selectedLaunchInstanceId === instId
-            labelText: modelData.label || Helpers.formatProviderBadge(modelData.providerId, modelData.instanceId)
+            labelText: modelData.label || ProviderHelpers.formatProviderBadge(modelData.providerId, modelData.instanceId)
             mouseAreaObjectName: "launchProviderChip_" + instId
             onClicked: {
               var prevInst = root.selectedLaunchInstanceId
@@ -485,7 +486,7 @@ Rectangle {
                 text: {
                   var parts = []
                   if (historicalRow.modelData.workspaceLabel) parts.push(historicalRow.modelData.workspaceLabel)
-                  var badge = Helpers.formatProviderBadge(
+                  var badge = ProviderHelpers.formatProviderBadge(
                     historicalRow.modelData.providerId,
                     historicalRow.modelData.providerInstanceId
                   )

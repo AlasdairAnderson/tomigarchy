@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import qs.Commons as Commons
-import "AvatarLoader.js" as Helpers
+import "ProviderHelpers.js" as ProviderHelpers
 
 Item {
   id: root
@@ -13,6 +13,9 @@ Item {
   readonly property var providersList: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers
     ? root.snapshot.engine.providers
     : []
+  readonly property string defaultProviderInstanceId: root.snapshot && root.snapshot.settings && typeof root.snapshot.settings.defaultProviderInstanceId === "string"
+    ? root.snapshot.settings.defaultProviderInstanceId
+    : ""
   readonly property bool soundEnabled: root.controller ? !!root.controller.soundEnabled : false
 
   implicitHeight: settingsCol.implicitHeight
@@ -49,9 +52,13 @@ Item {
         Rectangle {
           id: provCard
           required property var modelData
-          readonly property string alertKind: Helpers.providerAlertKind(modelData)
+          objectName: "providerCard_" + (modelData.instanceId || modelData.providerId || "")
+          readonly property string alertKind: ProviderHelpers.providerAlertKind(modelData)
           readonly property bool isAlert: provCard.alertKind !== ""
           readonly property bool isReady: !provCard.isAlert && modelData.status === "ready"
+          readonly property bool isDefault: root.defaultProviderInstanceId !== "" && modelData.instanceId === root.defaultProviderInstanceId
+          readonly property string setupModeLabel: modelData.setupMode === "managed" ? "Managed Auth" : "Existing CLI"
+          readonly property string authMethodLabel: ProviderHelpers.formatAuthMethodLabel(modelData.authMethod)
           readonly property bool canSignIn: modelData.status !== "ready" && modelData.status !== "rate_limited"
           readonly property bool canSignOut: modelData.status === "ready" || modelData.status === "rate_limited" || modelData.status === "error"
           readonly property color statusToneColor: provCard.isAlert
@@ -84,7 +91,7 @@ Item {
                 objectName: "providerTitle_" + modelData.instanceId
                 width: Math.max(0, providerHeader.width - providerStatus.width - providerHeader.spacing)
                 elide: Text.ElideRight
-                text: (modelData.label || Helpers.formatProviderName(modelData.providerId || "Provider")) + " (" + (modelData.setupMode === "managed" ? "Managed Auth" : "Existing CLI") + ")"
+                text: (modelData.label || ProviderHelpers.formatProviderBadge(modelData.providerId || "Provider", modelData.instanceId || "")) + " (" + provCard.setupModeLabel + ")"
                 color: Commons.Color.foreground
                 font.family: root.uiFont
                 font.pixelSize: Commons.Style.font.body
@@ -116,6 +123,78 @@ Item {
                   font.bold: true
                 }
               }
+            }
+
+            // Instance metadata badges: Default, Instance ID, Auth Method
+            Flow {
+              objectName: "providerMeta_" + modelData.instanceId
+              width: parent.width
+              spacing: Commons.Style.space(4)
+
+              Rectangle {
+                objectName: "providerDefaultBadge_" + modelData.instanceId
+                visible: provCard.isDefault
+                height: Commons.Style.space(16)
+                width: defaultBadgeText.implicitWidth + Commons.Style.space(8)
+                radius: Commons.Style.space(3)
+                color: Commons.Util.alpha(Commons.Color.accent, 0.18)
+                border.width: 1
+                border.color: Commons.Color.accent
+
+                Text {
+                  id: defaultBadgeText
+                  anchors.centerIn: parent
+                  text: "DEFAULT"
+                  color: Commons.Color.accent
+                  font.family: root.uiFont
+                  font.pixelSize: Commons.Style.font.caption
+                  font.bold: true
+                }
+              }
+
+              Rectangle {
+                visible: Boolean(modelData.instanceId)
+                height: Commons.Style.space(16)
+                width: instBadgeText.implicitWidth + Commons.Style.space(8)
+                radius: Commons.Style.space(3)
+                color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
+
+                Text {
+                  id: instBadgeText
+                  anchors.centerIn: parent
+                  text: modelData.instanceId || ""
+                  color: Commons.Color.muted
+                  font.family: root.uiFont
+                  font.pixelSize: Commons.Style.font.caption
+                }
+              }
+
+              Rectangle {
+                objectName: "providerAuthMethod_" + modelData.instanceId
+                visible: provCard.authMethodLabel !== ""
+                height: Commons.Style.space(16)
+                width: authMethodText.implicitWidth + Commons.Style.space(8)
+                radius: Commons.Style.space(3)
+                color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
+
+                Text {
+                  id: authMethodText
+                  anchors.centerIn: parent
+                  text: "Auth: " + provCard.authMethodLabel
+                  color: Commons.Color.foreground
+                  font.family: root.uiFont
+                  font.pixelSize: Commons.Style.font.caption
+                }
+              }
+            }
+
+            // Live Rate-Limit Countdown Banner
+            CompanionRateLimitCountdown {
+              objectName: "providerRateLimitCountdown_" + modelData.instanceId
+              width: parent.width
+              rateLimitResetAt: modelData.rateLimitResetAt || ""
+              boxed: true
+              uiFont: root.uiFont
             }
 
             Text {

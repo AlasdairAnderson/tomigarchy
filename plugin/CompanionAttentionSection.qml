@@ -82,6 +82,13 @@ Column {
           width: parent.width
         }
 
+        CompanionRateLimitCountdown {
+          objectName: "attentionRateLimitCountdown_" + (attnCard.modelData.requestId || "")
+          width: parent.width
+          rateLimitResetAt: attnCard.modelData.rateLimitResetAt || ""
+          uiFont: root.uiFont
+        }
+
         // Choices Buttons
         Flow {
           visible: !!(attnCard.modelData.choices !== undefined && attnCard.modelData.choices.length > 0)
@@ -91,61 +98,21 @@ Column {
           Repeater {
             model: attnCard.modelData.choices || []
 
-            Rectangle {
+            CompanionChoiceButton {
               id: choiceBtn
               required property var modelData
-              height: Commons.Style.space(24)
-              width: choiceText.implicitWidth + Commons.Style.space(16)
-              radius: Commons.Style.space(4)
-              color: choiceBtn.modelData && choiceBtn.modelData.style === "urgent"
-                ? Commons.Util.alpha(Commons.Color.urgent, 0.25)
-                : (choiceBtn.modelData && choiceBtn.modelData.style === "accent"
-                  ? Commons.Color.accent
-                  : Commons.Util.alpha(Commons.Color.foreground, 0.15))
-              border.width: 1
-              border.color: choiceBtn.modelData && choiceBtn.modelData.style === "urgent"
-                ? Commons.Color.urgent
-                : (choiceBtn.modelData && choiceBtn.modelData.style === "accent"
-                  ? Commons.Color.accent
-                  : Commons.Util.alpha(Commons.Color.foreground, 0.15))
-
-              Text {
-                id: choiceText
-                anchors.centerIn: parent
-                text: choiceBtn.modelData ? choiceBtn.modelData.label : ""
-                color: choiceBtn.modelData && choiceBtn.modelData.style === "accent"
-                  ? Commons.Color.background
-                  : (choiceBtn.modelData && choiceBtn.modelData.style === "urgent" ? Commons.Color.urgent : Commons.Color.foreground)
-                font.family: root.uiFont
-                font.pixelSize: Commons.Style.font.caption
-                font.bold: true
-              }
-
-              MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                  if (!root.subjectId || !root.controller) return
-                  if (attnCard.modelData.kind === "remediation") {
-                    Helpers.dispatchRemediationChoice(
-                      root.controller,
-                      root.subjectId,
-                      attnCard.modelData.requestId || "",
-                      choiceBtn.modelData,
-                      ""
-                    )
-                  } else if (attnCard.modelData.kind === "answer") {
-                    attnCard.submitAnswer(choiceBtn.modelData.id)
-                  } else if (typeof root.controller.approveSubject === "function") {
-                    root.controller.approveSubject(
-                      root.subjectId,
-                      attnCard.modelData.requestId,
-                      attnCard.modelData.turnId || "",
-                      choiceBtn.modelData.id
-                    )
-                  }
-                }
-              }
+              objectName: "attentionChoiceBtn_" + (choiceBtn.modelData ? choiceBtn.modelData.id : "")
+              mouseAreaObjectName: "attentionChoiceMouse_" + (choiceBtn.modelData ? choiceBtn.modelData.id : "")
+              choiceData: choiceBtn.modelData
+              horizontalPadding: Commons.Style.space(16)
+              uiFont: root.uiFont
+              onClicked: Helpers.dispatchAttentionChoice(
+                root.controller,
+                root.subjectId,
+                attnCard.modelData,
+                choiceBtn.modelData,
+                ""
+              )
             }
           }
         }

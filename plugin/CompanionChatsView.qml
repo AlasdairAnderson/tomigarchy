@@ -4,6 +4,7 @@ import Quickshell
 import qs.Commons as Commons
 import "AvatarLoader.js" as Helpers
 import "ChatListHelpers.js" as ChatHelpers
+import "ProviderHelpers.js" as ProviderHelpers
 
 Item {
   id: root
@@ -48,8 +49,8 @@ Item {
   readonly property var providersList: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers
     ? root.snapshot.engine.providers
     : []
-  readonly property var unhealthyProvidersList: Helpers.unhealthyProviders(root.providersList)
-  readonly property string providerAlertText: Helpers.providerAlertSummary(root.providersList)
+  readonly property var unhealthyProvidersList: ProviderHelpers.unhealthyProviders(root.providersList)
+  readonly property string providerAlertText: ProviderHelpers.providerAlertSummary(root.providersList)
   readonly property bool providerAlertVisible: root.unhealthyProvidersList.length > 0
   readonly property bool engineConnected: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
   readonly property bool chatMenuOpen: chatActionMenu.open
@@ -611,7 +612,7 @@ Item {
             readonly property bool expanded: ChatHelpers.isChatCardExpanded(subjectCard.modelData)
             readonly property string urgencyTier: Helpers.chatUrgencyTier(subjectCard.modelData)
             readonly property string providerBadgeLabel: subjectCard.modelData && subjectCard.modelData.key
-              ? Helpers.formatProviderBadge(subjectCard.modelData.key.providerId, subjectCard.modelData.key.providerInstanceId)
+              ? ProviderHelpers.formatProviderBadge(subjectCard.modelData.key.providerId, subjectCard.modelData.key.providerInstanceId)
               : ""
             readonly property color urgencyAccentColor: urgencyTier === "attention" || urgencyTier === "failed"
               ? Commons.Color.urgent
@@ -729,15 +730,27 @@ Item {
                   anchors.verticalCenter: parent.verticalCenter
                 }
 
-                Text {
+                Rectangle {
+                  objectName: "chatCardProviderBadge_" + subjectCard.modelData.id
                   visible: subjectCard.providerBadgeLabel !== ""
-                  text: subjectCard.providerBadgeLabel
-                  color: Commons.Color.muted
-                  font.family: root.uiFont
-                  font.pixelSize: Commons.Style.font.caption
-                  elide: Text.ElideRight
-                  width: Math.min(implicitWidth, Commons.Style.space(130))
+                  height: Commons.Style.space(16)
+                  width: Math.min(Commons.Style.space(140), providerBadgeText.implicitWidth + Commons.Style.space(8))
+                  radius: Commons.Style.space(3)
                   anchors.verticalCenter: parent.verticalCenter
+                  color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
+                  border.width: 1
+                  border.color: Commons.Util.alpha(Commons.Color.foreground, 0.14)
+
+                  Text {
+                    id: providerBadgeText
+                    anchors.centerIn: parent
+                    width: Math.min(implicitWidth, parent.width - Commons.Style.space(6))
+                    text: subjectCard.providerBadgeLabel
+                    color: Commons.Color.foreground
+                    font.family: root.uiFont
+                    font.pixelSize: Commons.Style.font.caption
+                    elide: Text.ElideRight
+                  }
                 }
 
                 Rectangle {

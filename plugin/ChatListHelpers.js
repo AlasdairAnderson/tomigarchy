@@ -1,6 +1,7 @@
 // Pure JS helpers for active chat card density, filtering/grouping, and per-chat action menu projection.
 .pragma library
 .import "AvatarLoader.js" as Helpers
+.import "ProviderHelpers.js" as ProviderHelpers
 
 var URGENCY_TIER_LABELS = {
   attention: "Needs Attention",
@@ -41,7 +42,7 @@ function filterActiveChats(chats, query) {
     var pid = subj.key && subj.key.providerId ? String(subj.key.providerId).toLowerCase() : "";
     var iid = subj.key && subj.key.providerInstanceId ? String(subj.key.providerInstanceId).toLowerCase() : "";
     var badge = subj.key
-      ? Helpers.formatProviderBadge(subj.key.providerId, subj.key.providerInstanceId).toLowerCase()
+      ? ProviderHelpers.formatProviderBadge(subj.key.providerId, subj.key.providerInstanceId).toLowerCase()
       : "";
     if (
       title.indexOf(q) !== -1 ||
@@ -139,7 +140,7 @@ function buildChatMenuActions(subject, options) {
     var pid = String(p.providerId || "").trim();
     var display = p.label
       ? String(p.label)
-      : Helpers.formatProviderBadge(pid, iid);
+      : ProviderHelpers.formatProviderBadge(pid, iid);
     forkTargets.push({
       instanceId: iid,
       providerId: pid,
