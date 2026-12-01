@@ -222,6 +222,11 @@ QtObject {
   function addPack(manifest, isBundled) {
     var list = registry.availablePacks.slice()
     var effectiveBundled = Boolean(isBundled === true || Helpers.isBundledDefaultAvatarId(manifest.id))
+    if (manifest.id === Helpers.DEFAULT_FALLBACK_AVATAR_ID) {
+      list = list.filter(function(item) {
+        return !(item && item.manifest && Helpers.isLegacyDefaultAvatarId(item.manifest.id))
+      })
+    }
     for (var i = 0; i < list.length; i++) {
       if (list[i].manifest.id === manifest.id) {
         list[i] = { manifest: manifest, isBundled: Boolean(effectiveBundled || list[i].isBundled === true) }
@@ -248,7 +253,7 @@ QtObject {
       var uPack = userPacks[i]
       if (!uPack || !uPack.manifest || !uPack.manifest.id) continue
       var id = uPack.manifest.id
-      if (hasBundledDefault && Helpers.LEGACY_DEFAULT_AVATAR_IDS.indexOf(id) !== -1) {
+      if (hasBundledDefault && Helpers.isLegacyDefaultAvatarId(id)) {
         continue
       }
       if (seenIds[id]) continue
@@ -270,6 +275,9 @@ QtObject {
       var existing = registry.availablePacks[j]
       if (!existing || !existing.manifest || !existing.manifest.id) continue
       var existingId = existing.manifest.id
+      if (hasBundledDefault && Helpers.isLegacyDefaultAvatarId(existingId)) {
+        continue
+      }
       if (seenIds[existingId]) continue
       if (existing.isBundled === true || !registry._knownDiskUserPackIds[existingId]) {
         seenIds[existingId] = true

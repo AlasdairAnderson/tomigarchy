@@ -45,10 +45,14 @@ export const MAX_AVATAR_SOUND_BYTES = 524288;
 export const DEFAULT_FALLBACK_AVATAR_ID = "starter-tomigarchy";
 export const LEGACY_DEFAULT_AVATAR_IDS = ["starter-sentinel"] as const;
 
+export function isLegacyDefaultAvatarId(packId: string): boolean {
+  return (LEGACY_DEFAULT_AVATAR_IDS as readonly string[]).includes(packId.trim());
+}
+
 export function normalizeAvatarPackId(packId: string): string {
   const trimmed = packId.trim();
   if (trimmed.length === 0) return "";
-  if ((LEGACY_DEFAULT_AVATAR_IDS as readonly string[]).includes(trimmed)) {
+  if (isLegacyDefaultAvatarId(trimmed)) {
     return DEFAULT_FALLBACK_AVATAR_ID;
   }
   return trimmed;
@@ -611,10 +615,7 @@ export function discoverAvatarPacks(
   // User packs take precedence if id matches, while preserving isBundled: true for bundled pack IDs.
   // Skip stale legacy starter-sentinel copies in userDir when bundled starter-tomigarchy is present.
   for (const pack of userPacks) {
-    if (
-      hasBundledDefault &&
-      (LEGACY_DEFAULT_AVATAR_IDS as readonly string[]).includes(pack.manifest.id)
-    ) {
+    if (hasBundledDefault && isLegacyDefaultAvatarId(pack.manifest.id)) {
       continue;
     }
     if (seenIds.has(pack.manifest.id)) continue;
