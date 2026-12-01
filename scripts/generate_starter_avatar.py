@@ -366,6 +366,7 @@ def render_idle_wake(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
 
 
 def render_running(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
+    """Base running state: retro CRT processing/loading bar + animated spinner on-screen."""
     lx0, ly0 = c.stamp_logo(
         ox,
         oy,
@@ -374,14 +375,31 @@ def render_running(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
         glint_color=C_RUN_PULSE,
         clear_face=True,
     )
-    c.rect(lx0 + 12, ly0 + 29, 19, 5, C_SCREEN_DARK)
-    scan_x = lx0 + 13 + frame * 4
-    c.rect(scan_x, ly0 + 29, 5, 5, C_RUN_EYE)
-    c.rect(scan_x + 1, ly0 + 30, 2, 2, C_RUN_PULSE)
-    c.mouth_flat(lx0, ly0, C_RUN_EYE)
+    # Rotating 4-segment pixel spinner in upper-center of CRT
+    cx, cy = lx0 + 21, ly0 + 29
+    seg_coords = (
+        (cx, cy - 2),     # top
+        (cx + 2, cy),     # right
+        (cx, cy + 2),     # bottom
+        (cx - 2, cy),     # left
+    )
+    for idx, (sx, sy) in enumerate(seg_coords):
+        if idx == frame:
+            c.rect(sx, sy, 2, 2, C_WHITE)
+        elif idx == (frame - 1) % 4:
+            c.rect(sx, sy, 2, 2, C_RUN_PULSE)
+        else:
+            c.rect(sx, sy, 2, 2, C_SIDE_DARK)
+    # Chunky retro progress bar along lower CRT
+    c.rect(lx0 + 12, ly0 + 35, 20, 4, C_SCREEN_DARK)
+    fill_blocks = frame + 1
+    for b in range(fill_blocks):
+        bx = lx0 + 13 + b * 4 + b
+        c.rect(bx, ly0 + 36, 3, 2, C_RUN_PULSE if b == fill_blocks - 1 else C_RUN_EYE)
 
 
 def render_running_typing(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
+    """CRT terminal outputting text left-to-right, line by line, with a blinking block cursor."""
     lx0, ly0 = c.stamp_logo(
         ox,
         oy,
@@ -390,17 +408,37 @@ def render_running_typing(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None
         glint_color=C_RUN_PULSE,
         clear_face=True,
     )
-    c.eyes_half(lx0, ly0, C_RUN_EYE, dy=1)
-    c.mouth_flat(lx0, ly0, C_RUN_EYE)
-    # Compact pixel keyboard in front of lower chassis
-    c.rounded_rect(lx0 + 6, ly0 + 48, 32, 9, C_OUTLINE, corner=2)
-    c.rect(lx0 + 8, ly0 + 50, 28, 5, C_SCREEN)
-    kx = lx0 + 9 + (0, 6, 13, 20)[frame]
-    c.rect(kx, ly0 + 50, 6, 5, C_RUN_PULSE)
-    c.rect(kx + 1, ly0 + 51, 2, 2, C_WHITE)
+    # 4 terminal lines (y = 27, 30, 33, 36) typing progressively left-to-right
+    # Each line has a dim prompt pip + segmented text bars; active line ends with bright cursor
+    line_ys = (27, 30, 33, 36)
+    line_lengths = (
+        (9, 0, 0, 0),    # frame 0: line 1 typing
+        (16, 7, 0, 0),   # frame 1: line 1 done, line 2 typing
+        (16, 14, 10, 0), # frame 2: lines 1-2 done, line 3 typing
+        (16, 14, 15, 8), # frame 3: lines 1-3 done, line 4 typing
+    )[frame]
+    active_line = frame
+
+    for idx, (ly, length) in enumerate(zip(line_ys, line_lengths)):
+        if length <= 0:
+            continue
+        # Prompt chevron pip on left
+        c.rect(lx0 + 12, ly0 + ly, 2, 2, C_RUN_PULSE if idx == active_line else C_SIDE_MID)
+        # Word-like pixel segments across the line
+        text_col = C_RUN_PULSE if idx == active_line else C_RUN_EYE
+        for px_i in range(length):
+            # Small 1px word gaps every 5-6px for authentic code/text look
+            if px_i in (5, 11):
+                continue
+            c.rect(lx0 + 15 + px_i, ly0 + ly, 1, 2, text_col)
+        # Bright blinking block cursor at tip of active line
+        if idx == active_line:
+            cur_x = min(lx0 + 30, lx0 + 15 + length + 1)
+            c.rect(cur_x, ly0 + ly, 2, 2, C_WHITE)
 
 
 def render_running_searching(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
+    """CRT radar / magnifying-reticle sweep directly on the monitor screen (no external props)."""
     lx0, ly0 = c.stamp_logo(
         ox,
         oy,
@@ -409,22 +447,33 @@ def render_running_searching(c: SpriteCanvas, ox: int, oy: int, frame: int) -> N
         glint_color=C_RUN_PULSE,
         clear_face=True,
     )
-    scan_x = (13, 18, 24, 18)[frame]
-    c.rect(lx0 + 12, ly0 + 29, 19, 5, C_SCREEN_DARK)
-    c.rect(lx0 + scan_x, ly0 + 29, 6, 5, C_RUN_PULSE)
-    c.rect(lx0 + scan_x + 1, ly0 + 30, 2, 2, C_WHITE)
-    c.mouth_o(lx0, ly0, C_RUN_EYE)
-    # Magnifying glass sweeping on the right
-    mx = ox + 64 + (0, 2, 2, 0)[frame]
-    my = oy + 30 + (0, -3, 3, 0)[frame]
-    c.rounded_rect(mx, my, 11, 11, C_OUTLINE, corner=2)
-    c.rect(mx + 2, my + 2, 7, 7, C_RUN_PULSE)
-    c.rect(mx + 3, my + 3, 2, 2, C_WHITE)
-    c.rect(mx + 8, my + 10, 3, 3, C_OUTLINE)
-    c.rect(mx + 10, my + 12, 3, 3, C_OUTLINE)
+    # Subtle dim file/code lines in background of the CRT being scanned
+    for bg_y, bg_w in ((27, 14), (30, 18), (33, 12), (36, 16)):
+        c.rect(lx0 + 13, ly0 + bg_y, bg_w, 1, C_SIDE_DARK)
+
+    # Moving on-screen amber magnifying glass / target reticle sweeping 4 positions
+    reticle_pos = (
+        (13, 26),  # top-left
+        (23, 27),  # top-right
+        (22, 32),  # bottom-right
+        (14, 31),  # bottom-left
+    )[frame]
+    rx, ry = lx0 + reticle_pos[0], ly0 + reticle_pos[1]
+    # 7x7 bright amber lens ring
+    c.rect(rx + 1, ry, 5, 1, C_RUN_PULSE)
+    c.rect(rx + 1, ry + 6, 5, 1, C_RUN_PULSE)
+    c.rect(rx, ry + 1, 1, 5, C_RUN_PULSE)
+    c.rect(rx + 6, ry + 1, 1, 5, C_RUN_PULSE)
+    # Highlighted matched data + lens glint inside reticle
+    c.rect(rx + 2, ry + 2, 2, 1, C_WHITE)
+    c.rect(rx + 2, ry + 4, 3, 1, C_RUN_EYE)
+    # Short diagonal lens handle (stays inside CRT bounds)
+    c.pixel(rx + 6, ry + 6, C_RUN_EYE)
+    c.pixel(rx + 7, ry + 7, C_RUN_EYE)
 
 
 def render_running_pondering(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
+    """Expressive CRT thinking face: asymmetric squinting 'hmm' eyes + on-screen pulsing ellipsis."""
     lx0, ly0 = c.stamp_logo(
         ox,
         oy,
@@ -433,14 +482,28 @@ def render_running_pondering(c: SpriteCanvas, ox: int, oy: int, frame: int) -> N
         glint_color=C_RUN_PULSE,
         clear_face=True,
     )
-    c.eyes_open(lx0, ly0, C_RUN_EYE, dx=2, dy=-1)
-    c.mouth_flat(lx0, ly0, C_RUN_EYE)
-    dot_count = (frame % 3) + 1
-    for d in range(dot_count):
-        dx = ox + 64 + d * 4
-        dy = oy + 16 - (d % 2) * 2
-        c.rect(dx - 1, dy - 1, 4, 4, C_OUTLINE)
-        c.rect(dx, dy, 2, 2, C_RUN_PULSE if d == dot_count - 1 else C_WHITE)
+    # Asymmetric "hmm..." pondering eyes:
+    # Left eye squinted/thoughtful, right eye wide looking up-right (shifts gently on frame 2)
+    look_dx = 1 if frame in (1, 2) else 0
+    # Left squinted eye (narrower, slightly lower brow)
+    c.rect(lx0 + 12 + look_dx, ly0 + 29, 5, 3, C_RUN_EYE)
+    c.rect(lx0 + 12 + look_dx, ly0 + 28, 5, 1, C_SCREEN)  # flat thoughtful brow
+    c.pixel(lx0 + 13 + look_dx, ly0 + 29, C_WHITE)
+    # Right wide raised eye looking upward
+    c.rect(lx0 + 26 + look_dx, ly0 + 26, 3, 1, C_RUN_EYE)
+    c.rect(lx0 + 25 + look_dx, ly0 + 27, 5, 5, C_RUN_EYE)
+    c.rect(lx0 + 26 + look_dx, ly0 + 27, 2, 2, C_WHITE)
+
+    # Thoughtful slightly off-center crooked/wavy "hmm" mouth
+    c.rect(lx0 + 18, ly0 + 34, 3, 1, C_RUN_EYE)
+    c.rect(lx0 + 21, ly0 + 33, 3, 1, C_RUN_EYE)
+
+    # Pulsing 3-dot thinking ellipsis along bottom of CRT screen
+    for d in range(3):
+        dot_x = lx0 + 16 + d * 4
+        dot_y = ly0 + 37
+        active = (frame == d) or (frame == 3 and d == 1)
+        c.rect(dot_x, dot_y, 2, 2, C_WHITE if active else C_RUN_PULSE if d <= frame else C_SIDE_DARK)
 
 
 def render_attention(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
@@ -575,32 +638,90 @@ def render_failed_dizzy(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
 
 
 def render_stale(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
+    """Disconnected / offline: retro CRT 'no signal' static snow & flickering scanline (no Zzz)."""
     lx0, ly0 = c.stamp_logo(
         ox,
         oy,
-        dy=1,
+        dy=0,
         antenna_color=C_STALE_EYE,
         glint_color=C_STALE_EYE,
         clear_face=True,
     )
-    c.eyes_slit(lx0, ly0, C_STALE_EYE)
-    c.mouth_flat(lx0, ly0, C_STALE_EYE)
-    zx, zy = ((64, 18), (66, 13), (68, 8), (70, 4))[frame]
-    c.z_glyph(ox, oy, zx, zy, C_STALE_ZZZ)
+    # Darken CRT screen slightly and fill with deterministic flickering static snow
+    c.rect(lx0 + 11, ly0 + 26, 22, 14, C_SCREEN_DARK)
+    snow_cols = (C_STALE_EYE, C_STALE_ZZZ, C_SCREEN, C_SCREEN_DARK)
+    for sy in range(26, 40, 2):
+        for sx in range(11, 33, 2):
+            h = (sx * 13 + sy * 29 + frame * 17) % 11
+            if h < 4:
+                c.rect(lx0 + sx, ly0 + sy, 2, 1, snow_cols[h % 2])
+    # Drifting horizontal CRT sync-loss bar
+    bar_y = 27 + (frame * 3) % 11
+    c.rect(lx0 + 11, ly0 + bar_y, 22, 2, C_STALE_EYE)
+    c.rect(lx0 + 14 + (frame * 3) % 8, ly0 + bar_y, 5, 1, C_STALE_ZZZ)
 
 
 def render_pet_drag(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
-    sway = (-2, 0, 2, 0)[frame]
-    lx0, ly0 = c.stamp_logo(
-        ox,
-        oy,
-        dy=-4 if frame % 2 == 0 else -3,
-        antenna_shift_x=sway,
-        feet_dx=sway,
-        clear_face=True,
-    )
-    c.eyes_open(lx0, ly0, C_IDLE_EYE)
-    c.mouth_o(lx0, ly0, C_IDLE_EYE)
+    """Picked up from behind: subtle forward lean with weightless drooping arms and dangling legs."""
+    sway = (-2, -1, 1, 0)[frame]
+    bob = -5 if frame % 2 == 0 else -4
+    lx0 = ox + BASE_X
+    ly0 = oy + BASE_Y + bob
+
+    # 1. Stamp main chassis with subtle forward-leaning shear (top shifts left -1px, bottom +1px)
+    #    and skip original arm/foot zones so we can draw them drooping weightlessly below.
+    for ly in range(LOGO_H):
+        if ly >= 55:
+            continue  # feet drawn below drooping/dangling
+        shear_x = -1 if ly < 24 else (1 if ly >= 44 else 0)
+        for lx in range(LOGO_W):
+            px = c.logo[ly][lx]
+            if px[3] == 0:
+                continue
+            # Skip left arm protrusion & right arm front overlay (redrawn drooping below)
+            if lx <= 3 and 37 <= ly <= 52:
+                continue
+            if lx >= 44 and 36 <= ly <= 52:
+                # Preserve the right bevel edge under where the arm was lifted/drooped
+                if 44 <= lx <= 46 and 36 <= ly <= 50:
+                    c.pixel(lx0 + lx + shear_x, ly0 + ly, C_SIDE_DARK if lx < 46 else C_OUTLINE)
+                continue
+            if ly < 14 and lx >= 33:
+                c.pixel(lx0 + lx + shear_x + sway // 2, ly0 + ly, px)
+                continue
+            c.pixel(lx0 + lx + shear_x, ly0 + ly, px)
+
+    # 2. Drooping weightless left arm (shifted down +4px, hanging loosely forward)
+    arm_sway = (-1, 0, 1, 0)[frame]
+    for ly in range(37, 53):
+        for lx in range(0, 5):
+            px = c.logo[ly][lx]
+            if px[3] != 0:
+                c.pixel(lx0 + lx + arm_sway, ly0 + ly + 4, px)
+
+    # 3. Drooping weightless right arm (shifted down +4px, hanging loosely)
+    for ly in range(36, 53):
+        for lx in range(44, 54):
+            px = c.logo[ly][lx]
+            if px[3] != 0:
+                c.pixel(lx0 + lx + 1 + arm_sway, ly0 + ly + 4, px)
+
+    # 4. Elongated weightless dangling feet (stretched 3px longer + gentle pendulum sway)
+    for ly in range(55, LOGO_H):
+        extra_y = 0 if ly < 57 else 2
+        for lx in range(10, 44):
+            px = c.logo[ly][lx]
+            if px[3] != 0:
+                c.pixel(lx0 + lx + 1 + sway, ly0 + ly + extra_y, px)
+                if ly in (56, 57):
+                    # Fill stretch gap smoothly so legs look longer and weightless
+                    c.pixel(lx0 + lx + 1 + sway, ly0 + ly + 1, px)
+                    c.pixel(lx0 + lx + 1 + sway, ly0 + ly + 2, px)
+
+    # 5. Clear face & draw wide downward-looking eyes + surprised 'o' mouth
+    c.rect(lx0 + 11, ly0 + 26, 22, 14, C_SCREEN)
+    c.eyes_open(lx0, ly0, C_IDLE_EYE, dy=1)
+    c.mouth_o(lx0, ly0, C_IDLE_EYE, dy=1)
 
 
 StateRenderer = Callable[[SpriteCanvas, int, int, int], None]
