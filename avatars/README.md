@@ -29,10 +29,10 @@ Schema: [`avatars/schema.json`](schema.json) (`schemaVersion: 1`).
   "version": "3.0.0",
   "author": "Tomigarchy",
   "license": "CC0-1.0",
-  "description": "Original pixel-art Starter Tomigarchy with live sub-state animations and detached poses",
+  "description": "Original pixel-art Starter Tomigarchy with live sub-state animations",
   "spriteSheet": "sprites.png",
-  "frameWidth": 64,
-  "frameHeight": 64,
+  "frameWidth": 80,
+  "frameHeight": 80,
   "fps": 6,
   "scalingMode": "pixel",
   "sounds": {

@@ -391,12 +391,16 @@ ShellRoot {
     }
     harness.widgetRef = w;
 
-    // Verify defaults before detaching
-    if (w.petPhysicsMode !== "perch") fail("Default petPhysicsMode must be 'perch', got " + w.petPhysicsMode);
+    // Verify defaults before detaching (free placement, no autonomous stroll)
+    if (w.petPhysicsMode !== "free") fail("Default petPhysicsMode must be 'free', got " + w.petPhysicsMode);
     if (w.petPerchedEdge !== "bottom") fail("Default petPerchedEdge must be 'bottom', got " + w.petPerchedEdge);
-    if (w.petStrollEnabled !== true) fail("Default petStrollEnabled must be true, got " + w.petStrollEnabled);
+    if (w.petStrollEnabled !== false) fail("Default petStrollEnabled must be false, got " + w.petStrollEnabled);
     if (w.soundsEnabled !== false) fail("Default soundsEnabled must be false, got " + w.soundsEnabled);
     if (w.reducedMotion !== false) fail("Default reducedMotion must be false, got " + w.reducedMotion);
+
+    // Explicitly enable opt-in perch + stroll mode to exercise gravity, edge latch, and stroll physics
+    w.petPhysicsMode = "perch";
+    w.petStrollEnabled = true;
 
     w.companionState = "idle";
     w.detach();

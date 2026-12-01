@@ -213,15 +213,13 @@ describe("Avatar pack manifest validation, animation resolution, and fallback sa
     expect(res.manifest?.id).toBe("starter-tomigarchy");
     expect(res.manifest?.name).toBe("Starter Tomigarchy");
     expect(res.manifest?.version).toBe("3.0.0");
-    expect(res.manifest?.frameWidth).toBe(64);
-    expect(res.manifest?.frameHeight).toBe(64);
+    expect(res.manifest?.frameWidth).toBe(80);
+    expect(res.manifest?.frameHeight).toBe(80);
     expect(res.manifest?.scalingMode).toBe("pixel");
 
     const requiredStates = [
       "idle",
-      "idle:blink",
       "idle:fidget",
-      "idle:read",
       "idle:sleep",
       "idle:wake",
       "stale",
@@ -232,22 +230,18 @@ describe("Avatar pack manifest validation, animation resolution, and fallback sa
       "attention",
       "attention:wave",
       "attention:bounce",
-      "attention:tap_glass",
       "unread_outcome",
       "unread",
       "unread_outcome:celebrate",
       "failed",
       "failed:dizzy",
       "pet:drag",
-      "pet:fall",
-      "pet:land",
-      "pet:walk",
     ];
     for (const state of requiredStates) {
       expect(res.manifest?.animations[state]).toBeDefined();
     }
 
-    // Verify loopDelayMs, one-shot next chaining, and directional pet:walk mirroring
+    // Verify loopDelayMs, one-shot next chaining, and graceful fallback for omitted perch poses
     expect(res.manifest?.animations.idle?.loopDelayMs).toBeGreaterThan(0);
     expect(res.manifest?.animations["idle:wake"]?.loop).toBe(false);
     expect(res.manifest?.animations["idle:wake"]?.next).toBe("idle");
@@ -255,15 +249,9 @@ describe("Avatar pack manifest validation, animation resolution, and fallback sa
     expect(res.manifest?.animations["unread_outcome:celebrate"]?.next).toBe("unread_outcome");
     expect(res.manifest?.animations["failed:dizzy"]?.loop).toBe(false);
     expect(res.manifest?.animations["failed:dizzy"]?.next).toBe("failed");
-    expect(res.manifest?.animations["pet:land"]?.loop).toBe(false);
-    expect(res.manifest?.animations["pet:land"]?.next).toBe("idle");
 
-    const walkLeft = resolveAvatarAnimation(res.manifest, "pet:walk_left");
-    const walkRight = resolveAvatarAnimation(res.manifest, "pet:walk_right");
-    expect(walkLeft.effectiveState).toBe("pet:walk");
-    expect(walkLeft.flipX).toBe(true);
-    expect(walkRight.effectiveState).toBe("pet:walk");
-    expect(walkRight.flipX).toBe(false);
+    const omittedWalk = resolveAvatarAnimation(res.manifest, "pet:walk_left");
+    expect(omittedWalk.effectiveState).toBe("idle");
 
     // Verify PNG header dimensions cover all declared rows
     const pngWidth = repoSpriteBuf.readUInt32BE(16);

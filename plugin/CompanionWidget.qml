@@ -155,9 +155,9 @@ Panel {
   property bool soundEnabled: false
   property bool soundsEnabled: false
   property bool reducedMotion: false
-  property string petPhysicsMode: "perch"
+  property string petPhysicsMode: "free"
   property string petPerchedEdge: "bottom"
-  property bool petStrollEnabled: true
+  property bool petStrollEnabled: false
   property string terminalCommand: ""
   property string editorCommand: ""
   property string fileManagerCommand: ""
