@@ -166,6 +166,37 @@ function spawnDetachedVerified(
   });
 }
 
+function spawnDetachedFallback(command: string, args: string[]): void {
+  try {
+    const child = ChildProcess.spawn(command, args, {
+      detached: true,
+      stdio: "ignore",
+    });
+    child.on("error", () => {});
+    child.unref();
+  } catch {
+    /* ignore */
+  }
+}
+
+export function launchDesktopBrowser(url: string): void {
+  if (process.env.NODE_ENV === "test" || process.env.TOMIGARCHY_NO_BROWSER === "1") {
+    return;
+  }
+  try {
+    const child = ChildProcess.spawn("omarchy", ["launch", "browser", url], {
+      detached: true,
+      stdio: "ignore",
+    });
+    child.on("error", () => {
+      spawnDetachedFallback("xdg-open", [url]);
+    });
+    child.unref();
+  } catch {
+    spawnDetachedFallback("xdg-open", [url]);
+  }
+}
+
 export function launchDesktopArtifact(filePath: string, workspaceDir: string): Promise<void> {
   const opener = process.env.TOMIGARCHY_ARTIFACT_OPENER?.trim() || "xdg-open";
   return spawnDetachedVerified(opener, [filePath], workspaceDir, "open workspace artifact");

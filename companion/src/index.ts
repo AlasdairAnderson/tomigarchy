@@ -7,6 +7,7 @@ export {
 } from "./companion.ts";
 export {
   launchDesktopArtifact,
+  launchDesktopBrowser,
   launchExternalDiffCommand,
   normalizeDiffCommand,
   normalizeWorkspaceRelativePath,
@@ -15,9 +16,13 @@ export {
 } from "./launchers.ts";
 export {
   ensureScratchWorkspaceDir,
+  isValidDirectory,
+  resolveAndValidateWorkspaceDirectory,
   resolveDefaultScratchWorkspaceDir,
   resolveHomeDir,
+  resolveWorkspacePath,
   resolveXdgBaseDir,
+  validateWorkspaceDirectory,
 } from "./paths.ts";
 export {
   redactSecrets,
@@ -26,25 +31,32 @@ export {
 } from "./privacy.ts";
 export {
   PERMISSION_REQUEST_KINDS,
-  SUPPORTED_START_PROVIDERS,
-  T3_ENGINE_SOURCE_ID,
   deriveThreadActivityHint,
-  extractProviderAuthUrl,
-  isValidDirectory,
-  launchDesktopBrowser,
-  mapServerProviderToCompanionStatus,
+  extractThreadInspectionDetail,
   mapThreadShellToObservation,
   mapTurnItemsToHistoryEntries,
-  resolveAndValidateWorkspaceDirectory,
+  resolveCheckpointDiffQuery,
+  type PendingApprovalDetails,
+} from "./t3Projection.ts";
+export {
+  SUPPORTED_START_PROVIDERS,
+  createT3ProviderAdmin,
+  extractProviderAuthUrl,
+  mapServerProviderToCompanionStatus,
+  mapServerProvidersToCompanionStatuses,
   resolveDefaultModelForProvider,
-  resolveWorkspacePath,
+  resolveProviderAdminTarget,
+  type ProviderConfigSnapshot,
+  type ProviderModelDescriptor,
+  type T3ProviderAdmin,
+  type T3ProviderAdminRpc,
+} from "./t3ProviderAdmin.ts";
+export {
+  T3_ENGINE_SOURCE_ID,
   startCompanionRuntime,
-  validateWorkspaceDirectory,
   type CompanionRuntime,
   type ExternalLocalEngineConfig,
   type ManagedHeadlessEngineConfig,
-  type PendingApprovalDetails,
-  type ProviderModelDescriptor,
   type StartCompanionRuntimeOptions,
   type T3EngineConnectionConfig,
 } from "./t3EngineAdapter.ts";

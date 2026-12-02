@@ -26,18 +26,16 @@ import {
   parseSubjectIdToKey,
 } from "./companion.ts";
 import {
-  resolveDefaultScratchWorkspaceDir,
-  resolveHomeDir,
-  resolveXdgBaseDir,
-} from "./paths.ts";
-import {
   isValidDirectory,
   resolveAndValidateWorkspaceDirectory,
+  resolveDefaultScratchWorkspaceDir,
+  resolveHomeDir,
   resolveWorkspacePath,
-  resolveProviderAdminTarget,
-  startCompanionRuntime,
+  resolveXdgBaseDir,
   validateWorkspaceDirectory,
-} from "./t3EngineAdapter.ts";
+} from "./paths.ts";
+import { startCompanionRuntime } from "./t3EngineAdapter.ts";
+import { resolveProviderAdminTarget } from "./t3ProviderAdmin.ts";
 import {
   APPROVAL_DECISIONS,
   COMPANION_RUNTIME_MODES,

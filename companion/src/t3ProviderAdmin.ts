@@ -1,0 +1,712 @@
+import {
+  DEFAULT_MODEL,
+  DEFAULT_MODEL_BY_PROVIDER,
+  type ServerConfig as EngineServerConfig,
+  ProviderDriverKind,
+  ProviderInstanceEnvironmentVariableName,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
+
+import { launchDesktopBrowser } from "./launchers.ts";
+import { redactSecrets, sanitizeDisplayLabel } from "./privacy.ts";
+import { inferProviderId } from "./providerIdentity.ts";
+import {
+  type CompanionAuthMethod,
+  CompanionCommandError,
+  type CompanionProviderSetupMode,
+  type CompanionProviderStatus,
+  type CompanionProviderStatusKind,
+  type MutateProviderInstanceInput,
+  type ProviderAdminCommandHandlers,
+  type ProviderInstanceLaunchConfig,
+  type ProviderTarget,
+} from "./types.ts";
+
+export const SUPPORTED_START_PROVIDERS: ReadonlySet<string> = new Set(
+  Object.keys(DEFAULT_MODEL_BY_PROVIDER),
+);
+
+export interface ProviderModelDescriptor {
+  readonly slug: string;
+  readonly isDefault?: boolean;
+}
+
+export type ProviderConfigSnapshot = Pick<EngineServerConfig, "providers" | "settings">;
+
+export interface T3ProviderAdminRpc {
+  getServerConfig(): Promise<ProviderConfigSnapshot>;
+  updateSettings(input: {
+    readonly patch: Record<string, unknown>;
+    readonly providerInstanceMutation:
+      | { readonly operation: "remove"; readonly instanceId: ProviderInstanceId }
+      | {
+          readonly operation: "create" | "upsert";
+          readonly instanceId: ProviderInstanceId;
+          readonly instance: Record<string, unknown>;
+        };
+  }): Promise<unknown>;
+  refreshProviders(input: {
+    readonly instanceId?: ProviderInstanceId;
+    readonly fresh?: boolean;
+    readonly reloadSecrets?: boolean;
+  }): Promise<unknown>;
+  authStart(input: { readonly instanceId: ProviderInstanceId }): Promise<unknown>;
+  authCancel(input: {
+    readonly instanceId: ProviderInstanceId;
+    readonly flowId: string;
+  }): Promise<unknown>;
+  authLogout(input: { readonly instanceId: ProviderInstanceId }): Promise<unknown>;
+}
+
+export interface T3ProviderAdmin extends Required<ProviderAdminCommandHandlers> {
+  readonly providerIdByInstanceId: ReadonlyMap<string, string>;
+  readonly providerModelsByInstanceId: ReadonlyMap<string, ReadonlyArray<ProviderModelDescriptor>>;
+  isKnownDriver(driver: string): boolean;
+  registerInstanceDriver(instanceId: string, driver: string): void;
+  updateProviderConfig(config: ProviderConfigSnapshot): void;
+  applyServerConfigEvent(event: {
+    readonly type: string;
+    readonly config?: ProviderConfigSnapshot;
+    readonly payload?: {
+      readonly providers?: ProviderConfigSnapshot["providers"];
+      readonly settings?: ProviderConfigSnapshot["settings"];
+    };
+  }): void;
+  refreshProviderStatus(): Promise<void>;
+  resolveValidatedProviderTarget(input: {
+    readonly providerId: string;
+    readonly instanceId?: string;
+    readonly validateRequestedProvider?: boolean;
+  }): {
+    readonly resolvedInstanceId: string;
+    readonly instanceId: ProviderInstanceId;
+    readonly effectiveProviderId: string;
+  };
+  resolveModel(input: {
+    readonly providerId: string;
+    readonly instanceId?: string;
+    readonly requestedModel?: string;
+  }): string;
+  dispose(): void;
+}
+
+export function resolveDefaultModelForProvider(input: {
+  readonly providerId: string;
+  readonly instanceId?: string;
+  readonly requestedModel?: string;
+  readonly providerModelsByInstanceId?: ReadonlyMap<string, ReadonlyArray<ProviderModelDescriptor>>;
+}): string {
+  const explicit = input.requestedModel?.trim();
+  if (explicit) {
+    return explicit;
+  }
+  const instanceKey = input.instanceId ?? input.providerId;
+  const reportedModels = input.providerModelsByInstanceId?.get(instanceKey);
+  const reportedDefault = reportedModels?.find((m) => m.isDefault && m.slug.trim().length > 0)?.slug;
+  if (reportedDefault) {
+    return reportedDefault;
+  }
+  const driverDefault = DEFAULT_MODEL_BY_PROVIDER[input.providerId as ProviderDriverKind];
+  if (driverDefault) {
+    return driverDefault;
+  }
+  const firstReported = reportedModels?.find((m) => m.slug.trim().length > 0)?.slug;
+  if (firstReported) {
+    return firstReported;
+  }
+  return DEFAULT_MODEL;
+}
+
+function resolveTargetInstance(input: ProviderTarget): {
+  readonly resolvedInstanceId: string;
+  readonly instanceId: ProviderInstanceId;
+} {
+  const resolvedInstanceId = input.instanceId ?? input.providerId;
+  try {
+    return {
+      resolvedInstanceId,
+      instanceId: ProviderInstanceId.make(resolvedInstanceId),
+    };
+  } catch (err: any) {
+    throw new CompanionCommandError(
+      "identity_mismatch",
+      `Invalid provider instanceId "${resolvedInstanceId}": ${err?.message || String(err)}`,
+    );
+  }
+}
+
+export function extractProviderAuthUrl(authState: unknown): string | undefined {
+  if (!authState || typeof authState !== "object") return undefined;
+  const candidate = authState as {
+    authorizationUrl?: unknown;
+    url?: unknown;
+    interaction?: { url?: unknown } | null;
+  };
+  const raw =
+    typeof candidate.authorizationUrl === "string" && candidate.authorizationUrl.trim() !== ""
+      ? candidate.authorizationUrl
+      : typeof candidate.interaction?.url === "string" && candidate.interaction.url.trim() !== ""
+        ? candidate.interaction.url
+        : typeof candidate.url === "string" && candidate.url.trim() !== ""
+          ? candidate.url
+          : undefined;
+  return raw?.trim() || undefined;
+}
+
+export function mapServerProviderToCompanionStatus(
+  provider: any,
+  settingsInstance?: any,
+): CompanionProviderStatus {
+  const instanceId = String(
+    provider.instanceId ?? provider.id ?? provider.driver ?? provider.providerId ?? "",
+  );
+  const providerId = String(provider.driver ?? provider.providerId ?? inferProviderId(instanceId));
+  const setupMode: CompanionProviderSetupMode =
+    settingsInstance?.config?.setupMode === "managed" || provider.setupMode === "managed"
+      ? "managed"
+      : "existing";
+
+  let isRateLimited = false;
+  let rateLimitResetAt: string | undefined = undefined;
+
+  const exhausted = exhaustedUsageWindow(provider, Date.now());
+  if (exhausted) {
+    isRateLimited = true;
+    rateLimitResetAt = exhausted.resetsAt ?? undefined;
+  } else if (provider.rateLimitResetAt && Date.parse(provider.rateLimitResetAt) > Date.now()) {
+    isRateLimited = true;
+    rateLimitResetAt = String(provider.rateLimitResetAt);
+  } else if (provider.status === "warning" && /rate.?limit|quota/i.test(provider.message ?? "")) {
+    isRateLimited = true;
+  }
+
+  let status: CompanionProviderStatusKind = "ready";
+  if (
+    !provider.installed ||
+    provider.enabled === false ||
+    settingsInstance?.enabled === false ||
+    provider.status === "disabled"
+  ) {
+    status = "unconfigured";
+  } else if (provider.status === "error") {
+    status = "error";
+  } else if (provider.auth?.status === "unauthenticated" || provider.status === "unauthenticated") {
+    status = "unauthenticated";
+  } else if (isRateLimited || provider.status === "rate_limited") {
+    status = "rate_limited";
+  } else if (provider.status === "unconfigured") {
+    status = "unconfigured";
+  } else {
+    status = "ready";
+  }
+
+  let authMethod: CompanionAuthMethod | undefined = undefined;
+  if (provider.authMethod) {
+    authMethod = provider.authMethod;
+  } else {
+    const authType = provider.auth?.type;
+    if (authType === "chatgpt" || authType === "chatgptAuthTokens") {
+      authMethod = "chatgpt";
+    } else if (authType === "apiKey" || authType === "api_key") {
+      authMethod = "api_key";
+    } else if (authType === "oauth" || authType === "browser") {
+      authMethod = "oauth";
+    } else if (authType === "cli" || authType === "terminal") {
+      authMethod = "cli";
+    } else if (setupMode === "managed") {
+      authMethod = "oauth";
+    } else {
+      authMethod = "cli";
+    }
+  }
+
+  const accountLabel =
+    provider.accountLabel ??
+    provider.auth?.email ??
+    provider.auth?.label ??
+    provider.auth?.profileId ??
+    provider.displayName ??
+    (setupMode === "managed" ? "Managed" : "CLI Login");
+
+  const label =
+    provider.displayName ??
+    provider.label ??
+    settingsInstance?.displayName;
+
+  return {
+    instanceId,
+    providerId,
+    ...(label ? { label: sanitizeDisplayLabel(String(label)) } : {}),
+    setupMode,
+    status,
+    ...(authMethod !== undefined ? { authMethod } : {}),
+    ...(accountLabel !== undefined ? { accountLabel } : {}),
+    ...(provider.message ? { message: String(provider.message) } : {}),
+    ...(provider.auth?.subscriptionSharing !== undefined
+      ? { subscriptionSharing: provider.auth.subscriptionSharing }
+      : provider.subscriptionSharing !== undefined
+        ? { subscriptionSharing: provider.subscriptionSharing }
+        : {}),
+    ...(status === "rate_limited" && rateLimitResetAt ? { rateLimitResetAt } : {}),
+  };
+}
+
+// Instance IDs are opaque; resolve their driver from engine records, never from a prefix.
+export function resolveProviderAdminTarget(
+  input: { readonly providerId?: string; readonly instanceId?: string },
+  providers: ReadonlyArray<Pick<CompanionProviderStatus, "instanceId" | "providerId">>,
+): { providerId: string; instanceId?: string } {
+  const existing = input.instanceId
+    ? providers.find((provider) => provider.instanceId === input.instanceId)
+    : undefined;
+  if (existing && input.providerId && input.providerId !== existing.providerId) {
+    throw new CompanionCommandError(
+      "identity_mismatch",
+      `Provider ${input.providerId} does not match instance ${input.instanceId}.`,
+    );
+  }
+  const providerId = input.providerId || existing?.providerId;
+  if (input.instanceId && !providerId) {
+    throw new CompanionCommandError(
+      "identity_mismatch",
+      `Unknown provider instance ${input.instanceId}; specify providerId explicitly.`,
+    );
+  }
+  return {
+    providerId: providerId || "codex",
+    ...(input.instanceId ? { instanceId: input.instanceId } : {}),
+  };
+}
+
+export function mapServerProvidersToCompanionStatuses(
+  config: ProviderConfigSnapshot | undefined,
+): ReadonlyArray<CompanionProviderStatus> {
+  if (!config) return [];
+  const instances = config.settings.providerInstances;
+  const reported = config.providers;
+  if (reported.length > 0) {
+    return reported.map((provider) =>
+      mapServerProviderToCompanionStatus(provider, instances[provider.instanceId]),
+    );
+  }
+  return Object.entries(instances).map(([instanceId, instance]) =>
+    mapServerProviderToCompanionStatus(
+      {
+        instanceId,
+        driver: instance.driver,
+        displayName: instance.displayName,
+        installed: true,
+        enabled: instance.enabled !== false,
+        status: instance.enabled === false ? "unconfigured" : "ready",
+      },
+      instance,
+    ),
+  );
+}
+
+function buildProviderConfigObject(
+  input: ProviderInstanceLaunchConfig & { readonly config?: Readonly<Record<string, unknown>> },
+): Record<string, unknown> {
+  return {
+    ...(input.config ?? {}),
+    ...(input.setupMode !== undefined ? { setupMode: input.setupMode } : {}),
+    ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
+    ...(input.homePath ? { homePath: input.homePath } : {}),
+    ...(input.shadowHomePath ? { shadowHomePath: input.shadowHomePath } : {}),
+    ...(input.launchArgs ? { launchArgs: input.launchArgs } : {}),
+  };
+}
+
+export function createT3ProviderAdmin(options: {
+  readonly rpc: T3ProviderAdminRpc;
+  readonly getPublishedProviders: () => ReadonlyArray<CompanionProviderStatus> | undefined;
+  readonly publishProviders: (providers: ReadonlyArray<CompanionProviderStatus>) => void;
+  readonly launchBrowser?: (url: string) => void;
+}): T3ProviderAdmin {
+  const { rpc, getPublishedProviders, publishProviders } = options;
+  const launchBrowser = options.launchBrowser ?? launchDesktopBrowser;
+
+  const providerIdByInstanceId = new Map<string, string>();
+  const providerModelsByInstanceId = new Map<string, ReadonlyArray<ProviderModelDescriptor>>();
+  const knownEngineDrivers = new Set<string>(SUPPORTED_START_PROVIDERS);
+  const authFlowIdsByInstance = new Map<string, string>();
+
+  let providerConfig: ProviderConfigSnapshot | undefined;
+  let providerConfigVersion = 0;
+  let quotaResetTimer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
+
+  const publishProviderStatus = (): void => {
+    if (quotaResetTimer) clearTimeout(quotaResetTimer);
+    quotaResetTimer = undefined;
+    if (disposed || !providerConfig) return;
+    const providers = mapServerProvidersToCompanionStatuses(providerConfig);
+    const currentProviders = getPublishedProviders();
+    if (!currentProviders || JSON.stringify(providers) !== JSON.stringify(currentProviders)) {
+      publishProviders(providers);
+    }
+    // Re-evaluate cached windows at their reset boundary even if the engine emits no event.
+    const resets = providers.flatMap((provider) => {
+      const at = provider.rateLimitResetAt ? Date.parse(provider.rateLimitResetAt) : NaN;
+      return Number.isFinite(at) ? [at] : [];
+    });
+    if (resets.length > 0) {
+      const delay = Math.max(1, Math.min(Math.min(...resets) - Date.now(), 2_147_483_647));
+      quotaResetTimer = setTimeout(publishProviderStatus, delay);
+      quotaResetTimer.unref();
+    }
+  };
+
+  const updateProviderConfig = (config: ProviderConfigSnapshot): void => {
+    providerConfig = config;
+    providerConfigVersion += 1;
+    providerIdByInstanceId.clear();
+    providerModelsByInstanceId.clear();
+    for (const [id, instance] of Object.entries(config.settings.providerInstances)) {
+      providerIdByInstanceId.set(id, instance.driver);
+      knownEngineDrivers.add(instance.driver);
+    }
+    for (const provider of config.providers) {
+      const instanceKey = String(provider.instanceId);
+      providerIdByInstanceId.set(instanceKey, provider.driver);
+      knownEngineDrivers.add(provider.driver);
+      const rawModels = (
+        provider as {
+          readonly models?: ReadonlyArray<{ readonly slug?: unknown; readonly isDefault?: unknown }>;
+        }
+      ).models;
+      if (Array.isArray(rawModels)) {
+        const models: ProviderModelDescriptor[] = [];
+        for (const m of rawModels) {
+          if (typeof m?.slug === "string" && m.slug.trim().length > 0) {
+            models.push({
+              slug: m.slug.trim(),
+              ...(m.isDefault === true ? { isDefault: true } : {}),
+            });
+          }
+        }
+        if (models.length > 0) {
+          providerModelsByInstanceId.set(instanceKey, models);
+        }
+      }
+    }
+    publishProviderStatus();
+  };
+
+  const refreshProviderStatus = async (): Promise<void> => {
+    const version = providerConfigVersion;
+    try {
+      const config = await rpc.getServerConfig();
+      // An in-flight admin refresh must not replace a newer stream update or revive disposal.
+      if (!disposed && version === providerConfigVersion) updateProviderConfig(config);
+    } catch {
+      // Keep the last observed providers; the engine streams own connection state.
+    }
+  };
+
+  const mutateProviderInstance = async (
+    input: MutateProviderInstanceInput,
+  ): Promise<{
+    readonly operation: "create" | "upsert" | "remove";
+    readonly providerId?: string;
+    readonly instanceId: string;
+  }> => {
+    const trimmedInstanceId = input.instanceId.trim();
+    let instanceId: ProviderInstanceId;
+    try {
+      instanceId = ProviderInstanceId.make(trimmedInstanceId);
+    } catch (err: any) {
+      throw new CompanionCommandError(
+        "identity_mismatch",
+        `Invalid provider instanceId "${trimmedInstanceId}": ${err?.message || String(err)}`,
+      );
+    }
+
+    if (input.operation === "remove") {
+      try {
+        await rpc.updateSettings({
+          patch: {},
+          providerInstanceMutation: {
+            operation: "remove",
+            instanceId,
+          },
+        });
+        providerIdByInstanceId.delete(trimmedInstanceId);
+        authFlowIdsByInstance.delete(trimmedInstanceId);
+        try {
+          await rpc.refreshProviders({ reloadSecrets: true });
+        } catch {
+          /* Refresh error is non-fatal */
+        }
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Failed to remove provider instance ${trimmedInstanceId}: ${redactSecrets(err?.message || String(err))}`,
+        );
+      }
+      await refreshProviderStatus();
+      return {
+        operation: "remove",
+        instanceId: trimmedInstanceId,
+      };
+    }
+
+    const trimmedProviderId = input.providerId.trim();
+    let driver: ProviderDriverKind;
+    try {
+      driver = ProviderDriverKind.make(trimmedProviderId);
+    } catch (err: any) {
+      throw new CompanionCommandError(
+        "identity_mismatch",
+        `Invalid provider driver "${trimmedProviderId}": ${err?.message || String(err)}`,
+      );
+    }
+
+    const environmentEntries = input.environment?.map((entry) => {
+      const trimmedName = entry.name.trim();
+      try {
+        return {
+          name: ProviderInstanceEnvironmentVariableName.make(trimmedName),
+          value: entry.value,
+          sensitive: entry.sensitive ?? true,
+        };
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "identity_mismatch",
+          `Invalid environment variable name "${trimmedName}": ${err?.message || String(err)}`,
+        );
+      }
+    });
+
+    const mergedConfig = buildProviderConfigObject(input);
+    const trimmedDisplayName = input.displayName?.trim();
+    const trimmedAccentColor = input.accentColor?.trim();
+    try {
+      // Native upsert replaces the whole envelope. Read current settings at mutation time
+      // and echo redacted secret markers/references so the engine retains their values.
+      const current =
+        input.operation === "upsert"
+          ? (await rpc.getServerConfig()).settings.providerInstances[instanceId]
+          : undefined;
+      const currentConfig = current?.config;
+      const config =
+        Object.keys(mergedConfig).length > 0
+          ? {
+              ...(currentConfig && typeof currentConfig === "object" && !Array.isArray(currentConfig)
+                ? currentConfig
+                : {}),
+              ...mergedConfig,
+            }
+          : currentConfig;
+      await rpc.updateSettings({
+        patch: {},
+        providerInstanceMutation: {
+          operation: input.operation,
+          instanceId,
+          instance: {
+            ...current,
+            driver,
+            ...(trimmedDisplayName ? { displayName: trimmedDisplayName } : {}),
+            ...(trimmedAccentColor ? { accentColor: trimmedAccentColor } : {}),
+            ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+            ...(environmentEntries !== undefined ? { environment: environmentEntries } : {}),
+            ...(config !== undefined ? { config } : {}),
+          },
+        },
+      });
+      providerIdByInstanceId.set(trimmedInstanceId, driver);
+      try {
+        await rpc.refreshProviders({
+          instanceId,
+          fresh: true,
+          reloadSecrets: true,
+        });
+      } catch {
+        /* Refresh error is non-fatal */
+      }
+    } catch (err: any) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Failed to ${input.operation} provider instance ${trimmedInstanceId}: ${redactSecrets(err?.message || String(err))}`,
+      );
+    }
+    await refreshProviderStatus();
+    return {
+      operation: input.operation,
+      providerId: driver,
+      instanceId: trimmedInstanceId,
+    };
+  };
+
+  const configureProvider: NonNullable<ProviderAdminCommandHandlers["configureProvider"]> = async (
+    input,
+  ) => {
+    const resolvedInstanceId = input.instanceId ?? input.providerId ?? "codex";
+    let config: ProviderConfigSnapshot;
+    try {
+      config = await rpc.getServerConfig();
+    } catch (err: any) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Failed to configure provider ${input.providerId}: ${redactSecrets(err?.message || String(err))}`,
+      );
+    }
+
+    const { providerId } = resolveProviderAdminTarget(input, [
+      ...Object.entries(config.settings.providerInstances).map(([id, instance]) => ({
+        instanceId: id,
+        providerId: instance.driver,
+      })),
+      ...config.providers.map((provider) => ({
+        instanceId: String(provider.instanceId),
+        providerId: provider.driver,
+      })),
+    ]);
+    const existing = config.settings.providerInstances[resolvedInstanceId as ProviderInstanceId];
+
+    await mutateProviderInstance({
+      operation: "upsert",
+      instanceId: resolvedInstanceId,
+      providerId,
+      ...(existing === undefined ? { enabled: true } : {}),
+      setupMode: input.setupMode,
+      ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
+      ...(input.homePath ? { homePath: input.homePath } : {}),
+      ...(input.shadowHomePath ? { shadowHomePath: input.shadowHomePath } : {}),
+      ...(input.launchArgs ? { launchArgs: input.launchArgs } : {}),
+    });
+
+    return { setupMode: input.setupMode, instanceId: resolvedInstanceId };
+  };
+
+  const authStart: NonNullable<ProviderAdminCommandHandlers["authStart"]> = async (input) => {
+    const { resolvedInstanceId, instanceId } = resolveTargetInstance(input);
+    try {
+      const authState: any = await rpc.authStart({ instanceId });
+      let authUrl: string | undefined;
+      if (authState && typeof authState === "object") {
+        const flowId =
+          typeof authState.flowId === "string"
+            ? authState.flowId
+            : typeof authState.operationId === "string"
+              ? authState.operationId
+              : undefined;
+        if (flowId) {
+          authFlowIdsByInstance.set(resolvedInstanceId, flowId);
+        }
+        authUrl = extractProviderAuthUrl(authState);
+        if (authUrl) {
+          launchBrowser(authUrl);
+        }
+      }
+      await refreshProviderStatus();
+      return { ...(authUrl !== undefined ? { authUrl } : {}), instanceId: resolvedInstanceId };
+    } catch (err: any) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Failed to start provider auth: ${err?.message || String(err)}`,
+      );
+    }
+  };
+
+  const authCancel: NonNullable<ProviderAdminCommandHandlers["authCancel"]> = async (input) => {
+    const { resolvedInstanceId, instanceId } = resolveTargetInstance(input);
+    try {
+      const flowId = authFlowIdsByInstance.get(resolvedInstanceId);
+      if (flowId) {
+        await rpc.authCancel({ instanceId, flowId });
+        authFlowIdsByInstance.delete(resolvedInstanceId);
+      }
+      await refreshProviderStatus();
+    } catch (err: any) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Failed to cancel provider auth: ${err?.message || String(err)}`,
+      );
+    }
+  };
+
+  const authLogout: NonNullable<ProviderAdminCommandHandlers["authLogout"]> = async (input) => {
+    const { resolvedInstanceId, instanceId } = resolveTargetInstance(input);
+    try {
+      await rpc.authLogout({ instanceId });
+      authFlowIdsByInstance.delete(resolvedInstanceId);
+      await refreshProviderStatus();
+    } catch (err: any) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Failed to logout provider: ${err?.message || String(err)}`,
+      );
+    }
+  };
+
+  const resolveValidatedProviderTarget: T3ProviderAdmin["resolveValidatedProviderTarget"] = (
+    input,
+  ) => {
+    const resolved = resolveTargetInstance({
+      providerId: input.providerId,
+      ...(input.instanceId !== undefined ? { instanceId: input.instanceId } : {}),
+    });
+    const registeredDriver = providerIdByInstanceId.get(resolved.resolvedInstanceId);
+    if (
+      registeredDriver !== undefined &&
+      input.validateRequestedProvider !== false &&
+      knownEngineDrivers.has(input.providerId) &&
+      input.providerId !== registeredDriver
+    ) {
+      throw new CompanionCommandError(
+        "identity_mismatch",
+        `Provider instance "${resolved.resolvedInstanceId}" uses driver "${registeredDriver}", not "${input.providerId}".`,
+      );
+    }
+    const effectiveProviderId =
+      registeredDriver &&
+      (!knownEngineDrivers.has(input.providerId) || input.validateRequestedProvider === false)
+        ? registeredDriver
+        : input.providerId;
+    return {
+      ...resolved,
+      effectiveProviderId,
+    };
+  };
+
+  return {
+    providerIdByInstanceId,
+    providerModelsByInstanceId,
+    isKnownDriver: (driver: string) => knownEngineDrivers.has(driver),
+    registerInstanceDriver: (instanceId: string, driver: string) => {
+      providerIdByInstanceId.set(instanceId, driver);
+      knownEngineDrivers.add(driver);
+    },
+    updateProviderConfig,
+    applyServerConfigEvent: (event) => {
+      if (event.type === "snapshot" && event.config) {
+        updateProviderConfig(event.config);
+      } else if (event.type === "providerStatuses" && providerConfig && event.payload?.providers) {
+        updateProviderConfig({ ...providerConfig, providers: event.payload.providers });
+      } else if (event.type === "settingsUpdated" && providerConfig && event.payload?.settings) {
+        updateProviderConfig({ ...providerConfig, settings: event.payload.settings });
+      }
+    },
+    refreshProviderStatus,
+    resolveValidatedProviderTarget,
+    resolveModel: (input) =>
+      resolveDefaultModelForProvider({
+        ...input,
+        providerModelsByInstanceId,
+      }),
+    configureProvider,
+    mutateProviderInstance,
+    authStart,
+    authCancel,
+    authLogout,
+    dispose: () => {
+      disposed = true;
+      if (quotaResetTimer) {
+        clearTimeout(quotaResetTimer);
+        quotaResetTimer = undefined;
+      }
+    },
+  };
+}

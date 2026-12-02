@@ -4,6 +4,58 @@ import * as Path from "node:path";
 
 import { CompanionCommandError } from "./types.ts";
 
+export function resolveWorkspacePath(
+  inputPath: string,
+  homeDir: string = OS.homedir(),
+): string {
+  const trimmed = inputPath.trim();
+  let expanded = trimmed;
+  if (trimmed === "~") {
+    expanded = homeDir;
+  } else if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+    expanded = Path.join(homeDir, trimmed.slice(2));
+  }
+  return Path.resolve(expanded);
+}
+
+export function isValidDirectory(path: string): boolean {
+  try {
+    return FS.statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+export function resolveAndValidateWorkspaceDirectory(
+  workspacePath: string,
+): { ok: true; path: string } | { ok: false; error: string } {
+  const resolved = resolveWorkspacePath(workspacePath);
+  if (!isValidDirectory(resolved)) {
+    return {
+      ok: false,
+      error: `Workspace directory does not exist or is not a directory: ${resolved}`,
+    };
+  }
+  return { ok: true, path: resolved };
+}
+
+export function validateWorkspaceDirectory(
+  inputPath: string,
+  homeDir: string = OS.homedir(),
+): string {
+  const resolved = resolveWorkspacePath(inputPath, homeDir);
+  let stat: FS.Stats;
+  try {
+    stat = FS.statSync(resolved);
+  } catch {
+    throw new Error(`Workspace directory does not exist: ${resolved}`);
+  }
+  if (!stat.isDirectory()) {
+    throw new Error(`Workspace path is not a directory: ${resolved}`);
+  }
+  return resolved;
+}
+
 export function resolveHomeDir(): string {
   const envHome = process.env.HOME?.trim();
   return envHome && Path.isAbsolute(envHome) ? envHome : OS.homedir();
