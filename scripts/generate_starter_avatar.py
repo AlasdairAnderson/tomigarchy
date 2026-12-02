@@ -400,8 +400,7 @@ def render_idle(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
 
 
 def render_idle_fidget(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
-    dx = (-2, 0, 2, 0)[frame]
-    dy = (0, -1, 0, 0)[frame]
+    """Idle fidget: classic retro sage-green Pong rally right on the CRT screen."""
     lx0, ly0 = c.stamp_logo(
         ox,
         oy,
@@ -409,8 +408,19 @@ def render_idle_fidget(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
         clear_face=True,
         antenna_shift_x=(-1, 0, 1, 0)[frame],
     )
-    c.eyes_open(lx0, ly0, C_IDLE_EYE, dx=dx, dy=dy)
-    c.mouth_smile(lx0, ly0, C_IDLE_EYE)
+    # Dotted center net
+    for ny in (27, 30, 33, 36):
+        c.rect(lx0 + 21, ly0 + ny, 1, 2, C_SIDE_DARK)
+
+    # Left & right paddles tracking the ball across the 4-frame rally
+    left_y = (28, 30, 31, 29)[frame]
+    right_y = (33, 32, 33, 31)[frame]
+    c.rect(lx0 + 12, ly0 + left_y, 2, 4, C_IDLE_EYE)
+    c.rect(lx0 + 30, ly0 + right_y, 2, 4, C_IDLE_EYE)
+
+    # Bright 2x2 pixel Pong ball bouncing left -> right -> left
+    bx, by = ((15, 29), (22, 32), (27, 34), (20, 30))[frame]
+    c.rect(lx0 + bx, ly0 + by, 2, 2, C_WHITE)
 
 
 def render_idle_sleep(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
