@@ -38,38 +38,9 @@ Panel {
   property string companionState: "stale"
   property string companionActivityHint: ""
   property string companionSummary: "Offline · Stale"
-  property var _knownLiveAttentionIds: []
-  property var _knownUnreadOutcomeKeys: []
-  property bool _hasSeenConnectedSnapshot: false
-  property int chimeTriggerCount: 0
-  property int packSoundCooldownMs: 5000
-  readonly property bool packSoundCooldownActive: packSoundCooldownTimer.running
-  property int packSoundTriggerCount: 0
-  property string lastPackSoundPath: ""
-  property string lastPackSoundState: ""
 
-  // Issue #62: Speech bubbles, urgency routing, focused-monitor detection, desktop DND, and completed-turn animation hook
-  property var speechBubbles: []
-  readonly property var speechBubblePartition: Helpers.partitionSpeechBubbles(root.speechBubbles, Helpers.MAX_VISIBLE_SPEECH_BUBBLES)
-  readonly property var visibleSpeechBubbles: root.speechBubblePartition.visible
-  readonly property int overflowSpeechBubbleCount: root.speechBubblePartition.overflowCount
-  property int failedBubbleDurationMs: 8000
-  property int completedBubbleDurationMs: 4000
-  property int _bubbleSeq: 0
-  property var _dismissedBubbleKeys: ({})
-  property int _unresolvedBatchSeq: 0
-  property var _unresolvedArrivalSeqByKey: ({})
-  property string pendingFocusIntent: ""
-  property string pendingFocusRequestId: ""
-  property int focusRequestSeq: 0
-  property var desktopNotificationsSent: []
-  property int desktopNotificationCount: 0
-  property int completedAnimationTriggerCount: 0
-  property string lastCompletedAnimationSubjectId: ""
+  // Focused-monitor & multi-monitor primary owner detection
   property string focusedMonitorOverride: ""
-  property var dndOverride: null
-  property bool _polledDesktopDnd: false
-  property bool desktopDoNotDisturb: false
   readonly property string petScreenName: root.petScreen && root.petScreen.name ? String(root.petScreen.name) : ""
   readonly property string focusedMonitorName: {
     if (root.focusedMonitorOverride !== "") return root.focusedMonitorOverride
@@ -89,14 +60,62 @@ Panel {
       ? (root.petScreenName !== "" && root.petScreenName === root.focusedMonitorName)
       : (!Quickshell.screens || Quickshell.screens.length <= 1)
   )
-  readonly property bool hasExpiringBubbles: {
-    for (var i = 0; i < root.speechBubbles.length; i++) {
-      if (root.speechBubbles[i] && root.speechBubbles[i].expiresAtMs > 0) return true
-    }
-    return false
-  }
+
+  // Deep Notification, Speech Bubble, DND, Audio & Hotkey Router (Issue #112)
+  property alias speechBubbles: notificationRouter.speechBubbles
+  readonly property var visibleSpeechBubbles: notificationRouter.visibleSpeechBubbles
+  readonly property int overflowSpeechBubbleCount: notificationRouter.overflowSpeechBubbleCount
+  property alias focusedBubbleKey: notificationRouter.focusedBubbleKey
+  property alias failedBubbleDurationMs: notificationRouter.failedBubbleDurationMs
+  property alias completedBubbleDurationMs: notificationRouter.completedBubbleDurationMs
+  property alias pendingFocusIntent: notificationRouter.pendingFocusIntent
+  property alias pendingFocusRequestId: notificationRouter.pendingFocusRequestId
+  property alias focusRequestSeq: notificationRouter.focusRequestSeq
+  property alias desktopNotificationsSent: notificationRouter.desktopNotificationsSent
+  property alias desktopNotificationCount: notificationRouter.desktopNotificationCount
+  property alias chimeTriggerCount: notificationRouter.chimeTriggerCount
+  property alias completedAnimationTriggerCount: notificationRouter.completedAnimationTriggerCount
+  property alias lastCompletedAnimationSubjectId: notificationRouter.lastCompletedAnimationSubjectId
+  property alias dndOverride: notificationRouter.dndOverride
+  property alias desktopDoNotDisturb: notificationRouter.desktopDoNotDisturb
+  property alias packSoundCooldownMs: notificationRouter.packSoundCooldownMs
+  readonly property bool packSoundCooldownActive: notificationRouter.packSoundCooldownActive
+  property alias packSoundTriggerCount: notificationRouter.packSoundTriggerCount
+  property alias lastPackSoundPath: notificationRouter.lastPackSoundPath
+  property alias lastPackSoundState: notificationRouter.lastPackSoundState
 
   signal completedTurnAnimationTriggered(string subjectId)
+
+  CompanionNotificationRouter {
+    id: notificationRouter
+    snapshot: root.snapshot
+    detached: root.detached
+    isPrimaryNotificationOwner: root.isPrimaryNotificationOwner
+    isDetachedOnFocusedMonitor: root.isDetachedOnFocusedMonitor
+    soundEnabled: root.soundEnabled
+    soundsEnabled: root.soundsEnabled
+    activeAvatarManifest: root.activeAvatarManifest
+    xdgStateHome: root.xdgStateHome
+    isOverlayOpenFn: function() { return root.isSurfaceOverlayOpen() }
+    isInNewChatMenuFn: function() { return root.isInNewChatMenu() }
+    onCompletedTurnAnimationTriggered: function(subjectId) {
+      root.completedTurnAnimationTriggered(subjectId)
+    }
+    onOpenChatRequested: function(subjectId, requestId) {
+      if (subjectId) {
+        root.activeTab = "chats"
+        root.openChat(subjectId)
+      }
+      root.openSurfaceOverlay()
+    }
+    onOpenNewChatRequested: {
+      root.goBackToMenu()
+      root.activeTab = "chats"
+      root.openSurfaceOverlay()
+    }
+    onCloseOverlayRequested: root.closeSurfaceOverlay()
+    onOutcomesArrived: root.checkUserPacksHotReload(false)
+  }
 
   // Asymmetric navigation & drill-down state
   property string activeTab: "chats"
@@ -264,164 +283,16 @@ Panel {
     }
   }
 
-  Timer {
-    id: bubbleExpiryTimer
-    interval: 250
-    running: root.hasExpiringBubbles
-    repeat: true
-    onTriggered: root.pruneExpiredBubbles()
-  }
-
-  Timer {
-    id: packSoundCooldownTimer
-    interval: Math.max(0, root.packSoundCooldownMs)
-    repeat: false
-  }
-
-  function runAudioProcess(script, tag, args) {
-    if (Quickshell.env("TOMIGARCHY_DISABLE_AUDIO") === "1") {
-      return
-    }
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    var cmd = ["bash", "-c", script]
-    if (tag) cmd.push(tag)
-    if (args && args.length > 0) cmd = cmd.concat(args)
-    proc.command = cmd
-    proc.onExited.connect(function() {
-      proc.destroy()
-    })
-    proc.running = true
-  }
-
   function playAvatarStateSound(stateKey, exactOnly) {
-    var decision = Helpers.shouldPlayPackSound(
-      root.soundsEnabled,
-      root.activeAvatarManifest,
-      stateKey,
-      packSoundCooldownTimer.running,
-      exactOnly === true
-    )
-    if (!decision.play) {
-      return false
-    }
-    if (root.packSoundCooldownMs > 0) {
-      packSoundCooldownTimer.interval = root.packSoundCooldownMs
-      packSoundCooldownTimer.restart()
-    }
-    root.packSoundTriggerCount += 1
-    root.lastPackSoundPath = decision.path
-    root.lastPackSoundState = stateKey
-    var script = 'SOUND="$1"; ' +
-      'if [[ -r "$SOUND" ]] && command -v pw-play >/dev/null 2>&1; then pw-play "$SOUND" >/dev/null 2>&1; ' +
-      'elif [[ -r "$SOUND" ]] && command -v paplay >/dev/null 2>&1; then paplay "$SOUND" >/dev/null 2>&1; fi; true'
-    runAudioProcess(script, "play-avatar-sound", [decision.path])
-    return true
-  }
-
-  onSnapshotChanged: evaluateSnapshotNotifications(root.snapshot)
-
-  onIsDetachedOnFocusedMonitorChanged: {
-    if (root.isDetachedOnFocusedMonitor) {
-      root.syncLiveAttentionBubbles(root.snapshot)
-    } else if (!root.detached) {
-      root.speechBubbles = []
-    }
-  }
-
-  function readDirectDndState() {
-    if (typeof root.dndOverride === "boolean") {
-      return root.dndOverride
-    }
-    if (Commons.IpcRegistry && typeof Commons.IpcRegistry.call === "function") {
-      var res = Commons.IpcRegistry.call("notifications", "isDnd", [])
-      if (res && res.ran) {
-        return String(res.output || "").trim().toLowerCase() === "on"
-      }
-    }
-    return null
-  }
-
-  function isDoNotDisturbActive() {
-    var direct = root.readDirectDndState()
-    return direct !== null ? direct : root._polledDesktopDnd
+    return notificationRouter.playAvatarStateSound(stateKey, exactOnly)
   }
 
   function probeDesktopDnd() {
-    var direct = root.readDirectDndState()
-    if (direct !== null) {
-      root.desktopDoNotDisturb = direct
-      return
-    }
-    if (Quickshell.env("TOMIGARCHY_PLUGIN_SMOKE_FIXTURE") === "1") {
-      return
-    }
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
-    proc.stdout = collector
-    var quietPath = root.xdgStateHome + "/omarchy/notifications/quiet.json"
-    var script = 'QUIET="$1"; ' +
-      'if [[ -r "$QUIET" ]] && grep -q \'"dnd"[[:space:]]*:[[:space:]]*true\' "$QUIET" 2>/dev/null; then echo "on"; exit 0; fi; ' +
-      'if command -v makoctl >/dev/null 2>&1 && makoctl mode 2>/dev/null | grep -qE "^(do-not-disturb|dnd)$"; then echo "on"; exit 0; fi; ' +
-      'if command -v swaync-client >/dev/null 2>&1 && [[ "$(swaync-client -D 2>/dev/null || true)" == "true" ]]; then echo "on"; exit 0; fi; ' +
-      'if command -v dunstctl >/dev/null 2>&1 && [[ "$(dunstctl is-paused 2>/dev/null || true)" == "true" ]]; then echo "on"; exit 0; fi; ' +
-      'echo "off"'
-    proc.command = ["bash", "-c", script, "dnd-probe", quietPath]
-    proc.onExited.connect(function(code) {
-      if (code === 0 && collector.text) {
-        var on = String(collector.text).trim().toLowerCase() === "on"
-        root._polledDesktopDnd = on
-        root.desktopDoNotDisturb = on
-      }
-      proc.destroy()
-    })
-    proc.running = true
+    notificationRouter.probeDesktopDnd()
   }
 
-  function makeBubbleRecord(event, expiresAtMs, existing) {
-    var seq = existing ? existing.seq : (root._bubbleSeq += 1)
-    var createdAtMs = existing ? existing.createdAtMs : Date.now()
-    return {
-      key: event.key,
-      tier: event.tier,
-      subjectId: event.subjectId,
-      title: event.title,
-      summary: event.summary,
-      requestId: event.requestId || "",
-      turnId: event.turnId || "",
-      questionId: event.questionId || "",
-      attentionKind: event.attentionKind || "",
-      choices: event.choices || [],
-      seq: seq,
-      createdAtMs: createdAtMs,
-      expiresAtMs: expiresAtMs || 0
-    }
-  }
-
-  function isBubbleDismissed(key) {
-    return !!(key && root._dismissedBubbleKeys && root._dismissedBubbleKeys[key] === true)
-  }
-
-  function syncLiveAttentionBubbles(data) {
-    if (!root.isPrimaryNotificationOwner || !data || !data.engine || data.engine.connected === false || !root.isDetachedOnFocusedMonitor) {
-      return
-    }
-    var liveEvents = Helpers.collectLiveAttentionEvents(data)
-    var existingByKey = {}
-    var nextBubbles = []
-    for (var i = 0; i < root.speechBubbles.length; i++) {
-      var b = root.speechBubbles[i]
-      if (!b) continue
-      existingByKey[b.key] = b
-      if (b.tier !== "attention") {
-        nextBubbles.push(b)
-      }
-    }
-    for (var j = 0; j < liveEvents.length; j++) {
-      var ev = liveEvents[j]
-      if (root.isBubbleDismissed(ev.key)) continue
-      nextBubbles.push(root.makeBubbleRecord(ev, 0, existingByKey[ev.key] || null))
-    }
-    root.speechBubbles = Helpers.sortSpeechBubbles(nextBubbles)
+  function isDoNotDisturbActive() {
+    return notificationRouter.isDoNotDisturbActive()
   }
 
   function closeContextMenus() {
@@ -481,325 +352,20 @@ Panel {
     return Boolean(tray && tray.newThreadDrawerOpen)
   }
 
-  function clearPendingFocus() {
-    root.pendingFocusIntent = ""
-    root.pendingFocusRequestId = ""
-  }
-
-  function requestCardFocus(intent, requestId) {
-    root.pendingFocusIntent = intent ? String(intent) : ""
-    root.pendingFocusRequestId = requestId ? String(requestId) : ""
-    root.focusRequestSeq += 1
-  }
-
-  function clearBubbleChoicesFocus() {
-    if (root.detached && petLoader.item && typeof petLoader.item.clearAllBubbleFocus === "function") {
-      petLoader.item.clearAllBubbleFocus()
-    }
-  }
-
-  function focusBubbleChoices() {
-    if (root.detached && petLoader.item && typeof petLoader.item.focusFirstBubbleChoice === "function") {
-      return petLoader.item.focusFirstBubbleChoice()
-    }
-    return false
-  }
-
-  function trackUnresolvedArrivalSeq(data) {
-    var updated = Helpers.updateUnresolvedArrivalSeq(
-      root._unresolvedArrivalSeqByKey,
-      root._unresolvedBatchSeq,
-      data,
-      root.speechBubbles
-    )
-    root._unresolvedArrivalSeqByKey = updated.seqByKey
-    root._unresolvedBatchSeq = updated.batchSeq
-  }
-
-  function handleGlobalHotkey() {
-    var focusedBubble = (root.detached && petLoader.item && typeof petLoader.item.getFocusedBubbleInfo === "function")
-      ? petLoader.item.getFocusedBubbleInfo()
-      : null
-    var unresolvedItems = Helpers.collectUnresolvedItems(
-      root.snapshot,
-      root._unresolvedArrivalSeqByKey,
-      root.speechBubbles
-    )
-    var decision = Helpers.resolveGlobalHotkeyAction({
-      detachedOnFocusedMonitor: root.isDetachedOnFocusedMonitor,
-      overlayOpen: root.isSurfaceOverlayOpen(),
-      visibleBubbles: root.visibleSpeechBubbles,
-      focusedBubble: focusedBubble,
-      unresolvedItems: unresolvedItems,
-      inNewChatMenu: root.isInNewChatMenu()
-    })
-
-    if (decision.action === "focus_bubble") {
-      if (root.detached && petLoader.item && typeof petLoader.item.focusBubbleChoiceByKey === "function" &&
-          petLoader.item.focusBubbleChoiceByKey(decision.bubbleKey)) {
-        return "focus_bubble"
-      }
-      decision = {
-        action: "open_unresolved",
-        subjectId: decision.subjectId,
-        requestId: decision.requestId,
-        bubbleKey: decision.bubbleKey
-      }
-    }
-
-    if (decision.action === "open_unresolved" && decision.subjectId) {
-      root.openUnresolvedChat(decision.subjectId, decision.requestId || "", decision.bubbleKey)
-      return "open_unresolved"
-    }
-
-    if (decision.action === "close_card") {
-      root.closeSurfaceOverlay()
-      return "close_card"
-    }
-
-    root.clearBubbleChoicesFocus()
-    root.goBackToMenu()
-    root.activeTab = "chats"
-    root.requestCardFocus("new_chat", "")
-    root.openSurfaceOverlay()
-    return "open_new_chat"
-  }
-
-  function pruneExpiredBubbles() {
-    var now = Date.now()
-    var kept = []
-    var changed = false
-    for (var i = 0; i < root.speechBubbles.length; i++) {
-      var b = root.speechBubbles[i]
-      if (!b) {
-        changed = true
-        continue
-      }
-      if (b.expiresAtMs > 0 && now >= b.expiresAtMs) {
-        changed = true
-      } else {
-        kept.push(b)
-      }
-    }
-    if (changed) {
-      root.speechBubbles = Helpers.sortSpeechBubbles(kept)
-    }
-  }
-
-  function dismissSpeechBubble(bubbleKey) {
-    if (!bubbleKey) return
-    var nextDismissed = cloneObj(root._dismissedBubbleKeys)
-    nextDismissed[String(bubbleKey)] = true
-    root._dismissedBubbleKeys = nextDismissed
-    var kept = []
-    for (var i = 0; i < root.speechBubbles.length; i++) {
-      if (root.speechBubbles[i] && root.speechBubbles[i].key !== bubbleKey) {
-        kept.push(root.speechBubbles[i])
-      }
-    }
-    root.speechBubbles = Helpers.sortSpeechBubbles(kept)
-  }
-
-  function findSpeechBubble(bubbleKey) {
-    if (!bubbleKey) return null
-    for (var i = 0; i < root.speechBubbles.length; i++) {
-      var b = root.speechBubbles[i]
-      if (b && b.key === bubbleKey) return b
-    }
-    return null
-  }
-
-  function bubbleRequestId(bubbleKey) {
-    var b = root.findSpeechBubble(bubbleKey)
-    return b && b.requestId ? String(b.requestId) : ""
-  }
-
-  function dismissNonAttentionBubble(bubbleKey) {
-    var b = root.findSpeechBubble(bubbleKey)
-    if (b && b.tier !== "attention") {
-      root.dismissSpeechBubble(bubbleKey)
-    }
-  }
-
-  function openUnresolvedChat(subjectId, requestId, bubbleKey) {
-    root.dismissNonAttentionBubble(bubbleKey)
-    root.clearBubbleChoicesFocus()
-    if (subjectId) {
-      root.activeTab = "chats"
-      root.openChat(subjectId)
-      root.requestCardFocus("chat_response", requestId || "")
-    }
-    root.openSurfaceOverlay()
-  }
-
-  function openChatFromBubble(subjectId, bubbleKey) {
-    root.openUnresolvedChat(subjectId, root.bubbleRequestId(bubbleKey), bubbleKey)
-  }
+  function clearPendingFocus() { notificationRouter.clearPendingFocus() }
+  function requestCardFocus(intent, requestId) { notificationRouter.requestCardFocus(intent, requestId) }
+  function clearBubbleChoicesFocus() { notificationRouter.clearBubbleChoicesFocus() }
+  function focusBubbleChoices() { return notificationRouter.focusBubbleChoices("") }
+  function handleGlobalHotkey() { return notificationRouter.handleGlobalHotkey() }
+  function pruneExpiredBubbles() { notificationRouter.pruneExpiredBubbles() }
+  function dismissSpeechBubble(bubbleKey) { notificationRouter.dismissSpeechBubble(bubbleKey) }
+  function openUnresolvedChat(subjectId, requestId, bubbleKey) { notificationRouter.openUnresolvedChat(subjectId, requestId, bubbleKey) }
+  function openChatFromBubble(subjectId, bubbleKey) { notificationRouter.openChatFromBubble(subjectId, bubbleKey) }
 
   function openChatsMenuFromBubbleOverflow() {
     root.goBackToMenu()
     root.activeTab = "chats"
     root.openSurfaceOverlay()
-  }
-
-  function triggerCompletedTurnAnimation(subjectId) {
-    root.completedAnimationTriggerCount += 1
-    root.lastCompletedAnimationSubjectId = subjectId ? String(subjectId) : ""
-    root.completedTurnAnimationTriggered(root.lastCompletedAnimationSubjectId)
-  }
-
-  function sendDesktopNotification(tier, event) {
-    var payload = Helpers.formatDesktopNotification(tier, event)
-    root.desktopNotificationCount += 1
-    var nextLog = root.desktopNotificationsSent.slice()
-    nextLog.push({
-      tier: tier,
-      subjectId: event && event.subjectId ? String(event.subjectId) : "",
-      title: payload.title,
-      body: payload.body,
-      urgency: payload.urgency
-    })
-    root.desktopNotificationsSent = nextLog
-    if (Quickshell.env("TOMIGARCHY_DISABLE_NOTIFICATIONS") === "1" || Quickshell.env("TOMIGARCHY_PLUGIN_SMOKE_FIXTURE") === "1") {
-      return
-    }
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    proc.command = [
-      "notify-send",
-      "-a", "Tomigarchy",
-      "-u", payload.urgency,
-      "--",
-      payload.title,
-      payload.body
-    ]
-    proc.onExited.connect(function() {
-      proc.destroy()
-    })
-    proc.running = true
-  }
-
-  function evaluateSnapshotNotifications(data) {
-    if (!root.isPrimaryNotificationOwner || !data || !data.engine || data.engine.connected === false) {
-      return
-    }
-    root.trackUnresolvedArrivalSeq(data)
-    var liveAttentionEvents = Helpers.collectLiveAttentionEvents(data)
-    var unreadOutcomeEvents = Helpers.collectUnreadOutcomeEvents(data)
-
-    var nextAttentionIds = []
-    var liveAttentionByKey = {}
-    for (var i = 0; i < liveAttentionEvents.length; i++) {
-      nextAttentionIds.push(liveAttentionEvents[i].requestId)
-      liveAttentionByKey[liveAttentionEvents[i].key] = liveAttentionEvents[i]
-    }
-    var nextOutcomeKeys = []
-    var unreadOutcomeByKey = {}
-    for (var j = 0; j < unreadOutcomeEvents.length; j++) {
-      nextOutcomeKeys.push(unreadOutcomeEvents[j].key)
-      unreadOutcomeByKey[unreadOutcomeEvents[j].key] = unreadOutcomeEvents[j]
-    }
-
-    var dnd = root.isDoNotDisturbActive()
-    root.desktopDoNotDisturb = dnd
-    var onFocusedDetached = root.isDetachedOnFocusedMonitor
-
-    if (!root._hasSeenConnectedSnapshot) {
-      root._hasSeenConnectedSnapshot = true
-      root._knownLiveAttentionIds = nextAttentionIds
-      root._knownUnreadOutcomeKeys = nextOutcomeKeys
-      if (onFocusedDetached) {
-        root.syncLiveAttentionBubbles(data)
-      }
-      return
-    }
-
-    var newAttentionIds = Helpers.findAddedKeys(root._knownLiveAttentionIds, nextAttentionIds)
-    var newOutcomeKeys = Helpers.findAddedKeys(root._knownUnreadOutcomeKeys, nextOutcomeKeys)
-    root._knownLiveAttentionIds = nextAttentionIds
-    root._knownUnreadOutcomeKeys = nextOutcomeKeys
-
-    var newAttentionSet = {}
-    for (var a = 0; a < newAttentionIds.length; a++) newAttentionSet[newAttentionIds[a]] = true
-    var newOutcomeSet = {}
-    for (var o = 0; o < newOutcomeKeys.length; o++) newOutcomeSet[newOutcomeKeys[o]] = true
-
-    if (Helpers.shouldPlayAttentionChime(root.soundEnabled, dnd, newAttentionIds.length)) {
-      root.playAttentionChime()
-    }
-
-    // Reconcile existing bubbles (drop resolved attention requests, acknowledged outcomes, expired or dismissed bubbles)
-    var now = Date.now()
-    var nextBubblesByKey = {}
-    var existingList = root.speechBubbles || []
-    for (var bIdx = 0; bIdx < existingList.length; bIdx++) {
-      var existing = existingList[bIdx]
-      if (!existing || !existing.key) continue
-      if (root.isBubbleDismissed(existing.key)) continue
-      if (existing.expiresAtMs > 0 && now >= existing.expiresAtMs) continue
-
-      if (existing.tier === "attention") {
-        var liveEv = liveAttentionByKey[existing.key]
-        if (!liveEv) continue
-        nextBubblesByKey[existing.key] = root.makeBubbleRecord(liveEv, 0, existing)
-      } else {
-        if (unreadOutcomeByKey[existing.key]) {
-          nextBubblesByKey[existing.key] = existing
-        }
-      }
-    }
-
-    // Route newly arrived attention requests
-    for (var na = 0; na < liveAttentionEvents.length; na++) {
-      var attnEv = liveAttentionEvents[na]
-      var isNewAttn = newAttentionSet[attnEv.requestId] === true
-      if (isNewAttn) {
-        var attnRoute = Helpers.resolveNotificationRoute("attention", onFocusedDetached, dnd)
-        if (attnRoute.showBubble && !root.isBubbleDismissed(attnEv.key)) {
-          nextBubblesByKey[attnEv.key] = root.makeBubbleRecord(attnEv, 0)
-        }
-        if (attnRoute.sendDesktopNotification) {
-          root.sendDesktopNotification("attention", attnEv)
-        }
-      } else if (onFocusedDetached && !nextBubblesByKey[attnEv.key] && !root.isBubbleDismissed(attnEv.key)) {
-        nextBubblesByKey[attnEv.key] = root.makeBubbleRecord(attnEv, 0)
-      }
-    }
-
-    // Route newly arrived failed / completed turn outcomes
-    if (newOutcomeKeys.length > 0) {
-      root.checkUserPacksHotReload(false)
-    }
-    for (var no = 0; no < unreadOutcomeEvents.length; no++) {
-      var outEv = unreadOutcomeEvents[no]
-      if (newOutcomeSet[outEv.key] !== true) continue
-      var outRoute = Helpers.resolveNotificationRoute(outEv.tier, onFocusedDetached, dnd)
-      if (outRoute.triggerCompletedAnimation) {
-        root.triggerCompletedTurnAnimation(outEv.subjectId)
-      }
-      if (outRoute.showBubble && !root.isBubbleDismissed(outEv.key)) {
-        var ttl = outEv.tier === "failed" ? root.failedBubbleDurationMs : root.completedBubbleDurationMs
-        nextBubblesByKey[outEv.key] = root.makeBubbleRecord(outEv, now + ttl)
-      }
-      if (outRoute.sendDesktopNotification) {
-        root.sendDesktopNotification(outEv.tier, outEv)
-      }
-    }
-
-    var finalBubbles = []
-    var bKeys = Object.keys(nextBubblesByKey)
-    for (var k = 0; k < bKeys.length; k++) {
-      finalBubbles.push(nextBubblesByKey[bKeys[k]])
-    }
-    root.speechBubbles = Helpers.sortSpeechBubbles(finalBubbles)
-  }
-
-  function playAttentionChime() {
-    root.chimeTriggerCount += 1
-    var script = 'SOUND="/usr/share/sounds/freedesktop/stereo/bell.oga"; ' +
-      'if command -v canberra-gtk-play >/dev/null 2>&1; then canberra-gtk-play -i bell >/dev/null 2>&1; ' +
-      'elif [[ -r "$SOUND" ]] && command -v pw-play >/dev/null 2>&1; then pw-play "$SOUND" >/dev/null 2>&1; ' +
-      'elif [[ -r "$SOUND" ]] && command -v paplay >/dev/null 2>&1; then paplay "$SOUND" >/dev/null 2>&1; fi; true'
-    runAudioProcess(script, "", [])
   }
 
   function handleSnapshotMissing() {

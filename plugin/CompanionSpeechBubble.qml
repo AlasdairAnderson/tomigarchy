@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import qs.Commons as Commons
 import "AvatarLoader.js" as Helpers
+import "NotificationRouter.js" as Router
 
 FocusScope {
   id: root
@@ -18,7 +19,7 @@ FocusScope {
   readonly property string bubbleKey: bubble && bubble.key ? String(bubble.key) : ""
   readonly property string subjectId: bubble && bubble.subjectId ? String(bubble.subjectId) : ""
   readonly property var choicesList: Helpers.toList(bubble && bubble.choices)
-  readonly property bool hasDiscreteChoices: Helpers.hasDiscreteBubbleChoices(root.bubble)
+  readonly property bool hasDiscreteChoices: Router.hasDiscreteBubbleChoices(root.bubble)
   readonly property bool isUrgentTier: root.tier === "attention" || root.tier === "failed"
   readonly property color accentTone: root.isUrgentTier ? Commons.Color.urgent : Commons.Color.accent
 

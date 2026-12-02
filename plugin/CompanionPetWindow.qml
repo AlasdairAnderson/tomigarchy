@@ -6,6 +6,7 @@ import qs.Ui
 import qs.Commons as Commons
 import qs.Commons
 import "AvatarLoader.js" as Helpers
+import "NotificationRouter.js" as Router
 import "PetPhysics.js" as Physics
 
 PanelWindow {
@@ -24,7 +25,7 @@ PanelWindow {
     if (!petWindow.bubblesVisible) return false
     for (var i = 0; i < petWindow.visibleBubbles.length; i++) {
       var b = petWindow.visibleBubbles[i]
-      if (Helpers.hasDiscreteBubbleChoices(b)) return true
+      if (Router.hasDiscreteBubbleChoices(b)) return true
     }
     return false
   }
@@ -61,6 +62,29 @@ PanelWindow {
     petWindow.releasingKeyboardFocus = true
     focusReleaseTimer.restart()
   }
+
+  readonly property string focusedBubbleKey: controller ? String(controller.focusedBubbleKey || "") : ""
+
+  function syncFocusedBubbleFromRouter() {
+    var key = petWindow.focusedBubbleKey
+    if (!petWindow.bubblesVisible || key === "") {
+      petWindow.clearAllBubbleFocus()
+      return
+    }
+    for (var i = 0; i < bubbleRepeater.count; i++) {
+      var item = bubbleRepeater.itemAt(i)
+      if (!item) continue
+      if (item.bubbleKey === key && item.hasDiscreteChoices) {
+        if (item.focusChoices()) {
+          petWindow.primeKeyboardFocus()
+        }
+      } else if (typeof item.clearChoiceFocus === "function") {
+        item.clearChoiceFocus()
+      }
+    }
+  }
+
+  onFocusedBubbleKeyChanged: petWindow.syncFocusedBubbleFromRouter()
 
   function getFocusedBubbleInfo() {
     if (!petWindow.bubblesVisible) return null
@@ -223,9 +247,7 @@ PanelWindow {
   )
 
   onBubblesVisibleChanged: {
-    if (!bubblesVisible) {
-      clearAllBubbleFocus()
-    }
+    petWindow.syncFocusedBubbleFromRouter()
   }
 
   function focusOverlay() {
@@ -949,7 +971,12 @@ PanelWindow {
             petWindow.controller.dismissSpeechBubble(bubbleKey)
           }
         }
-        onFocusReleased: petWindow.releaseKeyboardFocus()
+        onFocusReleased: {
+          if (petWindow.controller && typeof petWindow.controller.clearBubbleChoicesFocus === "function") {
+            petWindow.controller.clearBubbleChoicesFocus()
+          }
+          petWindow.releaseKeyboardFocus()
+        }
       }
     }
 
