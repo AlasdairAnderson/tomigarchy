@@ -117,30 +117,64 @@ Panel {
     onOutcomesArrived: root.checkUserPacksHotReload(false)
   }
 
-  // Asymmetric navigation & drill-down state
-  property string activeTab: "chats"
-  property string selectedSubjectId: ""
-
-  // Issue #56 & #60: Strictly in-memory active chat navigation, per-chat drafts, paginated history, and inspection details
-  property string selectedChatId: ""
-  property var draftsBySubjectId: ({})
-  property var historyBySubjectId: ({})
-  property var pendingHistoryRefreshBySubject: ({})
-  property var detailsByKey: ({})
-  property var expandedDetailKeys: ({})
-  property var userSettings: ({})
+  // Deep Daemon Client, Chat/Draft/History/Detail Store & Settings Persistence (Issue #113)
+  property alias activeTab: clientStore.activeTab
+  property alias selectedSubjectId: clientStore.selectedSubjectId
+  property alias selectedChatId: clientStore.selectedChatId
+  property alias newThreadDrawerOpen: clientStore.newThreadDrawerOpen
+  property alias draftsBySubjectId: clientStore.draftsBySubjectId
+  property alias historyBySubjectId: clientStore.historyBySubjectId
+  property alias detailsByKey: clientStore.detailsByKey
+  property alias expandedDetailKeys: clientStore.expandedDetailKeys
+  property alias userSettings: clientStore.userSettings
+  property alias lastLaunchConfig: clientStore.lastLaunchConfig
+  property alias scratchWorkspaceDir: clientStore.scratchWorkspaceDir
+  property alias historicalSearchResults: clientStore.historicalSearchResults
+  property alias historicalSearchLoading: clientStore.historicalSearchLoading
+  property alias historicalSearchError: clientStore.historicalSearchError
+  property alias historicalSearchQuery: clientStore.historicalSearchQuery
   property bool _diffCommandTouched: false
   readonly property var activeChats: Helpers.getActiveChats(root.snapshot)
   readonly property bool hasDiffCommand: Helpers.hasConfiguredDiffCommand(root.userSettings)
 
-  // Issue #61: Strictly in-memory New chat launch defaults & historical search results
-  property var lastLaunchConfig: null
-  property string scratchWorkspaceDir: ""
-  property var historicalSearchResults: []
-  property bool historicalSearchLoading: false
-  property string historicalSearchError: ""
-  property string historicalSearchQuery: ""
-  property int _historicalRequestSeq: 0
+  CompanionClientStore {
+    id: clientStore
+    pluginSourceDir: root.pluginSourceDir
+    settingsPath: root.settingsPath
+    snapshot: root.snapshot
+    activeChats: root.activeChats
+    hasDiffCommand: root.hasDiffCommand
+    detached: root.detached
+    cliJsonOverride: function(tag, args, onDone) { root.runCliJson(tag, args, onDone) }
+    dispatchCliOverride: function(actionArgs) { root.dispatchCli(actionArgs) }
+    buildSettingsUpdatesFn: function() {
+      var updates = {
+        avatarPack: root.selectedAvatarId,
+        detached: root.detached,
+        petLocked: root.petLocked,
+        soundEnabled: root.soundEnabled,
+        soundsEnabled: root.soundsEnabled,
+        reducedMotion: root.reducedMotion,
+        petPhysicsMode: Physics.normalizePetPhysicsMode(root.petPhysicsMode),
+        petPerchedEdge: Physics.normalizePetPerchedEdge(root.petPerchedEdge),
+        petStrollEnabled: root.petStrollEnabled,
+        terminalCommand: root.terminalCommand,
+        editorCommand: root.editorCommand,
+        fileManagerCommand: root.fileManagerCommand,
+        petX: root.petX,
+        petY: root.petY,
+        petScreenName: root.petScreen && root.petScreen.name ? root.petScreen.name : ""
+      }
+      if (root._diffCommandTouched || root.diffCommand !== "") {
+        updates.diffCommand = root.diffCommand
+      }
+      return updates
+    }
+    onSnapshotReloadRequested: snapshotView.reload()
+    onSettingsReloadRequested: settingsView.reload()
+    onSubjectSelected: function(subjectId) { root.selectSubject(subjectId) }
+    onUserPacksHotReloadRequested: root.checkUserPacksHotReload(false)
+  }
 
   // Avatar pack inventory & live hot-reload registry
   property alias availablePacks: avatarRegistry.availablePacks
@@ -155,7 +189,6 @@ Panel {
     runCliJsonFn: root.runCliJson
     onSettingsSaveNeeded: function(immediate) {
       if (immediate) {
-        settingsSaveDebounceTimer.stop()
         root.performSaveSettings()
       } else {
         root.saveSettings()
@@ -167,7 +200,6 @@ Panel {
   readonly property var externalToolKeys: ["terminalCommand", "editorCommand", "fileManagerCommand", "diffCommand"]
   property bool detached: false
   property bool petLocked: false
-  property bool newThreadDrawerOpen: false
   property bool contextMenuOpen: false
   // soundEnabled: Attention Sound Chime UI toggle (Issue #65).
   // soundsEnabled: Opt-in avatar pack sound effects setting (Issue #70 / #73).
@@ -423,7 +455,7 @@ Panel {
       root.userSettings = ({})
     }
     onLoaded: {
-      if (settingsSaveDebounceTimer.running || root._settingsSaveSeq > root._settingsSavedSeq) {
+      if (clientStore.settingsSaveInFlight) {
         return
       }
       var conf = Helpers.safeJsonParse(text(), {})
@@ -432,7 +464,7 @@ Panel {
       var configuredPack = conf && typeof conf.avatarPack === "string"
         ? Helpers.normalizeAvatarPackId(conf.avatarPack)
         : ""
-      if (configuredPack && configuredPack !== root.selectedAvatarId && !settingsSaveDebounceTimer.running) {
+      if (configuredPack && configuredPack !== root.selectedAvatarId && !clientStore.settingsSaveInFlight) {
         root.selectedAvatarId = configuredPack
         root.refreshActiveAvatar()
       }
@@ -481,22 +513,12 @@ Panel {
     }
   }
 
-  function selectTab(tabName) {
-    root.activeTab = Helpers.resolveEffectiveTab(root.detached, tabName)
-  }
-
-  function selectSubject(subjectId) {
-    root.selectedSubjectId = subjectId || ""
-    root.openChat(root.selectedSubjectId)
-    if (root.selectedSubjectId !== "") {
-      root.activeTab = "chats"
-    }
-  }
-
-  function clearSelectedSubject() {
-    root.selectedSubjectId = ""
-    root.goBackToMenu()
-  }
+  function selectTab(tabName) { clientStore.selectTab(tabName) }
+  function selectSubject(subjectId) { clientStore.selectSubject(subjectId) }
+  function clearSelectedSubject() { clientStore.clearSelectedSubject() }
+  function setNewThreadDrawerOpen(open) { clientStore.setNewThreadDrawerOpen(open) }
+  function saveSettings() { clientStore.saveSettings() }
+  function performSaveSettings() { clientStore.performSaveSettings() }
 
   function openSettingsTab() {
     root.closeContextMenus()
@@ -505,10 +527,6 @@ Panel {
       root.dock()
     }
     root.open()
-  }
-
-  function setNewThreadDrawerOpen(open) {
-    root.newThreadDrawerOpen = !!open
   }
 
   function openNewChat() {
@@ -556,67 +574,6 @@ Panel {
   function addPack(manifest, isBundled) { avatarRegistry.addPack(manifest, isBundled) }
   function checkUserPacksHotReload(forceRescan) { avatarRegistry.checkUserPacksHotReload(forceRescan) }
   function scanUserPacks() { avatarRegistry.scanUserPacks() }
-
-  property int _settingsSaveSeq: 0
-  property int _settingsSavedSeq: 0
-
-  Timer {
-    id: settingsSaveDebounceTimer
-    interval: 80
-    repeat: false
-    onTriggered: root.performSaveSettings()
-  }
-
-  function saveSettings() {
-    root._settingsSaveSeq += 1
-    settingsSaveDebounceTimer.restart()
-  }
-
-  function performSaveSettings() {
-    settingsSaveDebounceTimer.stop()
-    var saveSeq = root._settingsSaveSeq
-    // Enforce 0700 dir and 0600 file permissions matching ADR-0004 while preserving user keys on disk (e.g. diffCommand arrays)
-    var updates = {
-      avatarPack: root.selectedAvatarId,
-      detached: root.detached,
-      petLocked: root.petLocked,
-      soundEnabled: root.soundEnabled,
-      soundsEnabled: root.soundsEnabled,
-      reducedMotion: root.reducedMotion,
-      petPhysicsMode: Physics.normalizePetPhysicsMode(root.petPhysicsMode),
-      petPerchedEdge: Physics.normalizePetPerchedEdge(root.petPerchedEdge),
-      petStrollEnabled: root.petStrollEnabled,
-      terminalCommand: root.terminalCommand,
-      editorCommand: root.editorCommand,
-      fileManagerCommand: root.fileManagerCommand,
-      petX: root.petX,
-      petY: root.petY,
-      petScreenName: root.petScreen && root.petScreen.name ? root.petScreen.name : ""
-    }
-    if (root._diffCommandTouched || root.diffCommand !== "") {
-      updates.diffCommand = root.diffCommand
-    }
-    var merged = Helpers.mergeSettingsPayload(root.userSettings, updates)
-    root.userSettings = merged
-    var updatesPayload = JSON.stringify(updates)
-    var fallbackPayload = JSON.stringify(merged)
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    var script = 'mkdir -m 700 -p "$(dirname "$0")" 2>/dev/null && chmod 700 "$(dirname "$0")" 2>/dev/null && ' +
-      'if command -v node >/dev/null 2>&1; then ' +
-      'node -e \'const fs=require("node:fs");const p=process.argv[1],u=JSON.parse(process.argv[2]);let c={};try{const d=JSON.parse(fs.readFileSync(p,"utf8"));if(d&&typeof d==="object"&&!Array.isArray(d))c=d;}catch{}const m=Object.assign({},c,u);const t=p+"."+process.pid+".tmp";fs.writeFileSync(t,JSON.stringify(m)+"\\n",{mode:0o600});fs.renameSync(t,p);\' "$0" "$1"; ' +
-      'else (umask 077 && printf \'%s\\n\' "$2" > "$0"); fi'
-    proc.command = ["bash", "-c", script, root.settingsPath, updatesPayload, fallbackPayload]
-    proc.onExited.connect(function(code) {
-      proc.destroy()
-      if (saveSeq > root._settingsSavedSeq) {
-        root._settingsSavedSeq = saveSeq
-      }
-      if (!settingsSaveDebounceTimer.running && root._settingsSaveSeq <= root._settingsSavedSeq) {
-        settingsView.reload()
-      }
-    })
-    proc.running = true
-  }
 
   function updatePetPosition(x, y, perchedEdge) {
     root.petX = Math.round(x)
@@ -666,262 +623,7 @@ Panel {
     }
   }
 
-  // ------------------------------------------------- Command Dispatcher & History
-  readonly property string cliRunnerScript: 'PLUGIN_DIR="$1"; shift; ' +
-    'if command -v tomigarchy >/dev/null 2>&1; then tomigarchy companion "$@"; ' +
-    'elif [[ -x "$HOME/.local/bin/tomigarchy" ]]; then "$HOME/.local/bin/tomigarchy" companion "$@"; ' +
-    'elif [[ -x "$PLUGIN_DIR/../bin/tomigarchy" ]]; then "$PLUGIN_DIR/../bin/tomigarchy" companion "$@"; ' +
-    'elif [[ -x "$PLUGIN_DIR/bin/tomigarchy" ]]; then "$PLUGIN_DIR/bin/tomigarchy" companion "$@"; ' +
-    'elif command -v tomigarchy-companion >/dev/null 2>&1; then tomigarchy-companion "$@"; ' +
-    'elif [[ -x "$HOME/.local/bin/tomigarchy-companion" ]]; then "$HOME/.local/bin/tomigarchy-companion" "$@"; ' +
-    'elif [[ -x "$PLUGIN_DIR/../bin/tomigarchy-companion" ]]; then "$PLUGIN_DIR/../bin/tomigarchy-companion" "$@"; ' +
-    'elif [[ -x "$PLUGIN_DIR/bin/tomigarchy-companion" ]]; then "$PLUGIN_DIR/bin/tomigarchy-companion" "$@"; fi'
-
-  function cloneObj(src) {
-    var out = {}
-    if (src && typeof src === "object") {
-      var keys = Object.keys(src)
-      for (var i = 0; i < keys.length; i++) {
-        out[keys[i]] = src[keys[i]]
-      }
-    }
-    return out
-  }
-
-  function getDraft(subjectId) {
-    if (!subjectId || !root.draftsBySubjectId) return ""
-    var val = root.draftsBySubjectId[subjectId]
-    return typeof val === "string" ? val : ""
-  }
-
-  function setDraft(subjectId, text) {
-    if (!subjectId) return
-    root.draftsBySubjectId = Helpers.withUpdatedDraft(root.draftsBySubjectId, subjectId, text)
-  }
-
-  function clearDraft(subjectId) {
-    setDraft(subjectId, "")
-  }
-
-  function getHistoryState(subjectId) {
-    if (!subjectId || !root.historyBySubjectId || !root.historyBySubjectId[subjectId]) {
-      return { entries: [], nextCursor: null, hasMore: false, olderLoaded: false, loading: false, loadingOlder: false, error: "" }
-    }
-    return root.historyBySubjectId[subjectId]
-  }
-
-  function openChat(subjectId) {
-    var id = subjectId ? String(subjectId) : ""
-    root.selectedChatId = id
-    root.selectedSubjectId = id
-    settingsView.reload()
-    if (id !== "") {
-      fetchChatHistory(id, "", false)
-    }
-  }
-
-  function goBackToMenu() {
-    root.selectedChatId = ""
-    root.selectedSubjectId = ""
-  }
-
-  function cycleActiveChat(delta) {
-    var nextId = Helpers.nextWrappedChatId(root.activeChats || [], root.selectedChatId, delta)
-    if (!nextId) return ""
-    openChat(nextId)
-    return nextId
-  }
-
-  function fetchChatHistory(subjectId, cursor, appendOlder) {
-    if (!subjectId) return
-    var curMap = cloneObj(root.historyBySubjectId)
-    var existing = curMap[subjectId] || { entries: [], nextCursor: null, hasMore: false, olderLoaded: false, loading: false, loadingOlder: false, error: "" }
-    if (existing.loading || existing.loadingOlder) {
-      if (!appendOlder) {
-        var queued = cloneObj(root.pendingHistoryRefreshBySubject)
-        queued[subjectId] = true
-        root.pendingHistoryRefreshBySubject = queued
-      }
-      return
-    }
-
-    curMap[subjectId] = {
-      entries: existing.entries || [],
-      nextCursor: existing.nextCursor !== undefined ? existing.nextCursor : null,
-      hasMore: Boolean(existing.hasMore),
-      olderLoaded: Boolean(existing.olderLoaded),
-      loading: !appendOlder,
-      loadingOlder: Boolean(appendOlder),
-      error: ""
-    }
-    root.historyBySubjectId = curMap
-
-    var args = ["history", subjectId]
-    if (cursor && String(cursor).trim() !== "") {
-      args.push("--cursor=" + String(cursor).trim())
-    }
-
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
-    proc.stdout = collector
-    proc.command = ["bash", "-c", root.cliRunnerScript, "history", root.pluginSourceDir].concat(args)
-    proc.onExited.connect(function(code) {
-      var parsed = code === 0 && collector.text ? Helpers.safeJsonParse(collector.text, null) : null
-      var nextMap = cloneObj(root.historyBySubjectId)
-      var prevState = nextMap[subjectId] || { entries: [], nextCursor: null, hasMore: false, olderLoaded: false, loading: false, loadingOlder: false, error: "" }
-      if (parsed && parsed.ok === true && parsed.history && Array.isArray(parsed.history.entries)) {
-        var prevEntries = prevState.entries || []
-        var olderWasLoaded = Boolean(appendOlder || prevState.olderLoaded)
-        var merged = Helpers.mergeHistoryEntries(
-          prevEntries,
-          parsed.history.entries,
-          Boolean(appendOlder),
-          Boolean(prevState.olderLoaded)
-        )
-        var keepOlderPagination = !appendOlder && prevState.olderLoaded && prevEntries.length > 0 && merged.length > parsed.history.entries.length
-        nextMap[subjectId] = {
-          entries: merged,
-          nextCursor: keepOlderPagination ? prevState.nextCursor : (parsed.history.nextCursor || null),
-          hasMore: keepOlderPagination ? Boolean(prevState.hasMore) : Boolean(parsed.history.hasMore),
-          olderLoaded: olderWasLoaded,
-          loading: false,
-          loadingOlder: false,
-          error: ""
-        }
-      } else {
-        var errMsg = parsed && parsed.error ? String(parsed.error) : (code !== 0 ? "Failed to load chat history" : "Unavailable")
-        nextMap[subjectId] = {
-          entries: prevState.entries || [],
-          nextCursor: prevState.nextCursor !== undefined ? prevState.nextCursor : null,
-          hasMore: Boolean(prevState.hasMore),
-          olderLoaded: Boolean(prevState.olderLoaded),
-          loading: false,
-          loadingOlder: false,
-          error: errMsg
-        }
-      }
-      root.historyBySubjectId = nextMap
-      proc.destroy()
-
-      if (root.pendingHistoryRefreshBySubject && root.pendingHistoryRefreshBySubject[subjectId]) {
-        var nextPending = cloneObj(root.pendingHistoryRefreshBySubject)
-        delete nextPending[subjectId]
-        root.pendingHistoryRefreshBySubject = nextPending
-        if (root.selectedChatId === subjectId) {
-          fetchChatHistory(subjectId, "", false)
-        }
-      }
-    })
-    proc.running = true
-  }
-
-  function loadOlderTurns(subjectId) {
-    if (!subjectId) return
-    var state = getHistoryState(subjectId)
-    if (!state.hasMore || !state.nextCursor || state.loadingOlder) return
-    fetchChatHistory(subjectId, state.nextCursor, true)
-  }
-
-  function refreshOpenChatHistory() {
-    if (!root.selectedChatId) return
-    fetchChatHistory(root.selectedChatId, "", false)
-  }
-
-  function toggleDetail(target) {
-    if (!target || !target.subjectId) return
-    var key = Helpers.detailCacheKey(target)
-    var nextExpanded = Helpers.withToggledKey(root.expandedDetailKeys, key)
-    root.expandedDetailKeys = nextExpanded
-    if (nextExpanded[key] === true) {
-      fetchDetail(target)
-    }
-  }
-
-  function fetchDetail(target) {
-    if (!target || !target.subjectId) return
-    var key = Helpers.detailCacheKey(target)
-    var curMap = cloneObj(root.detailsByKey)
-    var existing = curMap[key] || { loading: false, error: "", detail: null }
-    if (existing.loading) return
-
-    curMap[key] = {
-      loading: true,
-      error: "",
-      detail: existing.detail || null
-    }
-    root.detailsByKey = curMap
-
-    var args = ["detail", String(target.subjectId)]
-    if (target.itemId && String(target.itemId).trim() !== "") {
-      args.push("--item-id=" + String(target.itemId).trim())
-    }
-    if (target.requestId && String(target.requestId).trim() !== "") {
-      args.push("--request-id=" + String(target.requestId).trim())
-    }
-    if (target.turnId && String(target.turnId).trim() !== "") {
-      args.push("--turn-id=" + String(target.turnId).trim())
-    }
-
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
-    proc.stdout = collector
-    proc.command = ["bash", "-c", root.cliRunnerScript, "detail", root.pluginSourceDir].concat(args)
-    proc.onExited.connect(function(code) {
-      var parsed = code === 0 && collector.text ? Helpers.safeJsonParse(collector.text, null) : null
-      var nextMap = cloneObj(root.detailsByKey)
-      var prev = nextMap[key] || { loading: false, error: "", detail: null }
-      if (parsed && parsed.ok === true && parsed.detail && typeof parsed.detail === "object") {
-        nextMap[key] = {
-          loading: false,
-          error: "",
-          detail: parsed.detail
-        }
-      } else {
-        var errMsg = parsed && parsed.error ? String(parsed.error) : "Failed to load details"
-        nextMap[key] = {
-          loading: false,
-          error: errMsg,
-          detail: prev.detail || null
-        }
-      }
-      root.detailsByKey = nextMap
-      proc.destroy()
-    })
-    proc.running = true
-  }
-
-  function openArtifact(subjectId, relativePath) {
-    if (!subjectId || !Helpers.isSafeRelativePath(relativePath)) return
-    dispatchCli(["open-artifact", subjectId, relativePath])
-  }
-
-  // Daemon-backed open-diff (used by IPC, detail header button, and inline diff blocks)
-  function openDiff(subjectId) {
-    if (!subjectId || !root.hasDiffCommand) return
-    dispatchCli(["open-diff", subjectId])
-  }
-
-  function forkSubject(subjectId, targetInstanceId, targetProviderId) {
-    if (!subjectId) return
-    var args = ["fork", String(subjectId)]
-    if (targetInstanceId && String(targetInstanceId).trim() !== "") {
-      args.push("--instance=" + String(targetInstanceId).trim())
-    }
-    if (targetProviderId && String(targetProviderId).trim() !== "") {
-      args.push("--provider=" + String(targetProviderId).trim())
-    }
-    dispatchCli(args)
-  }
-
-  function dismissRemediation(subjectId, requestId) {
-    if (!subjectId) return
-    var args = ["dismiss-remediation", String(subjectId)]
-    if (requestId && String(requestId).trim() !== "") {
-      args.push("--request-id=" + String(requestId).trim())
-    }
-    dispatchCli(args)
-  }
-
+  // ------------------------------------- Workspace Shortcut Runner & Client Forwarding
   property var localShortcutSpawnHook: null
 
   CompanionShortcutRunner {
@@ -943,310 +645,39 @@ Panel {
     }
   }
 
-  function executeWorkspaceShortcut(subject, actionId) {
-    shortcutRunner.execute(subject, actionId)
-  }
-
-  function dispatchCli(actionArgs) {
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    proc.command = ["bash", "-c", root.cliRunnerScript, "dispatch", root.pluginSourceDir].concat(actionArgs)
-    proc.onExited.connect(function(code) {
-      proc.destroy()
-      snapshotView.reload()
-    })
-    proc.running = true
-  }
-
-  function acknowledgeSubject(subjectId) {
-    if (!subjectId) return
-    dispatchCli(["acknowledge", subjectId])
-  }
-
-  function promptSubject(subjectId, text, deliveryMode) {
-    if (!subjectId || !text) return
-    clearDraft(subjectId)
-    var args = ["prompt", subjectId, text]
-    if (deliveryMode === "queue") {
-      args.push("--queue")
-    } else if (deliveryMode === "steer") {
-      args.push("--steer")
-    }
-    dispatchCli(args)
-  }
-
-  function stopSubject(subjectId) {
-    if (!subjectId) return
-    dispatchCli(["stop", subjectId])
-  }
-
-  function runCliJson(tag, args, onDone) {
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
-    proc.stdout = collector
-    proc.command = ["bash", "-c", root.cliRunnerScript, tag, root.pluginSourceDir].concat(args)
-    proc.onExited.connect(function(code) {
-      var parsed = code === 0 && collector.text ? Helpers.safeJsonParse(collector.text, null) : null
-      proc.destroy()
-      onDone(code, parsed)
-    })
-    proc.running = true
-  }
-
-  function formatUiError(rawError, fallback) {
-    var text = rawError !== undefined && rawError !== null ? String(rawError).trim() : ""
-    if (text === "") return fallback
-    return text
-      .replace(/\bThreads\b/g, "Chats")
-      .replace(/\bthreads\b/g, "chats")
-      .replace(/\bThread\b/g, "Chat")
-      .replace(/\bthread\b/g, "chat")
-  }
-
-  function dispatchCliWithResult(tag, args, fallbackError, onResult) {
-    if (typeof onResult !== "function") {
-      dispatchCli(args)
-      return
-    }
-    runCliJson(tag, args, function(code, parsed) {
-      var ok = Boolean(code === 0 && parsed && parsed.ok === true)
-      var errMsg = ok
-        ? ""
-        : formatUiError(parsed && parsed.error ? parsed.error : "", fallbackError)
-      snapshotView.reload()
-      onResult(ok, errMsg)
-    })
-  }
-
-  function resumeSubject(subjectId, prompt, onResult) {
-    if (!subjectId) return
-    if (prompt) clearDraft(subjectId)
-    var args = ["resume", subjectId]
-    if (prompt) args.push(prompt)
-    dispatchCliWithResult("resume", args, "Could not resume chat", onResult)
-  }
-
-  function approveSubject(subjectId, requestId, turnId, decision) {
-    if (!subjectId || !requestId) {
-      console.warn("[CompanionWidget] approveSubject missing required argument:", subjectId, requestId)
-      return
-    }
-    dispatchCli(["approve", subjectId, requestId, turnId || "", decision || "accept"])
-  }
-
-  function answerSubject(subjectId, requestId, turnId, answer, questionId) {
-    if (!subjectId || !requestId || !answer) {
-      console.warn("[CompanionWidget] answerSubject missing required argument:", subjectId, requestId, answer)
-      return
-    }
-    var args = ["answer", subjectId, requestId, turnId || "", answer]
-    if (questionId) {
-      args.push("--question-id=" + questionId)
-    }
-    dispatchCli(args)
-  }
-
-  function startThread(workspace, prompt) {
-    var args = ["start"]
-    if (workspace && workspace.trim() !== "") {
-      args.push("--workspace=" + workspace.trim())
-    }
-    if (prompt && prompt.trim() !== "") {
-      args.push("--prompt=" + prompt.trim())
-    }
-    dispatchCli(args)
-  }
-
-  function startNewChat(options, onResult) {
-    var opts = options && typeof options === "object" ? options : {}
-    var mode = opts.mode ? String(opts.mode).trim() : ""
-    var prompt = opts.prompt ? String(opts.prompt).trim() : ""
-    var args = ["start"]
-
-    if (mode === "blank") {
-      args.push("--blank")
-      if (prompt !== "") {
-        args.push("--prompt=" + prompt)
-      }
-    } else {
-      if (mode === "same-as-last") {
-        args.push("--same-as-last")
-      }
-      var workspace = opts.workspace ? String(opts.workspace).trim() : ""
-      var providerId = opts.providerId ? String(opts.providerId).trim() : ""
-      var providerInstanceId = opts.providerInstanceId ? String(opts.providerInstanceId).trim() : ""
-      var model = opts.model ? String(opts.model).trim() : ""
-
-      if (workspace !== "") {
-        args.push("--workspace=" + workspace)
-      }
-      if (providerId !== "") {
-        args.push("--provider=" + providerId)
-      }
-      if (providerInstanceId !== "") {
-        args.push("--instance=" + providerInstanceId)
-      }
-      if (model !== "") {
-        args.push("--model=" + model)
-      }
-      if (prompt !== "") {
-        args.push("--prompt=" + prompt)
-      }
-    }
-
-    dispatchCliWithResult("start", args, "Could not start chat", onResult)
-  }
-
-  function generateAvatarPack(options, onResult) {
-    var opts = options && typeof options === "object" ? options : {}
-    var prompt = opts.prompt ? String(opts.prompt).trim() : ""
-    if (prompt === "") {
-      if (typeof onResult === "function") {
-        onResult(false, "Describe your Tomigarchy character before generating.")
-      }
-      return
-    }
-    var args = ["avatars", "generate", "--prompt=" + prompt]
-    if (opts.displayName && String(opts.displayName).trim() !== "") {
-      args.push("--name=" + String(opts.displayName).trim())
-    }
-    if (opts.preset && String(opts.preset).trim() !== "") {
-      args.push("--preset=" + String(opts.preset).trim())
-    }
-    if (opts.artStyle && String(opts.artStyle).trim() !== "") {
-      args.push("--art-style=" + String(opts.artStyle).trim())
-    }
-    if (opts.frameWidth !== undefined && opts.frameWidth !== null && Number(opts.frameWidth) > 0) {
-      args.push("--frame-width=" + String(opts.frameWidth))
-    }
-    if (opts.frameHeight !== undefined && opts.frameHeight !== null && Number(opts.frameHeight) > 0) {
-      args.push("--frame-height=" + String(opts.frameHeight))
-    }
-    if (opts.fps !== undefined && opts.fps !== null && Number(opts.fps) > 0) {
-      args.push("--fps=" + String(opts.fps))
-    }
-    if (opts.rowSet && String(opts.rowSet).trim() !== "") {
-      args.push("--row-set=" + String(opts.rowSet).trim())
-    }
-    if (opts.seedFromOmarchyTheme === true) {
-      args.push("--seed-theme")
-      if (opts.themePalette && typeof opts.themePalette === "object") {
-        args.push("--theme-palette=" + JSON.stringify(opts.themePalette))
-      }
-    }
-
-    runCliJson("avatar-generate", args, function(code, parsed) {
-      var ok = Boolean(code === 0 && parsed && parsed.ok === true && parsed.result)
-      if (!ok) {
-        var errMsg = formatUiError(
-          parsed && parsed.error ? parsed.error : "",
-          "Could not start Tomigarchy Builder chat"
-        )
-        if (typeof onResult === "function") {
-          onResult(false, errMsg)
-        }
-        return
-      }
-      var res = parsed.result
-      var subjectId = typeof res.subjectId === "string" ? res.subjectId.trim() : ""
-      if (!subjectId && res.subjectKey && typeof res.subjectKey === "object") {
-        var k = res.subjectKey
-        if (k.environmentId && k.kind && k.providerId && k.providerInstanceId && k.nativeId) {
-          subjectId = k.environmentId + ":" + k.kind + ":" + k.providerId + ":" + k.providerInstanceId + ":" + k.nativeId
-        }
-      }
-      snapshotView.reload()
-      if (subjectId !== "") {
-        root.selectSubject(subjectId)
-      }
-      root.checkUserPacksHotReload(false)
-      if (typeof onResult === "function") {
-        onResult(true, "")
-      }
-    })
-  }
-
-  function runHistoricalQuery(subcmd, query, onSuccess, fallbackError) {
-    var q = typeof query === "string" ? query.trim() : ""
-    root.historicalSearchQuery = q
-    root.historicalSearchLoading = true
-    root.historicalSearchError = ""
-    root._historicalRequestSeq += 1
-    var seq = root._historicalRequestSeq
-
-    var args = [subcmd]
-    if (q !== "") {
-      args.push("--query=" + q)
-    }
-
-    runCliJson(subcmd, args, function(code, parsed) {
-      if (seq === root._historicalRequestSeq) {
-        if (parsed && parsed.ok === true && onSuccess(parsed)) {
-          root.historicalSearchError = ""
-        } else {
-          root.historicalSearchError = formatUiError(
-            parsed && parsed.error ? parsed.error : "",
-            code !== 0 ? fallbackError : "Unavailable"
-          )
-        }
-        root.historicalSearchLoading = false
-      }
-    })
-  }
-
-  function loadNewChatContext(query) {
-    runHistoricalQuery(
-      "new-thread-context",
-      query,
-      function(parsed) {
-        if (!parsed.context) return false
-        root.lastLaunchConfig = Helpers.normalizeLastLaunchConfig(parsed.context.lastLaunch)
-        root.scratchWorkspaceDir = typeof parsed.context.scratchWorkspaceDir === "string"
-          ? parsed.context.scratchWorkspaceDir
-          : ""
-        root.historicalSearchResults = Array.isArray(parsed.context.historicalThreads)
-          ? parsed.context.historicalThreads
-          : []
-        return true
-      },
-      "Could not load launch options"
-    )
-  }
-
-  function searchHistoricalChats(query) {
-    runHistoricalQuery(
-      "historical",
-      query,
-      function(parsed) {
-        if (!parsed.historical || !Array.isArray(parsed.historical.threads)) return false
-        root.historicalSearchResults = parsed.historical.threads
-        return true
-      },
-      "Search failed"
-    )
-  }
-
-  function dispatchProviderAuth(subArgs, instanceId, providerId) {
-    var args = ["auth"].concat(subArgs)
-    if (instanceId && String(instanceId).trim() !== "") {
-      args.push("--instance-id=" + String(instanceId).trim())
-    }
-    if (providerId && String(providerId).trim() !== "") {
-      args.push("--provider-id=" + String(providerId).trim())
-    }
-    dispatchCli(args)
-  }
-
-  function configureProvider(setupMode, instanceId, providerId) {
-    dispatchProviderAuth(["setup", setupMode === "managed" ? "managed" : "existing"], instanceId, providerId)
-  }
-
-  function authLogin(instanceId, providerId) {
-    dispatchProviderAuth(["login"], instanceId, providerId)
-  }
-
-  function authLogout(instanceId, providerId) {
-    dispatchProviderAuth(["logout"], instanceId, providerId)
-  }
+  function executeWorkspaceShortcut(subject, actionId) { shortcutRunner.execute(subject, actionId) }
+  function runCliJson(tag, args, onDone) { clientStore.executeRunCliJson(tag, args, onDone) }
+  function dispatchCli(actionArgs) { clientStore.executeDispatchCli(actionArgs) }
+  function getDraft(subjectId) { return clientStore.getDraft(subjectId) }
+  function setDraft(subjectId, text) { clientStore.setDraft(subjectId, text) }
+  function clearDraft(subjectId) { clientStore.clearDraft(subjectId) }
+  function getHistoryState(subjectId) { return clientStore.getHistoryState(subjectId) }
+  function openChat(subjectId) { clientStore.openChat(subjectId) }
+  function goBackToMenu() { clientStore.goBackToMenu() }
+  function cycleActiveChat(delta) { return clientStore.cycleActiveChat(delta) }
+  function fetchChatHistory(subjectId, cursor, appendOlder) { clientStore.fetchChatHistory(subjectId, cursor, appendOlder) }
+  function loadOlderTurns(subjectId) { clientStore.loadOlderTurns(subjectId) }
+  function refreshOpenChatHistory() { clientStore.refreshOpenChatHistory() }
+  function toggleDetail(target) { clientStore.toggleDetail(target) }
+  function fetchDetail(target) { clientStore.fetchDetail(target) }
+  function openArtifact(subjectId, relativePath) { clientStore.openArtifact(subjectId, relativePath) }
+  function openDiff(subjectId) { clientStore.openDiff(subjectId) }
+  function forkSubject(subjectId, targetInstanceId, targetProviderId) { clientStore.forkSubject(subjectId, targetInstanceId, targetProviderId) }
+  function dismissRemediation(subjectId, requestId) { clientStore.dismissRemediation(subjectId, requestId) }
+  function acknowledgeSubject(subjectId) { clientStore.acknowledgeSubject(subjectId) }
+  function promptSubject(subjectId, text, deliveryMode) { clientStore.promptSubject(subjectId, text, deliveryMode) }
+  function stopSubject(subjectId) { clientStore.stopSubject(subjectId) }
+  function resumeSubject(subjectId, prompt, onResult) { clientStore.resumeSubject(subjectId, prompt, onResult) }
+  function approveSubject(subjectId, requestId, turnId, decision) { clientStore.approveSubject(subjectId, requestId, turnId, decision) }
+  function answerSubject(subjectId, requestId, turnId, answer, questionId) { clientStore.answerSubject(subjectId, requestId, turnId, answer, questionId) }
+  function startThread(workspace, prompt) { clientStore.startThread(workspace, prompt) }
+  function startNewChat(options, onResult) { clientStore.startNewChat(options, onResult) }
+  function generateAvatarPack(options, onResult) { clientStore.generateAvatarPack(options, onResult) }
+  function loadNewChatContext(query) { clientStore.loadNewChatContext(query) }
+  function searchHistoricalChats(query) { clientStore.searchHistoricalChats(query) }
+  function configureProvider(setupMode, instanceId, providerId) { clientStore.configureProvider(setupMode, instanceId, providerId) }
+  function authLogin(instanceId, providerId) { clientStore.authLogin(instanceId, providerId) }
+  function authLogout(instanceId, providerId) { clientStore.authLogout(instanceId, providerId) }
 
   Component.onCompleted: {
     scanUserPacks()

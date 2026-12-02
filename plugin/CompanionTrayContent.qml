@@ -11,8 +11,14 @@ FocusScope {
   property var controller: null
   signal closeRequested()
 
-  property string _localTab: "chats"
-  property string _localSelectedSubjectId: ""
+  CompanionClientStore {
+    id: defaultStore
+    snapshot: root.snapshot
+    detached: root.detached
+    activeChats: Helpers.getActiveChats(root.snapshot)
+  }
+
+  readonly property var effectiveController: root.controller || defaultStore
   readonly property bool newThreadDrawerOpen: chatsView.newThreadDrawerOpen
 
   property var snapshot: controller ? controller.snapshot : null
@@ -24,11 +30,13 @@ FocusScope {
   readonly property bool detached: controller ? !!controller.detached : false
   readonly property string uiFont: controller && controller.bar ? controller.bar.fontFamily : Commons.Style.font.family
 
-  readonly property string requestedTab: controller && typeof controller.activeTab === "string" ? controller.activeTab : _localTab
+  readonly property string requestedTab: effectiveController && typeof effectiveController.activeTab === "string"
+    ? effectiveController.activeTab
+    : "chats"
   readonly property string effectiveTab: Helpers.resolveEffectiveTab(root.detached, root.requestedTab)
-  readonly property string selectedSubjectId: controller && typeof controller.selectedSubjectId === "string"
-    ? controller.selectedSubjectId
-    : _localSelectedSubjectId
+  readonly property string selectedSubjectId: effectiveController && typeof effectiveController.selectedSubjectId === "string"
+    ? effectiveController.selectedSubjectId
+    : ""
 
   // Surface & navigation introspection properties
   readonly property bool tabBarVisible: !root.detached
@@ -87,23 +95,20 @@ FocusScope {
 
   function selectTab(tabName) {
     var nextTab = Helpers.resolveEffectiveTab(root.detached, tabName)
-    _localTab = nextTab
-    if (controller && typeof controller.selectTab === "function") {
-      controller.selectTab(nextTab)
+    if (effectiveController && typeof effectiveController.selectTab === "function") {
+      effectiveController.selectTab(nextTab)
     }
   }
 
   function selectSubject(subjectId) {
-    _localSelectedSubjectId = subjectId || ""
-    if (controller && typeof controller.selectSubject === "function") {
-      controller.selectSubject(subjectId)
+    if (effectiveController && typeof effectiveController.selectSubject === "function") {
+      effectiveController.selectSubject(subjectId)
     }
   }
 
   function clearSelectedSubject() {
-    _localSelectedSubjectId = ""
-    if (controller && typeof controller.clearSelectedSubject === "function") {
-      controller.clearSelectedSubject()
+    if (effectiveController && typeof effectiveController.clearSelectedSubject === "function") {
+      effectiveController.clearSelectedSubject()
     }
   }
 
@@ -278,7 +283,7 @@ FocusScope {
         conversationHeight: Math.max(Commons.Style.space(240), root.height - dockedHero.implicitHeight - dockedTabBar.height - Commons.Style.space(30))
         visible: root.chatsTabVisible
         width: parent.width
-        controller: root.controller
+        controller: root.effectiveController
         snapshot: root.snapshot
         detached: root.detached
         uiFont: root.uiFont
@@ -293,7 +298,7 @@ FocusScope {
         id: avatarsView
         visible: root.avatarsTabVisible
         width: parent.width
-        controller: root.controller
+        controller: root.effectiveController
         availablePacks: root.availablePacks
         selectedAvatarId: root.selectedAvatarId
         activeAvatarManifest: root.activeAvatarManifest
@@ -305,7 +310,7 @@ FocusScope {
         id: settingsView
         visible: root.settingsTabVisible
         width: parent.width
-        controller: root.controller
+        controller: root.effectiveController
         snapshot: root.snapshot
         uiFont: root.uiFont
       }
