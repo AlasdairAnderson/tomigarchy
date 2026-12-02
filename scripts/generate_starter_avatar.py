@@ -291,12 +291,97 @@ class SpriteCanvas:
         self.rect(ox + sx, oy + sy - 2, 2, 2, color)
         self.rect(ox + sx, oy + sy + 2, 2, 2, color)
 
-    def exclamation(self, ox: int, oy: int, ex: int, ey: int, color: Color) -> None:
-        self.rect(ox + ex - 1, oy + ey - 1, 6, 11, C_OUTLINE)
-        self.rect(ox + ex, oy + ey, 4, 9, color)
-        self.rect(ox + ex, oy + ey, 2, 4, C_WHITE)
-        self.rect(ox + ex - 1, oy + ey + 11, 6, 5, C_OUTLINE)
-        self.rect(ox + ex, oy + ey + 12, 4, 3, color)
+    def crt_alarm_bell(self, lx0: int, ly0: int, frame: int) -> None:
+        """Crisp ringing rose-red pixel alarm bell directly on the CRT screen."""
+        tilt = (-1, 0, 1, 0)[frame]
+        bx = lx0 + 17 + tilt
+        by = ly0 + 27
+        # Top bell knob
+        self.rect(bx + 4, by, 2, 1, C_ATTN_EXCL)
+        # Bell dome
+        self.rect(bx + 2, by + 1, 6, 2, C_ATTN_EYE)
+        self.rect(bx + 1, by + 3, 8, 4, C_ATTN_EYE)
+        self.rect(bx + 2, by + 2, 2, 3, C_WHITE)  # specular glint
+        # Flared bottom rim
+        self.rect(bx, by + 7, 10, 2, C_ATTN_EXCL)
+        # Swinging clapper underneath
+        clap_x = bx + 4 - tilt
+        self.rect(clap_x, by + 9, 2, 2, C_GOLD if frame % 2 == 1 else C_WHITE)
+        # Tiny ring arcs inside CRT on peak frames
+        if frame in (0, 2):
+            self.pixel(lx0 + 13, ly0 + 29, C_WHITE)
+            self.pixel(lx0 + 12, ly0 + 31, C_ATTN_EXCL)
+            self.pixel(lx0 + 30, ly0 + 29, C_WHITE)
+            self.pixel(lx0 + 31, ly0 + 31, C_ATTN_EXCL)
+
+    def stamp_logo_without_right_arm(
+        self,
+        ox: int,
+        oy: int,
+        dy: int = 0,
+        antenna_color: Color | None = None,
+        antenna_shift_x: int = 0,
+        glint_color: Color | None = None,
+        clear_face: bool = False,
+    ) -> tuple[int, int]:
+        """Stamp exact logo.png with the resting right arm removed so it can be posed raised."""
+        lx0 = ox + BASE_X
+        ly0 = oy + BASE_Y + dy
+        for ly in range(LOGO_H):
+            for lx in range(LOGO_W):
+                px = self.logo[ly][lx]
+                if px[3] == 0:
+                    continue
+                if lx >= 44 and 36 <= ly <= 52:
+                    if 44 <= lx <= 46 and 36 <= ly <= 50:
+                        self.pixel(lx0 + lx, ly0 + ly, C_SIDE_DARK if lx < 46 else C_OUTLINE)
+                    continue
+                if ly < 14 and lx >= 33:
+                    col = px
+                    if antenna_color is not None and 39 <= lx <= 47 and 2 <= ly <= 9:
+                        if px == C_GREEN_GLOW:
+                            col = antenna_color
+                        elif px in (C_BODY_SHADE, C_BODY):
+                            col = C_WHITE
+                    self.pixel(lx0 + lx + antenna_shift_x, ly0 + ly, col)
+                    continue
+                if glint_color is not None and (lx, ly) in ((12, 23), (11, 24)):
+                    self.pixel(lx0 + lx, ly0 + ly, glint_color)
+                    continue
+                self.pixel(lx0 + lx, ly0 + ly, px)
+        if clear_face:
+            self.rect(lx0 + 11, ly0 + 26, 22, 14, C_SCREEN)
+        return lx0, ly0
+
+    def draw_waving_right_arm(self, lx0: int, ly0: int, frame: int) -> None:
+        """Draw the Starter Tomigarchy's sage-green right arm raised and waving back and forth."""
+        # Shoulder attaches on right bevel around (lx0+46, ly0+38); arm extends up-right & waves
+        if frame in (0, 2):
+            # Mid-wave (angled outward to the right)
+            ax, ay = lx0 + 45, ly0 + 27
+            self.rounded_rect(ax, ay + 6, 13, 9, C_OUTLINE, corner=2)
+            self.rect(ax + 2, ay + 8, 9, 5, C_BODY)
+            self.rect(ax + 2, ay + 8, 6, 2, C_BODY_HI)
+            self.rect(ax + 8, ay + 8, 2, 5, C_SCREEN)  # dark wrist cuff
+            # Hand angled slightly up at tip
+            self.rounded_rect(ax + 8, ay + 2, 8, 9, C_OUTLINE, corner=2)
+            self.rect(ax + 10, ay + 4, 4, 5, C_BODY)
+            self.rect(ax + 10, ay + 4, 2, 2, C_BODY_HI)
+            self.rect(ax + 10, ay + 7, 4, 2, C_SCREEN)
+        else:
+            # High-wave (swung higher upward toward the head)
+            ax, ay = lx0 + 45, ly0 + 20
+            self.rounded_rect(ax, ay + 12, 11, 9, C_OUTLINE, corner=2)
+            self.rect(ax + 2, ay + 14, 7, 5, C_BODY)
+            self.rect(ax + 2, ay + 14, 4, 2, C_BODY_HI)
+            # Upper forearm + raised waving hand
+            self.rounded_rect(ax + 5, ay + 1, 9, 15, C_OUTLINE, corner=2)
+            self.rect(ax + 7, ay + 3, 5, 11, C_BODY)
+            self.rect(ax + 7, ay + 3, 2, 5, C_BODY_HI)
+            self.rect(ax + 7, ay + 7, 5, 2, C_SCREEN)  # dark wrist cuff
+            # Motion arc beside waving hand
+            self.rect(ax + 16, ay + 3, 2, 2, C_WHITE)
+            self.rect(ax + 17, ay + 6, 2, 2, C_ATTN_EXCL)
 
 
 # --- 17 Canonical Animation State Renderers ---
@@ -507,6 +592,7 @@ def render_running_pondering(c: SpriteCanvas, ox: int, oy: int, frame: int) -> N
 
 
 def render_attention(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
+    """Base attention state: ringing alarm bell directly on the CRT screen."""
     lx0, ly0 = c.stamp_logo(
         ox,
         oy,
@@ -515,14 +601,12 @@ def render_attention(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
         glint_color=C_ATTN_EYE,
         clear_face=True,
     )
-    c.eyes_wide(lx0, ly0, C_ATTN_EYE)
-    c.mouth_o(lx0, ly0, C_ATTN_EYE)
-    if frame in (1, 2, 3):
-        c.exclamation(ox, oy, 70, 12, C_ATTN_EXCL)
+    c.crt_alarm_bell(lx0, ly0, frame)
 
 
 def render_attention_wave(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
-    lx0, ly0 = c.stamp_logo(
+    """Attention wave: right arm raised high waving back and forth with ringing CRT alarm bell."""
+    lx0, ly0 = c.stamp_logo_without_right_arm(
         ox,
         oy,
         dy=-2 if frame in (1, 3) else 0,
@@ -531,17 +615,12 @@ def render_attention_wave(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None
         glint_color=C_ATTN_EYE,
         clear_face=True,
     )
-    c.eyes_wide(lx0, ly0, C_ATTN_EYE)
-    c.mouth_o(lx0, ly0, C_ATTN_EYE)
-    c.exclamation(ox, oy, 70, 8, C_ATTN_EXCL)
-    # Alert motion arcs near the right arm
-    arc_y = oy + (36, 32, 36, 32)[frame]
-    c.rect(ox + 70, arc_y, 3, 2, C_ATTN_EXCL)
-    c.rect(ox + 72, arc_y + 4, 3, 2, C_WHITE)
-    c.rect(ox + 70, arc_y + 8, 3, 2, C_ATTN_EXCL)
+    c.crt_alarm_bell(lx0, ly0, frame)
+    c.draw_waving_right_arm(lx0, ly0, frame)
 
 
 def render_attention_bounce(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
+    """Escalated attention bounce: energetic hop with ringing CRT alarm bell."""
     lx0, ly0 = c.stamp_logo(
         ox,
         oy,
@@ -551,9 +630,7 @@ def render_attention_bounce(c: SpriteCanvas, ox: int, oy: int, frame: int) -> No
         clear_face=True,
         show_shadow=True,
     )
-    c.eyes_wide(lx0, ly0, C_ATTN_EYE)
-    c.mouth_o(lx0, ly0, C_ATTN_EYE)
-    c.exclamation(ox, oy, 70, 8, C_ATTN_EXCL)
+    c.crt_alarm_bell(lx0, ly0, frame)
     if frame == 0:
         c.rect(ox + 14, oy + 72, 6, 2, C_DUST)
         c.rect(ox + 60, oy + 72, 6, 2, C_DUST)
