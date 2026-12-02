@@ -1,11 +1,7 @@
-// Pure JS helpers for avatar manifest validation, animation resolution, and companion status logic.
+// Pure JS helpers for avatar sprite playback, animation resolution, and companion status logic.
 .pragma library
 .import "ProviderHelpers.js" as ProviderHelpers
 
-var MAX_AVATAR_SOUND_BYTES = 524288;
-var MAX_AVATAR_FRAME_COUNT = 64;
-var MIN_AVATAR_FPS = 0.5;
-var MAX_AVATAR_FPS = 60;
 var DEFAULT_FALLBACK_AVATAR_ID = "starter-tomigarchy";
 var DEFAULT_FALLBACK_AVATAR_NAME = "Starter Tomigarchy";
 var LEGACY_DEFAULT_AVATAR_IDS = ["starter-sentinel"];
@@ -50,6 +46,17 @@ function safeJsonParse(text, fallback) {
   }
 }
 
+function cloneObj(src) {
+  var out = {};
+  if (src && typeof src === "object") {
+    var keys = Object.keys(src);
+    for (var i = 0; i < keys.length; i++) {
+      out[keys[i]] = src[keys[i]];
+    }
+  }
+  return out;
+}
+
 function resolveTimingMs(timings, key, fallback) {
   if (timings && typeof timings === "object") {
     var val = timings[key];
@@ -74,12 +81,26 @@ function normalizeTopLevelState(stateKey) {
   return top;
 }
 
+function hasPlayableAnimationDef(def) {
+  return Boolean(
+    def &&
+    typeof def === "object" &&
+    !Array.isArray(def) &&
+    typeof def.row === "number" &&
+    isFinite(def.row) &&
+    def.row >= 0 &&
+    typeof def.frameCount === "number" &&
+    isFinite(def.frameCount) &&
+    def.frameCount >= 1
+  );
+}
+
 function hasExplicitAnimation(manifest, stateKey) {
   if (!manifest || !manifest.animations || typeof stateKey !== "string" || stateKey === "") {
     return false;
   }
   return Object.prototype.hasOwnProperty.call(manifest.animations, stateKey) &&
-    isValidAnimationDef(manifest.animations[stateKey]);
+    hasPlayableAnimationDef(manifest.animations[stateKey]);
 }
 
 var ACTIVITY_HINTS = ["typing", "searching", "pondering"];
@@ -191,64 +212,6 @@ function isSafeRelativePath(candidate) {
   return true;
 }
 
-function isIntInRange(val, min, max) {
-  return typeof val === "number" && isFinite(val) && Math.floor(val) === val && val >= min && (max === undefined || val <= max);
-}
-
-function isValidFps(val) {
-  return typeof val === "number" && isFinite(val) && val >= MIN_AVATAR_FPS && val <= MAX_AVATAR_FPS;
-}
-
-function isValidAnimationDef(def) {
-  if (!def || typeof def !== "object" || Array.isArray(def)) return false;
-  if (!isIntInRange(def.row, 0)) {
-    return false;
-  }
-  if (!isIntInRange(def.frameCount, 1, MAX_AVATAR_FRAME_COUNT)) {
-    return false;
-  }
-  if (def.rowSpan !== undefined && !isIntInRange(def.rowSpan, 1)) {
-    return false;
-  }
-  if (def.columnsPerRow !== undefined && !isIntInRange(def.columnsPerRow, 1, MAX_AVATAR_FRAME_COUNT)) {
-    return false;
-  }
-  if (typeof def.rowSpan === "number" && typeof def.columnsPerRow === "number" && def.frameCount > def.rowSpan * def.columnsPerRow) {
-    return false;
-  }
-  if (def.fps !== undefined && !isValidFps(def.fps)) {
-    return false;
-  }
-  if (def.loop !== undefined && typeof def.loop !== "boolean") {
-    return false;
-  }
-  if (def.frameDurations !== undefined) {
-    if (!def.frameDurations || typeof def.frameDurations !== "object" || (!Array.isArray(def.frameDurations) && typeof def.frameDurations.length !== "number")) {
-      return false;
-    }
-    var durations = toList(def.frameDurations);
-    if (durations.length !== def.frameCount) {
-      return false;
-    }
-    for (var i = 0; i < durations.length; i++) {
-      var dur = durations[i];
-      if (typeof dur !== "number" || !isFinite(dur) || dur <= 0) {
-        return false;
-      }
-    }
-  }
-  if (def.loopDelayMs !== undefined && (typeof def.loopDelayMs !== "number" || !isFinite(def.loopDelayMs) || def.loopDelayMs < 0)) {
-    return false;
-  }
-  if (def.next !== undefined && (typeof def.next !== "string" || def.next.trim() === "")) {
-    return false;
-  }
-  if (def.flipX !== undefined && typeof def.flipX !== "boolean") {
-    return false;
-  }
-  return true;
-}
-
 function defaultLoopForState(stateKey) {
   return stateKey === "completed" ? false : true;
 }
@@ -337,13 +300,13 @@ function computeFrameCoords(anim, frameIndex, metrics) {
 }
 
 function findAnimationWithUnreadAlias(anims, stateKey) {
-  if (Object.prototype.hasOwnProperty.call(anims, stateKey) && isValidAnimationDef(anims[stateKey])) {
+  if (Object.prototype.hasOwnProperty.call(anims, stateKey) && hasPlayableAnimationDef(anims[stateKey])) {
     return { key: stateKey, def: anims[stateKey] };
   }
-  if (stateKey === "unread_outcome" && Object.prototype.hasOwnProperty.call(anims, "unread") && isValidAnimationDef(anims.unread)) {
+  if (stateKey === "unread_outcome" && Object.prototype.hasOwnProperty.call(anims, "unread") && hasPlayableAnimationDef(anims.unread)) {
     return { key: "unread", def: anims.unread };
   }
-  if (stateKey === "unread" && Object.prototype.hasOwnProperty.call(anims, "unread_outcome") && isValidAnimationDef(anims.unread_outcome)) {
+  if (stateKey === "unread" && Object.prototype.hasOwnProperty.call(anims, "unread_outcome") && hasPlayableAnimationDef(anims.unread_outcome)) {
     return { key: "unread_outcome", def: anims.unread_outcome };
   }
   return null;
@@ -376,7 +339,7 @@ function resolveAnimation(manifest, requestedState, sheetMetrics) {
   // 2. Directional walk fallback from pet:walk
   if ((req === "pet:walk_left" || req === "pet:walk_right") &&
       Object.prototype.hasOwnProperty.call(anims, "pet:walk") &&
-      isValidAnimationDef(anims["pet:walk"])) {
+      hasPlayableAnimationDef(anims["pet:walk"])) {
     var petWalk = anims["pet:walk"];
     var flipX = req === "pet:walk_left" ? !(petWalk.flipX === true) : (petWalk.flipX === true);
     var walkRes = pickIfInBounds(formatResolvedAnimation(petWalk, "pet:walk", packFps, flipX));
@@ -394,7 +357,7 @@ function resolveAnimation(manifest, requestedState, sheetMetrics) {
   }
 
   // 4. Fallback to idle
-  if (Object.prototype.hasOwnProperty.call(anims, "idle") && isValidAnimationDef(anims.idle)) {
+  if (Object.prototype.hasOwnProperty.call(anims, "idle") && hasPlayableAnimationDef(anims.idle)) {
     var idleRes = pickIfInBounds(formatResolvedAnimation(anims.idle, "idle", packFps));
     if (idleRes) return idleRes;
   }

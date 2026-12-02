@@ -134,9 +134,7 @@ QtObject {
       return null
     }
     var base = String(dirPath || "").replace(/\/$/, "")
-    var out = {}
-    var keys = Object.keys(raw)
-    for (var i = 0; i < keys.length; i++) out[keys[i]] = raw[keys[i]]
+    var out = Helpers.cloneObj(raw)
     if (base !== "" && String(out.spriteSheet).indexOf("/") !== 0 && String(out.spriteSheet).indexOf("file://") !== 0) {
       out.spriteSheet = base + "/" + out.spriteSheet
     }
@@ -156,9 +154,7 @@ QtObject {
   function hydrateCliPack(entry) {
     if (!entry || !entry.manifest || !entry.manifest.id) return null
     var m = entry.manifest
-    var hydrated = {}
-    var keys = Object.keys(m)
-    for (var i = 0; i < keys.length; i++) hydrated[keys[i]] = m[keys[i]]
+    var hydrated = Helpers.cloneObj(m)
     if (typeof entry.absoluteSpriteSheetPath === "string" && entry.absoluteSpriteSheetPath !== "") {
       hydrated.spriteSheet = entry.absoluteSpriteSheetPath
     }

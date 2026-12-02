@@ -86,21 +86,6 @@ PanelWindow {
 
   onFocusedBubbleKeyChanged: petWindow.syncFocusedBubbleFromRouter()
 
-  function getFocusedBubbleInfo() {
-    if (!petWindow.bubblesVisible) return null
-    for (var i = 0; i < bubbleRepeater.count; i++) {
-      var item = bubbleRepeater.itemAt(i)
-      if (item && item.isChoicesFocused && item.bubble) {
-        return {
-          key: item.bubbleKey,
-          subjectId: item.subjectId,
-          requestId: item.bubble.requestId ? String(item.bubble.requestId) : ""
-        }
-      }
-    }
-    return null
-  }
-
   function clearAllBubbleFocus() {
     for (var i = 0; i < bubbleRepeater.count; i++) {
       var item = bubbleRepeater.itemAt(i)
@@ -108,24 +93,6 @@ PanelWindow {
         item.clearChoiceFocus()
       }
     }
-  }
-
-  function focusBubbleChoiceByKey(bubbleKey) {
-    if (!petWindow.bubblesVisible) return false
-    for (var i = 0; i < bubbleRepeater.count; i++) {
-      var item = bubbleRepeater.itemAt(i)
-      if (item && item.hasDiscreteChoices && (!bubbleKey || item.bubbleKey === bubbleKey)) {
-        if (item.focusChoices()) {
-          petWindow.primeKeyboardFocus()
-          return true
-        }
-      }
-    }
-    return false
-  }
-
-  function focusFirstBubbleChoice() {
-    return petWindow.focusBubbleChoiceByKey("")
   }
 
   // Configurable physics & motion state
@@ -954,6 +921,14 @@ PanelWindow {
     Repeater {
       id: bubbleRepeater
       model: petWindow.visibleBubbles
+      onItemAdded: function(index, item) {
+        if (petWindow.bubblesVisible && item && petWindow.focusedBubbleKey !== "" && item.bubbleKey === petWindow.focusedBubbleKey) {
+          Qt.callLater(function() {
+            if (!petWindow || !bubbleRepeater) return
+            petWindow.syncFocusedBubbleFromRouter()
+          })
+        }
+      }
 
       CompanionSpeechBubble {
         required property var modelData

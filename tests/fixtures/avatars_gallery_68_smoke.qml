@@ -276,17 +276,6 @@ ShellRoot {
         fpsProbe.destroy();
       }
 
-    // Invalid bounds must be rejected
-    if (Helpers.isValidAnimationDef({ row: 0, frameCount: 65 })) {
-      fail("frameCount > 64 must be rejected");
-    }
-    if (Helpers.isValidAnimationDef({ row: 0, frameCount: 4, fps: 0.4 }) || Helpers.isValidAnimationDef({ row: 0, frameCount: 4, fps: 61 })) {
-      fail("fps outside 0.5..60 must be rejected");
-    }
-    if (Helpers.isValidAnimationDef({ row: 0, frameCount: 10, rowSpan: 2, columnsPerRow: 4 })) {
-      fail("frameCount exceeding rowSpan * columnsPerRow must be rejected");
-    }
-
     // 2. Instantiate CompanionWidget & CompanionTrayContent to exercise Docked Avatars Gallery
     var widgetComp = Qt.createComponent(Qt.resolvedUrl("CompanionWidget.qml"));
     var trayComp = Qt.createComponent(Qt.resolvedUrl("CompanionTrayContent.qml"));

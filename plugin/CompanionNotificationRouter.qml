@@ -21,6 +21,11 @@ QtObject {
   property var isOverlayOpenFn: null
   property var isInNewChatMenuFn: null
 
+  // Optional injected adapters for external OS/process seams (defaults to real Process runners)
+  property var audioProcessAdapter: null
+  property var dndProbeAdapter: null
+  property var desktopNotificationAdapter: null
+
   // Observable state (aliased by CompanionWidget for views & tests)
   property var speechBubbles: []
   readonly property var speechBubblePartition: Router.partitionSpeechBubbles(
@@ -30,6 +35,7 @@ QtObject {
   readonly property var visibleSpeechBubbles: router.speechBubblePartition.visible
   readonly property int overflowSpeechBubbleCount: router.speechBubblePartition.overflowCount
   property string focusedBubbleKey: ""
+  property int focusedChoiceIndex: -1
   property int failedBubbleDurationMs: 8000
   property int completedBubbleDurationMs: 4000
   property var desktopNotificationsSent: []
@@ -94,36 +100,38 @@ QtObject {
     }
   }
 
-  function cloneObj(src) {
-    var out = {}
-    if (src && typeof src === "object") {
-      var keys = Object.keys(src)
-      for (var i = 0; i < keys.length; i++) {
-        out[keys[i]] = src[keys[i]]
-      }
-    }
-    return out
-  }
-
   function setSpeechBubbles(nextList) {
     var sorted = Router.sortSpeechBubbles(nextList)
     router.speechBubbles = sorted
     if (router.focusedBubbleKey !== "") {
-      var stillVisible = false
+      var focusedMatch = null
       var vis = router.visibleSpeechBubbles || []
       for (var i = 0; i < vis.length; i++) {
         if (vis[i] && vis[i].key === router.focusedBubbleKey) {
-          stillVisible = true
+          focusedMatch = vis[i]
           break
         }
       }
-      if (!stillVisible) {
+      if (!focusedMatch) {
         router.focusedBubbleKey = ""
+        router.focusedChoiceIndex = -1
+      } else {
+        var choices = Helpers.toList(focusedMatch.choices)
+        if (choices.length === 0) {
+          router.focusedBubbleKey = ""
+          router.focusedChoiceIndex = -1
+        } else if (router.focusedChoiceIndex >= choices.length) {
+          router.focusedChoiceIndex = choices.length - 1
+        }
       }
     }
   }
 
   function runAudioProcess(script, tag, args) {
+    if (typeof router.audioProcessAdapter === "function") {
+      router.audioProcessAdapter(script, tag, args)
+      return
+    }
     if (Quickshell.env("TOMIGARCHY_DISABLE_AUDIO") === "1") {
       return
     }
@@ -196,13 +204,21 @@ QtObject {
       router.desktopDoNotDisturb = direct
       return
     }
+    var quietPath = router.xdgStateHome + "/omarchy/notifications/quiet.json"
+    if (typeof router.dndProbeAdapter === "function") {
+      router.dndProbeAdapter(quietPath, function(isOn) {
+        var on = Boolean(isOn)
+        router._polledDesktopDnd = on
+        router.desktopDoNotDisturb = on
+      })
+      return
+    }
     if (Quickshell.env("TOMIGARCHY_PLUGIN_SMOKE_FIXTURE") === "1") {
       return
     }
     var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', router)
     var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
     proc.stdout = collector
-    var quietPath = router.xdgStateHome + "/omarchy/notifications/quiet.json"
     var script = 'QUIET="$1"; ' +
       'if [[ -r "$QUIET" ]] && grep -q \'"dnd"[[:space:]]*:[[:space:]]*true\' "$QUIET" 2>/dev/null; then echo "on"; exit 0; fi; ' +
       'if command -v makoctl >/dev/null 2>&1 && makoctl mode 2>/dev/null | grep -qE "^(do-not-disturb|dnd)$"; then echo "on"; exit 0; fi; ' +
@@ -272,6 +288,38 @@ QtObject {
 
   function clearBubbleChoicesFocus() {
     router.focusedBubbleKey = ""
+    router.focusedChoiceIndex = -1
+  }
+
+  function setFocusedBubble(bubbleKey, choiceIndex) {
+    if (!bubbleKey) {
+      router.clearBubbleChoicesFocus()
+      return false
+    }
+    var b = router.findSpeechBubble(bubbleKey)
+    if (!b || !Router.hasDiscreteBubbleChoices(b)) return false
+    var choices = Helpers.toList(b.choices)
+    if (choices.length === 0) return false
+    var idx = typeof choiceIndex === "number" ? Math.floor(choiceIndex) : 0
+    if (idx < 0) idx = 0
+    if (idx >= choices.length) idx = choices.length - 1
+    router.focusedBubbleKey = b.key
+    router.focusedChoiceIndex = idx
+    return true
+  }
+
+  function stepFocusedBubbleChoice(delta, bubbleKey) {
+    var targetKey = bubbleKey ? String(bubbleKey) : router.focusedBubbleKey
+    if (!targetKey) return -1
+    var b = router.findSpeechBubble(targetKey)
+    if (!b || !Router.hasDiscreteBubbleChoices(b)) return -1
+    var choices = Helpers.toList(b.choices)
+    if (choices.length === 0) return -1
+    var cur = (router.focusedBubbleKey === b.key && router.focusedChoiceIndex >= 0) ? router.focusedChoiceIndex : 0
+    var nextIdx = (cur + delta + choices.length) % choices.length
+    router.focusedBubbleKey = b.key
+    router.focusedChoiceIndex = nextIdx
+    return nextIdx
   }
 
   function focusBubbleChoices(bubbleKey) {
@@ -281,6 +329,7 @@ QtObject {
       var b = vis[i]
       if (b && Router.hasDiscreteBubbleChoices(b) && (!bubbleKey || b.key === bubbleKey)) {
         router.focusedBubbleKey = b.key
+        router.focusedChoiceIndex = 0
         return true
       }
     }
@@ -332,7 +381,7 @@ QtObject {
 
   function dismissSpeechBubble(bubbleKey) {
     if (!bubbleKey) return
-    var nextDismissed = router.cloneObj(router._dismissedBubbleKeys)
+    var nextDismissed = Helpers.cloneObj(router._dismissedBubbleKeys)
     nextDismissed[String(bubbleKey)] = true
     router._dismissedBubbleKeys = nextDismissed
     var kept = []
@@ -342,7 +391,7 @@ QtObject {
       }
     }
     if (router.focusedBubbleKey === bubbleKey) {
-      router.focusedBubbleKey = ""
+      router.clearBubbleChoicesFocus()
     }
     router.setSpeechBubbles(kept)
   }
@@ -385,6 +434,10 @@ QtObject {
       urgency: payload.urgency
     })
     router.desktopNotificationsSent = nextLog
+    if (typeof router.desktopNotificationAdapter === "function") {
+      router.desktopNotificationAdapter(payload, tier, event)
+      return
+    }
     if (Quickshell.env("TOMIGARCHY_DISABLE_NOTIFICATIONS") === "1" || Quickshell.env("TOMIGARCHY_PLUGIN_SMOKE_FIXTURE") === "1") {
       return
     }
@@ -403,8 +456,13 @@ QtObject {
     proc.running = true
   }
 
-  // Single shared bubble reconciliation helper used by both initial focus sync and live snapshot diffing.
-  function reconcileBubblesMap(liveAttentionByKey, unreadOutcomeByKey, now) {
+  // Single shared bubble reconciliation and commit helper used by both initial focus sync and live snapshot diffing.
+  function reconcileAndCommitBubbles(liveEvents, unreadOutcomeByKey, extraBubblesByKey, includeMissingLive, now) {
+    var liveAttentionByKey = {}
+    var events = liveEvents || []
+    for (var i = 0; i < events.length; i++) {
+      liveAttentionByKey[events[i].key] = events[i]
+    }
     var nextBubblesByKey = {}
     var existingList = router.speechBubbles || []
     for (var bIdx = 0; bIdx < existingList.length; bIdx++) {
@@ -421,28 +479,32 @@ QtObject {
         nextBubblesByKey[existing.key] = existing
       }
     }
-    return nextBubblesByKey
+    if (includeMissingLive) {
+      for (var j = 0; j < events.length; j++) {
+        var ev = events[j]
+        if (router.isBubbleDismissed(ev.key) || nextBubblesByKey[ev.key] || (extraBubblesByKey && extraBubblesByKey[ev.key])) continue
+        nextBubblesByKey[ev.key] = router.makeBubbleRecord(ev, 0)
+      }
+    }
+    if (extraBubblesByKey) {
+      var extraKeys = Object.keys(extraBubblesByKey)
+      for (var e = 0; e < extraKeys.length; e++) {
+        nextBubblesByKey[extraKeys[e]] = extraBubblesByKey[extraKeys[e]]
+      }
+    }
+    var finalBubbles = []
+    var keys = Object.keys(nextBubblesByKey)
+    for (var k = 0; k < keys.length; k++) {
+      finalBubbles.push(nextBubblesByKey[keys[k]])
+    }
+    router.setSpeechBubbles(finalBubbles)
   }
 
   function syncLiveAttentionBubbles(data) {
     if (!router.isPrimaryNotificationOwner || !data || !data.engine || data.engine.connected === false || !router.isDetachedOnFocusedMonitor) {
       return
     }
-    var liveEvents = Router.collectLiveAttentionEvents(data)
-    var liveByKey = {}
-    for (var i = 0; i < liveEvents.length; i++) {
-      liveByKey[liveEvents[i].key] = liveEvents[i]
-    }
-    var nextBubblesByKey = router.reconcileBubblesMap(liveByKey, null, Date.now())
-    for (var j = 0; j < liveEvents.length; j++) {
-      var ev = liveEvents[j]
-      if (router.isBubbleDismissed(ev.key) || nextBubblesByKey[ev.key]) continue
-      nextBubblesByKey[ev.key] = router.makeBubbleRecord(ev, 0)
-    }
-    var finalBubbles = []
-    var keys = Object.keys(nextBubblesByKey)
-    for (var k = 0; k < keys.length; k++) finalBubbles.push(nextBubblesByKey[keys[k]])
-    router.setSpeechBubbles(finalBubbles)
+    router.reconcileAndCommitBubbles(Router.collectLiveAttentionEvents(data), null, null, true, Date.now())
   }
 
   function evaluateSnapshotNotifications(data) {
@@ -454,10 +516,8 @@ QtObject {
     var unreadOutcomeEvents = Router.collectUnreadOutcomeEvents(data)
 
     var nextAttentionIds = []
-    var liveAttentionByKey = {}
     for (var i = 0; i < liveAttentionEvents.length; i++) {
       nextAttentionIds.push(liveAttentionEvents[i].requestId)
-      liveAttentionByKey[liveAttentionEvents[i].key] = liveAttentionEvents[i]
     }
     var nextOutcomeKeys = []
     var unreadOutcomeByKey = {}
@@ -495,21 +555,17 @@ QtObject {
     }
 
     var now = Date.now()
-    var nextBubblesByKey = router.reconcileBubblesMap(liveAttentionByKey, unreadOutcomeByKey, now)
+    var extraBubblesByKey = {}
 
     for (var na = 0; na < liveAttentionEvents.length; na++) {
       var attnEv = liveAttentionEvents[na]
-      var isNewAttn = newAttentionSet[attnEv.requestId] === true
-      if (isNewAttn) {
-        var attnRoute = Router.resolveNotificationRoute("attention", onFocusedDetached, dnd)
-        if (attnRoute.showBubble && !router.isBubbleDismissed(attnEv.key)) {
-          nextBubblesByKey[attnEv.key] = router.makeBubbleRecord(attnEv, 0)
-        }
-        if (attnRoute.sendDesktopNotification) {
-          router.sendDesktopNotification("attention", attnEv)
-        }
-      } else if (onFocusedDetached && !nextBubblesByKey[attnEv.key] && !router.isBubbleDismissed(attnEv.key)) {
-        nextBubblesByKey[attnEv.key] = router.makeBubbleRecord(attnEv, 0)
+      if (newAttentionSet[attnEv.requestId] !== true) continue
+      var attnRoute = Router.resolveNotificationRoute("attention", onFocusedDetached, dnd)
+      if (attnRoute.showBubble && !router.isBubbleDismissed(attnEv.key)) {
+        extraBubblesByKey[attnEv.key] = router.makeBubbleRecord(attnEv, 0)
+      }
+      if (attnRoute.sendDesktopNotification) {
+        router.sendDesktopNotification("attention", attnEv)
       }
     }
 
@@ -525,19 +581,14 @@ QtObject {
       }
       if (outRoute.showBubble && !router.isBubbleDismissed(outEv.key)) {
         var ttl = outEv.tier === "failed" ? router.failedBubbleDurationMs : router.completedBubbleDurationMs
-        nextBubblesByKey[outEv.key] = router.makeBubbleRecord(outEv, now + ttl)
+        extraBubblesByKey[outEv.key] = router.makeBubbleRecord(outEv, now + ttl)
       }
       if (outRoute.sendDesktopNotification) {
         router.sendDesktopNotification(outEv.tier, outEv)
       }
     }
 
-    var finalBubbles = []
-    var bKeys = Object.keys(nextBubblesByKey)
-    for (var k = 0; k < bKeys.length; k++) {
-      finalBubbles.push(nextBubblesByKey[bKeys[k]])
-    }
-    router.setSpeechBubbles(finalBubbles)
+    router.reconcileAndCommitBubbles(liveAttentionEvents, unreadOutcomeByKey, extraBubblesByKey, onFocusedDetached, now)
   }
 
   function handleGlobalHotkey() {

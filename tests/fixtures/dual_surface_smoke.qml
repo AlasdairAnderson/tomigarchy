@@ -211,14 +211,6 @@ ShellRoot {
       }
     };
     var validatedExt = extendedRaw;
-    if (Loader.isValidAnimationDef({ row: 0, frameCount: 3, frameDurations: [100, 100] })) {
-      console.error("SMOKE FAIL: isValidAnimationDef should reject mismatched frameDurations length");
-      harness.passed = false;
-    }
-    if (Loader.isValidAnimationDef({ row: 0, frameCount: 2, loopDelayMs: -5 })) {
-      console.error("SMOKE FAIL: isValidAnimationDef should reject negative loopDelayMs");
-      harness.passed = false;
-    }
 
     // Deterministic <state>:<substate> fallback resolution
     if (validatedExt) {
