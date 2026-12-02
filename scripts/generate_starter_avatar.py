@@ -32,6 +32,20 @@ LOGO_H = 62
 BASE_X = 13
 BASE_Y = 12
 
+# Logo anatomy coordinates (in 54x62 cropped logo space)
+SCREEN_RECT = (11, 26, 22, 14)
+ANTENNA_MIN_X = 33
+ANTENNA_MAX_Y = 14
+ANTENNA_BULB_X = (39, 47)
+ANTENNA_BULB_Y = (2, 9)
+LEFT_ARM_MAX_X = 3
+LEFT_ARM_Y = (37, 52)
+RIGHT_ARM_MIN_X = 44
+RIGHT_ARM_Y = (36, 52)
+RIGHT_BEVEL_X = (44, 46)
+RIGHT_BEVEL_MAX_Y = 50
+FEET_MIN_Y = 55
+
 Color = tuple[int, int, int, int]
 
 # Core palette sampled from assets/logo.png
@@ -58,7 +72,6 @@ C_ATTN_EXCL: Color = (239, 68, 68, 255)       # Red 500
 C_UNREAD_EYE: Color = (16, 185, 129, 255)     # Emerald 500
 C_UNREAD_STAR: Color = (52, 211, 153, 255)    # Emerald 400
 C_GOLD: Color = (250, 204, 21, 255)           # Yellow 400
-C_VIOLET: Color = (167, 139, 250, 255)        # Violet 400
 C_FAIL_EYE: Color = (225, 29, 72, 255)        # Rose 600
 C_STALE_EYE: Color = (100, 116, 139, 255)     # Slate 500
 C_STALE_ZZZ: Color = (148, 163, 184, 255)     # Slate 400
@@ -168,6 +181,10 @@ class SpriteCanvas:
         tuck_feet: bool = False,
         show_shadow: bool = False,
         antenna_shift_x: int = 0,
+        hide_left_arm: bool = False,
+        hide_right_arm: bool = False,
+        hide_feet: bool = False,
+        forward_lean: bool = False,
     ) -> tuple[int, int]:
         """Stamp the exact 1:1 assets/logo.png sprite into the 80x80 cell and return (lx0, ly0)."""
         lx0 = ox + BASE_X + dx
@@ -178,43 +195,71 @@ class SpriteCanvas:
             self.rect(ox + 40 - shadow_w // 2, oy + 75, shadow_w, 2, C_SHADOW)
 
         for ly in range(LOGO_H):
+            if hide_feet and ly >= FEET_MIN_Y:
+                continue
+            shear_x = (-1 if ly < 24 else (1 if ly >= 44 else 0)) if forward_lean else 0
             for lx in range(LOGO_W):
                 px = self.logo[ly][lx]
                 if px[3] == 0:
                     continue
 
-                # Optional foot tuck (sleep) or horizontal dangle sway (pet:drag)
-                if ly >= 55:
+                # Optional foot tuck (sleep) or horizontal dangle sway
+                if ly >= FEET_MIN_Y:
                     if tuck_feet and ly >= 59:
                         continue
-                    self.pixel(lx0 + lx + feet_dx, ly0 + ly, px)
+                    self.pixel(lx0 + lx + shear_x + feet_dx, ly0 + ly, px)
                     continue
 
-                # Optional subtle antenna wiggle (fidget / wave / drag / dizzy)
-                if ly < 14 and lx >= 33:
-                    dest_x = lx0 + lx + antenna_shift_x
-                    dest_y = ly0 + ly
+                if hide_left_arm and lx <= LEFT_ARM_MAX_X and LEFT_ARM_Y[0] <= ly <= LEFT_ARM_Y[1]:
+                    continue
+
+                if hide_right_arm and lx >= RIGHT_ARM_MIN_X and RIGHT_ARM_Y[0] <= ly <= RIGHT_ARM_Y[1]:
+                    if RIGHT_BEVEL_X[0] <= lx <= RIGHT_BEVEL_X[1] and ly <= RIGHT_BEVEL_MAX_Y:
+                        self.pixel(
+                            lx0 + lx + shear_x,
+                            ly0 + ly,
+                            C_SIDE_DARK if lx < RIGHT_BEVEL_X[1] else C_OUTLINE,
+                        )
+                    continue
+
+                # Optional subtle antenna wiggle & bulb recolor
+                if ly < ANTENNA_MAX_Y and lx >= ANTENNA_MIN_X:
                     col = px
-                    if antenna_color is not None and 39 <= lx <= 47 and 2 <= ly <= 9:
+                    if (
+                        antenna_color is not None
+                        and ANTENNA_BULB_X[0] <= lx <= ANTENNA_BULB_X[1]
+                        and ANTENNA_BULB_Y[0] <= ly <= ANTENNA_BULB_Y[1]
+                    ):
                         if px == C_GREEN_GLOW:
                             col = antenna_color
                         elif px in (C_BODY_SHADE, C_BODY):
                             col = C_WHITE
-                    self.pixel(dest_x, dest_y, col)
+                    self.pixel(lx0 + lx + shear_x + antenna_shift_x, ly0 + ly, col)
                     continue
 
                 # Optional screen glint tint
                 if glint_color is not None and (lx, ly) in ((12, 23), (11, 24)):
-                    self.pixel(lx0 + lx, ly0 + ly, glint_color)
+                    self.pixel(lx0 + lx + shear_x, ly0 + ly, glint_color)
                     continue
 
-                self.pixel(lx0 + lx, ly0 + ly, px)
+                self.pixel(lx0 + lx + shear_x, ly0 + ly, px)
 
-        # Clear interior face region (exact logo screen inner area: lx=11..32, ly=26..39)
         if clear_face:
-            self.rect(lx0 + 11, ly0 + 26, 22, 14, C_SCREEN)
+            sx, sy, sw, sh = SCREEN_RECT
+            self.rect(lx0 + sx, ly0 + sy, sw, sh, C_SCREEN)
 
         return lx0, ly0
+
+    def running_body(self, ox: int, oy: int, frame: int) -> tuple[int, int]:
+        """Shared chassis stamping for all running:* animations."""
+        return self.stamp_logo(
+            ox,
+            oy,
+            dy=1 if frame in (1, 3) else 0,
+            antenna_color=C_RUN_PULSE if frame % 2 == 1 else C_RUN_EYE,
+            glint_color=C_RUN_PULSE,
+            clear_face=True,
+        )
 
     # --- Exact-proportion CRT screen expressions (matching assets/logo.png's 5x7 eyes & smile) ---
 
@@ -223,11 +268,6 @@ class SpriteCanvas:
             self.rect(lx0 + ex + 1, ly0 + 28 + dy, 3, 7, color)
             self.rect(lx0 + ex, ly0 + 29 + dy, 5, 5, color)
             self.pixel(lx0 + ex + 1, ly0 + 29 + dy, C_BODY_HI)
-
-    def eyes_wide(self, lx0: int, ly0: int, color: Color, dx: int = 0, dy: int = 0) -> None:
-        for ex in (12 + dx, 26 + dx):
-            self.rect(lx0 + ex, ly0 + 28 + dy, 5, 7, color)
-            self.rect(lx0 + ex + 1, ly0 + 29 + dy, 2, 2, C_WHITE)
 
     def eyes_half(self, lx0: int, ly0: int, color: Color, dx: int = 0, dy: int = 0) -> None:
         for ex in (12 + dx, 26 + dx):
@@ -313,45 +353,6 @@ class SpriteCanvas:
             self.pixel(lx0 + 12, ly0 + 31, C_ATTN_EXCL)
             self.pixel(lx0 + 30, ly0 + 29, C_WHITE)
             self.pixel(lx0 + 31, ly0 + 31, C_ATTN_EXCL)
-
-    def stamp_logo_without_right_arm(
-        self,
-        ox: int,
-        oy: int,
-        dy: int = 0,
-        antenna_color: Color | None = None,
-        antenna_shift_x: int = 0,
-        glint_color: Color | None = None,
-        clear_face: bool = False,
-    ) -> tuple[int, int]:
-        """Stamp exact logo.png with the resting right arm removed so it can be posed raised."""
-        lx0 = ox + BASE_X
-        ly0 = oy + BASE_Y + dy
-        for ly in range(LOGO_H):
-            for lx in range(LOGO_W):
-                px = self.logo[ly][lx]
-                if px[3] == 0:
-                    continue
-                if lx >= 44 and 36 <= ly <= 52:
-                    if 44 <= lx <= 46 and 36 <= ly <= 50:
-                        self.pixel(lx0 + lx, ly0 + ly, C_SIDE_DARK if lx < 46 else C_OUTLINE)
-                    continue
-                if ly < 14 and lx >= 33:
-                    col = px
-                    if antenna_color is not None and 39 <= lx <= 47 and 2 <= ly <= 9:
-                        if px == C_GREEN_GLOW:
-                            col = antenna_color
-                        elif px in (C_BODY_SHADE, C_BODY):
-                            col = C_WHITE
-                    self.pixel(lx0 + lx + antenna_shift_x, ly0 + ly, col)
-                    continue
-                if glint_color is not None and (lx, ly) in ((12, 23), (11, 24)):
-                    self.pixel(lx0 + lx, ly0 + ly, glint_color)
-                    continue
-                self.pixel(lx0 + lx, ly0 + ly, px)
-        if clear_face:
-            self.rect(lx0 + 11, ly0 + 26, 22, 14, C_SCREEN)
-        return lx0, ly0
 
     def draw_waving_right_arm(self, lx0: int, ly0: int, frame: int) -> None:
         """Draw the Starter Tomigarchy's sage-green right arm raised and waving back and forth."""
@@ -462,14 +463,7 @@ def render_idle_wake(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
 
 def render_running(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
     """Base running state: retro CRT processing/loading bar + animated spinner on-screen."""
-    lx0, ly0 = c.stamp_logo(
-        ox,
-        oy,
-        dy=1 if frame in (1, 3) else 0,
-        antenna_color=C_RUN_PULSE if frame % 2 == 1 else C_RUN_EYE,
-        glint_color=C_RUN_PULSE,
-        clear_face=True,
-    )
+    lx0, ly0 = c.running_body(ox, oy, frame)
     # Rotating 4-segment pixel spinner in upper-center of CRT
     cx, cy = lx0 + 21, ly0 + 29
     seg_coords = (
@@ -495,14 +489,7 @@ def render_running(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
 
 def render_running_typing(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
     """CRT terminal outputting text left-to-right, line by line, with a blinking block cursor."""
-    lx0, ly0 = c.stamp_logo(
-        ox,
-        oy,
-        dy=1 if frame in (1, 3) else 0,
-        antenna_color=C_RUN_PULSE if frame % 2 == 1 else C_RUN_EYE,
-        glint_color=C_RUN_PULSE,
-        clear_face=True,
-    )
+    lx0, ly0 = c.running_body(ox, oy, frame)
     # 4 terminal lines (y = 27, 30, 33, 36) typing progressively left-to-right
     # Each line has a dim prompt pip + segmented text bars; active line ends with bright cursor
     line_ys = (27, 30, 33, 36)
@@ -534,14 +521,7 @@ def render_running_typing(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None
 
 def render_running_searching(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
     """CRT radar / magnifying-reticle sweep directly on the monitor screen (no external props)."""
-    lx0, ly0 = c.stamp_logo(
-        ox,
-        oy,
-        dy=1 if frame in (1, 3) else 0,
-        antenna_color=C_RUN_PULSE if frame % 2 == 1 else C_RUN_EYE,
-        glint_color=C_RUN_PULSE,
-        clear_face=True,
-    )
+    lx0, ly0 = c.running_body(ox, oy, frame)
     # Subtle dim file/code lines in background of the CRT being scanned
     for bg_y, bg_w in ((27, 14), (30, 18), (33, 12), (36, 16)):
         c.rect(lx0 + 13, ly0 + bg_y, bg_w, 1, C_SIDE_DARK)
@@ -569,14 +549,7 @@ def render_running_searching(c: SpriteCanvas, ox: int, oy: int, frame: int) -> N
 
 def render_running_pondering(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
     """Expressive CRT thinking face: asymmetric squinting 'hmm' eyes + on-screen pulsing ellipsis."""
-    lx0, ly0 = c.stamp_logo(
-        ox,
-        oy,
-        dy=1 if frame in (1, 3) else 0,
-        antenna_color=C_RUN_PULSE if frame % 2 == 1 else C_RUN_EYE,
-        glint_color=C_RUN_PULSE,
-        clear_face=True,
-    )
+    lx0, ly0 = c.running_body(ox, oy, frame)
     # Asymmetric "hmm..." pondering eyes:
     # Left eye squinted/thoughtful, right eye wide looking up-right (shifts gently on frame 2)
     look_dx = 1 if frame in (1, 2) else 0
@@ -616,7 +589,7 @@ def render_attention(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
 
 def render_attention_wave(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
     """Attention wave: right arm raised high waving back and forth with ringing CRT alarm bell."""
-    lx0, ly0 = c.stamp_logo_without_right_arm(
+    lx0, ly0 = c.stamp_logo(
         ox,
         oy,
         dy=-2 if frame in (1, 3) else 0,
@@ -624,6 +597,7 @@ def render_attention_wave(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None
         antenna_shift_x=(-1, 1, -1, 1)[frame],
         glint_color=C_ATTN_EYE,
         clear_face=True,
+        hide_right_arm=True,
     )
     c.crt_alarm_bell(lx0, ly0, frame)
     c.draw_waving_right_arm(lx0, ly0, frame)
@@ -745,7 +719,8 @@ def render_stale(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
         glint_color=C_SCREEN,
         clear_face=True,
     )
-    c.rect(lx0 + 11, ly0 + 26, 22, 14, C_SCREEN_DARK)
+    sx, sy, sw, sh = SCREEN_RECT
+    c.rect(lx0 + sx, ly0 + sy, sw, sh, C_SCREEN_DARK)
     # Crisp standby power symbol (⏻) centered on CRT, gently pulsing dim/bright
     col = C_STALE_ZZZ if frame in (0, 1) else C_STALE_EYE
     px, py = lx0 + 18, ly0 + 28
@@ -765,61 +740,45 @@ def render_pet_drag(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
     """Picked up from behind: subtle forward lean with weightless drooping arms and dangling legs."""
     sway = (-2, -1, 1, 0)[frame]
     bob = -5 if frame % 2 == 0 else -4
-    lx0 = ox + BASE_X
-    ly0 = oy + BASE_Y + bob
+    lx0, ly0 = c.stamp_logo(
+        ox,
+        oy,
+        dy=bob,
+        antenna_shift_x=sway // 2,
+        clear_face=True,
+        hide_left_arm=True,
+        hide_right_arm=True,
+        hide_feet=True,
+        forward_lean=True,
+    )
 
-    # 1. Stamp main chassis with subtle forward-leaning shear (top shifts left -1px, bottom +1px)
-    #    and skip original arm/foot zones so we can draw them drooping weightlessly below.
-    for ly in range(LOGO_H):
-        if ly >= 55:
-            continue  # feet drawn below drooping/dangling
-        shear_x = -1 if ly < 24 else (1 if ly >= 44 else 0)
-        for lx in range(LOGO_W):
-            px = c.logo[ly][lx]
-            if px[3] == 0:
-                continue
-            # Skip left arm protrusion & right arm front overlay (redrawn drooping below)
-            if lx <= 3 and 37 <= ly <= 52:
-                continue
-            if lx >= 44 and 36 <= ly <= 52:
-                # Preserve the right bevel edge under where the arm was lifted/drooped
-                if 44 <= lx <= 46 and 36 <= ly <= 50:
-                    c.pixel(lx0 + lx + shear_x, ly0 + ly, C_SIDE_DARK if lx < 46 else C_OUTLINE)
-                continue
-            if ly < 14 and lx >= 33:
-                c.pixel(lx0 + lx + shear_x + sway // 2, ly0 + ly, px)
-                continue
-            c.pixel(lx0 + lx + shear_x, ly0 + ly, px)
-
-    # 2. Drooping weightless left arm (shifted down +4px, hanging loosely forward)
+    # Drooping weightless left arm (shifted down +4px, hanging loosely forward)
     arm_sway = (-1, 0, 1, 0)[frame]
-    for ly in range(37, 53):
-        for lx in range(0, 5):
+    for ly in range(LEFT_ARM_Y[0], LEFT_ARM_Y[1] + 1):
+        for lx in range(0, LEFT_ARM_MAX_X + 2):
             px = c.logo[ly][lx]
             if px[3] != 0:
                 c.pixel(lx0 + lx + arm_sway, ly0 + ly + 4, px)
 
-    # 3. Drooping weightless right arm (shifted down +4px, hanging loosely)
-    for ly in range(36, 53):
-        for lx in range(44, 54):
+    # Drooping weightless right arm (shifted down +4px, hanging loosely)
+    for ly in range(RIGHT_ARM_Y[0], RIGHT_ARM_Y[1] + 1):
+        for lx in range(RIGHT_ARM_MIN_X, LOGO_W):
             px = c.logo[ly][lx]
             if px[3] != 0:
                 c.pixel(lx0 + lx + 1 + arm_sway, ly0 + ly + 4, px)
 
-    # 4. Elongated weightless dangling feet (stretched 3px longer + gentle pendulum sway)
-    for ly in range(55, LOGO_H):
+    # Elongated weightless dangling feet (stretched 3px longer + gentle pendulum sway)
+    for ly in range(FEET_MIN_Y, LOGO_H):
         extra_y = 0 if ly < 57 else 2
-        for lx in range(10, 44):
+        for lx in range(10, RIGHT_ARM_MIN_X):
             px = c.logo[ly][lx]
             if px[3] != 0:
                 c.pixel(lx0 + lx + 1 + sway, ly0 + ly + extra_y, px)
                 if ly in (56, 57):
-                    # Fill stretch gap smoothly so legs look longer and weightless
                     c.pixel(lx0 + lx + 1 + sway, ly0 + ly + 1, px)
                     c.pixel(lx0 + lx + 1 + sway, ly0 + ly + 2, px)
 
-    # 5. Clear face & draw wide downward-looking eyes + surprised 'o' mouth
-    c.rect(lx0 + 11, ly0 + 26, 22, 14, C_SCREEN)
+    # Wide downward-looking eyes + surprised 'o' mouth
     c.eyes_open(lx0, ly0, C_IDLE_EYE, dy=1)
     c.mouth_o(lx0, ly0, C_IDLE_EYE, dy=1)
 
