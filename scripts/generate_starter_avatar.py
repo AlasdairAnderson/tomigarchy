@@ -575,25 +575,36 @@ def render_unread_outcome(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None
 
 
 def render_unread_outcome_celebrate(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
+    """One-shot celebration: crisp emerald pixel thumbs-up directly on the CRT screen."""
     lx0, ly0 = c.stamp_logo(
         ox,
         oy,
-        dy=(0, -6, -4, 0)[frame],
+        dy=(0, -4, -3, 0)[frame],
         antenna_color=C_GOLD if frame % 2 == 1 else C_UNREAD_STAR,
-        glint_color=C_GOLD,
+        glint_color=C_UNREAD_STAR,
         clear_face=True,
-        show_shadow=True,
     )
-    c.eyes_happy(lx0, ly0, C_UNREAD_EYE)
-    c.mouth_big_grin(lx0, ly0, C_UNREAD_EYE)
-    confetti = (
-        ((9, 18, C_GOLD), (70, 16, C_UNREAD_STAR)),
-        ((7, 14, C_UNREAD_STAR), (72, 14, C_GOLD), (34, 6, C_VIOLET)),
-        ((9, 24, C_VIOLET), (71, 24, C_UNREAD_STAR), (22, 8, C_GOLD)),
-        ((11, 28, C_GOLD), (68, 28, C_VIOLET)),
-    )
-    for sx, sy, col in confetti[frame]:
-        c.star(ox, oy, sx, sy, col)
+    # Pixel thumbs-up centered on CRT (lx=11..32, ly=26..39), gently bobbing up on frames 1-2
+    ty = ly0 + (27 if frame in (1, 2) else 28)
+    tx = lx0 + 16
+    # Wrist cuff (left side)
+    c.rect(tx, ty + 5, 3, 5, C_UNREAD_EYE)
+    c.rect(tx + 1, ty + 6, 1, 3, C_SIDE_DARK)
+    # Raised thumb
+    c.rect(tx + 5, ty, 2, 4, C_UNREAD_STAR)
+    c.rect(tx + 6, ty + 1, 1, 2, C_WHITE)
+    c.rect(tx + 4, ty + 3, 2, 2, C_UNREAD_STAR)
+    # Fist / fingers (right side)
+    c.rect(tx + 4, ty + 4, 6, 6, C_UNREAD_STAR)
+    c.rect(tx + 9, ty + 5, 1, 4, C_UNREAD_EYE)
+    # Finger ridges for crisp silhouette
+    c.pixel(tx + 8, ty + 6, C_SCREEN)
+    c.pixel(tx + 8, ty + 8, C_SCREEN)
+    # Subtle on-screen sparkle pip on peak frames
+    if frame in (1, 2):
+        c.pixel(lx0 + 29, ly0 + 27, C_GOLD)
+        c.pixel(lx0 + 28, ly0 + 28, C_WHITE)
+        c.pixel(lx0 + 13, ly0 + 29, C_UNREAD_STAR)
 
 
 def render_failed(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
@@ -638,27 +649,29 @@ def render_failed_dizzy(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
 
 
 def render_stale(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
-    """Disconnected / offline: retro CRT 'no signal' static snow & flickering scanline (no Zzz)."""
+    """Disconnected / offline: powered-down CRT with a slow-pulsing standby power icon."""
     lx0, ly0 = c.stamp_logo(
         ox,
         oy,
         dy=0,
-        antenna_color=C_STALE_EYE,
-        glint_color=C_STALE_EYE,
+        antenna_color=C_SCREEN if frame in (2, 3) else C_STALE_EYE,
+        glint_color=C_SCREEN,
         clear_face=True,
     )
-    # Darken CRT screen slightly and fill with deterministic flickering static snow
     c.rect(lx0 + 11, ly0 + 26, 22, 14, C_SCREEN_DARK)
-    snow_cols = (C_STALE_EYE, C_STALE_ZZZ, C_SCREEN, C_SCREEN_DARK)
-    for sy in range(26, 40, 2):
-        for sx in range(11, 33, 2):
-            h = (sx * 13 + sy * 29 + frame * 17) % 11
-            if h < 4:
-                c.rect(lx0 + sx, ly0 + sy, 2, 1, snow_cols[h % 2])
-    # Drifting horizontal CRT sync-loss bar
-    bar_y = 27 + (frame * 3) % 11
-    c.rect(lx0 + 11, ly0 + bar_y, 22, 2, C_STALE_EYE)
-    c.rect(lx0 + 14 + (frame * 3) % 8, ly0 + bar_y, 5, 1, C_STALE_ZZZ)
+    # Crisp standby power symbol (⏻) centered on CRT, gently pulsing dim/bright
+    col = C_STALE_ZZZ if frame in (0, 1) else C_STALE_EYE
+    px, py = lx0 + 18, ly0 + 28
+    # Open top ring (8x8)
+    c.rect(px + 1, py + 1, 1, 2, col)
+    c.rect(px + 6, py + 1, 1, 2, col)
+    c.rect(px, py + 2, 1, 5, col)
+    c.rect(px + 7, py + 2, 1, 5, col)
+    c.rect(px + 1, py + 7, 1, 1, col)
+    c.rect(px + 6, py + 7, 1, 1, col)
+    c.rect(px + 2, py + 8, 4, 1, col)
+    # Center vertical power stem
+    c.rect(px + 3, py, 2, 5, col)
 
 
 def render_pet_drag(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
