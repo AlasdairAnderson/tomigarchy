@@ -5,7 +5,7 @@ import * as Path from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { createCompanion, formatSubjectKey } from "../src/companion.ts";
-import { decodeForkRequest } from "../src/cli.ts";
+import { handleDaemonRequest } from "../src/index.ts";
 import type { SubjectCapability, SubjectKey } from "../src/types.ts";
 
 describe("Issue #67: fork dispatch, workspace resolution, and strict SubjectCapability boundary", () => {
@@ -104,25 +104,15 @@ describe("Issue #67: fork dispatch, workspace resolution, and strict SubjectCapa
       ],
     });
 
-    const decoded = decodeForkRequest({
+    const forkResp = await handleDaemonRequest(companion, {
+      command: "fork",
       subjectId: formatSubjectKey(sourceKey),
       instanceId: "claude:work",
       providerId: "claudeAgent",
       title: "Forked branch",
     });
-    expect(decoded.providerInstanceId).toBe("claude:work");
-    expect(decoded.providerId).toBe("claudeAgent");
-    expect(decoded.title).toBe("Forked branch");
-
-    const result = await companion.dispatch({
-      type: "fork",
-      subjectKey: decoded.subjectKey,
-      ...(decoded.providerId !== undefined ? { providerId: decoded.providerId } : {}),
-      ...(decoded.providerInstanceId !== undefined
-        ? { providerInstanceId: decoded.providerInstanceId }
-        : {}),
-      ...(decoded.title !== undefined ? { title: decoded.title } : {}),
-    });
+    expect(forkResp.ok).toBe(true);
+    const result = forkResp.result;
 
     const expectedForkedKey: SubjectKey = {
       environmentId: "env-local",

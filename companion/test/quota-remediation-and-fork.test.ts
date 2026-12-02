@@ -5,10 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import {
-  decodeDismissRemediationRequest,
-  decodeForkRequest,
-} from "../src/cli.ts";
+import { handleDaemonRequest } from "../src/index.ts";
 import {
   createCompanion,
   formatSubjectKey,
@@ -238,18 +235,18 @@ describe("Issue #58: Quota degradation, remediation cards, and thread forking", 
     }
 
     // Dismissing via "Wait for reset" clears the remediation card for this window
-    const decodedDismiss = decodeDismissRemediationRequest({
+    const dismissResp = await handleDaemonRequest(companion, {
+      command: "dismissRemediation",
       subjectId: formatSubjectKey(workKey),
       requestId: card.requestId,
     });
-    const dismissRes = await companion.dispatch({
-      type: "dismissRemediation",
-      ...decodedDismiss,
-    });
-    expect(dismissRes).toEqual({
-      type: "remediation_dismissed",
-      subjectId: formatSubjectKey(workKey),
-      requestId: "rate-limit:claude:work",
+    expect(dismissResp).toEqual({
+      ok: true,
+      result: {
+        type: "remediation_dismissed",
+        subjectId: formatSubjectKey(workKey),
+        requestId: "rate-limit:claude:work",
+      },
     });
 
     const afterWait = companion.getSnapshot();
@@ -516,16 +513,15 @@ describe("Issue #58: Quota degradation, remediation cards, and thread forking", 
     expect(runtime.companion.getSnapshot().subjects.length).toBe(subjectCountBeforeInvalidFork);
 
     // 4. Fork the thread to the alternate account profile (`codex-backup`)
-    const decodedFork = decodeForkRequest({
+    const forkResp = await handleDaemonRequest(runtime.companion, {
+      command: "fork",
       subjectId: sourceSubjectId,
       instanceId: forkChoice!.targetInstanceId,
       providerId: forkChoice!.targetProviderId,
       title: "Quota Remediation Forked",
     });
-    const forkResult = await runtime.companion.dispatch({
-      type: "fork",
-      ...decodedFork,
-    });
+    expect(forkResp.ok).toBe(true);
+    const forkResult = forkResp.result as { type: string; subjectKey: SubjectKey };
     expect(forkResult.type).toBe("forked");
     if (forkResult.type !== "forked") throw new Error("Expected forked result");
 
