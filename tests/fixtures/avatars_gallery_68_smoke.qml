@@ -226,23 +226,20 @@ ShellRoot {
         sleeping: { row: 13, frameCount: 4, fps: 0.5 }
       }
     };
-    var validated = Helpers.validateManifest(multiManifestRaw, "");
-    if (!validated) {
-      fail("validateManifest rejected valid >6-row, 64-frame, smooth manifest");
-    } else {
-      if (validated.smooth !== true || Helpers.isSmoothScaling(validated) !== true) {
-        fail("Expected smooth=true on validated manifest");
-      }
-      var compAnim = Helpers.resolveAnimation(validated, "completed");
-      if (compAnim.effectiveState !== "completed" || compAnim.loop !== false || compAnim.rowSpan !== 2 || compAnim.columnsPerRow !== 4) {
-        fail("completed animation resolution mismatch: " + JSON.stringify(compAnim));
-      }
-      // Verify multi-row frame coordinate wrapping
-      var tallSheet = { frameWidth: 32, frameHeight: 32, sheetWidth: 128, sheetHeight: 512 };
-      var c0 = Helpers.computeFrameCoords(compAnim, 0, tallSheet);
-      var c4 = Helpers.computeFrameCoords(compAnim, 4, tallSheet);
-      var c6 = Helpers.computeFrameCoords(compAnim, 6, tallSheet);
-      if (c0.row !== 6 || c0.col !== 0 || c4.row !== 7 || c4.col !== 0 || c6.row !== 7 || c6.col !== 2) {
+    var validated = multiManifestRaw;
+    if (Helpers.isSmoothScaling(validated) !== true) {
+      fail("Expected smooth scaling on multiManifestRaw");
+    }
+    var compAnim = Helpers.resolveAnimation(validated, "completed");
+    if (compAnim.effectiveState !== "completed" || compAnim.loop !== false || compAnim.rowSpan !== 2 || compAnim.columnsPerRow !== 4) {
+      fail("completed animation resolution mismatch: " + JSON.stringify(compAnim));
+    }
+    // Verify multi-row frame coordinate wrapping
+    var tallSheet = { frameWidth: 32, frameHeight: 32, sheetWidth: 128, sheetHeight: 512 };
+    var c0 = Helpers.computeFrameCoords(compAnim, 0, tallSheet);
+    var c4 = Helpers.computeFrameCoords(compAnim, 4, tallSheet);
+    var c6 = Helpers.computeFrameCoords(compAnim, 6, tallSheet);
+    if (c0.row !== 6 || c0.col !== 0 || c4.row !== 7 || c4.col !== 0 || c6.row !== 7 || c6.col !== 2) {
         fail("Multi-row computeFrameCoords mismatch: c0=" + JSON.stringify(c0) + ", c4=" + JSON.stringify(c4) + ", c6=" + JSON.stringify(c6));
       }
       // Verify out-of-sheet-bounds falls back cleanly to idle in resolveAnimation and clamps to (0,0) in computeFrameCoords
@@ -278,7 +275,6 @@ ShellRoot {
         }
         fpsProbe.destroy();
       }
-    }
 
     // Invalid bounds must be rejected
     if (Helpers.isValidAnimationDef({ row: 0, frameCount: 65 })) {

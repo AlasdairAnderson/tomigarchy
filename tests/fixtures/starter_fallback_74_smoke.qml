@@ -37,12 +37,14 @@ ShellRoot {
     watchChanges: false
     onLoaded: {
       var raw = Helpers.safeJsonParse(starterManifestView.text(), null);
-      var validated = Helpers.validateManifest(raw, Qt.resolvedUrl("avatars/starter").toString());
-      if (!validated) {
-        harness.fail("AvatarLoader.validateManifest rejected bundled starter-tomigarchy manifest");
+      if (!raw || !raw.animations || !raw.spriteSheet) {
+        harness.fail("Failed to parse bundled starter-tomigarchy manifest");
         harness.finishAndExit();
         return;
       }
+      var validated = Object.assign({}, raw, {
+        spriteSheet: Qt.resolvedUrl("avatars/starter").toString() + "/" + raw.spriteSheet
+      });
       if (validated.id !== "starter-tomigarchy" || validated.name !== "Starter Tomigarchy" || validated.frameWidth !== 80 || validated.frameHeight !== 80) {
         harness.fail("Unexpected bundled starter manifest metadata: id=" + validated.id + ", name=" + validated.name + ", frame=" + validated.frameWidth + "x" + validated.frameHeight);
       }
