@@ -2,7 +2,12 @@ import * as FS from "node:fs";
 import * as Path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { DEFAULT_FALLBACK_AVATAR_ID, MAX_AVATAR_FPS, MIN_AVATAR_FPS } from "./avatarPack.ts";
+import {
+  DEFAULT_FALLBACK_AVATAR_ID,
+  LEGACY_DEFAULT_AVATAR_IDS,
+  MAX_AVATAR_FPS,
+  MIN_AVATAR_FPS,
+} from "./avatarPack.ts";
 import { formatSubjectKey } from "./companion.ts";
 import { resolveHomeDir } from "./paths.ts";
 import {
@@ -296,7 +301,11 @@ function slugifyPackName(text: string): string {
   return cleaned;
 }
 
-const RESERVED_PACK_IDS = new Set([DEFAULT_FALLBACK_AVATAR_ID, "starter"]);
+const RESERVED_PACK_IDS = new Set([
+  DEFAULT_FALLBACK_AVATAR_ID,
+  ...LEGACY_DEFAULT_AVATAR_IDS,
+  "starter",
+]);
 
 export function deriveAvatarPackId(options: {
   readonly displayName?: string;
@@ -485,7 +494,7 @@ Containing:
 ## Manifest Rules (\`avatar.json\`)
 
 - \`schemaVersion\`: must be \`1\`
-- \`id\`: alphanumeric/hyphen/underscore identifier matching \`^[a-zA-Z0-9_-]+$\` (never \`starter-sentinel\`)
+- \`id\`: alphanumeric/hyphen/underscore identifier matching \`^[a-zA-Z0-9_-]+$\` (never ${Array.from(RESERVED_PACK_IDS).map((id) => `\`${id}\``).join(", ")})
 - \`name\`, \`version\`, \`author\`, \`license\`: non-empty strings
 - \`spriteSheet\`: \`"sprites.png"\` (relative path inside the pack directory)
 - \`frameWidth\`, \`frameHeight\`: positive integers (\`8..512\`), e.g. \`32\`, \`64\`, or \`128\`
@@ -557,7 +566,7 @@ def validate_pack(pack_dir: Path) -> list[str]:
     pack_id = manifest.get("id")
     if not isinstance(pack_id, str) or not ID_RE.match(pack_id):
         errors.append(f"Invalid id: {pack_id!r}")
-    elif pack_id in ("starter-sentinel", "starter"):
+    elif pack_id in (${Array.from(RESERVED_PACK_IDS).map((id) => JSON.stringify(id)).join(", ")}):
         errors.append(f"Reserved pack id not allowed for custom packs: {pack_id!r}")
 
     for field in ("name", "version", "author", "license", "spriteSheet"):

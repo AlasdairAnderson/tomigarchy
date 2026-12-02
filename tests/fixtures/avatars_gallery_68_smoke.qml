@@ -62,7 +62,7 @@ ShellRoot {
       var tray = harness.trayRef;
 
       if (harness.phase === 1) {
-        // Wait until both starter-sentinel and custom-highres-pack are discovered from disk
+        // Wait until both starter-tomigarchy and custom-highres-pack are discovered from disk
         if (!w || w.availablePacks.length < 2) {
           stepTimer.interval = 150;
           stepTimer.restart();
@@ -82,17 +82,17 @@ ShellRoot {
         if (!tray.avatarsTabVisible || !hasVisibleText(tray, "AVATAR PACKS")) {
           harness.fail("Avatars tab did not become visible");
         }
-        if (!hasVisibleText(tray, "Tomigarchy Sentinel") || !hasVisibleText(tray, "High-Res Multi-Row Mascot")) {
+        if (!hasVisibleText(tray, "Starter Tomigarchy") || !hasVisibleText(tray, "High-Res Multi-Row Mascot")) {
           harness.fail("Gallery must display both bundled and custom user avatar packs");
         }
 
-        // Bundled starter-sentinel must NOT expose a visible Delete action
-        var starterDelete = findByObjectName(tray, "deleteAvatarMouseArea_starter-sentinel");
+        // Bundled starter-tomigarchy must NOT expose a visible Delete action (and legacy starter-sentinel alias must also be rejected)
+        var starterDelete = findByObjectName(tray, "deleteAvatarMouseArea_starter-tomigarchy");
         if (starterDelete && starterDelete.visible) {
-          harness.fail("Bundled starter-sentinel pack must never show a Delete button");
+          harness.fail("Bundled starter-tomigarchy pack must never show a Delete button");
         }
-        if (w.deleteAvatarPack("starter-sentinel") !== false) {
-          harness.fail("deleteAvatarPack must refuse to delete bundled starter-sentinel");
+        if (w.deleteAvatarPack("starter-tomigarchy") !== false || w.deleteAvatarPack("starter-sentinel") !== false) {
+          harness.fail("deleteAvatarPack must refuse to delete bundled starter-tomigarchy or legacy starter-sentinel");
         }
 
         // Live state preview controls on custom pack BEFORE selecting it
@@ -125,19 +125,25 @@ ShellRoot {
           }
         }
 
-        // Previewing an omitted extended state on starter-sentinel must fall back gracefully to idle
-        var starterPreview = findByObjectName(tray, "avatarCardPreview_starter-sentinel");
-        var starterWaveChip = findByObjectName(tray, "previewState_starter-sentinel_waving");
+        // Previewing an omitted extended state on starter-tomigarchy must fall back gracefully to idle
+        var starterPreview = findByObjectName(tray, "avatarCardPreview_starter-tomigarchy");
+        var starterWaveChip = findByObjectName(tray, "previewState_starter-tomigarchy_waving");
         if (!starterPreview || !starterWaveChip) {
-          harness.fail("Missing starter-sentinel preview or waving chip");
+          harness.fail("Missing starter-tomigarchy preview or waving chip");
         } else {
           if (starterPreview.spriteSmooth !== false) {
-            harness.fail("starter-sentinel (pixel default) must keep smooth=false");
+            harness.fail("starter-tomigarchy (pixel default) must keep smooth=false");
           }
           starterWaveChip.clicked(null);
           if (starterPreview.stateName !== "waving" || starterPreview.effectiveState !== "idle") {
-            harness.fail("Omitted waving state on starter-sentinel must fall back to idle, got " + starterPreview.effectiveState);
+            harness.fail("Omitted waving state on starter-tomigarchy must fall back to idle, got " + starterPreview.effectiveState);
           }
+        }
+
+        // Selecting legacy starter-sentinel ID must alias cleanly to starter-tomigarchy
+        w.selectAvatarPack("starter-sentinel");
+        if (w.selectedAvatarId !== "starter-tomigarchy" || !w.activeAvatarManifest || w.activeAvatarManifest.id !== "starter-tomigarchy") {
+          harness.fail("Legacy starter-sentinel selection must alias to starter-tomigarchy, got " + w.selectedAvatarId);
         }
 
         // One-click switching to custom-highres-pack
@@ -172,13 +178,13 @@ ShellRoot {
           stepTimer.restart();
           return;
         }
-        if (w.selectedAvatarId !== "starter-sentinel") {
-          harness.fail("Deleting active custom pack must fall back to starter-sentinel, got " + w.selectedAvatarId);
+        if (w.selectedAvatarId !== "starter-tomigarchy") {
+          harness.fail("Deleting active custom pack must fall back to starter-tomigarchy, got " + w.selectedAvatarId);
         }
-        if (!w.activeAvatarManifest || w.activeAvatarManifest.id !== "starter-sentinel") {
-          harness.fail("Active avatar manifest must fall back to starter-sentinel after deletion");
+        if (!w.activeAvatarManifest || w.activeAvatarManifest.id !== "starter-tomigarchy") {
+          harness.fail("Active avatar manifest must fall back to starter-tomigarchy after deletion");
         }
-        if (w.availablePacks.length !== 1 || w.availablePacks[0].manifest.id !== "starter-sentinel") {
+        if (w.availablePacks.length !== 1 || w.availablePacks[0].manifest.id !== "starter-tomigarchy") {
           harness.fail("Deleted custom pack must be removed from availablePacks, count=" + w.availablePacks.length);
         }
         w.performSaveSettings();

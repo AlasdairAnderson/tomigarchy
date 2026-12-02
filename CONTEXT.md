@@ -26,6 +26,10 @@ _Avoid_: ChatGPT clone; avoid `"companion"` or `"pet"` in user-facing UI labels.
 A replaceable character pack whose animations express Tomigarchy's highest-priority state.
 _Avoid_: Theme, skin
 
+**Starter Tomigarchy**:
+The bundled default avatar shipped with Tomigarchy, based on the repository's retro CRT character. Always available as the non-deletable fallback when no custom avatar is selected.
+_Avoid_: Starter Sentinel, mascot (in UI or spec copy)
+
 **Dual-Surface Tomigarchy UX**:
 - **Docked Tomigarchy**: Tomigarchy avatar and activity indicators embedded cleanly in the Omarchy panel.
 - **Detached Tomigarchy**: Transparent, borderless layer-shell window displaying the animated avatar freely positioned and draggable on the desktop (implemented internally by `CompanionPetWindow`). Clicking opens the Tomigarchy card overlay; double-clicking or docking returns it to the panel.

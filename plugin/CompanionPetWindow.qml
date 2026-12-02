@@ -105,9 +105,9 @@ PanelWindow {
   }
 
   // Configurable physics & motion state
-  readonly property string petPhysicsMode: controller ? Physics.normalizePetPhysicsMode(controller.petPhysicsMode) : "perch"
+  readonly property string petPhysicsMode: controller ? Physics.normalizePetPhysicsMode(controller.petPhysicsMode) : "free"
   readonly property string petPerchedEdge: controller ? Physics.normalizePetPerchedEdge(controller.petPerchedEdge) : "bottom"
-  readonly property bool petStrollEnabled: controller ? (controller.petStrollEnabled !== false) : true
+  readonly property bool petStrollEnabled: controller ? (controller.petStrollEnabled === true) : false
   readonly property bool reducedMotion: controller ? (controller.reducedMotion === true) : false
   readonly property string companionState: controller ? controller.companionState : "idle"
 

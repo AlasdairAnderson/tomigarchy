@@ -39,9 +39,12 @@ ShellRoot {
       var raw = Helpers.safeJsonParse(starterManifestView.text(), null);
       var validated = Helpers.validateManifest(raw, Qt.resolvedUrl("avatars/starter").toString());
       if (!validated) {
-        harness.fail("AvatarLoader.validateManifest rejected bundled starter-sentinel manifest");
+        harness.fail("AvatarLoader.validateManifest rejected bundled starter-tomigarchy manifest");
         harness.finishAndExit();
         return;
+      }
+      if (validated.id !== "starter-tomigarchy" || validated.name !== "Starter Tomigarchy" || validated.frameWidth !== 80 || validated.frameHeight !== 80) {
+        harness.fail("Unexpected bundled starter manifest metadata: id=" + validated.id + ", name=" + validated.name + ", frame=" + validated.frameWidth + "x" + validated.frameHeight);
       }
 
       var avatarComp = Qt.createComponent(Qt.resolvedUrl("CompanionAvatar.qml"));
@@ -102,12 +105,10 @@ ShellRoot {
       var fb = harness.fallbackAvatarRef;
 
       if (harness.phase === 1) {
-        console.log("Issue #74: Verifying bundled starter-sentinel canonical states & sheet bounds...");
+        console.log("Issue #74: Verifying bundled starter-tomigarchy canonical states & sheet bounds...");
         var expectedStates = [
           "idle",
-          "idle:blink",
           "idle:fidget",
-          "idle:read",
           "idle:sleep",
           "idle:wake",
           "stale",
@@ -118,16 +119,12 @@ ShellRoot {
           "attention",
           "attention:wave",
           "attention:bounce",
-          "attention:tap_glass",
           "unread_outcome",
           "unread",
           "unread_outcome:celebrate",
           "failed",
           "failed:dizzy",
-          "pet:drag",
-          "pet:fall",
-          "pet:land",
-          "pet:walk"
+          "pet:drag"
         ];
         for (var i = 0; i < expectedStates.length; i++) {
           var st = expectedStates[i];
@@ -137,7 +134,7 @@ ShellRoot {
           }
           var coords = Helpers.computeFrameCoords(resolved, 0, starter.sheetMetrics);
           if (coords.outOfBounds) {
-            harness.fail("starter-sentinel state '" + st + "' reported outOfBounds");
+            harness.fail("starter-tomigarchy state '" + st + "' reported outOfBounds");
           }
           starter.applyClip(st);
           if (starter.effectiveState !== st || starter.frameCoords.outOfBounds) {
@@ -145,32 +142,27 @@ ShellRoot {
           }
         }
 
-        // Verify pet:walk_left / pet:walk_right automatic flipX mirroring
+        // Verify omitted perch poses fall back gracefully to idle
         starter.applyClip("pet:walk_left");
-        if (starter.effectiveState !== "pet:walk" || starter.animFlipX !== true || starter.viewportFlipScaleX !== -1) {
-          harness.fail("pet:walk_left must mirror pet:walk via flipX, got state=" + starter.effectiveState + ", flipX=" + starter.animFlipX);
-        }
-        starter.applyClip("pet:walk_right");
-        if (starter.effectiveState !== "pet:walk" || starter.animFlipX !== false || starter.viewportFlipScaleX !== 1) {
-          harness.fail("pet:walk_right must use unflipped pet:walk, got state=" + starter.effectiveState + ", flipX=" + starter.animFlipX);
+        if (starter.effectiveState !== "idle") {
+          harness.fail("Omitted pet:walk_left on starter-tomigarchy must fall back to idle, got " + starter.effectiveState);
         }
 
         // Verify idle loopDelayMs and one-shot next targets
         starter.applyClip("idle");
         if (starter.animLoopDelayMs <= 0) {
-          harness.fail("starter-sentinel idle must define loopDelayMs > 0");
+          harness.fail("starter-tomigarchy idle must define loopDelayMs > 0");
         }
         var oneShotChains = [
           { state: "idle:wake", next: "idle" },
           { state: "unread_outcome:celebrate", next: "unread_outcome" },
-          { state: "failed:dizzy", next: "failed" },
-          { state: "pet:land", next: "idle" }
+          { state: "failed:dizzy", next: "failed" }
         ];
         for (var c = 0; c < oneShotChains.length; c++) {
           var chain = oneShotChains[c];
           starter.applyClip(chain.state);
           if (starter.animLoop !== false || starter.animNext !== chain.next) {
-            harness.fail("starter-sentinel " + chain.state + " must be loop:false, next:'" + chain.next + "'");
+            harness.fail("starter-tomigarchy " + chain.state + " must be loop:false, next:'" + chain.next + "'");
           }
         }
 

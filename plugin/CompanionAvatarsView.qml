@@ -60,7 +60,7 @@ Item {
 
             Text {
               width: Math.min(implicitWidth, Math.max(0, parent.width - activeScalingBadge.width - parent.spacing))
-              text: root.activeAvatarManifest ? root.activeAvatarManifest.name : "Tomigarchy Sentinel"
+              text: root.activeAvatarManifest ? root.activeAvatarManifest.name : Helpers.DEFAULT_FALLBACK_AVATAR_NAME
               color: Commons.Color.foreground
               font.family: root.uiFont
               font.pixelSize: Commons.Style.font.body

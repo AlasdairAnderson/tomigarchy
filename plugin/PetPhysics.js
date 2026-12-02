@@ -6,7 +6,7 @@ function isValidPetPhysicsMode(mode) {
 }
 
 function normalizePetPhysicsMode(mode) {
-  return mode === "free" ? "free" : "perch";
+  return mode === "perch" ? "perch" : "free";
 }
 
 function isValidPetPerchedEdge(edge) {

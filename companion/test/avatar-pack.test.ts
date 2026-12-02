@@ -6,9 +6,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import {
   DEFAULT_FALLBACK_AVATAR_ID,
   EXTENDED_AVATAR_STATES,
+  LEGACY_DEFAULT_AVATAR_IDS,
   deleteUserAvatarPack,
   discoverAvatarPacks,
+  isBundledDefaultAvatarId,
   isValidAnimationDef,
+  normalizeAvatarPackId,
   resolveAvatarAnimation,
   validateAvatarManifest,
   type AvatarManifest,
@@ -207,14 +210,16 @@ describe("Avatar pack manifest validation, animation resolution, and fallback sa
     });
 
     expect(res.valid).toBe(true);
-    expect(res.manifest?.id).toBe("starter-sentinel");
+    expect(res.manifest?.id).toBe("starter-tomigarchy");
+    expect(res.manifest?.name).toBe("Starter Tomigarchy");
+    expect(res.manifest?.version).toBe("3.0.0");
+    expect(res.manifest?.frameWidth).toBe(80);
+    expect(res.manifest?.frameHeight).toBe(80);
     expect(res.manifest?.scalingMode).toBe("pixel");
 
     const requiredStates = [
       "idle",
-      "idle:blink",
       "idle:fidget",
-      "idle:read",
       "idle:sleep",
       "idle:wake",
       "stale",
@@ -225,22 +230,18 @@ describe("Avatar pack manifest validation, animation resolution, and fallback sa
       "attention",
       "attention:wave",
       "attention:bounce",
-      "attention:tap_glass",
       "unread_outcome",
       "unread",
       "unread_outcome:celebrate",
       "failed",
       "failed:dizzy",
       "pet:drag",
-      "pet:fall",
-      "pet:land",
-      "pet:walk",
     ];
     for (const state of requiredStates) {
       expect(res.manifest?.animations[state]).toBeDefined();
     }
 
-    // Verify loopDelayMs, one-shot next chaining, and directional pet:walk mirroring
+    // Verify loopDelayMs, one-shot next chaining, and graceful fallback for omitted perch poses
     expect(res.manifest?.animations.idle?.loopDelayMs).toBeGreaterThan(0);
     expect(res.manifest?.animations["idle:wake"]?.loop).toBe(false);
     expect(res.manifest?.animations["idle:wake"]?.next).toBe("idle");
@@ -248,15 +249,9 @@ describe("Avatar pack manifest validation, animation resolution, and fallback sa
     expect(res.manifest?.animations["unread_outcome:celebrate"]?.next).toBe("unread_outcome");
     expect(res.manifest?.animations["failed:dizzy"]?.loop).toBe(false);
     expect(res.manifest?.animations["failed:dizzy"]?.next).toBe("failed");
-    expect(res.manifest?.animations["pet:land"]?.loop).toBe(false);
-    expect(res.manifest?.animations["pet:land"]?.next).toBe("idle");
 
-    const walkLeft = resolveAvatarAnimation(res.manifest, "pet:walk_left");
-    const walkRight = resolveAvatarAnimation(res.manifest, "pet:walk_right");
-    expect(walkLeft.effectiveState).toBe("pet:walk");
-    expect(walkLeft.flipX).toBe(true);
-    expect(walkRight.effectiveState).toBe("pet:walk");
-    expect(walkRight.flipX).toBe(false);
+    const omittedWalk = resolveAvatarAnimation(res.manifest, "pet:walk_left");
+    expect(omittedWalk.effectiveState).toBe("idle");
 
     // Verify PNG header dimensions cover all declared rows
     const pngWidth = repoSpriteBuf.readUInt32BE(16);
@@ -714,12 +709,30 @@ describe("Avatar pack manifest validation, animation resolution, and fallback sa
       JSON.stringify({ ...validStarterManifest, id: "my-custom-pack" }),
     );
 
-    // Refuses to delete bundled pack
+    // Refuses to delete bundled pack (both current and legacy default IDs)
     const bundledRes = deleteUserAvatarPack(DEFAULT_FALLBACK_AVATAR_ID, userDir, bundledDir);
     expect(bundledRes.deleted).toBe(false);
     expect(FS.existsSync(starterDir)).toBe(true);
+    expect(normalizeAvatarPackId("starter-sentinel")).toBe(DEFAULT_FALLBACK_AVATAR_ID);
+    expect(isBundledDefaultAvatarId("starter-sentinel")).toBe(true);
+    expect(isBundledDefaultAvatarId(DEFAULT_FALLBACK_AVATAR_ID)).toBe(true);
+    expect(LEGACY_DEFAULT_AVATAR_IDS).toContain("starter-sentinel");
+    expect(deleteUserAvatarPack("starter-sentinel", userDir, bundledDir).deleted).toBe(false);
 
-    // Installer layout regression (VF-1): starter-sentinel copied into userDir/starter must still be isBundled:true and undeletable
+    // Stale legacy starter-sentinel copy in userDir must be skipped when bundled starter-tomigarchy is present
+    const legacyUserStarter = Path.join(userDir, "legacy-starter");
+    FS.mkdirSync(legacyUserStarter, { recursive: true });
+    FS.writeFileSync(Path.join(legacyUserStarter, "sprites.png"), "legacy");
+    FS.writeFileSync(
+      Path.join(legacyUserStarter, "avatar.json"),
+      JSON.stringify({ ...validStarterManifest, id: "starter-sentinel" }),
+    );
+    const withLegacy = discoverAvatarPacks(userDir, bundledDir);
+    expect(withLegacy.some((p) => p.manifest.id === "starter-sentinel")).toBe(false);
+    expect(withLegacy.some((p) => p.manifest.id === DEFAULT_FALLBACK_AVATAR_ID && p.isBundled)).toBe(true);
+    FS.rmSync(legacyUserStarter, { recursive: true, force: true });
+
+    // Installer layout regression (VF-1): starter-tomigarchy copied into userDir/starter must still be isBundled:true and undeletable
     const userStarterCopy = Path.join(userDir, "starter");
     FS.mkdirSync(userStarterCopy, { recursive: true });
     FS.writeFileSync(Path.join(userStarterCopy, "sprites.png"), "bundled-copy");

@@ -42,7 +42,25 @@ export const MAX_AVATAR_FRAME_COUNT = 64;
 export const MIN_AVATAR_FPS = 0.5;
 export const MAX_AVATAR_FPS = 60;
 export const MAX_AVATAR_SOUND_BYTES = 524288;
-export const DEFAULT_FALLBACK_AVATAR_ID = "starter-sentinel";
+export const DEFAULT_FALLBACK_AVATAR_ID = "starter-tomigarchy";
+export const LEGACY_DEFAULT_AVATAR_IDS = ["starter-sentinel"] as const;
+
+export function isLegacyDefaultAvatarId(packId: string): boolean {
+  return (LEGACY_DEFAULT_AVATAR_IDS as readonly string[]).includes(packId.trim());
+}
+
+export function normalizeAvatarPackId(packId: string): string {
+  const trimmed = packId.trim();
+  if (trimmed.length === 0) return "";
+  if (isLegacyDefaultAvatarId(trimmed)) {
+    return DEFAULT_FALLBACK_AVATAR_ID;
+  }
+  return trimmed;
+}
+
+export function isBundledDefaultAvatarId(packId: string): boolean {
+  return normalizeAvatarPackId(packId) === DEFAULT_FALLBACK_AVATAR_ID;
+}
 
 export interface AvatarManifest {
   readonly schemaVersion: 1;
@@ -581,8 +599,12 @@ export function discoverAvatarPacks(
   };
 
   const bundledPacks = readDirectory(bundledPacksDir, true);
+  const hasBundledDefault = bundledPacks.some(
+    (p) => p.manifest.id === DEFAULT_FALLBACK_AVATAR_ID,
+  );
   const bundledIds = new Set<string>([
     DEFAULT_FALLBACK_AVATAR_ID,
+    ...LEGACY_DEFAULT_AVATAR_IDS,
     ...bundledPacks.map((p) => p.manifest.id),
   ]);
   const userPacks = readDirectory(userPacksDir, false);
@@ -590,8 +612,12 @@ export function discoverAvatarPacks(
   const packs: ValidatedAvatarPack[] = [];
   const seenIds = new Set<string>();
 
-  // User packs take precedence if id matches, while preserving isBundled: true for bundled pack IDs
+  // User packs take precedence if id matches, while preserving isBundled: true for bundled pack IDs.
+  // Skip stale legacy starter-sentinel copies in userDir when bundled starter-tomigarchy is present.
   for (const pack of userPacks) {
+    if (hasBundledDefault && isLegacyDefaultAvatarId(pack.manifest.id)) {
+      continue;
+    }
     if (seenIds.has(pack.manifest.id)) continue;
     seenIds.add(pack.manifest.id);
     packs.push(
@@ -623,7 +649,7 @@ export function deleteUserAvatarPack(
     return fail("Invalid avatar pack identifier");
   }
 
-  if (packId === DEFAULT_FALLBACK_AVATAR_ID) {
+  if (isBundledDefaultAvatarId(packId)) {
     return fail(`Cannot delete bundled avatar pack '${packId}'`);
   }
 

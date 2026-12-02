@@ -291,10 +291,10 @@ ShellRoot {
 
     // Seed two avatar packs for Switch Avatar submenu test
     w.availablePacks = [
-      { manifest: { id: "starter-sentinel", name: "Tomigarchy Sentinel", spriteSheet: "", frameWidth: 32, frameHeight: 32, animations: { idle: { row: 0, frameCount: 1, fps: 4 } } }, isBundled: true },
+      { manifest: { id: "starter-tomigarchy", name: "Starter Tomigarchy", spriteSheet: "", frameWidth: 80, frameHeight: 80, animations: { idle: { row: 0, frameCount: 1, fps: 4 } } }, isBundled: true },
       { manifest: { id: "custom-cat", name: "Neon Cat", spriteSheet: "", frameWidth: 32, frameHeight: 32, animations: { idle: { row: 0, frameCount: 1, fps: 4 } } }, isBundled: false }
     ];
-    w.selectedAvatarId = "starter-sentinel";
+    w.selectedAvatarId = "starter-tomigarchy";
     w.refreshActiveAvatar();
 
     // --- Docked Unified Click Semantics ---

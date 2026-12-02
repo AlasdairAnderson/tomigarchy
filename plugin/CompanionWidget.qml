@@ -155,9 +155,9 @@ Panel {
   property bool soundEnabled: false
   property bool soundsEnabled: false
   property bool reducedMotion: false
-  property string petPhysicsMode: "perch"
+  property string petPhysicsMode: "free"
   property string petPerchedEdge: "bottom"
-  property bool petStrollEnabled: true
+  property bool petStrollEnabled: false
   property string terminalCommand: ""
   property string editorCommand: ""
   property string fileManagerCommand: ""
@@ -863,8 +863,11 @@ Panel {
       var conf = Helpers.safeJsonParse(text(), {})
       root.userSettings = (conf && typeof conf === "object" && !Array.isArray(conf)) ? conf : ({})
       root._diffCommandTouched = false
-      if (conf && conf.avatarPack && conf.avatarPack !== root.selectedAvatarId && !settingsSaveDebounceTimer.running) {
-        root.selectedAvatarId = conf.avatarPack
+      var configuredPack = conf && typeof conf.avatarPack === "string"
+        ? Helpers.normalizeAvatarPackId(conf.avatarPack)
+        : ""
+      if (configuredPack && configuredPack !== root.selectedAvatarId && !settingsSaveDebounceTimer.running) {
+        root.selectedAvatarId = configuredPack
         root.refreshActiveAvatar()
       }
       if (conf && typeof conf.detached === "boolean" && conf.detached !== root.detached) {
