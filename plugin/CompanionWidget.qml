@@ -66,6 +66,7 @@ Panel {
   readonly property var visibleSpeechBubbles: notificationRouter.visibleSpeechBubbles
   readonly property int overflowSpeechBubbleCount: notificationRouter.overflowSpeechBubbleCount
   property alias focusedBubbleKey: notificationRouter.focusedBubbleKey
+  property alias focusedChoiceIndex: notificationRouter.focusedChoiceIndex
   property alias failedBubbleDurationMs: notificationRouter.failedBubbleDurationMs
   property alias completedBubbleDurationMs: notificationRouter.completedBubbleDurationMs
   property alias pendingFocusIntent: notificationRouter.pendingFocusIntent
@@ -119,7 +120,7 @@ Panel {
 
   // Deep Daemon Client, Chat/Draft/History/Detail Store & Settings Persistence (Issue #113)
   property alias activeTab: clientStore.activeTab
-  property alias selectedSubjectId: clientStore.selectedSubjectId
+  readonly property string selectedSubjectId: clientStore.selectedSubjectId
   property alias selectedChatId: clientStore.selectedChatId
   property alias newThreadDrawerOpen: clientStore.newThreadDrawerOpen
   property alias draftsBySubjectId: clientStore.draftsBySubjectId
@@ -171,7 +172,7 @@ Panel {
       return updates
     }
     onSnapshotReloadRequested: snapshotView.reload()
-    onSettingsReloadRequested: settingsView.reload()
+    onSettingsLoaded: function(conf) { root.applyLoadedSettings(conf) }
     onSubjectSelected: function(subjectId) { root.selectSubject(subjectId) }
     onUserPacksHotReloadRequested: root.checkUserPacksHotReload(false)
   }
@@ -309,7 +310,7 @@ Panel {
     repeat: true
     onTriggered: {
       snapshotView.reload()
-      settingsView.reload()
+      clientStore.reloadSettings()
       root.probeDesktopDnd()
       root.checkUserPacksHotReload(false)
     }
@@ -387,6 +388,8 @@ Panel {
   function clearPendingFocus() { notificationRouter.clearPendingFocus() }
   function requestCardFocus(intent, requestId) { notificationRouter.requestCardFocus(intent, requestId) }
   function clearBubbleChoicesFocus() { notificationRouter.clearBubbleChoicesFocus() }
+  function setFocusedBubble(bubbleKey, choiceIndex) { return notificationRouter.setFocusedBubble(bubbleKey, choiceIndex) }
+  function stepFocusedBubbleChoice(delta, bubbleKey) { return notificationRouter.stepFocusedBubbleChoice(delta, bubbleKey) }
   function focusBubbleChoices() { return notificationRouter.focusBubbleChoices("") }
   function handleGlobalHotkey() { return notificationRouter.handleGlobalHotkey() }
   function pruneExpiredBubbles() { notificationRouter.pruneExpiredBubbles() }
@@ -444,72 +447,57 @@ Panel {
     }
   }
 
-  // ---------------------------------------------------- Avatar Pack Loader
-  FileView {
-    id: settingsView
-    path: root.settingsPath
-    watchChanges: true
-    printErrors: false
-    onFileChanged: reload()
-    onLoadFailed: {
-      root.userSettings = ({})
+  // -------------------------------------------------- Settings Hydration
+  function applyLoadedSettings(conf) {
+    root._diffCommandTouched = false
+    var configuredPack = conf && typeof conf.avatarPack === "string"
+      ? Helpers.normalizeAvatarPackId(conf.avatarPack)
+      : ""
+    if (configuredPack && configuredPack !== root.selectedAvatarId && !clientStore.settingsSaveInFlight) {
+      root.selectedAvatarId = configuredPack
+      root.refreshActiveAvatar()
     }
-    onLoaded: {
-      if (clientStore.settingsSaveInFlight) {
-        return
-      }
-      var conf = Helpers.safeJsonParse(text(), {})
-      root.userSettings = (conf && typeof conf === "object" && !Array.isArray(conf)) ? conf : ({})
-      root._diffCommandTouched = false
-      var configuredPack = conf && typeof conf.avatarPack === "string"
-        ? Helpers.normalizeAvatarPackId(conf.avatarPack)
-        : ""
-      if (configuredPack && configuredPack !== root.selectedAvatarId && !clientStore.settingsSaveInFlight) {
-        root.selectedAvatarId = configuredPack
-        root.refreshActiveAvatar()
-      }
-      if (conf && typeof conf.detached === "boolean" && conf.detached !== root.detached) {
-        root.detached = conf.detached
-      }
-      if (conf && typeof conf.petLocked === "boolean") {
-        root.petLocked = conf.petLocked
-      }
-      if (conf && typeof conf.petX === "number") {
-        root.petX = conf.petX
-      }
-      if (conf && typeof conf.petY === "number") {
-        root.petY = conf.petY
-      }
-      if (conf && conf.petScreenName && Quickshell.screens) {
-        for (var s = 0; s < Quickshell.screens.length; s++) {
-          if (Quickshell.screens[s].name === conf.petScreenName) {
-            root.petScreen = Quickshell.screens[s]
-            break
-          }
+    if (conf && typeof conf.detached === "boolean" && conf.detached !== root.detached) {
+      root.detached = conf.detached
+    }
+    if (conf && typeof conf.petLocked === "boolean") {
+      root.petLocked = conf.petLocked
+    }
+    if (conf && typeof conf.petX === "number") {
+      root.petX = conf.petX
+    }
+    if (conf && typeof conf.petY === "number") {
+      root.petY = conf.petY
+    }
+    if (conf && conf.petScreenName && Quickshell.screens) {
+      for (var s = 0; s < Quickshell.screens.length; s++) {
+        if (Quickshell.screens[s].name === conf.petScreenName) {
+          root.petScreen = Quickshell.screens[s]
+          break
         }
       }
-      if (conf && typeof conf.soundEnabled === "boolean") {
-        root.soundEnabled = conf.soundEnabled
-      }
-      if (conf && typeof conf.soundsEnabled === "boolean") {
-        root.soundsEnabled = conf.soundsEnabled
-      }
-      if (conf && typeof conf.reducedMotion === "boolean") {
-        root.reducedMotion = conf.reducedMotion
-      }
-      if (conf && Physics.isValidPetPhysicsMode(conf.petPhysicsMode)) {
-        root.petPhysicsMode = conf.petPhysicsMode
-      }
-      if (conf && Physics.isValidPetPerchedEdge(conf.petPerchedEdge)) {
-        root.petPerchedEdge = conf.petPerchedEdge
-      }
-      if (conf && typeof conf.petStrollEnabled === "boolean") {
-        root.petStrollEnabled = conf.petStrollEnabled
-      }
-      for (var k = 0; k < root.externalToolKeys.length; k++) {
-        var keyName = root.externalToolKeys[k]
-        root[keyName] = (conf && typeof conf[keyName] === "string") ? conf[keyName] : ""
-      }
+    }
+    if (conf && typeof conf.soundEnabled === "boolean") {
+      root.soundEnabled = conf.soundEnabled
+    }
+    if (conf && typeof conf.soundsEnabled === "boolean") {
+      root.soundsEnabled = conf.soundsEnabled
+    }
+    if (conf && typeof conf.reducedMotion === "boolean") {
+      root.reducedMotion = conf.reducedMotion
+    }
+    if (conf && Physics.isValidPetPhysicsMode(conf.petPhysicsMode)) {
+      root.petPhysicsMode = conf.petPhysicsMode
+    }
+    if (conf && Physics.isValidPetPerchedEdge(conf.petPerchedEdge)) {
+      root.petPerchedEdge = conf.petPerchedEdge
+    }
+    if (conf && typeof conf.petStrollEnabled === "boolean") {
+      root.petStrollEnabled = conf.petStrollEnabled
+    }
+    for (var k = 0; k < root.externalToolKeys.length; k++) {
+      var keyName = root.externalToolKeys[k]
+      root[keyName] = (conf && typeof conf[keyName] === "string") ? conf[keyName] : ""
     }
   }
 
@@ -681,7 +669,7 @@ Panel {
 
   Component.onCompleted: {
     scanUserPacks()
-    settingsView.reload()
+    clientStore.reloadSettings()
     snapshotView.reload()
     probeDesktopDnd()
   }

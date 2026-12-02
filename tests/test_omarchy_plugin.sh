@@ -254,7 +254,7 @@ if [[ "\$SUBCMD" == "fork" ]]; then
   printf '{"ok":true,"result":{"type":"forked","subjectId":"env:agent-thread:claudeAgent:claude:work:forked-1"}}\n'
   exit 0
 fi
-if [[ "\$SUBCMD" == "avatars" && "\${1:-}" == "delete" ]]; then
+if [[ "\$SUBCMD" == "avatars" && ( "\${1:-}" == "" || "\${1:-}" == "delete" ) ]]; then
   exec node "$REPO_DIR/bin/tomigarchy" companion avatars "\$@"
 fi
 if [[ "\$SUBCMD" == "avatars" && "\${1:-}" == "generate" ]]; then

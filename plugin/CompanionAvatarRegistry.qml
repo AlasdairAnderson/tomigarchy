@@ -129,92 +129,62 @@ QtObject {
     return true
   }
 
+  function hydrateStarterFallback(raw, dirPath) {
+    if (!raw || typeof raw !== "object" || !raw.id || !raw.spriteSheet || !raw.animations) {
+      return null
+    }
+    var base = String(dirPath || "").replace(/\/$/, "")
+    var out = Helpers.cloneObj(raw)
+    if (base !== "" && String(out.spriteSheet).indexOf("/") !== 0 && String(out.spriteSheet).indexOf("file://") !== 0) {
+      out.spriteSheet = base + "/" + out.spriteSheet
+    }
+    if (out.sounds && typeof out.sounds === "object") {
+      var resolvedSounds = {}
+      var sKeys = Object.keys(out.sounds)
+      for (var s = 0; s < sKeys.length; s++) {
+        var sp = String(out.sounds[sKeys[s]] || "")
+        resolvedSounds[sKeys[s]] = (base !== "" && sp.indexOf("/") !== 0) ? (base + "/" + sp) : sp
+      }
+      out.sounds = resolvedSounds
+    }
+    out._reloadToken = registry._avatarReloadSeq
+    return out
+  }
+
+  function hydrateCliPack(entry) {
+    if (!entry || !entry.manifest || !entry.manifest.id) return null
+    var m = entry.manifest
+    var hydrated = Helpers.cloneObj(m)
+    if (typeof entry.absoluteSpriteSheetPath === "string" && entry.absoluteSpriteSheetPath !== "") {
+      hydrated.spriteSheet = entry.absoluteSpriteSheetPath
+    }
+    if (entry.absoluteSoundPaths && typeof entry.absoluteSoundPaths === "object") {
+      hydrated.sounds = entry.absoluteSoundPaths
+    }
+    hydrated._reloadToken = registry._avatarReloadSeq
+    return {
+      manifest: hydrated,
+      isBundled: Boolean(entry.isBundled === true || Helpers.isBundledDefaultAvatarId(hydrated.id))
+    }
+  }
+
+  // Fallback-only loader used when the tomigarchy CLI binary is absent from PATH.
   function loadBundledStarter() {
     if (!registry.pluginSourceDir) return
     var starterDir = registry.pluginSourceDir + "/avatars/starter"
-    loadManifestFromDir(starterDir, true, function(validated) {
-      if (validated) {
-        registry._bundledStarterPack = { manifest: validated, isBundled: true }
-        addPack(validated, true)
-      }
-    })
-  }
-
-  function verifyPackAssets(dirPath, validated, onDone) {
-    var assetPaths = []
-    if (validated.spriteSheet && typeof validated.spriteSheet === "string") {
-      assetPaths.push(validated.spriteSheet)
-    }
-    var soundKeys = validated.sounds ? Object.keys(validated.sounds) : []
-    for (var i = 0; i < soundKeys.length; i++) {
-      assetPaths.push(validated.sounds[soundKeys[i]])
-    }
-    if (assetPaths.length === 0) {
-      onDone(true)
-      return
-    }
     var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', registry)
     var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
     proc.stdout = collector
-    var hasSprite = (validated.spriteSheet && typeof validated.spriteSheet === "string") ? "1" : "0"
-    var script = 'BASE=$(readlink -f -- "$1" 2>/dev/null || true); HAS_SPRITE="$2"; shift 2; IDX=0; for f in "$@"; do ' +
-      'if [[ -n "$BASE" && -f "$f" && -s "$f" ]]; then REAL=$(readlink -f -- "$f" 2>/dev/null || true); ' +
-      'case "$REAL" in "$BASE"/*) ' +
-      'if [[ "$HAS_SPRITE" == "1" && "$IDX" -eq 0 ]]; then echo "1"; ' +
-      'else SZ=$(stat -c %s -- "$REAL" 2>/dev/null || echo 999999); ' +
-      'if [[ "$SZ" -le ' + Helpers.MAX_AVATAR_SOUND_BYTES + ' ]]; then echo "1"; else echo "0"; fi; fi ;; ' +
-      '*) echo "0" ;; esac; else echo "0"; fi; IDX=$((IDX+1)); done'
-    proc.command = ["bash", "-c", script, "verify", dirPath, hasSprite].concat(assetPaths)
-    proc.onExited.connect(function(code) {
-      var allValid = false
-      if (code === 0 && collector.text) {
-        var lines = String(collector.text).trim().split("\n")
-        if (lines.length === assetPaths.length) {
-          allValid = true
-          for (var j = 0; j < assetPaths.length; j++) {
-            if (!lines[j] || lines[j].trim() !== "1") {
-              allValid = false
-              break
-            }
-          }
-        }
-      }
-      proc.destroy()
-      onDone(allValid)
-    })
-    proc.running = true
-  }
-
-  function loadManifestFromDir(dirPath, isBundled, onLoaded) {
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', registry)
-    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
-    proc.stdout = collector
-    proc.command = ["cat", dirPath + "/avatar.json"]
+    proc.command = ["cat", starterDir + "/avatar.json"]
     proc.onExited.connect(function(code) {
       var rawText = (code === 0 && collector.text) ? String(collector.text) : ""
       proc.destroy()
-      if (!rawText) {
-        if (typeof onLoaded === "function") onLoaded(null)
-        return
+      if (!rawText) return
+      var hydrated = registry.hydrateStarterFallback(Helpers.safeJsonParse(rawText, null), starterDir)
+      if (hydrated) {
+        registry._bundledStarterPack = { manifest: hydrated, isBundled: true }
+        registry.addPack(hydrated, true)
       }
-      var raw = Helpers.safeJsonParse(rawText, null)
-      var validated = Helpers.validateManifest(raw, dirPath)
-      if (!validated) {
-        if (typeof onLoaded === "function") onLoaded(null)
-        return
-      }
-      validated._reloadToken = registry._avatarReloadSeq
-      verifyPackAssets(dirPath, validated, function(allValid) {
-        if (allValid) {
-          if (typeof onLoaded === "function") {
-            onLoaded(validated)
-          } else {
-            addPack(validated, isBundled)
-          }
-        } else if (typeof onLoaded === "function") {
-          onLoaded(null)
-        }
-      })
     })
     proc.running = true
   }
@@ -302,55 +272,31 @@ QtObject {
       registry._scanQueued = true
       return
     }
+    if (typeof registry.runCliJsonFn !== "function") {
+      registry.applyReconciledUserPacks([])
+      return
+    }
     registry._scanInFlight = true
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', registry)
-    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
-    proc.stdout = collector
-    proc.command = [
-      "bash", "-c",
-      "mkdir -m 700 -p \"$0\" 2>/dev/null; for d in \"$0\"/*/; do [[ -f \"$d/avatar.json\" ]] && printf '%s\\n' \"${d%/}\"; done; true",
-      registry.userAvatarsDir
-    ]
-    proc.onExited.connect(function() {
-      var text = collector.text ? String(collector.text).trim() : ""
-      proc.destroy()
-      var dirs = text !== "" ? text.split("\n") : []
-      var validDirs = []
-      for (var i = 0; i < dirs.length; i++) {
-        var trimmed = String(dirs[i] || "").trim()
-        if (trimmed !== "") validDirs.push(trimmed)
-      }
-      if (validDirs.length === 0) {
-        registry.applyReconciledUserPacks([])
-        registry._scanInFlight = false
-        if (registry._scanQueued) {
-          registry._scanQueued = false
-          registry.reconcileUserPacks()
-        }
-        return
-      }
-      var remaining = validDirs.length
+    registry.runCliJsonFn("list-avatars", ["avatars"], function(code, parsed) {
       var collected = []
-      for (var j = 0; j < validDirs.length; j++) {
-        (function(dirPath) {
-          registry.loadManifestFromDir(dirPath, false, function(validated) {
-            if (validated) {
-              collected.push({ manifest: validated, isBundled: false })
+      if (code === 0 && Array.isArray(parsed)) {
+        for (var i = 0; i < parsed.length; i++) {
+          var hydrated = registry.hydrateCliPack(parsed[i])
+          if (hydrated) {
+            if (hydrated.isBundled && Helpers.isBundledDefaultAvatarId(hydrated.manifest.id)) {
+              registry._bundledStarterPack = hydrated
             }
-            remaining -= 1
-            if (remaining <= 0) {
-              registry.applyReconciledUserPacks(collected)
-              registry._scanInFlight = false
-              if (registry._scanQueued) {
-                registry._scanQueued = false
-                registry.reconcileUserPacks()
-              }
-            }
-          })
-        })(validDirs[j])
+            collected.push(hydrated)
+          }
+        }
+      }
+      registry.applyReconciledUserPacks(collected)
+      registry._scanInFlight = false
+      if (registry._scanQueued) {
+        registry._scanQueued = false
+        registry.reconcileUserPacks()
       }
     })
-    proc.running = true
   }
 
   function checkUserPacksHotReload(forceRescan) {

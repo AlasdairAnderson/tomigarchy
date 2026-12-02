@@ -18,8 +18,8 @@ QtObject {
 
   // Navigation & UI state owned by the store (single source of truth; no child-view local* fallbacks)
   property string activeTab: "chats"
-  property string selectedSubjectId: ""
   property string selectedChatId: ""
+  readonly property string selectedSubjectId: store.selectedChatId
   property bool newThreadDrawerOpen: false
 
   // Strictly in-memory chat drafts, paginated history, inspection details, and New chat / historical state
@@ -49,9 +49,28 @@ QtObject {
 
   // Outbound signals
   signal snapshotReloadRequested()
-  signal settingsReloadRequested()
+  signal settingsLoaded(var conf)
   signal subjectSelected(string subjectId)
   signal userPacksHotReloadRequested()
+
+  property FileView settingsView: FileView {
+    path: store.settingsPath
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoadFailed: {
+      store.userSettings = ({})
+    }
+    onLoaded: {
+      if (store.settingsSaveInFlight) {
+        return
+      }
+      var conf = Helpers.safeJsonParse(text(), {})
+      var parsed = (conf && typeof conf === "object" && !Array.isArray(conf)) ? conf : ({})
+      store.userSettings = parsed
+      store.settingsLoaded(parsed)
+    }
+  }
 
   property Timer settingsSaveDebounceTimer: Timer {
     interval: 80
@@ -68,17 +87,6 @@ QtObject {
     'elif [[ -x "$HOME/.local/bin/tomigarchy-companion" ]]; then "$HOME/.local/bin/tomigarchy-companion" "$@"; ' +
     'elif [[ -x "$PLUGIN_DIR/../bin/tomigarchy-companion" ]]; then "$PLUGIN_DIR/../bin/tomigarchy-companion" "$@"; ' +
     'elif [[ -x "$PLUGIN_DIR/bin/tomigarchy-companion" ]]; then "$PLUGIN_DIR/bin/tomigarchy-companion" "$@"; fi'
-
-  function cloneObj(src) {
-    var out = {}
-    if (src && typeof src === "object") {
-      var keys = Object.keys(src)
-      for (var i = 0; i < keys.length; i++) {
-        out[keys[i]] = src[keys[i]]
-      }
-    }
-    return out
-  }
 
   // ------------------------------------------------ Unified CLI Transport Seam
   function executeRunCliJson(tag, args, onDone) {
@@ -146,6 +154,10 @@ QtObject {
   }
 
   // ------------------------------------------- Atomic Settings Persistence
+  function reloadSettings() {
+    settingsView.reload()
+  }
+
   function saveSettings() {
     store._settingsSaveSeq += 1
     settingsSaveDebounceTimer.restart()
@@ -153,7 +165,11 @@ QtObject {
 
   function performSaveSettings() {
     settingsSaveDebounceTimer.stop()
-    if (!store.settingsPath || typeof store.buildSettingsUpdatesFn !== "function") return
+    if (!store.settingsPath || typeof store.buildSettingsUpdatesFn !== "function") {
+      store._settingsSavedSeq = store._settingsSaveSeq
+      return
+    }
+    store._settingsSaveSeq += 1
     var saveSeq = store._settingsSaveSeq
     var updates = store.buildSettingsUpdatesFn()
     var merged = Helpers.mergeSettingsPayload(store.userSettings, updates)
@@ -172,7 +188,7 @@ QtObject {
         store._settingsSavedSeq = saveSeq
       }
       if (!settingsSaveDebounceTimer.running && store._settingsSaveSeq <= store._settingsSavedSeq) {
-        store.settingsReloadRequested()
+        store.reloadSettings()
       }
     })
     proc.running = true
@@ -212,28 +228,25 @@ QtObject {
   function openChat(subjectId) {
     var id = subjectId ? String(subjectId) : ""
     store.selectedChatId = id
-    store.selectedSubjectId = id
-    store.settingsReloadRequested()
+    store.reloadSettings()
     if (id !== "") {
       store.fetchChatHistory(id, "", false)
     }
   }
 
   function selectSubject(subjectId) {
-    store.selectedSubjectId = subjectId || ""
-    store.openChat(store.selectedSubjectId)
-    if (store.selectedSubjectId !== "") {
+    var id = subjectId ? String(subjectId) : ""
+    store.openChat(id)
+    if (id !== "") {
       store.activeTab = "chats"
     }
   }
 
   function goBackToMenu() {
     store.selectedChatId = ""
-    store.selectedSubjectId = ""
   }
 
   function clearSelectedSubject() {
-    store.selectedSubjectId = ""
     store.goBackToMenu()
   }
 
@@ -246,11 +259,11 @@ QtObject {
 
   function fetchChatHistory(subjectId, cursor, appendOlder) {
     if (!subjectId) return
-    var curMap = store.cloneObj(store.historyBySubjectId)
+    var curMap = Helpers.cloneObj(store.historyBySubjectId)
     var existing = curMap[subjectId] || { entries: [], nextCursor: null, hasMore: false, olderLoaded: false, loading: false, loadingOlder: false, error: "" }
     if (existing.loading || existing.loadingOlder) {
       if (!appendOlder) {
-        var queued = store.cloneObj(store.pendingHistoryRefreshBySubject)
+        var queued = Helpers.cloneObj(store.pendingHistoryRefreshBySubject)
         queued[subjectId] = true
         store.pendingHistoryRefreshBySubject = queued
       }
@@ -274,7 +287,7 @@ QtObject {
     }
 
     store.runCliJson("history", args, function(code, parsed) {
-      var nextMap = store.cloneObj(store.historyBySubjectId)
+      var nextMap = Helpers.cloneObj(store.historyBySubjectId)
       var prevState = nextMap[subjectId] || { entries: [], nextCursor: null, hasMore: false, olderLoaded: false, loading: false, loadingOlder: false, error: "" }
       if (parsed && parsed.ok === true && parsed.history && Array.isArray(parsed.history.entries)) {
         var prevEntries = prevState.entries || []
@@ -310,7 +323,7 @@ QtObject {
       store.historyBySubjectId = nextMap
 
       if (store.pendingHistoryRefreshBySubject && store.pendingHistoryRefreshBySubject[subjectId]) {
-        var nextPending = store.cloneObj(store.pendingHistoryRefreshBySubject)
+        var nextPending = Helpers.cloneObj(store.pendingHistoryRefreshBySubject)
         delete nextPending[subjectId]
         store.pendingHistoryRefreshBySubject = nextPending
         if (store.selectedChatId === subjectId) {
@@ -345,7 +358,7 @@ QtObject {
   function fetchDetail(target) {
     if (!target || !target.subjectId) return
     var key = Helpers.detailCacheKey(target)
-    var curMap = store.cloneObj(store.detailsByKey)
+    var curMap = Helpers.cloneObj(store.detailsByKey)
     var existing = curMap[key] || { loading: false, error: "", detail: null }
     if (existing.loading) return
 
@@ -368,7 +381,7 @@ QtObject {
     }
 
     store.runCliJson("detail", args, function(code, parsed) {
-      var nextMap = store.cloneObj(store.detailsByKey)
+      var nextMap = Helpers.cloneObj(store.detailsByKey)
       var prev = nextMap[key] || { loading: false, error: "", detail: null }
       if (parsed && parsed.ok === true && parsed.detail && typeof parsed.detail === "object") {
         nextMap[key] = {
