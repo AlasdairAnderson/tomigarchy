@@ -234,6 +234,106 @@ ShellRoot {
       assertEq(petWin.overlayOpen, true, "2nd press opens overlay");
       assertEq(w.selectedChatId, "s-app", "2nd press targets focused bubble chat");
 
+      // Regression (SPEC-1): Direct Tab/keyboard focus on a bubble syncs focusedBubbleKey + focusedChoiceIndex to router
+      petWin.overlayOpen = false;
+      w.clearBubbleChoicesFocus();
+      assertEq(w.focusedBubbleKey, "", "Cleared focus resets focusedBubbleKey");
+      assertEq(w.focusedChoiceIndex, -1, "Cleared focus resets focusedChoiceIndex");
+      var tabBubble = findByObjectName(petWin, "speechBubble_attention:s-app:req-app");
+      if (!tabBubble) {
+        fail("Approval speech bubble item not found for Tab-focus regression");
+        finish();
+        return;
+      }
+      tabBubble.forceActiveFocus();
+      assertEq(w.focusedBubbleKey, "attention:s-app:req-app", "Direct focus on bubble must sync focusedBubbleKey to router");
+      assertEq(w.focusedChoiceIndex, 0, "Direct focus on bubble must sync focusedChoiceIndex to router");
+      assertEq(invokeHotkey(), "open_unresolved", "Hotkey after direct bubble focus must open that bubble's chat");
+      assertEq(petWin.overlayOpen, true, "Hotkey after direct bubble focus must open overlay");
+      assertEq(w.selectedChatId, "s-app", "Hotkey after direct bubble focus must target that bubble's chat");
+
+      // Regression (BUG-1 & BUG-2): Snapshot refresh preserves focus, and moving focus between two bubbles keeps target focused
+      petWin.overlayOpen = false;
+      w.snapshot = makeSnap(18, "attention", [
+        makeSubject("s-app", "Approval Chat", {
+          execution: "running",
+          capabilities: ["prompt", "approve", "stop"],
+          attention: [{
+            kind: "approval",
+            requestId: "req-app",
+            turnId: "t-app",
+            prompt: "Run npm test?",
+            live: true
+          }]
+        }),
+        makeSubject("s-app2", "Second Approval Chat", {
+          execution: "running",
+          capabilities: ["prompt", "approve", "stop"],
+          attention: [{
+            kind: "approval",
+            requestId: "req-app2",
+            turnId: "t-app2",
+            prompt: "Run lint?",
+            live: true
+          }]
+        })
+      ]);
+      assertEq(invokeHotkey(), "focus_bubble", "Focus first bubble when two are visible");
+      var bFirst = findByObjectName(petWin, "speechBubble_attention:s-app:req-app");
+      var bSecond = findByObjectName(petWin, "speechBubble_attention:s-app2:req-app2");
+      if (!bFirst || !bSecond) {
+        fail("Both approval bubbles must exist for BUG-1/BUG-2 regression");
+        finish();
+        return;
+      }
+      var stepEv = { accepted: false };
+      bFirst.stepChoiceFocus(1, stepEv);
+      assertEq(w.focusedChoiceIndex, 1, "Choice index moved to 1 before snapshot refresh");
+
+      // BUG-1: Snapshot refresh rebuilds Repeater model; focusedBubbleKey + focusedChoiceIndex must survive
+      w.snapshot = makeSnap(19, "attention", [
+        makeSubject("s-app", "Approval Chat", {
+          execution: "running",
+          capabilities: ["prompt", "approve", "stop"],
+          attention: [{
+            kind: "approval",
+            requestId: "req-app",
+            turnId: "t-app",
+            prompt: "Run npm test?",
+            live: true
+          }]
+        }),
+        makeSubject("s-app2", "Second Approval Chat", {
+          execution: "running",
+          capabilities: ["prompt", "approve", "stop"],
+          attention: [{
+            kind: "approval",
+            requestId: "req-app2",
+            turnId: "t-app2",
+            prompt: "Run lint?",
+            live: true
+          }]
+        })
+      ]);
+      assertEq(w.focusedBubbleKey, "attention:s-app:req-app", "BUG-1: Snapshot refresh must preserve focusedBubbleKey");
+      assertEq(w.focusedChoiceIndex, 1, "BUG-1: Snapshot refresh must preserve focusedChoiceIndex");
+
+      // BUG-2: Transferring focus from bubble 1 to bubble 2 must keep bubble 2 focused (including after deferred Qt.callLater tick)
+      var bSecondAfter = findByObjectName(petWin, "speechBubble_attention:s-app2:req-app2");
+      if (!bSecondAfter) {
+        fail("Second approval bubble must exist after snapshot refresh");
+        finish();
+        return;
+      }
+      bSecondAfter.forceActiveFocus();
+      assertEq(w.focusedBubbleKey, "attention:s-app2:req-app2", "BUG-2: Focus transfer to bubble 2 must update focusedBubbleKey");
+      assertEq(bSecondAfter.isChoicesFocused, true, "BUG-2: Focus transfer must not cancel focus on bubble 2");
+      Qt.callLater(function() {
+        if (w.focusedBubbleKey !== "attention:s-app2:req-app2" && w.focusedBubbleKey !== "attention:s-ans3:req-ans3") {
+          fail("BUG-2 (deferred tick): Unexpected focusedBubbleKey=" + w.focusedBubbleKey);
+        }
+      });
+
       // Also verify 3-choice discrete answer bubble (SPEC-R3-2)
       petWin.overlayOpen = false;
       w.snapshot = makeSnap(20, "attention", [
