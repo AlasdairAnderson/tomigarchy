@@ -238,8 +238,20 @@ ShellRoot {
     if (tray.effectiveTab !== "chats" || !tray.chatsTabVisible || tray.avatarsTabVisible || tray.settingsTabVisible) {
       fail("Docked mode must default to Chats tab");
     }
-    if (!hasVisibleText(tray, "💬 Chats") || !hasVisibleText(tray, "👾 Avatars") || !hasVisibleText(tray, "⚙ Settings")) {
+    if (!hasVisibleText(tray, "Chats") || !hasVisibleText(tray, "Avatars") || !hasVisibleText(tray, "Settings")) {
       fail("Docked 3-tab header must render Chats, Avatars, and Settings tabs");
+    }
+    if (hasVisibleText(tray, "💬") || hasVisibleText(tray, "👾") || hasVisibleText(tray, "⚙")) {
+      fail("Docked 3-tab header must not render color emoji icons");
+    }
+    var chatsTabBtn = findByObjectName(tray, "tabButton_chats");
+    var avatarsTabBtn = findByObjectName(tray, "tabButton_avatars");
+    var settingsTabBtn = findByObjectName(tray, "tabButton_settings");
+    if (!chatsTabBtn || chatsTabBtn.iconText !== "\uf086" || !avatarsTabBtn || avatarsTabBtn.iconText !== "\uf477" || !settingsTabBtn || settingsTabBtn.iconText !== "\uf013") {
+      fail("Docked 3-tab header must render monochrome Nerd Font icons");
+    }
+    if (chatsTabBtn.iconItem.color !== chatsTabBtn.labelItem.color || avatarsTabBtn.iconItem.color !== avatarsTabBtn.labelItem.color) {
+      fail("Tab monochrome icons must follow active/inactive theme foreground color");
     }
     if (hasVisibleText(tray, "AVATAR PACKS")) {
       fail("Default Chats view must not show AVATAR PACKS");
@@ -254,9 +266,17 @@ ShellRoot {
       fail("Active chats list cards must display provider/profile badge in ADR-0006 format");
     }
 
-    var visibleSurfaceToggle = findByObjectName(tray, "surfaceToggleButton");
-    if (!visibleSurfaceToggle || !visibleSurfaceToggle.visible || visibleSurfaceToggle.width <= 0 || visibleSurfaceToggle.height <= 0) {
-      fail("Surface detach/dock control must have a visible, non-zero pointer target");
+    var dockedHeroItem = findByObjectName(tray, "dockedHero");
+    var dockedCompactActions = findByObjectName(tray, "compactHeaderActions");
+    var visibleSurfaceToggle = findByObjectName(dockedHeroItem, "surfaceToggleButton");
+    if (!dockedHeroItem || !visibleSurfaceToggle || !visibleSurfaceToggle.visible || visibleSurfaceToggle.width <= 0 || visibleSurfaceToggle.height <= 0) {
+      fail("Surface detach/dock control must live in dockedHero with a visible, non-zero pointer target");
+    }
+    if (findByObjectName(dockedCompactActions, "surfaceToggleButton")) {
+      fail("Surface detach/dock control must not live in compactHeaderActions toolbar");
+    }
+    if (visibleSurfaceToggle.x + visibleSurfaceToggle.width > dockedHeroItem.width + 1) {
+      fail("Surface detach/dock control must fit within dockedHero width");
     }
 
     // Switch to Avatars tab via click
@@ -394,6 +414,13 @@ ShellRoot {
     }
     var compactHdr = findByObjectName(tray, "compactHeader");
     var compactActions = findByObjectName(tray, "compactHeaderActions");
+    var detachedToggle = findByObjectName(compactHdr, "detachedSurfaceToggleButton");
+    if (!detachedToggle || !detachedToggle.visible || detachedToggle.width <= 0 || detachedToggle.height <= 0) {
+      fail("Detached Dock to Bar control must live in compactHeader top row");
+    }
+    if (findByObjectName(compactActions, "detachedSurfaceToggleButton")) {
+      fail("Detached Dock to Bar control must not live in compactHeaderActions toolbar");
+    }
     if (!compactHdr || !compactActions || compactHdr.width > tray.width || compactActions.width > tray.width) {
       fail("Detached compact header must fit cleanly within overlay width");
     }

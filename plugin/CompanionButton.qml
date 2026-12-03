@@ -5,6 +5,7 @@ CompanionInteractiveSurface {
   id: root
 
   property string text: ""
+  property string iconText: ""
   property string busyText: ""
   // Variants: "subtle" | "accent" | "urgent" | "ghost"
   property string variant: "subtle"
@@ -16,11 +17,13 @@ CompanionInteractiveSurface {
   property int buttonRadius: Commons.Style.space(4)
   property string uiFont: Commons.Style.font.family
   property int fontPixelSize: Commons.Style.font.caption
+  property int iconPixelSize: root.fontPixelSize
   property bool bold: true
   property int elideMode: Text.ElideNone
 
   readonly property string displayText: (root.busy && root.busyText !== "") ? root.busyText : root.text
   readonly property alias labelItem: labelText
+  readonly property alias iconItem: iconLabel
 
   readonly property var variantPalette: {
     if (root.variant === "accent") {
@@ -78,8 +81,12 @@ CompanionInteractiveSurface {
     }
   }
 
+  readonly property real iconWidthWithSpacing: root.iconText !== ""
+    ? iconLabel.implicitWidth + (root.displayText !== "" ? contentRow.spacing : 0)
+    : 0
+
   implicitHeight: root.buttonHeight
-  implicitWidth: labelText.implicitWidth + root.horizontalPadding
+  implicitWidth: root.iconWidthWithSpacing + (root.displayText !== "" ? labelText.implicitWidth : 0) + root.horizontalPadding
   height: root.buttonHeight
   width: implicitWidth
   radius: root.buttonRadius
@@ -97,19 +104,39 @@ CompanionInteractiveSurface {
     NumberAnimation { duration: 70; easing.type: Easing.OutQuad }
   }
 
-  Text {
-    id: labelText
+  Row {
+    id: contentRow
     anchors.centerIn: parent
-    width: root.elideMode !== Text.ElideNone
-      ? Math.min(implicitWidth, Math.max(0, root.width - Commons.Style.space(8)))
-      : implicitWidth
-    text: root.displayText
-    color: root.variantPalette.fg
-    font.family: root.uiFont
-    font.pixelSize: root.fontPixelSize
-    font.bold: root.bold
-    elide: root.elideMode
-    maximumLineCount: 1
-    horizontalAlignment: Text.AlignHCenter
+    spacing: Commons.Style.space(5)
+
+    Text {
+      id: iconLabel
+      objectName: root.objectName !== "" ? root.objectName + "_icon" : ""
+      visible: root.iconText !== ""
+      text: root.iconText
+      textFormat: Text.PlainText
+      color: root.variantPalette.fg
+      font.family: root.uiFont
+      font.pixelSize: root.iconPixelSize
+      anchors.verticalCenter: parent.verticalCenter
+    }
+
+    Text {
+      id: labelText
+      visible: root.displayText !== ""
+      width: root.elideMode !== Text.ElideNone
+        ? Math.min(implicitWidth, Math.max(0, root.width - Commons.Style.space(8) - root.iconWidthWithSpacing))
+        : implicitWidth
+      text: root.displayText
+      textFormat: Text.PlainText
+      color: root.variantPalette.fg
+      font.family: root.uiFont
+      font.pixelSize: root.fontPixelSize
+      font.bold: root.bold
+      elide: root.elideMode
+      maximumLineCount: 1
+      horizontalAlignment: Text.AlignHCenter
+      anchors.verticalCenter: parent.verticalCenter
+    }
   }
 }
