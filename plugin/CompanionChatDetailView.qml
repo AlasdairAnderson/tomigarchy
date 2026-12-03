@@ -18,6 +18,8 @@ FocusScope {
   readonly property bool hasDiffCommand: controller ? Boolean(controller.hasDiffCommand) : false
   readonly property var detailsByKey: controller && controller.detailsByKey ? controller.detailsByKey : ({})
   readonly property var expandedDetailKeys: controller && controller.expandedDetailKeys ? controller.expandedDetailKeys : ({})
+  readonly property var pendingActionsMap: controller && controller.pendingActions ? controller.pendingActions : ({})
+  readonly property var inlineErrorsMap: controller && controller.inlineErrors ? controller.inlineErrors : ({})
   readonly property string backButtonText: "← Back to Chats"
   signal backRequested()
   signal closeRequested()
@@ -67,39 +69,34 @@ FocusScope {
     root.focusedTextInputs = next
   }
 
-  component ArtifactChip: Rectangle {
+  component ArtifactChip: CompanionButton {
     id: artifactChip
     property string subjectId: ""
     property string artifactPath: ""
-    property bool compact: false
     objectName: "artifactOpenBtn"
 
-    height: compact ? Commons.Style.space(18) : Commons.Style.space(20)
-    width: Math.min(parent ? parent.width : Commons.Style.space(200), artifactChipTxt.implicitWidth + (compact ? Commons.Style.space(10) : Commons.Style.space(12)))
-    radius: compact ? Commons.Style.space(3) : Commons.Style.space(4)
-    color: Commons.Util.alpha(Commons.Color.accent, compact ? 0.12 : 0.14)
-    border.width: 1
-    border.color: Commons.Util.alpha(Commons.Color.accent, compact ? 0.3 : 0.35)
+    readonly property bool isOpening: Boolean(
+      artifactChip.subjectId &&
+      artifactChip.artifactPath &&
+      Helpers.findPendingAction(root.pendingActionsMap, artifactChip.subjectId, "open-artifact:" + artifactChip.artifactPath)
+    )
 
-    Text {
-      id: artifactChipTxt
-      anchors.centerIn: parent
-      width: Math.min(implicitWidth, parent.width - Commons.Style.space(8))
-      text: "↗ " + artifactChip.artifactPath
-      color: Commons.Color.accent
-      font.family: root.uiFont
-      font.pixelSize: Commons.Style.font.caption
-      elide: Text.ElideMiddle
-      maximumLineCount: 1
-    }
-
-    MouseArea {
-      anchors.fill: parent
-      cursorShape: Qt.PointingHandCursor
-      onClicked: {
-        if (artifactChip.artifactPath) {
-          root.openArtifact(artifactChip.subjectId, artifactChip.artifactPath)
-        }
+    text: "↗ " + artifactChip.artifactPath
+    busy: artifactChip.isOpening
+    busyText: "Opening..."
+    variant: "subtle"
+    active: true
+    bold: false
+    uiFont: root.uiFont
+    elideMode: Text.ElideMiddle
+    buttonHeight: compact ? Commons.Style.space(18) : Commons.Style.space(20)
+    horizontalPadding: compact ? Commons.Style.space(10) : Commons.Style.space(12)
+    buttonRadius: compact ? Commons.Style.space(3) : Commons.Style.space(4)
+    width: Math.min(parent ? parent.width : Commons.Style.space(200), implicitWidth)
+    scaleOnPress: true
+    onClicked: {
+      if (artifactChip.artifactPath) {
+        root.openArtifact(artifactChip.subjectId, artifactChip.artifactPath)
       }
     }
   }
@@ -130,30 +127,19 @@ FocusScope {
         anchors.verticalCenter: parent.verticalCenter
       }
 
-      Rectangle {
+      CompanionButton {
         visible: codeBlock.showOpenDiffAction && root.hasDiffCommand
-        height: Commons.Style.space(18)
-        width: codeBlockDiffTxt.implicitWidth + Commons.Style.space(10)
-        radius: Commons.Style.space(3)
-        color: Commons.Util.alpha(Commons.Color.accent, 0.18)
-        border.width: 1
-        border.color: Commons.Color.accent
-
-        Text {
-          id: codeBlockDiffTxt
-          anchors.centerIn: parent
-          text: "Open diff"
-          color: Commons.Color.accent
-          font.family: root.uiFont
-          font.pixelSize: Commons.Style.font.caption
-          font.bold: true
-        }
-
-        MouseArea {
-          anchors.fill: parent
-          cursorShape: Qt.PointingHandCursor
-          onClicked: root.openDiff(codeBlock.subjectId)
-        }
+        text: "Open diff"
+        busy: Boolean(Helpers.findPendingAction(root.pendingActionsMap, codeBlock.subjectId, "open-diff"))
+        busyText: "Opening..."
+        variant: "subtle"
+        active: true
+        compact: true
+        buttonHeight: Commons.Style.space(18)
+        horizontalPadding: Commons.Style.space(10)
+        buttonRadius: Commons.Style.space(3)
+        uiFont: root.uiFont
+        onClicked: root.openDiff(codeBlock.subjectId)
       }
     }
 
@@ -313,6 +299,10 @@ FocusScope {
     property int focusedChoiceIndex: -1
     readonly property bool isChoicesFocused: attnCard.focusedChoiceIndex >= 0 && (choicesScope.activeFocus || choicesScope.focus)
     readonly property bool isInputFocused: attnAnswerInput.activeFocus || attnAnswerInput.focus
+    readonly property var pendingEntry: Helpers.findPendingAttentionAction(root.pendingActionsMap, root.effectiveSelectedChatId, attnCard.targetRequestId)
+    readonly property bool isBusy: attnCard.pendingEntry !== null
+    readonly property string busyLabel: attnCard.pendingEntry && attnCard.pendingEntry.label ? String(attnCard.pendingEntry.label) : ""
+    readonly property string inlineErrorText: Helpers.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, attnCard.targetRequestId ? ("attention:" + attnCard.targetRequestId) : "")
 
     objectName: "inlineAttentionCard_" + attnCard.targetRequestId
 
@@ -344,9 +334,17 @@ FocusScope {
     }
 
     function activateFocusedChoice(event) {
+      if (attnCard.isBusy) {
+        if (event) event.accepted = true
+        return
+      }
       if (attnCard.focusedChoiceIndex >= 0 && attnCard.focusedChoiceIndex < attnCard.choicesList.length) {
         var choice = attnCard.choicesList[attnCard.focusedChoiceIndex]
         if (choice && choice.id !== undefined) {
+          var focusedBtn = choicesRepeater.itemAt(attnCard.focusedChoiceIndex)
+          if (focusedBtn && typeof focusedBtn.flashPressed === "function") {
+            focusedBtn.flashPressed()
+          }
           attnCard.dispatchChoice(choice.id)
           if (event) event.accepted = true
         }
@@ -364,7 +362,8 @@ FocusScope {
       ? Commons.Util.alpha(Commons.Color.urgent, 0.35)
       : Commons.Util.alpha(Commons.Color.foreground, 0.1)
 
-    function dispatchChoice(choiceId) {
+    function dispatchChoice(choiceId, onResult) {
+      if (attnCard.isBusy) return
       if (!attnCard.attnData || !root.controller) return
       var matched = null
       for (var i = 0; i < attnCard.choicesList.length; i++) {
@@ -378,7 +377,8 @@ FocusScope {
         root.effectiveSelectedChatId,
         attnCard.attnData,
         matched,
-        choiceId
+        choiceId,
+        onResult
       )
     }
 
@@ -418,39 +418,22 @@ FocusScope {
           anchors.verticalCenter: parent.verticalCenter
         }
 
-        Rectangle {
+        CompanionButton {
           id: attnInspectBtn
           objectName: "inspectAttentionBtn"
           visible: Boolean(
             (!attnCard.attnData || attnCard.attnData.kind !== "remediation") &&
             (attnCard.targetRequestId !== "" || attnCard.entryItemId !== "")
           )
-          height: Commons.Style.space(20)
-          width: attnInspectTxt.implicitWidth + Commons.Style.space(10)
-          radius: Commons.Style.space(4)
-          color: attnCard.expanded
-            ? Commons.Util.alpha(Commons.Color.accent, 0.2)
-            : Commons.Util.alpha(Commons.Color.foreground, 0.1)
-          border.width: 1
-          border.color: attnCard.expanded
-            ? Commons.Color.accent
-            : Commons.Util.alpha(Commons.Color.foreground, 0.2)
-
-          Text {
-            id: attnInspectTxt
-            anchors.centerIn: parent
-            text: attnCard.expanded ? "Hide details" : "Inspect"
-            color: attnCard.expanded ? Commons.Color.accent : Commons.Color.foreground
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.caption
-            font.bold: true
-          }
-
-          MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.toggleDetail(attnCard.detailTarget)
-          }
+          text: attnCard.expanded ? "Hide details" : "Inspect"
+          variant: "subtle"
+          active: attnCard.expanded
+          compact: true
+          buttonHeight: Commons.Style.space(20)
+          horizontalPadding: Commons.Style.space(10)
+          buttonRadius: Commons.Style.space(4)
+          uiFont: root.uiFont
+          onClicked: root.toggleDetail(attnCard.detailTarget)
         }
       }
 
@@ -519,6 +502,7 @@ FocusScope {
           spacing: Commons.Style.space(6)
 
           Repeater {
+            id: choicesRepeater
             model: attnCard.choicesList
 
             CompanionChoiceButton {
@@ -529,6 +513,9 @@ FocusScope {
               mouseAreaObjectName: "inlineAttentionChoiceMouse_" + (attnChoiceBtn.modelData ? attnChoiceBtn.modelData.id : "")
               choiceData: attnChoiceBtn.modelData
               focused: attnCard.isChoicesFocused && attnCard.focusedChoiceIndex === index
+              disabled: attnCard.isBusy
+              busy: attnCard.isBusy && Helpers.isChoicePending(attnCard.pendingEntry, attnChoiceBtn.modelData ? attnChoiceBtn.modelData.id : "")
+              busyText: attnCard.busyLabel
               uiFont: root.uiFont
               onClicked: attnCard.dispatchChoice(attnChoiceBtn.modelData.id)
             }
@@ -545,9 +532,12 @@ FocusScope {
           width: parent.width - attnSubmitBtn.width - Commons.Style.space(6)
           height: Commons.Style.space(26)
           radius: Commons.Style.space(4)
+          opacity: attnCard.isBusy ? 0.65 : 1.0
           color: Commons.Util.alpha(Commons.Color.background, 0.6)
-          border.width: 1
-          border.color: Commons.Util.alpha(Commons.Color.foreground, 0.2)
+          border.width: attnAnswerInput.activeFocus ? 2 : 1
+          border.color: attnAnswerInput.activeFocus
+            ? Commons.Color.accent
+            : Commons.Util.alpha(Commons.Color.foreground, 0.2)
 
           TextInput {
             id: attnAnswerInput
@@ -560,14 +550,26 @@ FocusScope {
             font.pixelSize: Commons.Style.font.caption
             clip: true
             focus: false
+            enabled: !attnCard.isBusy
             onActiveFocusChanged: root.setInputFocused(attnAnswerInput, activeFocus)
             onVisibleChanged: if (!visible) root.setInputFocused(attnAnswerInput, false)
             Component.onDestruction: root.setInputFocused(attnAnswerInput, false)
+            onTextEdited: {
+              if (root.effectiveSelectedChatId && attnCard.targetRequestId && root.controller && typeof root.controller.clearInlineError === "function") {
+                root.controller.clearInlineError(root.effectiveSelectedChatId, "attention:" + attnCard.targetRequestId)
+              }
+            }
 
             function triggerAnswer() {
-              if (attnAnswerInput.text.trim() !== "") {
-                attnCard.dispatchChoice(attnAnswerInput.text.trim())
-                attnAnswerInput.text = ""
+              if (attnCard.isBusy) return
+              var trimmed = attnAnswerInput.text.trim()
+              if (trimmed !== "") {
+                attnSubmitBtn.flashPressed()
+                attnCard.dispatchChoice(trimmed, function(ok) {
+                  if (ok) {
+                    attnAnswerInput.text = ""
+                  }
+                })
               }
             }
 
@@ -575,28 +577,53 @@ FocusScope {
           }
         }
 
-        Rectangle {
+        CompanionButton {
           id: attnSubmitBtn
-          height: Commons.Style.space(26)
-          width: attnSubmitTxt.implicitWidth + Commons.Style.space(12)
-          radius: Commons.Style.space(4)
-          color: Commons.Color.accent
+          objectName: "inlineAttentionSubmitBtn_" + attnCard.targetRequestId
+          text: "Submit"
+          busy: attnCard.isBusy
+          busyText: attnCard.busyLabel !== "" ? attnCard.busyLabel : "Sending answer..."
+          variant: "accent"
+          compact: true
+          buttonHeight: Commons.Style.space(26)
+          horizontalPadding: Commons.Style.space(12)
+          buttonRadius: Commons.Style.space(4)
+          uiFont: root.uiFont
+          onClicked: attnAnswerInput.triggerAnswer()
+        }
+      }
 
-          Text {
-            id: attnSubmitTxt
-            anchors.centerIn: parent
-            text: "Submit"
-            color: Commons.Color.background
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.caption
-            font.bold: true
-          }
+      Text {
+        objectName: "inlineAttentionBusyStatus_" + attnCard.targetRequestId
+        visible: attnCard.isLive && attnCard.isBusy && attnCard.busyLabel !== ""
+        width: parent.width
+        text: attnCard.busyLabel
+        color: Commons.Color.muted
+        font.family: root.uiFont
+        font.pixelSize: Commons.Style.font.caption
+      }
 
-          MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: attnAnswerInput.triggerAnswer()
-          }
+      Rectangle {
+        objectName: "inlineAttentionError_" + attnCard.targetRequestId
+        visible: attnCard.isLive && attnCard.inlineErrorText !== ""
+        width: parent.width
+        implicitHeight: attnErrTxt.implicitHeight + Commons.Style.space(8)
+        radius: Commons.Style.space(4)
+        color: Commons.Util.alpha(Commons.Color.urgent, 0.14)
+        border.width: 1
+        border.color: Commons.Util.alpha(Commons.Color.urgent, 0.55)
+
+        Text {
+          id: attnErrTxt
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          anchors.margins: Commons.Style.space(6)
+          text: attnCard.inlineErrorText
+          color: Commons.Color.urgent
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.caption
+          wrapMode: Text.WordWrap
         }
       }
     }
@@ -843,6 +870,11 @@ FocusScope {
     property bool hasAck: Boolean(root.selectedSubject && root.selectedSubject.unreadOutcome && root.selectedSubject.unreadOutcome.unread === true)
     property bool hasPrompt: Boolean(root.selectedSubject && root.selectedSubject.capabilities && root.selectedSubject.capabilities.indexOf("prompt") !== -1)
     property bool isRunning: Boolean(root.selectedSubject && root.selectedSubject.execution === "running")
+    readonly property var stopPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "stop")
+    readonly property var ackPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "acknowledge")
+    readonly property var diffPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "open-diff")
+    readonly property var promptPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "prompt")
+    readonly property string composerErrorText: Helpers.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, "prompt")
 
     Row {
       id: surfaceActions
@@ -895,34 +927,20 @@ FocusScope {
             implicitHeight: Math.max(backBtn.height, rightHeaderControls.implicitHeight)
 
             // Back button
-            Rectangle {
+            CompanionButton {
               id: backBtn
               objectName: "backToChatsButton"
+              mouseAreaObjectName: "backToChatsMouseArea"
               anchors.left: parent.left
               anchors.verticalCenter: parent.verticalCenter
-              height: Commons.Style.space(24)
-              width: backText.implicitWidth + Commons.Style.space(12)
-              radius: Commons.Style.space(4)
-              color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
-              border.width: 1
-              border.color: Commons.Util.alpha(Commons.Color.foreground, 0.18)
-
-              Text {
-                id: backText
-                anchors.centerIn: parent
-                text: root.backButtonText
-                color: Commons.Color.foreground
-                font.family: root.uiFont
-                font.pixelSize: Commons.Style.font.caption
-                font.bold: true
-              }
-
-              MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                objectName: "backToChatsMouseArea"
-                onClicked: root.goBack()
-              }
+              text: root.backButtonText
+              variant: "subtle"
+              compact: true
+              buttonHeight: Commons.Style.space(24)
+              horizontalPadding: Commons.Style.space(12)
+              buttonRadius: Commons.Style.space(4)
+              uiFont: root.uiFont
+              onClicked: root.goBack()
             }
 
             Row {
@@ -938,28 +956,17 @@ FocusScope {
               spacing: Commons.Style.space(4)
               anchors.verticalCenter: parent.verticalCenter
 
-              Rectangle {
-                height: Commons.Style.space(22)
+              CompanionButton {
+                text: "‹"
+                variant: "subtle"
+                compact: true
+                buttonHeight: Commons.Style.space(22)
                 width: Commons.Style.space(22)
-                radius: Commons.Style.space(4)
-                color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
-                border.width: 1
-                border.color: Commons.Util.alpha(Commons.Color.foreground, 0.15)
-
-                Text {
-                  anchors.centerIn: parent
-                  text: "‹"
-                  color: Commons.Color.foreground
-                  font.family: root.uiFont
-                  font.pixelSize: Commons.Style.font.body
-                  font.bold: true
-                }
-
-                MouseArea {
-                  anchors.fill: parent
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: root.cycleChat(-1)
-                }
+                horizontalPadding: 0
+                buttonRadius: Commons.Style.space(4)
+                fontPixelSize: Commons.Style.font.body
+                uiFont: root.uiFont
+                onClicked: root.cycleChat(-1)
               }
 
               Text {
@@ -970,28 +977,17 @@ FocusScope {
                 font.pixelSize: Commons.Style.font.caption
               }
 
-              Rectangle {
-                height: Commons.Style.space(22)
+              CompanionButton {
+                text: "›"
+                variant: "subtle"
+                compact: true
+                buttonHeight: Commons.Style.space(22)
                 width: Commons.Style.space(22)
-                radius: Commons.Style.space(4)
-                color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
-                border.width: 1
-                border.color: Commons.Util.alpha(Commons.Color.foreground, 0.15)
-
-                Text {
-                  anchors.centerIn: parent
-                  text: "›"
-                  color: Commons.Color.foreground
-                  font.family: root.uiFont
-                  font.pixelSize: Commons.Style.font.body
-                  font.bold: true
-                }
-
-                MouseArea {
-                  anchors.fill: parent
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: root.cycleChat(1)
-                }
+                horizontalPadding: 0
+                buttonRadius: Commons.Style.space(4)
+                fontPixelSize: Commons.Style.font.body
+                uiFont: root.uiFont
+                onClicked: root.cycleChat(1)
               }
             }
 
@@ -1001,82 +997,52 @@ FocusScope {
               spacing: Commons.Style.space(4)
               anchors.verticalCenter: parent.verticalCenter
 
-              Rectangle {
+              CompanionButton {
                 id: openDiffHeaderBtn
                 objectName: "openDiffHeaderBtn"
                 visible: root.hasDiffCommand
-                height: Commons.Style.space(22)
-                width: chatDiffText.implicitWidth + Commons.Style.space(10)
-                radius: Commons.Style.space(4)
-                color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
-                border.width: 1
-                border.color: Commons.Util.alpha(Commons.Color.foreground, 0.22)
-
-                Text {
-                  id: chatDiffText
-                  anchors.centerIn: parent
-                  text: "Open diff"
-                  color: Commons.Color.foreground
-                  font.family: root.uiFont
-                  font.pixelSize: Commons.Style.font.caption
-                  font.bold: true
-                }
-
-                MouseArea {
-                  anchors.fill: parent
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: root.openDiff(root.effectiveSelectedChatId)
-                }
+                text: "Open diff"
+                busy: singleChatView.diffPending !== null
+                busyText: "Opening..."
+                variant: "subtle"
+                compact: true
+                buttonHeight: Commons.Style.space(22)
+                horizontalPadding: Commons.Style.space(10)
+                buttonRadius: Commons.Style.space(4)
+                uiFont: root.uiFont
+                onClicked: root.openDiff(root.effectiveSelectedChatId)
               }
 
-              Rectangle {
+              CompanionButton {
+                id: stopHeaderBtn
+                objectName: "chatDetailStopBtn"
                 visible: singleChatView.hasStop
-                height: Commons.Style.space(22)
-                width: chatStopText.implicitWidth + Commons.Style.space(10)
-                radius: Commons.Style.space(4)
-                color: Commons.Util.alpha(Commons.Color.urgent, 0.2)
-                border.width: 1
-                border.color: Commons.Color.urgent
-
-                Text {
-                  id: chatStopText
-                  anchors.centerIn: parent
-                  text: "Stop"
-                  color: Commons.Color.urgent
-                  font.family: root.uiFont
-                  font.pixelSize: Commons.Style.font.caption
-                  font.bold: true
-                }
-
-                MouseArea {
-                  anchors.fill: parent
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: root.submitStop(root.effectiveSelectedChatId)
-                }
+                text: "Stop"
+                busy: singleChatView.stopPending !== null
+                busyText: singleChatView.stopPending && singleChatView.stopPending.label ? singleChatView.stopPending.label : "Stopping..."
+                variant: "urgent"
+                compact: true
+                buttonHeight: Commons.Style.space(22)
+                horizontalPadding: Commons.Style.space(10)
+                buttonRadius: Commons.Style.space(4)
+                uiFont: root.uiFont
+                onClicked: root.submitStop(root.effectiveSelectedChatId)
               }
 
-              Rectangle {
+              CompanionButton {
+                id: ackHeaderBtn
+                objectName: "chatDetailAckBtn"
                 visible: singleChatView.hasAck
-                height: Commons.Style.space(22)
-                width: chatAckText.implicitWidth + Commons.Style.space(10)
-                radius: Commons.Style.space(4)
-                color: Commons.Color.accent
-
-                Text {
-                  id: chatAckText
-                  anchors.centerIn: parent
-                  text: "Acknowledge"
-                  color: Commons.Color.background
-                  font.family: root.uiFont
-                  font.pixelSize: Commons.Style.font.caption
-                  font.bold: true
-                }
-
-                MouseArea {
-                  anchors.fill: parent
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: root.submitAcknowledge(root.effectiveSelectedChatId)
-                }
+                text: "Acknowledge"
+                busy: singleChatView.ackPending !== null
+                busyText: singleChatView.ackPending && singleChatView.ackPending.label ? singleChatView.ackPending.label : "Acknowledging..."
+                variant: "accent"
+                compact: true
+                buttonHeight: Commons.Style.space(22)
+                horizontalPadding: Commons.Style.space(10)
+                buttonRadius: Commons.Style.space(4)
+                uiFont: root.uiFont
+                onClicked: root.submitAcknowledge(root.effectiveSelectedChatId)
               }
 
               CompanionOverflowButton {
@@ -1133,33 +1099,19 @@ FocusScope {
         spacing: Commons.Style.space(8)
 
         // Load older turns button
-        Rectangle {
+        CompanionButton {
           id: loadOlderBtn
           visible: Boolean(root.selectedHistoryState && root.selectedHistoryState.hasMore === true)
           width: parent.width
-          height: Commons.Style.space(26)
-          radius: Commons.Style.space(4)
-          color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
-          border.width: 1
-          border.color: Commons.Util.alpha(Commons.Color.foreground, 0.16)
-
-          Text {
-            anchors.centerIn: parent
-            text: root.selectedHistoryState && root.selectedHistoryState.loadingOlder
-              ? "Loading older..."
-              : "Load older turns"
-            color: Commons.Color.accent
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.caption
-            font.bold: true
-          }
-
-          MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            enabled: !(root.selectedHistoryState && root.selectedHistoryState.loadingOlder)
-            onClicked: root.loadOlder()
-          }
+          text: "Load older turns"
+          busy: Boolean(root.selectedHistoryState && root.selectedHistoryState.loadingOlder)
+          busyText: "Loading older..."
+          variant: "subtle"
+          active: true
+          buttonHeight: Commons.Style.space(26)
+          buttonRadius: Commons.Style.space(4)
+          uiFont: root.uiFont
+          onClicked: root.loadOlder()
         }
 
         // Loading / error / empty notices
@@ -1313,33 +1265,20 @@ FocusScope {
                     wrapMode: Text.NoWrap
                   }
 
-                  Rectangle {
+                  CompanionButton {
                     id: toolInspectBtn
                     objectName: "inspectToolBtn"
                     visible: toolRow.canInspect
                     anchors.verticalCenter: parent.verticalCenter
-                    height: Commons.Style.space(16)
-                    width: toolInspectTxt.implicitWidth + Commons.Style.space(8)
-                    radius: Commons.Style.space(3)
-                    color: toolRow.expanded
-                      ? Commons.Util.alpha(Commons.Color.accent, 0.2)
-                      : Commons.Util.alpha(Commons.Color.foreground, 0.08)
-
-                    Text {
-                      id: toolInspectTxt
-                      anchors.centerIn: parent
-                      text: toolRow.expanded ? "Hide" : "Inspect"
-                      color: toolRow.expanded ? Commons.Color.accent : Commons.Color.muted
-                      font.family: root.uiFont
-                      font.pixelSize: Commons.Style.font.caption
-                      font.bold: true
-                    }
-
-                    MouseArea {
-                      anchors.fill: parent
-                      cursorShape: Qt.PointingHandCursor
-                      onClicked: root.toggleDetail(toolRow.detailTarget)
-                    }
+                    text: toolRow.expanded ? "Hide" : "Inspect"
+                    variant: "subtle"
+                    active: toolRow.expanded
+                    compact: true
+                    buttonHeight: Commons.Style.space(16)
+                    horizontalPadding: Commons.Style.space(8)
+                    buttonRadius: Commons.Style.space(3)
+                    uiFont: root.uiFont
+                    onClicked: root.toggleDetail(toolRow.detailTarget)
                   }
                 }
               }
@@ -1424,131 +1363,183 @@ FocusScope {
       }
     }
 
-    // Composer Footer (draft preserved in-memory across navigation & surfaces)
-    Row {
+    // Composer Footer (draft preserved in-memory across navigation & surfaces; cleared only on ok: true)
+    Column {
       id: composerArea
       visible: singleChatView.hasPrompt
       anchors.left: parent.left
       anchors.right: parent.right
       anchors.bottom: parent.bottom
-      spacing: Commons.Style.space(6)
+      spacing: Commons.Style.space(4)
 
       Rectangle {
-        id: composerContainer
-        width: parent.width - composerButtonsRow.width - Commons.Style.space(6)
-        height: Commons.Style.space(28)
+        id: composerInlineErrorBanner
+        objectName: "composerInlineError"
+        visible: singleChatView.composerErrorText !== ""
+        width: parent.width
+        implicitHeight: composerErrorLabel.implicitHeight + Commons.Style.space(8)
         radius: Commons.Style.space(4)
-        color: Commons.Util.alpha(Commons.Color.background, 0.45)
+        color: Commons.Util.alpha(Commons.Color.urgent, 0.14)
         border.width: 1
-        border.color: Commons.Util.alpha(Commons.Color.foreground, 0.18)
+        border.color: Commons.Util.alpha(Commons.Color.urgent, 0.55)
 
-        TextInput {
-          id: chatPromptInput
-          objectName: "chatDetailPromptInput"
-          anchors.fill: parent
-          anchors.margins: Commons.Style.space(4)
-          verticalAlignment: TextInput.AlignVCenter
-          color: Commons.Color.foreground
+        Text {
+          id: composerErrorLabel
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          anchors.margins: Commons.Style.space(6)
+          text: singleChatView.composerErrorText
+          color: Commons.Color.urgent
           font.family: root.uiFont
           font.pixelSize: Commons.Style.font.caption
-          clip: true
-
-          property bool syncingDraft: false
-          readonly property string savedDraft: root.getDraft(root.effectiveSelectedChatId)
-
-          function syncFromController() {
-            if (text === savedDraft) return
-            syncingDraft = true
-            text = savedDraft
-            syncingDraft = false
-          }
-
-          onSavedDraftChanged: syncFromController()
-          Component.onCompleted: syncFromController()
-          onActiveFocusChanged: root.setInputFocused(chatPromptInput, activeFocus)
-          onVisibleChanged: if (!visible) root.setInputFocused(chatPromptInput, false)
-          Component.onDestruction: root.setInputFocused(chatPromptInput, false)
-
-          onTextChanged: {
-            if (!syncingDraft && root.effectiveSelectedChatId !== "") {
-              root.setDraft(root.effectiveSelectedChatId, text)
-            }
-          }
-
-          Text {
-            text: singleChatView.isRunning ? "Steer (Enter) or Queue (Shift+Enter)..." : "Prompt..."
-            color: Commons.Color.muted
-            visible: !chatPromptInput.text && !chatPromptInput.activeFocus
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.caption
-            anchors.verticalCenter: parent.verticalCenter
-          }
-
-          function submitMode(deliveryMode) {
-            var trimmed = chatPromptInput.text.trim()
-            if (trimmed !== "" && root.effectiveSelectedChatId !== "") {
-              root.submitPrompt(root.effectiveSelectedChatId, trimmed, deliveryMode)
-              syncingDraft = true
-              chatPromptInput.text = ""
-              syncingDraft = false
-            }
-          }
-
-          Keys.onPressed: function(event) {
-            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-              var mode = singleChatView.isRunning ? ((event.modifiers & Qt.ShiftModifier) ? "queue" : "steer") : undefined
-              chatPromptInput.submitMode(mode)
-              event.accepted = true
-            }
-          }
-
-          onAccepted: {
-            chatPromptInput.submitMode(singleChatView.isRunning ? "steer" : undefined)
-          }
+          wrapMode: Text.WordWrap
         }
       }
 
       Row {
-        id: composerButtonsRow
-        spacing: Commons.Style.space(4)
+        id: composerInputRow
+        width: parent.width
+        spacing: Commons.Style.space(6)
 
-        Repeater {
-          model: singleChatView.isRunning
-            ? [
-                { label: "Steer ↵", mode: "steer", accent: true },
-                { label: "Queue ⇧↵", mode: "queue", accent: false }
-              ]
-            : [
-                { label: "Send", mode: "", accent: true }
-              ]
+        Rectangle {
+          id: composerContainer
+          width: parent.width - composerButtonsRow.width - Commons.Style.space(6)
+          height: Commons.Style.space(28)
+          radius: Commons.Style.space(4)
+          opacity: singleChatView.promptPending !== null ? 0.65 : 1.0
+          color: Commons.Util.alpha(Commons.Color.background, 0.45)
+          border.width: chatPromptInput.activeFocus ? 2 : 1
+          border.color: chatPromptInput.activeFocus
+            ? Commons.Color.accent
+            : Commons.Util.alpha(Commons.Color.foreground, 0.18)
 
-          delegate: Rectangle {
-            id: composerActionBtn
-            required property var modelData
-            height: Commons.Style.space(28)
-            width: composerActionTxt.implicitWidth + Commons.Style.space(12)
-            radius: Commons.Style.space(4)
-            color: composerActionBtn.modelData.accent
-              ? Commons.Util.alpha(Commons.Color.accent, 0.25)
-              : Commons.Util.alpha(Commons.Color.foreground, 0.1)
-            border.width: 1
-            border.color: composerActionBtn.modelData.accent
-              ? Commons.Color.accent
-              : Commons.Util.alpha(Commons.Color.foreground, 0.25)
+          Behavior on border.color {
+            ColorAnimation { duration: 100 }
+          }
 
-            Text {
-              id: composerActionTxt
-              anchors.centerIn: parent
-              text: composerActionBtn.modelData.label
-              color: composerActionBtn.modelData.accent ? Commons.Color.accent : Commons.Color.foreground
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-              font.bold: true
+          TextInput {
+            id: chatPromptInput
+            objectName: "chatDetailPromptInput"
+            anchors.fill: parent
+            anchors.margins: Commons.Style.space(4)
+            verticalAlignment: TextInput.AlignVCenter
+            color: Commons.Color.foreground
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.caption
+            clip: true
+            enabled: singleChatView.promptPending === null
+
+            property bool syncingDraft: false
+            readonly property string savedDraft: root.getDraft(root.effectiveSelectedChatId)
+
+            function syncFromController() {
+              if (text === savedDraft) return
+              syncingDraft = true
+              text = savedDraft
+              syncingDraft = false
             }
 
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
+            onSavedDraftChanged: syncFromController()
+            Component.onCompleted: syncFromController()
+            onActiveFocusChanged: root.setInputFocused(chatPromptInput, activeFocus)
+            onVisibleChanged: if (!visible) root.setInputFocused(chatPromptInput, false)
+            Component.onDestruction: root.setInputFocused(chatPromptInput, false)
+
+            onTextChanged: {
+              if (!syncingDraft && root.effectiveSelectedChatId !== "") {
+                root.setDraft(root.effectiveSelectedChatId, text)
+                if (root.controller && typeof root.controller.clearInlineError === "function") {
+                  root.controller.clearInlineError(root.effectiveSelectedChatId, "prompt")
+                }
+              }
+            }
+
+            Text {
+              text: singleChatView.isRunning ? "Steer (Enter) or Queue (Shift+Enter)..." : "Prompt..."
+              color: Commons.Color.muted
+              visible: !chatPromptInput.text && !chatPromptInput.activeFocus
+              font.family: root.uiFont
+              font.pixelSize: Commons.Style.font.caption
+              anchors.verticalCenter: parent.verticalCenter
+            }
+
+            function flashActionButton(deliveryMode) {
+              var targetMode = deliveryMode || ""
+              for (var i = 0; i < composerButtonsRepeater.count; i++) {
+                var btn = composerButtonsRepeater.itemAt(i)
+                if (btn && btn.actionMode === targetMode && typeof btn.flashPressed === "function") {
+                  btn.flashPressed()
+                  break
+                }
+              }
+            }
+
+            function submitMode(deliveryMode) {
+              if (singleChatView.promptPending !== null) return
+              var trimmed = chatPromptInput.text.trim()
+              if (trimmed !== "" && root.effectiveSelectedChatId !== "") {
+                chatPromptInput.flashActionButton(deliveryMode || "")
+                root.submitPrompt(root.effectiveSelectedChatId, trimmed, deliveryMode)
+                // Draft is preserved until controller clears it on ok: true.
+              }
+            }
+
+            Keys.onPressed: function(event) {
+              if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                var mode = singleChatView.isRunning ? ((event.modifiers & Qt.ShiftModifier) ? "queue" : "steer") : undefined
+                chatPromptInput.submitMode(mode)
+                event.accepted = true
+              }
+            }
+
+            onAccepted: {
+              chatPromptInput.submitMode(singleChatView.isRunning ? "steer" : undefined)
+            }
+          }
+        }
+
+        Row {
+          id: composerButtonsRow
+          spacing: Commons.Style.space(4)
+
+          Repeater {
+            id: composerButtonsRepeater
+            model: singleChatView.isRunning
+              ? [
+                  { label: "Steer ↵", mode: "steer", accent: true, busyLabel: "Steering..." },
+                  { label: "Queue ⇧↵", mode: "queue", accent: false, busyLabel: "Queueing..." }
+                ]
+              : [
+                  { label: "Send", mode: "", accent: true, busyLabel: "Sending..." }
+                ]
+
+            delegate: CompanionButton {
+              id: composerActionBtn
+              required property var modelData
+              readonly property string actionMode: composerActionBtn.modelData.mode || ""
+              readonly property bool isPendingThisMode: Boolean(
+                singleChatView.promptPending &&
+                (
+                  (composerActionBtn.actionMode === "" && (!singleChatView.promptPending.meta || singleChatView.promptPending.meta.deliveryMode === "send")) ||
+                  (singleChatView.promptPending.meta && singleChatView.promptPending.meta.deliveryMode === composerActionBtn.actionMode)
+                )
+              )
+              objectName: "composerActionBtn_" + (composerActionBtn.actionMode || "send")
+              mouseAreaObjectName: "composerActionMouse_" + (composerActionBtn.actionMode || "send")
+              text: composerActionBtn.modelData.label
+              busy: composerActionBtn.isPendingThisMode
+              busyText: singleChatView.promptPending && singleChatView.promptPending.label
+                ? singleChatView.promptPending.label
+                : composerActionBtn.modelData.busyLabel
+              disabled: singleChatView.promptPending !== null && !composerActionBtn.isPendingThisMode
+              variant: "subtle"
+              active: Boolean(composerActionBtn.modelData.accent)
+              compact: true
+              buttonHeight: Commons.Style.space(28)
+              horizontalPadding: Commons.Style.space(12)
+              buttonRadius: Commons.Style.space(4)
+              uiFont: root.uiFont
               onClicked: chatPromptInput.submitMode(composerActionBtn.modelData.mode || undefined)
             }
           }

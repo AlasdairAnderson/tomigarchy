@@ -477,6 +477,9 @@ ShellRoot {
       function parseSnapshot(rawText) {}
       function fetchChatHistory(subjectId, cursor, appendOlder) {}
       function dispatchCli(actionArgs) {}
+      function runCliJson(tag, args, onDone) {
+        if (typeof onDone === "function") onDone(0, { ok: true });
+      }
     }
   }
 
@@ -708,12 +711,13 @@ ShellRoot {
           harness.passed = false;
         }
 
-        // Submitting prompt clears draft ONLY for submitted chat
-        w.promptSubject(attnId, "Ship it now");
-        if (w.getDraft(attnId) !== "" || w.getDraft(failedId) !== "Unsent draft for failed chat") {
-          console.error("SMOKE FAIL: promptSubject should clear submitted draft and keep others");
-          harness.passed = false;
-        }
+        // Submitting prompt clears draft ONLY for submitted chat once ok: true returns
+        w.promptSubject(attnId, "Ship it now", undefined, function(ok) {
+          if (!ok || w.getDraft(attnId) !== "" || w.getDraft(failedId) !== "Unsent draft for failed chat") {
+            console.error("SMOKE FAIL: promptSubject should clear submitted draft on ok: true and keep others");
+            harness.passed = false;
+          }
+        });
 
         // 4. CompanionTrayContent view rendering + card-scoped keyboard shortcuts + vocabulary check
         var trayStage = interactionWindow.contentItem;

@@ -751,7 +751,7 @@ function dispatchRemediationChoice(controller, subjectId, requestId, choice, fal
   }
 }
 
-function dispatchAttentionChoice(controller, subjectId, attnData, choice, fallbackId) {
+function dispatchAttentionChoice(controller, subjectId, attnData, choice, fallbackId, onResult) {
   if (!controller || !subjectId || !attnData) return;
   var choiceId = choice && choice.id !== undefined && choice.id !== null
     ? String(choice.id)
@@ -767,7 +767,8 @@ function dispatchAttentionChoice(controller, subjectId, attnData, choice, fallba
         attnData.requestId,
         attnData.turnId || "",
         choiceId,
-        attnData.questionId || ""
+        attnData.questionId || "",
+        onResult
       );
     }
     return;
@@ -777,9 +778,44 @@ function dispatchAttentionChoice(controller, subjectId, attnData, choice, fallba
       subjectId,
       attnData.requestId,
       attnData.turnId || "",
-      choiceId
+      choiceId,
+      onResult
     );
   }
+}
+
+function actionMapKey(subjectId, actionKey) {
+  var sid = subjectId !== undefined && subjectId !== null && String(subjectId).trim() !== ""
+    ? String(subjectId).trim()
+    : "global";
+  return sid + "::" + String(actionKey || "");
+}
+
+function findPendingAction(pendingMap, subjectId, actionKey) {
+  if (!pendingMap || !actionKey) return null;
+  var key = actionMapKey(subjectId, actionKey);
+  return pendingMap[key] || null;
+}
+
+function findPendingAttentionAction(pendingMap, subjectId, requestId) {
+  if (!pendingMap || !subjectId || !requestId) return null;
+  var reqId = String(requestId);
+  return findPendingAction(pendingMap, subjectId, "approve:" + reqId)
+    || findPendingAction(pendingMap, subjectId, "answer:" + reqId)
+    || findPendingAction(pendingMap, subjectId, "dismiss-remediation:" + reqId)
+    || null;
+}
+
+function isChoicePending(pendingEntry, choiceId) {
+  if (!pendingEntry || !pendingEntry.meta || choiceId === undefined || choiceId === null) return false;
+  var id = String(choiceId);
+  return pendingEntry.meta.decision === id || pendingEntry.meta.answer === id;
+}
+
+function findInlineError(inlineErrorsMap, subjectId, scopeKey) {
+  if (!inlineErrorsMap || !scopeKey) return "";
+  var entry = inlineErrorsMap[actionMapKey(subjectId, scopeKey)];
+  return entry && typeof entry.message === "string" ? entry.message : "";
 }
 
 function resolveAnimationDurationMs(manifest, stateKey, fallbackMs) {

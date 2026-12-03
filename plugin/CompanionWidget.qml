@@ -134,6 +134,13 @@ Panel {
   property alias historicalSearchLoading: clientStore.historicalSearchLoading
   property alias historicalSearchError: clientStore.historicalSearchError
   property alias historicalSearchQuery: clientStore.historicalSearchQuery
+  property alias pendingActions: clientStore.pendingActions
+  property alias inlineErrors: clientStore.inlineErrors
+  property alias actionTimeoutMs: clientStore.actionTimeoutMs
+  property alias confirmedHoldMs: clientStore.confirmedHoldMs
+  property alias activeToast: clientStore.activeToast
+  property alias toastInfoDurationMs: clientStore.toastInfoDurationMs
+  property alias toastErrorDurationMs: clientStore.toastErrorDurationMs
   property bool _diffCommandTouched: false
   readonly property var activeChats: Helpers.getActiveChats(root.snapshot)
   readonly property bool hasDiffCommand: Helpers.hasConfiguredDiffCommand(root.userSettings)
@@ -146,8 +153,9 @@ Panel {
     activeChats: root.activeChats
     hasDiffCommand: root.hasDiffCommand
     detached: root.detached
-    cliJsonOverride: function(tag, args, onDone) { root.runCliJson(tag, args, onDone) }
+    cliJsonOverride: function(tag, args, onDone) { return root.runCliJson(tag, args, onDone) }
     dispatchCliOverride: function(actionArgs) { root.dispatchCli(actionArgs) }
+    isOverlayOpenFn: function() { return root.isSurfaceOverlayOpen() }
     buildSettingsUpdatesFn: function() {
       var updates = {
         avatarPack: root.selectedAvatarId,
@@ -627,15 +635,28 @@ Panel {
     queryWorkspaceDir: function(subjectId, onResolved) {
       root.runCliJson("workspace", ["workspace", subjectId], function(code, parsed) {
         if (code === 0 && parsed && parsed.ok === true && typeof parsed.workspaceDir === "string") {
-          onResolved(parsed.workspaceDir)
+          onResolved(parsed.workspaceDir, "")
+        } else {
+          var errMsg = parsed && parsed.error ? clientStore.formatUiError(parsed.error, "Workspace directory unavailable") : "Workspace directory unavailable"
+          onResolved("", errMsg)
         }
       })
     }
+    onLaunchSucceeded: function(msg) { root.showToast(msg, "success", "auto") }
+    onLaunchFailed: function(msg) { root.showToast(msg, "error", "auto") }
   }
 
   function executeWorkspaceShortcut(subject, actionId) { shortcutRunner.execute(subject, actionId) }
-  function runCliJson(tag, args, onDone) { clientStore.executeRunCliJson(tag, args, onDone) }
+  function runCliJson(tag, args, onDone) { return clientStore.executeRunCliJson(tag, args, onDone) }
   function dispatchCli(actionArgs) { clientStore.executeDispatchCli(actionArgs) }
+  function dispatchAction(options) { return clientStore.dispatchAction(options) }
+  function getPendingAction(subjectId, actionKey) { return clientStore.getPendingAction(subjectId, actionKey) }
+  function isActionPending(subjectId, actionKey) { return clientStore.isActionPending(subjectId, actionKey) }
+  function getInlineError(subjectId, scopeKey) { return clientStore.getInlineError(subjectId, scopeKey) }
+  function setInlineError(subjectId, scopeKey, message) { clientStore.setInlineError(subjectId, scopeKey, message) }
+  function clearInlineError(subjectId, scopeKey) { clientStore.clearInlineError(subjectId, scopeKey) }
+  function showToast(message, kind, surface) { clientStore.showToast(message, kind, surface) }
+  function dismissToast() { clientStore.dismissToast() }
   function getDraft(subjectId) { return clientStore.getDraft(subjectId) }
   function setDraft(subjectId, text) { clientStore.setDraft(subjectId, text) }
   function clearDraft(subjectId) { clientStore.clearDraft(subjectId) }
@@ -653,11 +674,11 @@ Panel {
   function forkSubject(subjectId, targetInstanceId, targetProviderId) { clientStore.forkSubject(subjectId, targetInstanceId, targetProviderId) }
   function dismissRemediation(subjectId, requestId) { clientStore.dismissRemediation(subjectId, requestId) }
   function acknowledgeSubject(subjectId) { clientStore.acknowledgeSubject(subjectId) }
-  function promptSubject(subjectId, text, deliveryMode) { clientStore.promptSubject(subjectId, text, deliveryMode) }
+  function promptSubject(subjectId, text, deliveryMode, onResult) { clientStore.promptSubject(subjectId, text, deliveryMode, onResult) }
   function stopSubject(subjectId) { clientStore.stopSubject(subjectId) }
   function resumeSubject(subjectId, prompt, onResult) { clientStore.resumeSubject(subjectId, prompt, onResult) }
-  function approveSubject(subjectId, requestId, turnId, decision) { clientStore.approveSubject(subjectId, requestId, turnId, decision) }
-  function answerSubject(subjectId, requestId, turnId, answer, questionId) { clientStore.answerSubject(subjectId, requestId, turnId, answer, questionId) }
+  function approveSubject(subjectId, requestId, turnId, decision, onResult) { clientStore.approveSubject(subjectId, requestId, turnId, decision, onResult) }
+  function answerSubject(subjectId, requestId, turnId, answer, questionId, onResult) { clientStore.answerSubject(subjectId, requestId, turnId, answer, questionId, onResult) }
   function startThread(workspace, prompt) { clientStore.startThread(workspace, prompt) }
   function startNewChat(options, onResult) { clientStore.startNewChat(options, onResult) }
   function generateAvatarPack(options, onResult) { clientStore.generateAvatarPack(options, onResult) }
@@ -690,7 +711,46 @@ Panel {
     tooltipText: (root.detached ? "Detached Tomigarchy · " : "Docked Tomigarchy · ") + root.companionSummary
     hasVisualContent: true
 
+    property bool barPressFlash: false
+
+    Timer {
+      id: barPressFlashTimer
+      interval: 80
+      repeat: false
+      onTriggered: button.barPressFlash = false
+    }
+
+    HoverHandler {
+      id: barHoverHandler
+    }
+
+    Rectangle {
+      id: barTactileCue
+      objectName: "dockedBarTactileCue"
+      anchors.fill: parent
+      anchors.margins: Commons.Style.space(2)
+      radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
+      color: button.barPressFlash
+        ? Commons.Util.alpha(Commons.Color.accent, 0.24)
+        : (barHoverHandler.hovered
+          ? Commons.Util.alpha(Commons.Color.foreground, 0.1)
+          : Commons.Util.alpha(Commons.Color.foreground, 0.0))
+      border.width: (barHoverHandler.hovered || button.barPressFlash) ? 1 : 0
+      border.color: button.barPressFlash
+        ? Commons.Util.alpha(Commons.Color.accent, 0.55)
+        : Commons.Util.alpha(Commons.Color.foreground, 0.18)
+
+      Behavior on color {
+        ColorAnimation { duration: 100 }
+      }
+      Behavior on border.color {
+        ColorAnimation { duration: 100 }
+      }
+    }
+
     onPressed: function(b) {
+      button.barPressFlash = true
+      barPressFlashTimer.restart()
       if (b === Qt.RightButton) {
         if (root.opened) root.close()
         if (petLoader.item) {
@@ -720,6 +780,10 @@ Panel {
       reducedMotion: root.reducedMotion
       targetSize: Math.max(1, Math.min(button.barSize, button.vertical ? Commons.Style.space(24) : Commons.Style.space(26)))
       opacity: root.detached ? 0.35 : 1.0
+      scale: button.barPressFlash ? 0.94 : 1.0
+      Behavior on scale {
+        NumberAnimation { duration: 70; easing.type: Easing.OutQuad }
+      }
       onStateSoundTriggered: function(stateKey, exactOnly) {
         root.playAvatarStateSound(stateKey, exactOnly)
       }

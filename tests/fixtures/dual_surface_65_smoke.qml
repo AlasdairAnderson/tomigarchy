@@ -15,6 +15,12 @@ ShellRoot {
       function dispatchCli(args) {
         dispatchedCommands = dispatchedCommands.concat([args]);
       }
+      function runCliJson(tag, args, onDone) {
+        if (tag !== "history" && tag !== "detail" && tag !== "new-thread-context" && tag !== "historical") {
+          dispatchedCommands = dispatchedCommands.concat([args]);
+        }
+        if (typeof onDone === "function") onDone(0, { ok: true });
+      }
     }
   }
 

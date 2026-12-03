@@ -33,6 +33,9 @@ ShellRoot {
           onDone(0, { ok: true, subjectId: args[1], workspaceDir: resolvedDir });
           return;
         }
+        if (tag !== "history" && tag !== "detail" && tag !== "new-thread-context" && tag !== "historical") {
+          dispatchedCommands = dispatchedCommands.concat([args]);
+        }
         onDone(0, { ok: true });
       }
       localShortcutSpawnHook: function(actionId, options) {

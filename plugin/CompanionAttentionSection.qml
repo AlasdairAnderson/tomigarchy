@@ -23,14 +23,24 @@ Column {
       id: attnCard
       required property var modelData
 
-      function submitAnswer(value) {
+      readonly property string reqId: attnCard.modelData && attnCard.modelData.requestId ? String(attnCard.modelData.requestId) : ""
+      readonly property var pendingMap: root.controller && root.controller.pendingActions ? root.controller.pendingActions : ({})
+      readonly property var pendingEntry: Helpers.findPendingAttentionAction(attnCard.pendingMap, root.subjectId, attnCard.reqId)
+      readonly property bool isBusy: attnCard.pendingEntry !== null
+      readonly property string busyLabel: attnCard.pendingEntry && attnCard.pendingEntry.label ? String(attnCard.pendingEntry.label) : ""
+      readonly property var inlineErrorsMap: root.controller && root.controller.inlineErrors ? root.controller.inlineErrors : ({})
+      readonly property string inlineErrorText: Helpers.findInlineError(attnCard.inlineErrorsMap, root.subjectId, attnCard.reqId ? ("attention:" + attnCard.reqId) : "")
+
+      function submitAnswer(value, onResult) {
+        if (attnCard.isBusy) return
         if (!root.subjectId || !root.controller || typeof root.controller.answerSubject !== "function") return
         root.controller.answerSubject(
           root.subjectId,
           attnCard.modelData.requestId,
           attnCard.modelData.turnId || "",
           value,
-          attnCard.modelData.questionId || ""
+          attnCard.modelData.questionId || "",
+          onResult
         )
       }
 
@@ -106,13 +116,19 @@ Column {
               choiceData: choiceBtn.modelData
               horizontalPadding: Commons.Style.space(16)
               uiFont: root.uiFont
-              onClicked: Helpers.dispatchAttentionChoice(
-                root.controller,
-                root.subjectId,
-                attnCard.modelData,
-                choiceBtn.modelData,
-                ""
-              )
+              disabled: attnCard.isBusy
+              busy: attnCard.isBusy && Helpers.isChoicePending(attnCard.pendingEntry, choiceBtn.modelData ? choiceBtn.modelData.id : "")
+              busyText: attnCard.busyLabel
+              onClicked: {
+                if (attnCard.isBusy) return
+                Helpers.dispatchAttentionChoice(
+                  root.controller,
+                  root.subjectId,
+                  attnCard.modelData,
+                  choiceBtn.modelData,
+                  ""
+                )
+              }
             }
           }
         }
@@ -126,39 +142,64 @@ Column {
           CompanionTextInput {
             id: answerInput
             width: parent.width - submitBtn.width - Commons.Style.space(6)
+            enabled: !attnCard.isBusy
+            opacity: attnCard.isBusy ? 0.65 : 1.0
             uiFont: root.uiFont
+            highlightOnFocus: true
+            onTextEdited: {
+              if (root.subjectId && attnCard.reqId && root.controller && typeof root.controller.clearInlineError === "function") {
+                root.controller.clearInlineError(root.subjectId, "attention:" + attnCard.reqId)
+              }
+            }
             onSubmitted: function(value) {
+              if (attnCard.isBusy) return
               var trimmed = String(value || "").trim()
               if (trimmed !== "") {
-                attnCard.submitAnswer(trimmed)
-                answerInput.clear()
+                submitBtn.flashPressed()
+                attnCard.submitAnswer(trimmed, function(ok) {
+                  if (ok) {
+                    answerInput.clear()
+                  }
+                })
               }
             }
           }
 
-          Rectangle {
+          CompanionButton {
             id: submitBtn
-            height: Commons.Style.space(26)
-            width: submitText.implicitWidth + Commons.Style.space(12)
-            radius: Commons.Style.space(4)
-            color: Commons.Color.accent
-
-            Text {
-              id: submitText
-              anchors.centerIn: parent
-              text: "Submit"
-              color: Commons.Color.background
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-              font.bold: true
-            }
-
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
-              onClicked: answerInput.triggerSubmit()
-            }
+            text: "Submit"
+            busy: attnCard.isBusy
+            busyText: attnCard.busyLabel !== "" ? attnCard.busyLabel : "Sending answer..."
+            variant: "accent"
+            compact: true
+            buttonHeight: Commons.Style.space(26)
+            horizontalPadding: Commons.Style.space(12)
+            buttonRadius: Commons.Style.space(4)
+            uiFont: root.uiFont
+            onClicked: answerInput.triggerSubmit()
           }
+        }
+
+        // Inline busy status & error strip
+        Text {
+          objectName: "attentionBusyStatus_" + attnCard.reqId
+          visible: attnCard.isBusy && attnCard.busyLabel !== ""
+          width: parent.width
+          text: attnCard.busyLabel
+          color: Commons.Color.muted
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.caption
+        }
+
+        Text {
+          objectName: "attentionInlineError_" + attnCard.reqId
+          visible: attnCard.inlineErrorText !== ""
+          width: parent.width
+          text: attnCard.inlineErrorText
+          color: Commons.Color.urgent
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.caption
+          wrapMode: Text.WordWrap
         }
       }
     }

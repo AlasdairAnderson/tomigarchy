@@ -28,6 +28,9 @@ ShellRoot {
           onDone(0, { ok: true, history: { entries: [], nextCursor: null, hasMore: false } });
           return;
         }
+        if (tag !== "detail" && tag !== "new-thread-context" && tag !== "historical") {
+          dispatchedCommands = dispatchedCommands.concat([args]);
+        }
         onDone(0, { ok: true });
       }
     }
