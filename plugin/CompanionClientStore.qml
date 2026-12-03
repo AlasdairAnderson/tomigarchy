@@ -43,15 +43,38 @@ QtObject {
   property int _settingsSavedSeq: 0
   readonly property bool settingsSaveInFlight: settingsSaveDebounceTimer.running || _settingsSaveSeq > _settingsSavedSeq
 
+  // Action lifecycle, inline errors, and overlay toast state (Issue #104 / #106)
+  property var pendingActions: ({})
+  property var inlineErrors: ({})
+  property int actionTimeoutMs: 10000
+  property int confirmedHoldMs: 1500
+  property var activeToast: null
+  property int toastInfoDurationMs: 2500
+  property int toastErrorDurationMs: 6000
+  property int _toastSeq: 0
+  property int _actionSeq: 0
+  property var _actionTimers: ({})
+
   // Optional test/host seam overrides for CLI execution
   property var cliJsonOverride: null
   property var dispatchCliOverride: null
+  property var isOverlayOpenFn: null
 
   // Outbound signals
   signal snapshotReloadRequested()
   signal settingsLoaded(var conf)
   signal subjectSelected(string subjectId)
   signal userPacksHotReloadRequested()
+
+  property Timer toastDismissTimer: Timer {
+    interval: store.toastInfoDurationMs
+    repeat: false
+    onTriggered: store.activeToast = null
+  }
+
+  onSnapshotChanged: {
+    store.reconcileConfirmedActionsFromSnapshot()
+  }
 
   property FileView settingsView: FileView {
     path: store.settingsPath
@@ -94,20 +117,23 @@ QtObject {
     var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
     proc.stdout = collector
     proc.command = ["bash", "-c", store.cliRunnerScript, tag, store.pluginSourceDir].concat(args)
+    var done = false
     proc.onExited.connect(function(code) {
-      var parsed = code === 0 && collector.text ? Helpers.safeJsonParse(collector.text, null) : null
+      if (done) return
+      done = true
+      var parsed = collector.text ? Helpers.safeJsonParse(collector.text, null) : null
       proc.destroy()
-      onDone(code, parsed)
+      if (typeof onDone === "function") onDone(code, parsed)
     })
     proc.running = true
+    return proc
   }
 
   function runCliJson(tag, args, onDone) {
     if (typeof store.cliJsonOverride === "function") {
-      store.cliJsonOverride(tag, args, onDone)
-      return
+      return store.cliJsonOverride(tag, args, onDone)
     }
-    store.executeRunCliJson(tag, args, onDone)
+    return store.executeRunCliJson(tag, args, onDone)
   }
 
   function executeDispatchCli(actionArgs) {
@@ -136,6 +162,263 @@ QtObject {
       .replace(/\bthreads\b/g, "chats")
       .replace(/\bThread\b/g, "Chat")
       .replace(/\bthread\b/g, "chat")
+  }
+
+  // ----------------------------------------- Overlay Toast & Inline Error API
+  function showToast(message, kind, surface) {
+    var text = message !== undefined && message !== null ? String(message).trim() : ""
+    if (text === "") return
+    var resolvedKind = (kind === "error" || kind === "success" || kind === "info") ? kind : "info"
+    var resolvedSurface = (surface === "tray" || surface === "pet") ? surface : "auto"
+    if (resolvedSurface === "auto") {
+      var overlayOpen = typeof store.isOverlayOpenFn === "function" ? Boolean(store.isOverlayOpenFn()) : true
+      resolvedSurface = (store.detached && !overlayOpen) ? "pet" : "tray"
+    }
+    store._toastSeq += 1
+    store.activeToast = {
+      id: store._toastSeq,
+      message: text,
+      kind: resolvedKind,
+      surface: resolvedSurface,
+      createdAt: Date.now()
+    }
+    var duration = resolvedKind === "error" ? store.toastErrorDurationMs : store.toastInfoDurationMs
+    toastDismissTimer.interval = Math.max(50, duration)
+    toastDismissTimer.restart()
+  }
+
+  function dismissToast() {
+    toastDismissTimer.stop()
+    store.activeToast = null
+  }
+
+  function makeActionMapKey(subjectId, actionKey) {
+    return Helpers.actionMapKey(subjectId, actionKey)
+  }
+
+  function getPendingAction(subjectId, actionKey) {
+    return Helpers.findPendingAction(store.pendingActions, subjectId, actionKey)
+  }
+
+  function isActionPending(subjectId, actionKey) {
+    return store.getPendingAction(subjectId, actionKey) !== null
+  }
+
+  function getInlineError(subjectId, scopeKey) {
+    return Helpers.findInlineError(store.inlineErrors, subjectId, scopeKey)
+  }
+
+  function setInlineError(subjectId, scopeKey, message) {
+    var key = store.makeActionMapKey(subjectId, scopeKey)
+    var next = Helpers.cloneObj(store.inlineErrors)
+    var text = message !== undefined && message !== null ? String(message).trim() : ""
+    if (text === "") {
+      delete next[key]
+    } else {
+      next[key] = { message: text, updatedAt: Date.now() }
+    }
+    store.inlineErrors = next
+  }
+
+  function clearInlineError(subjectId, scopeKey) {
+    var key = store.makeActionMapKey(subjectId, scopeKey)
+    if (!store.inlineErrors || !store.inlineErrors[key]) return
+    var next = Helpers.cloneObj(store.inlineErrors)
+    delete next[key]
+    store.inlineErrors = next
+  }
+
+  function _clearActionTimer(mapKey) {
+    if (store._actionTimers && store._actionTimers[mapKey]) {
+      var t = store._actionTimers[mapKey]
+      delete store._actionTimers[mapKey]
+      try {
+        t.stop()
+        t.destroy()
+      } catch (e) {}
+    }
+  }
+
+  function _removePendingAction(mapKey) {
+    store._clearActionTimer(mapKey)
+    if (!store.pendingActions || !store.pendingActions[mapKey]) return
+    var next = Helpers.cloneObj(store.pendingActions)
+    delete next[mapKey]
+    store.pendingActions = next
+  }
+
+  function _isConfirmedActionReflectedInSnapshot(entry) {
+    if (!entry || !store.snapshot || !Array.isArray(store.snapshot.subjects)) return false
+    var subj = Helpers.findSubjectById(store.snapshot.subjects, entry.subjectId)
+    if (!subj) return true
+    var ak = String(entry.actionKey || "")
+    if (ak === "stop") {
+      return subj.execution !== "running"
+    }
+    if (ak === "acknowledge") {
+      return !(subj.unreadOutcome && subj.unreadOutcome.unread === true)
+    }
+    if (ak === "resume") {
+      return !Array.isArray(subj.capabilities) || subj.capabilities.indexOf("resume") === -1
+    }
+    if (ak.indexOf("approve:") === 0 || ak.indexOf("answer:") === 0 || ak.indexOf("dismiss-remediation:") === 0) {
+      var reqId = ak.slice(ak.indexOf(":") + 1)
+      var liveList = Helpers.filterLiveAttention(subj.attention || [])
+      for (var i = 0; i < liveList.length; i++) {
+        if (liveList[i] && String(liveList[i].requestId || "") === reqId) {
+          return false
+        }
+      }
+      return true
+    }
+    return false
+  }
+
+  function reconcileConfirmedActionsFromSnapshot() {
+    if (!store.pendingActions) return
+    var keys = Object.keys(store.pendingActions)
+    var toClear = []
+    for (var i = 0; i < keys.length; i++) {
+      var entry = store.pendingActions[keys[i]]
+      if (entry && entry.phase === "confirmed" && store._isConfirmedActionReflectedInSnapshot(entry)) {
+        toClear.push(keys[i])
+      }
+    }
+    for (var j = 0; j < toClear.length; j++) {
+      store._removePendingAction(toClear[j])
+    }
+  }
+
+  function _reportActionFailure(subjectId, inlineScope, errMsg, opts) {
+    if (inlineScope !== "") {
+      store.setInlineError(subjectId, inlineScope, errMsg)
+      var overlayOpen = typeof store.isOverlayOpenFn === "function" ? Boolean(store.isOverlayOpenFn()) : true
+      if (store.detached && !overlayOpen && opts.suppressErrorToast !== true) {
+        store.showToast(errMsg, "error", "pet")
+      }
+    } else if (opts.suppressErrorToast !== true) {
+      store.showToast(errMsg, "error", opts.toastSurface || "auto")
+    }
+  }
+
+  function dispatchAction(options) {
+    var opts = options && typeof options === "object" ? options : {}
+    var subjectId = opts.subjectId !== undefined && opts.subjectId !== null ? String(opts.subjectId) : ""
+    var actionKey = opts.actionKey ? String(opts.actionKey) : String(opts.tag || "action")
+    var mapKey = store.makeActionMapKey(subjectId, actionKey)
+
+    // Duplicate-click / concurrent submission suppression
+    if (store.pendingActions && store.pendingActions[mapKey]) {
+      return false
+    }
+
+    var inlineScope = opts.inlineErrorScope ? String(opts.inlineErrorScope) : ""
+    if (inlineScope !== "") {
+      store.clearInlineError(subjectId, inlineScope)
+    }
+
+    store._actionSeq += 1
+    var seq = store._actionSeq
+    var nextPending = Helpers.cloneObj(store.pendingActions)
+    nextPending[mapKey] = {
+      seq: seq,
+      subjectId: subjectId,
+      actionKey: actionKey,
+      phase: "pending",
+      label: opts.label ? String(opts.label) : "",
+      meta: opts.meta && typeof opts.meta === "object" ? opts.meta : ({}),
+      startedAt: Date.now()
+    }
+    store.pendingActions = nextPending
+
+    var settled = false
+    var procRef = null
+    var timeoutMs = (typeof opts.timeoutMs === "number" && opts.timeoutMs > 0)
+      ? opts.timeoutMs
+      : Math.max(50, store.actionTimeoutMs)
+
+    var timeoutTimer = Qt.createQmlObject('import QtQuick; Timer { repeat: false }', store)
+    timeoutTimer.interval = timeoutMs
+    store._clearActionTimer(mapKey)
+    store._actionTimers[mapKey] = timeoutTimer
+
+    timeoutTimer.triggered.connect(function() {
+      if (settled) return
+      settled = true
+      if (procRef) {
+        try {
+          procRef.running = false
+          procRef.destroy()
+        } catch (e) {}
+        procRef = null
+      }
+      store._removePendingAction(mapKey)
+      var timeoutErr = store.formatUiError(opts.timeoutError || "", "Request timed out. Please try again.")
+      store._reportActionFailure(subjectId, inlineScope, timeoutErr, opts)
+      if (typeof opts.onDone === "function") {
+        opts.onDone(false, timeoutErr, null)
+      }
+    })
+    timeoutTimer.start()
+
+    var tag = opts.tag ? String(opts.tag) : actionKey
+    var args = Array.isArray(opts.args) ? opts.args : []
+    var fallbackError = opts.fallbackError ? String(opts.fallbackError) : "Action failed"
+
+    procRef = store.runCliJson(tag, args, function(code, parsed) {
+      if (settled) return
+      settled = true
+      procRef = null
+      store._clearActionTimer(mapKey)
+
+      var ok = Boolean(code === 0 && parsed && parsed.ok === true)
+      if (ok) {
+        if (opts.holdUntilSnapshot === true) {
+          var holdMap = Helpers.cloneObj(store.pendingActions)
+          if (holdMap[mapKey] && holdMap[mapKey].seq === seq) {
+            holdMap[mapKey] = {
+              seq: seq,
+              subjectId: subjectId,
+              actionKey: actionKey,
+              phase: "confirmed",
+              label: opts.confirmedLabel ? String(opts.confirmedLabel) : (opts.label ? String(opts.label) : ""),
+              meta: opts.meta && typeof opts.meta === "object" ? opts.meta : ({}),
+              startedAt: holdMap[mapKey].startedAt
+            }
+            store.pendingActions = holdMap
+            var holdTimer = Qt.createQmlObject('import QtQuick; Timer { repeat: false }', store)
+            holdTimer.interval = Math.max(50, store.confirmedHoldMs)
+            store._actionTimers[mapKey] = holdTimer
+            holdTimer.triggered.connect(function() {
+              if (store.pendingActions && store.pendingActions[mapKey] && store.pendingActions[mapKey].seq === seq) {
+                store._removePendingAction(mapKey)
+              }
+            })
+            holdTimer.start()
+          }
+        } else {
+          store._removePendingAction(mapKey)
+        }
+
+        if (opts.reloadSnapshot !== false) {
+          store.snapshotReloadRequested()
+        }
+        if (opts.successToast && String(opts.successToast).trim() !== "") {
+          store.showToast(String(opts.successToast), "success", opts.toastSurface || "auto")
+        }
+        if (typeof opts.onDone === "function") {
+          opts.onDone(true, "", parsed)
+        }
+      } else {
+        store._removePendingAction(mapKey)
+        var errMsg = store.formatUiError(parsed && parsed.error ? parsed.error : "", fallbackError)
+        store._reportActionFailure(subjectId, inlineScope, errMsg, opts)
+        if (typeof opts.onDone === "function") {
+          opts.onDone(false, errMsg, parsed)
+        }
+      }
+    })
+    return true
   }
 
   function dispatchCliWithResult(tag, args, fallbackError, onResult) {
@@ -403,13 +686,42 @@ QtObject {
 
   // ------------------------------------------------ Daemon Command Dispatchers
   function openArtifact(subjectId, relativePath) {
-    if (!subjectId || !Helpers.isSafeRelativePath(relativePath)) return
-    store.dispatchCli(["open-artifact", subjectId, relativePath])
+    if (!subjectId) return
+    if (!Helpers.isSafeRelativePath(relativePath)) {
+      store.showToast("Invalid file path", "error", "auto")
+      return
+    }
+    var rel = String(relativePath)
+    var slashIdx = rel.lastIndexOf("/")
+    var baseName = slashIdx >= 0 ? rel.slice(slashIdx + 1) : rel
+    store.dispatchAction({
+      subjectId: subjectId,
+      actionKey: "open-artifact:" + rel,
+      tag: "open-artifact",
+      args: ["open-artifact", subjectId, rel],
+      label: "Opening...",
+      fallbackError: "Could not open " + baseName,
+      successToast: "Opened " + baseName,
+      reloadSnapshot: false
+    })
   }
 
   function openDiff(subjectId) {
-    if (!subjectId || !store.hasDiffCommand) return
-    store.dispatchCli(["open-diff", subjectId])
+    if (!subjectId) return
+    if (!store.hasDiffCommand) {
+      store.showToast("No diff tool configured in Settings", "error", "auto")
+      return
+    }
+    store.dispatchAction({
+      subjectId: subjectId,
+      actionKey: "open-diff",
+      tag: "open-diff",
+      args: ["open-diff", subjectId],
+      label: "Opening...",
+      fallbackError: "Could not open diff",
+      successToast: "Opened diff",
+      reloadSnapshot: false
+    })
   }
 
   function forkSubject(subjectId, targetInstanceId, targetProviderId) {
@@ -421,57 +733,153 @@ QtObject {
     if (targetProviderId && String(targetProviderId).trim() !== "") {
       args.push("--provider=" + String(targetProviderId).trim())
     }
-    store.dispatchCli(args)
+    store.dispatchAction({
+      subjectId: subjectId,
+      actionKey: "fork",
+      tag: "fork",
+      args: args,
+      label: "Forking...",
+      fallbackError: "Could not fork chat",
+      successToast: "Forked chat"
+    })
   }
 
   function dismissRemediation(subjectId, requestId) {
     if (!subjectId) return
+    var reqId = requestId && String(requestId).trim() !== "" ? String(requestId).trim() : ""
     var args = ["dismiss-remediation", String(subjectId)]
-    if (requestId && String(requestId).trim() !== "") {
-      args.push("--request-id=" + String(requestId).trim())
+    if (reqId !== "") {
+      args.push("--request-id=" + reqId)
     }
-    store.dispatchCli(args)
+    store.dispatchAction({
+      subjectId: subjectId,
+      actionKey: "dismiss-remediation:" + reqId,
+      tag: "dismiss-remediation",
+      args: args,
+      label: "Dismissing...",
+      fallbackError: "Could not dismiss notice",
+      holdUntilSnapshot: true
+    })
   }
 
   function acknowledgeSubject(subjectId) {
     if (!subjectId) return
-    store.dispatchCli(["acknowledge", subjectId])
+    store.dispatchAction({
+      subjectId: subjectId,
+      actionKey: "acknowledge",
+      tag: "acknowledge",
+      args: ["acknowledge", subjectId],
+      label: "Acknowledging...",
+      confirmedLabel: "Acknowledged",
+      fallbackError: "Could not acknowledge chat",
+      successToast: "Acknowledged",
+      holdUntilSnapshot: true
+    })
   }
 
-  function promptSubject(subjectId, text, deliveryMode) {
+  function promptSubject(subjectId, text, deliveryMode, onResult) {
     if (!subjectId || !text) return
-    store.clearDraft(subjectId)
+    var mode = (deliveryMode === "queue" || deliveryMode === "steer") ? deliveryMode : "send"
     var args = ["prompt", subjectId, text]
-    if (deliveryMode === "queue") {
+    if (mode === "queue") {
       args.push("--queue")
-    } else if (deliveryMode === "steer") {
+    } else if (mode === "steer") {
       args.push("--steer")
     }
-    store.dispatchCli(args)
+    var busyLabel = mode === "queue" ? "Queueing..." : (mode === "steer" ? "Steering..." : "Sending...")
+    var toastLabel = mode === "queue" ? "Queued follow-up" : (mode === "steer" ? "Steered chat" : "Sent")
+    store.dispatchAction({
+      subjectId: subjectId,
+      actionKey: "prompt",
+      tag: "prompt",
+      args: args,
+      label: busyLabel,
+      meta: { deliveryMode: mode },
+      inlineErrorScope: "prompt",
+      fallbackError: "Could not send message",
+      successToast: toastLabel,
+      onDone: function(ok, errMsg) {
+        if (ok) {
+          store.clearDraft(subjectId)
+        }
+        if (typeof onResult === "function") {
+          onResult(ok, errMsg)
+        }
+      }
+    })
   }
 
   function stopSubject(subjectId) {
     if (!subjectId) return
-    store.dispatchCli(["stop", subjectId])
+    store.dispatchAction({
+      subjectId: subjectId,
+      actionKey: "stop",
+      tag: "stop",
+      args: ["stop", subjectId],
+      label: "Stopping...",
+      confirmedLabel: "Stopping...",
+      fallbackError: "Could not stop chat",
+      successToast: "Stopping chat",
+      holdUntilSnapshot: true
+    })
   }
 
   function resumeSubject(subjectId, prompt, onResult) {
     if (!subjectId) return
-    if (prompt) store.clearDraft(subjectId)
     var args = ["resume", subjectId]
     if (prompt) args.push(prompt)
-    store.dispatchCliWithResult("resume", args, "Could not resume chat", onResult)
+    var hasCallback = typeof onResult === "function"
+    store.dispatchAction({
+      subjectId: subjectId,
+      actionKey: "resume",
+      tag: "resume",
+      args: args,
+      label: "Resuming...",
+      confirmedLabel: "Resuming...",
+      inlineErrorScope: hasCallback ? "" : "resume",
+      suppressErrorToast: hasCallback,
+      fallbackError: "Could not resume chat",
+      successToast: "Resumed chat",
+      holdUntilSnapshot: true,
+      onDone: function(ok, errMsg) {
+        if (ok && prompt) {
+          store.clearDraft(subjectId)
+        }
+        if (hasCallback) {
+          onResult(ok, errMsg)
+        }
+      }
+    })
   }
 
-  function approveSubject(subjectId, requestId, turnId, decision) {
+  function approveSubject(subjectId, requestId, turnId, decision, onResult) {
     if (!subjectId || !requestId) {
       console.warn("[CompanionClientStore] approveSubject missing required argument:", subjectId, requestId)
       return
     }
-    store.dispatchCli(["approve", subjectId, requestId, turnId || "", decision || "accept"])
+    var resolvedDecision = decision || "accept"
+    var isDecline = resolvedDecision === "decline" || resolvedDecision === "deny"
+    store.dispatchAction({
+      subjectId: subjectId,
+      actionKey: "approve:" + requestId,
+      tag: "approve",
+      args: ["approve", subjectId, requestId, turnId || "", resolvedDecision],
+      label: isDecline ? "Declining..." : "Approving...",
+      confirmedLabel: isDecline ? "Declined" : "Approved",
+      meta: { decision: resolvedDecision, requestId: requestId },
+      inlineErrorScope: "attention:" + requestId,
+      fallbackError: isDecline ? "Could not decline request" : "Could not approve request",
+      successToast: isDecline ? "Declined" : "Approved",
+      holdUntilSnapshot: true,
+      onDone: function(ok, errMsg) {
+        if (typeof onResult === "function") {
+          onResult(ok, errMsg)
+        }
+      }
+    })
   }
 
-  function answerSubject(subjectId, requestId, turnId, answer, questionId) {
+  function answerSubject(subjectId, requestId, turnId, answer, questionId, onResult) {
     if (!subjectId || !requestId || !answer) {
       console.warn("[CompanionClientStore] answerSubject missing required argument:", subjectId, requestId, answer)
       return
@@ -480,7 +888,24 @@ QtObject {
     if (questionId) {
       args.push("--question-id=" + questionId)
     }
-    store.dispatchCli(args)
+    store.dispatchAction({
+      subjectId: subjectId,
+      actionKey: "answer:" + requestId,
+      tag: "answer",
+      args: args,
+      label: "Sending answer...",
+      confirmedLabel: "Answer sent",
+      meta: { answer: answer, requestId: requestId },
+      inlineErrorScope: "attention:" + requestId,
+      fallbackError: "Could not send answer",
+      successToast: "Answer sent",
+      holdUntilSnapshot: true,
+      onDone: function(ok, errMsg) {
+        if (typeof onResult === "function") {
+          onResult(ok, errMsg)
+        }
+      }
+    })
   }
 
   function startThread(workspace, prompt) {
@@ -491,7 +916,15 @@ QtObject {
     if (prompt && prompt.trim() !== "") {
       args.push("--prompt=" + prompt.trim())
     }
-    store.dispatchCli(args)
+    store.dispatchAction({
+      subjectId: "global",
+      actionKey: "start",
+      tag: "start",
+      args: args,
+      label: "Launching...",
+      fallbackError: "Could not start chat",
+      successToast: "Started new chat"
+    })
   }
 
   function startNewChat(options, onResult) {
@@ -521,7 +954,22 @@ QtObject {
       if (prompt !== "") args.push("--prompt=" + prompt)
     }
 
-    store.dispatchCliWithResult("start", args, "Could not start chat", onResult)
+    var hasCallback = typeof onResult === "function"
+    store.dispatchAction({
+      subjectId: "global",
+      actionKey: "start",
+      tag: "start",
+      args: args,
+      label: "Launching...",
+      suppressErrorToast: hasCallback,
+      fallbackError: "Could not start chat",
+      successToast: "Started new chat",
+      onDone: function(ok, errMsg) {
+        if (hasCallback) {
+          onResult(ok, errMsg)
+        }
+      }
+    })
   }
 
   function generateAvatarPack(options, onResult) {

@@ -240,36 +240,22 @@ FocusScope {
               { id: "settings", label: "⚙ Settings" }
             ]
 
-            Rectangle {
+            CompanionButton {
               required property var modelData
               readonly property bool isActive: root.effectiveTab === modelData.id
               width: Math.floor((dockedTabBar.width - Commons.Style.space(14)) / 3)
-              height: dockedTabBar.height - Commons.Style.space(6)
-              radius: Commons.Style.cornerRadius > 0
+              buttonHeight: dockedTabBar.height - Commons.Style.space(6)
+              buttonRadius: Commons.Style.cornerRadius > 0
                 ? Math.max(Commons.Style.space(2), Commons.Style.cornerRadius - Commons.Style.space(2))
                 : Commons.Style.space(4)
-              color: isActive
-                ? Commons.Util.alpha(Commons.Color.accent, 0.22)
-                : Commons.Util.alpha(Commons.Color.background, 0.0)
-              border.width: isActive ? 1 : 0
-              border.color: Commons.Color.accent
-
-              Text {
-                anchors.centerIn: parent
-                text: modelData.label
-                color: isActive ? Commons.Color.accent : Commons.Color.muted
-                font.family: root.uiFont
-                font.pixelSize: Commons.Style.font.caption
-                font.bold: isActive
-                elide: Text.ElideRight
-              }
-
-              MouseArea {
-                objectName: "tabMouseArea_" + modelData.id
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.selectTab(modelData.id)
-              }
+              variant: isActive ? "subtle" : "ghost"
+              active: isActive
+              text: modelData.label
+              uiFont: root.uiFont
+              bold: isActive
+              elideMode: Text.ElideRight
+              mouseAreaObjectName: "tabMouseArea_" + modelData.id
+              onClicked: root.selectTab(modelData.id)
             }
           }
         }
@@ -317,4 +303,26 @@ FocusScope {
     }
   }
 
+  // Non-layout-shifting latest-wins overlay toast pill
+  CompanionToast {
+    id: trayToast
+    objectName: "trayToast"
+    z: 200
+    anchors.bottom: parent.bottom
+    anchors.horizontalCenter: parent.horizontalCenter
+    anchors.bottomMargin: Commons.Style.space(6)
+    maxWidth: Math.max(Commons.Style.space(180), root.width - Commons.Style.space(16))
+    uiFont: root.uiFont
+    mouseAreaObjectName: "trayToastMouseArea"
+    toastData: {
+      var t = root.effectiveController && root.effectiveController.activeToast ? root.effectiveController.activeToast : null
+      if (!t || t.surface === "pet") return null
+      return t
+    }
+    onDismissRequested: {
+      if (root.effectiveController && typeof root.effectiveController.dismissToast === "function") {
+        root.effectiveController.dismissToast()
+      }
+    }
+  }
 }

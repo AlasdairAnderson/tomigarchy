@@ -38,9 +38,10 @@ Column {
     }
   }
 
-  component MenuRow: Rectangle {
+  component MenuRow: CompanionInteractiveSurface {
     id: rowItem
     property string label: ""
+    property string busyText: ""
     property bool checkable: false
     property bool checked: false
     property bool selected: false
@@ -50,12 +51,21 @@ Column {
     property string mouseObjectName: ""
     signal triggered()
 
+    readonly property string displayLabel: (rowItem.busy && rowItem.busyText !== "") ? rowItem.busyText : rowItem.label
+
+    mouseAreaObjectName: rowItem.mouseObjectName
+    onClicked: rowItem.triggered()
+
     width: parent ? parent.width : menuRoot.width
     height: visible ? rowItem.rowHeight : 0
     radius: menuRoot.itemRadius
-    color: rowMouse.containsMouse
-      ? Commons.Util.alpha((rowItem.accentTone || rowItem.selected) ? Commons.Color.accent : Commons.Color.foreground, 0.12)
-      : (rowItem.selected ? Commons.Util.alpha(Commons.Color.accent, 0.1) : Commons.Util.alpha(Commons.Color.background, 0.0))
+    color: rowItem.pressed
+      ? Commons.Util.alpha((rowItem.accentTone || rowItem.selected) ? Commons.Color.accent : Commons.Color.foreground, 0.22)
+      : (rowItem.hovered
+        ? Commons.Util.alpha((rowItem.accentTone || rowItem.selected) ? Commons.Color.accent : Commons.Color.foreground, 0.12)
+        : (rowItem.selected ? Commons.Util.alpha(Commons.Color.accent, 0.1) : Commons.Util.alpha(Commons.Color.background, 0.0)))
+    border.width: rowItem.showFocusRing ? 2 : 0
+    border.color: Commons.Color.accent
 
     Row {
       anchors.fill: parent
@@ -82,7 +92,7 @@ Column {
             - (rowItem.checkable ? (Commons.Style.space(14) + parent.spacing) : 0)
             - (trailingLabel.visible ? (trailingLabel.implicitWidth + parent.spacing) : 0)
         )
-        text: rowItem.label
+        text: rowItem.displayLabel
         color: (rowItem.accentTone || rowItem.selected) ? Commons.Color.accent : Commons.Color.foreground
         font.family: menuRoot.uiFont
         font.pixelSize: Commons.Style.font.caption
@@ -100,15 +110,6 @@ Column {
         font.pixelSize: Commons.Style.font.caption
         anchors.verticalCenter: parent.verticalCenter
       }
-    }
-
-    MouseArea {
-      id: rowMouse
-      objectName: rowItem.mouseObjectName
-      anchors.fill: parent
-      hoverEnabled: true
-      cursorShape: Qt.PointingHandCursor
-      onClicked: rowItem.triggered()
     }
   }
 
@@ -148,7 +149,15 @@ Column {
     label: "Lock Position"
     checkable: true
     checked: menuRoot.petLocked
-    onTriggered: menuRoot.closeAndRun(function(c) { c.togglePetLocked() })
+    onTriggered: {
+      var nextLocked = !menuRoot.petLocked
+      menuRoot.closeAndRun(function(c) {
+        c.togglePetLocked()
+        if (menuRoot.detached && typeof c.showToast === "function") {
+          c.showToast(nextLocked ? "Position locked" : "Position unlocked", "info", "pet")
+        }
+      })
+    }
   }
 
   // 4. Move to Next Monitor (visible when Detached on multi-monitor setups)
@@ -220,7 +229,13 @@ Column {
           onTriggered: {
             if (packOption.packId !== "") {
               var idToSelect = packOption.packId
-              menuRoot.closeAndRun(function(c) { c.selectAvatarPack(idToSelect) })
+              var labelName = packOption.packName || idToSelect
+              menuRoot.closeAndRun(function(c) {
+                c.selectAvatarPack(idToSelect)
+                if (menuRoot.detached && typeof c.showToast === "function") {
+                  c.showToast("Switched avatar to " + labelName, "success", "pet")
+                }
+              })
             } else {
               menuRoot.closeMenu()
             }
@@ -240,7 +255,12 @@ Column {
     checked: menuRoot.soundEnabled
     onTriggered: {
       var nextEnabled = !menuRoot.soundEnabled
-      menuRoot.closeAndRun(function(c) { c.setSoundEnabled(nextEnabled) })
+      menuRoot.closeAndRun(function(c) {
+        c.setSoundEnabled(nextEnabled)
+        if (menuRoot.detached && typeof c.showToast === "function") {
+          c.showToast(nextEnabled ? "Attention chime enabled" : "Attention chime muted", "info", "pet")
+        }
+      })
     }
   }
 

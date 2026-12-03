@@ -224,92 +224,54 @@ Item {
               readonly property string targetInstanceId: modelData.instanceId || modelData.providerId || ""
               readonly property string targetProviderId: modelData.providerId || "codex"
 
-              Rectangle {
+              CompanionButton {
                 visible: provCard.canSignIn
-                height: Commons.Style.space(22)
-                width: signInText.implicitWidth + Commons.Style.space(12)
-                radius: Commons.Style.space(4)
-                color: Commons.Color.accent
-
-                Text {
-                  id: signInText
-                  anchors.centerIn: parent
-                  text: "Sign In"
-                  color: Commons.Color.background
-                  font.family: root.uiFont
-                  font.pixelSize: Commons.Style.font.caption
-                  font.bold: true
-                }
-
-                MouseArea {
-                  anchors.fill: parent
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: {
-                    if (root.controller && typeof root.controller.authLogin === "function") {
-                      root.controller.authLogin(providerActionsRow.targetInstanceId, providerActionsRow.targetProviderId)
-                    }
+                text: "Sign In"
+                variant: "accent"
+                compact: true
+                buttonHeight: Commons.Style.space(22)
+                horizontalPadding: Commons.Style.space(12)
+                buttonRadius: Commons.Style.space(4)
+                uiFont: root.uiFont
+                onClicked: {
+                  if (root.controller && typeof root.controller.authLogin === "function") {
+                    root.controller.authLogin(providerActionsRow.targetInstanceId, providerActionsRow.targetProviderId)
                   }
                 }
               }
 
-              Rectangle {
-                height: Commons.Style.space(22)
-                width: switchModeText.implicitWidth + Commons.Style.space(12)
-                radius: Commons.Style.space(4)
-                color: Commons.Util.alpha(Commons.Color.foreground, 0.12)
-                border.width: 1
-                border.color: Commons.Util.alpha(Commons.Color.foreground, 0.2)
-
-                Text {
-                  id: switchModeText
-                  anchors.centerIn: parent
-                  text: modelData.setupMode === "managed" ? "Use Existing CLI" : "Use Managed Auth"
-                  color: Commons.Color.foreground
-                  font.family: root.uiFont
-                  font.pixelSize: Commons.Style.font.caption
-                }
-
-                MouseArea {
-                  anchors.fill: parent
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: {
-                    if (root.controller && typeof root.controller.configureProvider === "function") {
-                      root.controller.configureProvider(
-                        modelData.setupMode === "managed" ? "existing" : "managed",
-                        providerActionsRow.targetInstanceId,
-                        providerActionsRow.targetProviderId
-                      )
-                    }
+              CompanionButton {
+                text: modelData.setupMode === "managed" ? "Use Existing CLI" : "Use Managed Auth"
+                variant: "subtle"
+                bold: false
+                compact: true
+                buttonHeight: Commons.Style.space(22)
+                horizontalPadding: Commons.Style.space(12)
+                buttonRadius: Commons.Style.space(4)
+                uiFont: root.uiFont
+                onClicked: {
+                  if (root.controller && typeof root.controller.configureProvider === "function") {
+                    root.controller.configureProvider(
+                      modelData.setupMode === "managed" ? "existing" : "managed",
+                      providerActionsRow.targetInstanceId,
+                      providerActionsRow.targetProviderId
+                    )
                   }
                 }
               }
 
-              Rectangle {
+              CompanionButton {
                 visible: provCard.canSignOut
-                height: Commons.Style.space(22)
-                width: logoutText.implicitWidth + Commons.Style.space(12)
-                radius: Commons.Style.space(4)
-                color: Commons.Util.alpha(Commons.Color.urgent, 0.15)
-                border.width: 1
-                border.color: Commons.Color.urgent
-
-                Text {
-                  id: logoutText
-                  anchors.centerIn: parent
-                  text: "Sign Out"
-                  color: Commons.Color.urgent
-                  font.family: root.uiFont
-                  font.pixelSize: Commons.Style.font.caption
-                  font.bold: true
-                }
-
-                MouseArea {
-                  anchors.fill: parent
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: {
-                    if (root.controller && typeof root.controller.authLogout === "function") {
-                      root.controller.authLogout(providerActionsRow.targetInstanceId, providerActionsRow.targetProviderId)
-                    }
+                text: "Sign Out"
+                variant: "urgent"
+                compact: true
+                buttonHeight: Commons.Style.space(22)
+                horizontalPadding: Commons.Style.space(12)
+                buttonRadius: Commons.Style.space(4)
+                uiFont: root.uiFont
+                onClicked: {
+                  if (root.controller && typeof root.controller.authLogout === "function") {
+                    root.controller.authLogout(providerActionsRow.targetInstanceId, providerActionsRow.targetProviderId)
                   }
                 }
               }
@@ -344,11 +306,37 @@ Item {
         width: parent.width
         implicitHeight: soundRowContent.implicitHeight + Commons.Style.space(14)
         radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(6)
-        color: Commons.Util.alpha(Commons.Color.foreground, 0.04)
-        border.width: 1
-        border.color: root.soundEnabled
-          ? Commons.Util.alpha(Commons.Color.accent, 0.45)
-          : Commons.Util.alpha(Commons.Color.foreground, 0.1)
+        activeFocusOnTab: true
+        color: soundToggleMouse.pressed
+          ? Commons.Util.alpha(Commons.Color.foreground, 0.12)
+          : (soundToggleMouse.containsMouse
+            ? Commons.Util.alpha(Commons.Color.foreground, 0.08)
+            : Commons.Util.alpha(Commons.Color.foreground, 0.04))
+        border.width: soundToggleRow.activeFocus ? 2 : 1
+        border.color: soundToggleRow.activeFocus
+          ? Commons.Color.accent
+          : (soundToggleMouse.containsMouse
+            ? (root.soundEnabled ? Commons.Color.accent : Commons.Util.alpha(Commons.Color.foreground, 0.24))
+            : (root.soundEnabled
+              ? Commons.Util.alpha(Commons.Color.accent, 0.45)
+              : Commons.Util.alpha(Commons.Color.foreground, 0.1)))
+
+        Behavior on color {
+          ColorAnimation { duration: 100 }
+        }
+        Behavior on border.color {
+          ColorAnimation { duration: 100 }
+        }
+
+        function toggleSound() {
+          if (root.controller && typeof root.controller.setSoundEnabled === "function") {
+            root.controller.setSoundEnabled(!root.soundEnabled)
+          }
+        }
+
+        Keys.onReturnPressed: function(event) { soundToggleRow.toggleSound(); event.accepted = true }
+        Keys.onEnterPressed: function(event) { soundToggleRow.toggleSound(); event.accepted = true }
+        Keys.onSpacePressed: function(event) { soundToggleRow.toggleSound(); event.accepted = true }
 
         Row {
           id: soundRowContent
@@ -407,8 +395,10 @@ Item {
         }
 
         MouseArea {
+          id: soundToggleMouse
           objectName: "soundToggleMouseArea"
           anchors.fill: parent
+          hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
           onClicked: {
             if (root.controller && typeof root.controller.setSoundEnabled === "function") {

@@ -452,16 +452,39 @@ Rectangle {
 
       // Seed from Current Omarchy Theme Palette Toggle
       Rectangle {
+        id: themePaletteToggleCard
         width: parent.width
         implicitHeight: themeToggleRow.implicitHeight + Commons.Style.space(12)
         radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
-        color: root.seedFromOmarchyTheme
-          ? Commons.Util.alpha(Commons.Color.accent, 0.14)
-          : Commons.Util.alpha(Commons.Color.foreground, 0.05)
-        border.width: 1
-        border.color: root.seedFromOmarchyTheme
+        activeFocusOnTab: true
+        color: themePaletteToggleMouse.pressed
+          ? Commons.Util.alpha(root.seedFromOmarchyTheme ? Commons.Color.accent : Commons.Color.foreground, 0.22)
+          : (themePaletteToggleMouse.containsMouse
+            ? (root.seedFromOmarchyTheme
+              ? Commons.Util.alpha(Commons.Color.accent, 0.2)
+              : Commons.Util.alpha(Commons.Color.foreground, 0.1))
+            : (root.seedFromOmarchyTheme
+              ? Commons.Util.alpha(Commons.Color.accent, 0.14)
+              : Commons.Util.alpha(Commons.Color.foreground, 0.05)))
+        border.width: themePaletteToggleCard.activeFocus ? 2 : 1
+        border.color: themePaletteToggleCard.activeFocus
           ? Commons.Color.accent
-          : Commons.Util.alpha(Commons.Color.foreground, 0.12)
+          : (themePaletteToggleMouse.containsMouse
+            ? (root.seedFromOmarchyTheme ? Commons.Color.accent : Commons.Util.alpha(Commons.Color.foreground, 0.26))
+            : (root.seedFromOmarchyTheme
+              ? Commons.Color.accent
+              : Commons.Util.alpha(Commons.Color.foreground, 0.12)))
+
+        Behavior on color {
+          ColorAnimation { duration: 100 }
+        }
+        Behavior on border.color {
+          ColorAnimation { duration: 100 }
+        }
+
+        Keys.onReturnPressed: function(event) { root.seedFromOmarchyTheme = !root.seedFromOmarchyTheme; event.accepted = true }
+        Keys.onEnterPressed: function(event) { root.seedFromOmarchyTheme = !root.seedFromOmarchyTheme; event.accepted = true }
+        Keys.onSpacePressed: function(event) { root.seedFromOmarchyTheme = !root.seedFromOmarchyTheme; event.accepted = true }
 
         Row {
           id: themeToggleRow
@@ -556,8 +579,10 @@ Rectangle {
         }
 
         MouseArea {
+          id: themePaletteToggleMouse
           objectName: "avatarThemePaletteToggleMouseArea"
           anchors.fill: parent
+          hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
           onClicked: root.seedFromOmarchyTheme = !root.seedFromOmarchyTheme
         }

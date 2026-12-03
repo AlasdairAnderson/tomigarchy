@@ -170,39 +170,19 @@ Rectangle {
     }
   }
 
-  component SelectablePill: Rectangle {
+  component SelectablePill: CompanionButton {
     id: pill
     property bool selected: false
     property string labelText: ""
-    property string mouseAreaObjectName: ""
-    signal clicked()
 
-    implicitWidth: pillText.implicitWidth + Commons.Style.space(10)
-    radius: Commons.Style.space(4)
-    color: selected
-      ? Commons.Util.alpha(Commons.Color.accent, 0.22)
-      : Commons.Util.alpha(Commons.Color.foreground, 0.06)
-    border.width: 1
-    border.color: selected
-      ? Commons.Color.accent
-      : Commons.Util.alpha(Commons.Color.foreground, 0.14)
-
-    Text {
-      id: pillText
-      anchors.centerIn: parent
-      text: pill.labelText
-      color: pill.selected ? Commons.Color.accent : Commons.Color.foreground
-      font.family: root.uiFont
-      font.pixelSize: Commons.Style.font.caption
-      font.bold: pill.selected
-    }
-
-    MouseArea {
-      objectName: pill.mouseAreaObjectName
-      anchors.fill: parent
-      cursorShape: Qt.PointingHandCursor
-      onClicked: pill.clicked()
-    }
+    text: pill.labelText
+    variant: "subtle"
+    active: pill.selected
+    bold: pill.selected
+    compact: true
+    horizontalPadding: Commons.Style.space(10)
+    buttonRadius: Commons.Style.space(4)
+    uiFont: root.uiFont
   }
 
   Column {
@@ -338,34 +318,22 @@ Rectangle {
         onSubmitted: root.submitNewChat()
       }
 
-      Rectangle {
+      CompanionButton {
         id: launchBtn
         objectName: "newChatLaunchButton"
+        mouseAreaObjectName: "newChatLaunchMouseArea"
         readonly property bool blankPromptEmpty: root.newChatMode === "blank" && newChatPromptInput.text.trim() === ""
-        width: launchText.implicitWidth + Commons.Style.space(16)
-        height: Commons.Style.space(26)
-        radius: Commons.Style.space(4)
-        color: (blankPromptEmpty || root.launchingNewChat)
-          ? Commons.Util.alpha(Commons.Color.accent, 0.35)
-          : Commons.Color.accent
-
-        Text {
-          id: launchText
-          anchors.centerIn: parent
-          text: root.launchingNewChat ? "Launching..." : "Launch"
-          color: Commons.Color.background
-          font.family: root.uiFont
-          font.pixelSize: Commons.Style.font.caption
-          font.bold: true
-        }
-
-        MouseArea {
-          objectName: "newChatLaunchMouseArea"
-          anchors.fill: parent
-          enabled: !root.launchingNewChat
-          cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-          onClicked: root.submitNewChat()
-        }
+        text: "Launch"
+        busy: root.launchingNewChat
+        busyText: "Launching..."
+        variant: "accent"
+        compact: true
+        buttonHeight: Commons.Style.space(26)
+        horizontalPadding: Commons.Style.space(16)
+        buttonRadius: Commons.Style.space(4)
+        opacity: (blankPromptEmpty || root.launchingNewChat) ? 0.5 : 1.0
+        uiFont: root.uiFont
+        onClicked: root.submitNewChat()
       }
     }
 
@@ -501,40 +469,23 @@ Rectangle {
               }
             }
 
-            Rectangle {
+            CompanionButton {
               id: resumeHistBtn
               anchors.verticalCenter: parent.verticalCenter
-              height: Commons.Style.space(22)
-              width: resumeHistTxt.implicitWidth + Commons.Style.space(12)
-              radius: Commons.Style.space(4)
-              color: historicalRow.resumable
-                ? Commons.Util.alpha(Commons.Color.accent, 0.2)
-                : Commons.Util.alpha(Commons.Color.foreground, 0.06)
-              border.width: 1
-              border.color: historicalRow.resumable
-                ? Commons.Color.accent
-                : Commons.Util.alpha(Commons.Color.foreground, 0.16)
-              opacity: historicalRow.resumable ? 1.0 : 0.55
-
-              Text {
-                id: resumeHistTxt
-                anchors.centerIn: parent
-                text: historicalRow.isResuming
-                  ? "Resuming..."
-                  : (historicalRow.resumable ? "Resume" : "Unavailable")
-                color: historicalRow.resumable ? Commons.Color.accent : Commons.Color.muted
-                font.family: root.uiFont
-                font.pixelSize: Commons.Style.font.caption
-                font.bold: historicalRow.resumable
-              }
-
-              MouseArea {
-                objectName: "resumeHistoricalMouseArea_" + historicalRow.index
-                anchors.fill: parent
-                enabled: historicalRow.resumable && root.resumingHistoricalId === ""
-                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                onClicked: root.resumeHistoricalChat(historicalRow.modelData.id, historicalRow.resumable)
-              }
+              mouseAreaObjectName: "resumeHistoricalMouseArea_" + historicalRow.index
+              text: historicalRow.resumable ? "Resume" : "Unavailable"
+              busy: historicalRow.isResuming
+              busyText: "Resuming..."
+              disabled: !historicalRow.resumable || (root.resumingHistoricalId !== "" && !historicalRow.isResuming)
+              variant: "subtle"
+              active: historicalRow.resumable
+              bold: historicalRow.resumable
+              compact: true
+              buttonHeight: Commons.Style.space(22)
+              horizontalPadding: Commons.Style.space(12)
+              buttonRadius: Commons.Style.space(4)
+              uiFont: root.uiFont
+              onClicked: root.resumeHistoricalChat(historicalRow.modelData.id, historicalRow.resumable)
             }
           }
         }

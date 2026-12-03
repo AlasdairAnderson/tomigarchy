@@ -1,7 +1,8 @@
 import QtQuick
 import qs.Commons as Commons
+import "AvatarLoader.js" as Helpers
 
-Row {
+Column {
   id: root
 
   property var controller: null
@@ -9,47 +10,74 @@ Row {
   property bool showPlaceholder: false
   property string uiFont: Commons.Style.font.family
 
-  visible: !!(root.subject && root.subject.capabilities !== undefined && root.subject.capabilities.indexOf("prompt") !== -1)
-  spacing: Commons.Style.space(6)
+  readonly property string subjectId: root.subject && root.subject.id ? String(root.subject.id) : ""
+  readonly property bool isRunning: Boolean(root.subject && root.subject.execution === "running")
+  readonly property var pendingMap: root.controller && root.controller.pendingActions ? root.controller.pendingActions : ({})
+  readonly property var promptPending: Helpers.findPendingAction(root.pendingMap, root.subjectId, "prompt")
+  readonly property var inlineErrorsMap: root.controller && root.controller.inlineErrors ? root.controller.inlineErrors : ({})
+  readonly property string inlineErrorText: Helpers.findInlineError(root.inlineErrorsMap, root.subjectId, "prompt")
 
-  CompanionTextInput {
-    id: promptInput
-    width: parent.width - sendBtn.width - Commons.Style.space(6)
-    uiFont: root.uiFont
-    backgroundAlpha: 0.5
-    showPlaceholder: root.showPlaceholder
-    placeholder: root.subject && root.subject.execution === "running" ? "Steer active turn..." : "Send a message..."
-    onSubmitted: function(value) {
-      var trimmed = String(value || "").trim()
-      if (trimmed !== "" && root.subject && root.controller && typeof root.controller.promptSubject === "function") {
-        root.controller.promptSubject(root.subject.id, trimmed)
-        promptInput.clear()
-      }
-    }
+  visible: !!(root.subject && root.subject.capabilities !== undefined && root.subject.capabilities.indexOf("prompt") !== -1)
+  spacing: Commons.Style.space(4)
+
+  Text {
+    objectName: "promptComposerInlineError"
+    visible: root.inlineErrorText !== ""
+    width: parent.width
+    text: root.inlineErrorText
+    color: Commons.Color.urgent
+    font.family: root.uiFont
+    font.pixelSize: Commons.Style.font.caption
+    wrapMode: Text.WordWrap
   }
 
-  Rectangle {
-    id: sendBtn
-    height: Commons.Style.space(26)
-    width: sendText.implicitWidth + Commons.Style.space(12)
-    radius: Commons.Style.space(4)
-    color: Commons.Util.alpha(Commons.Color.accent, 0.25)
-    border.width: 1
-    border.color: Commons.Color.accent
+  Row {
+    width: parent.width
+    spacing: Commons.Style.space(6)
 
-    Text {
-      id: sendText
-      anchors.centerIn: parent
-      text: root.subject && root.subject.execution === "running" ? "Steer" : "Send"
-      color: Commons.Color.accent
-      font.family: root.uiFont
-      font.pixelSize: Commons.Style.font.caption
-      font.bold: true
+    CompanionTextInput {
+      id: promptInput
+      width: parent.width - sendBtn.width - Commons.Style.space(6)
+      enabled: root.promptPending === null
+      opacity: root.promptPending === null ? 1.0 : 0.65
+      uiFont: root.uiFont
+      backgroundAlpha: 0.5
+      showPlaceholder: root.showPlaceholder
+      highlightOnFocus: true
+      placeholder: root.isRunning ? "Steer active turn..." : "Send a message..."
+      onTextEdited: {
+        if (root.subjectId && root.controller && typeof root.controller.clearInlineError === "function") {
+          root.controller.clearInlineError(root.subjectId, "prompt")
+        }
+      }
+      onSubmitted: function(value) {
+        if (root.promptPending !== null) return
+        var trimmed = String(value || "").trim()
+        if (trimmed !== "" && root.subject && root.controller && typeof root.controller.promptSubject === "function") {
+          sendBtn.flashPressed()
+          root.controller.promptSubject(root.subject.id, trimmed, root.isRunning ? "steer" : undefined, function(ok) {
+            if (ok) {
+              promptInput.clear()
+            }
+          })
+        }
+      }
     }
 
-    MouseArea {
-      anchors.fill: parent
-      cursorShape: Qt.PointingHandCursor
+    CompanionButton {
+      id: sendBtn
+      text: root.isRunning ? "Steer" : "Send"
+      busy: root.promptPending !== null
+      busyText: root.promptPending && root.promptPending.label
+        ? root.promptPending.label
+        : (root.isRunning ? "Steering..." : "Sending...")
+      variant: "subtle"
+      active: true
+      compact: true
+      buttonHeight: Commons.Style.space(26)
+      horizontalPadding: Commons.Style.space(12)
+      buttonRadius: Commons.Style.space(4)
+      uiFont: root.uiFont
       onClicked: promptInput.triggerSubmit()
     }
   }

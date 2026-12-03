@@ -683,6 +683,7 @@ PanelWindow {
   mask: Region {
     Region { item: petItem }
     Region { item: petWindow.bubblesVisible ? speechBubbleStack : null }
+    Region { item: petAnchoredToast.visible ? petAnchoredToast : null }
     Region { item: petWindow.overlayOpen ? overlayCard : null }
     Region { item: petWindow.contextMenuOpen ? contextMenuCard : null }
     Region { item: (petWindow.overlayOpen || petWindow.contextMenuOpen) ? dismissArea : null }
@@ -757,7 +758,7 @@ PanelWindow {
       hoverEnabled: true
       cursorShape: petWindow.petLocked
         ? Qt.PointingHandCursor
-        : (drag.active ? Qt.ClosedHandCursor : Qt.PointingHandCursor)
+        : ((drag.active || petWindow.isDraggingPet) ? Qt.ClosedHandCursor : Qt.OpenHandCursor)
       acceptedButtons: Qt.LeftButton | Qt.RightButton
 
       drag.target: petWindow.petLocked ? null : petItem
@@ -1054,6 +1055,44 @@ PanelWindow {
       screenCount: petWindow.effectiveScreenCount
       uiFont: petWindow.uiFont
       onCloseRequested: petWindow.contextMenuOpen = false
+    }
+  }
+
+  // -------------------------------------- Closed-Card Pet-Anchored Toast Pill
+  CompanionToast {
+    id: petAnchoredToast
+    objectName: "petAnchoredToast"
+    mouseAreaObjectName: "petAnchoredToastMouseArea"
+    z: 30
+    uiFont: petWindow.uiFont
+    maxWidth: Math.min(Commons.Style.space(280), Math.max(Commons.Style.space(180), petWindow.smartViewportRect.right - petWindow.smartViewportRect.left))
+    toastData: {
+      if (petWindow.overlayOpen || !petWindow.controller || !petWindow.controller.activeToast) return null
+      var t = petWindow.controller.activeToast
+      return t
+    }
+    x: Math.max(
+      petWindow.smartViewportRect.left,
+      Math.min(
+        Math.max(petWindow.smartViewportRect.left, petWindow.smartViewportRect.right - width),
+        petItem.x + petItem.width / 2 - width / 2
+      )
+    )
+    y: {
+      var topAnchorY = petWindow.bubblesVisible ? speechBubbleStack.y : petItem.y
+      var aboveY = topAnchorY - height - Commons.Style.space(8)
+      if (aboveY >= petWindow.smartViewportRect.top) {
+        return aboveY
+      }
+      return Math.min(
+        Math.max(petWindow.smartViewportRect.top, petWindow.smartViewportRect.bottom - height),
+        petItem.y + petItem.height + Commons.Style.space(8)
+      )
+    }
+    onDismissRequested: {
+      if (petWindow.controller && typeof petWindow.controller.dismissToast === "function") {
+        petWindow.controller.dismissToast()
+      }
     }
   }
 }

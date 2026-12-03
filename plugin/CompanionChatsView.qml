@@ -204,101 +204,57 @@ Item {
         spacing: Commons.Style.space(6)
 
         // + New Chat Launcher
-        Rectangle {
+        CompanionButton {
           id: newChatBtn
           objectName: "newChatButton"
-          height: Commons.Style.space(22)
-          width: Math.min(parent.width, newChatText.implicitWidth + Commons.Style.space(12))
-          radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
-          color: root.newThreadDrawerOpen
-            ? Commons.Util.alpha(Commons.Color.accent, 0.2)
-            : Commons.Util.alpha(Commons.Color.foreground, 0.08)
-          border.width: 1
-          border.color: root.newThreadDrawerOpen
-            ? Commons.Color.accent
-            : Commons.Util.alpha(Commons.Color.foreground, 0.15)
-
-          Text {
-            id: newChatText
-            anchors.centerIn: parent
-            text: root.newThreadDrawerOpen ? "Hide" : "+ New Chat"
-            color: root.newThreadDrawerOpen ? Commons.Color.accent : Commons.Color.foreground
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.caption
-            font.bold: true
-          }
-
-          MouseArea {
-            objectName: "newChatMouseArea"
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.setNewThreadDrawerOpen(!root.newThreadDrawerOpen)
-          }
+          mouseAreaObjectName: "newChatMouseArea"
+          text: root.newThreadDrawerOpen ? "Hide" : "+ New Chat"
+          variant: "subtle"
+          active: root.newThreadDrawerOpen
+          compact: true
+          buttonHeight: Commons.Style.space(22)
+          horizontalPadding: Commons.Style.space(12)
+          buttonRadius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
+          width: Math.min(parent.width, implicitWidth)
+          uiFont: root.uiFont
+          onClicked: root.setNewThreadDrawerOpen(!root.newThreadDrawerOpen)
         }
 
         // Search / Filter Toggle Button (also triggered by '/')
-        Rectangle {
+        CompanionButton {
           id: searchToggleBtn
           objectName: "chatSearchToggleButton"
-          height: Commons.Style.space(22)
-          width: searchToggleText.implicitWidth + Commons.Style.space(12)
-          radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
-          color: root.searchBarVisible
-            ? Commons.Util.alpha(Commons.Color.accent, 0.2)
-            : Commons.Util.alpha(Commons.Color.foreground, 0.08)
-          border.width: 1
-          border.color: root.searchBarVisible
-            ? Commons.Color.accent
-            : Commons.Util.alpha(Commons.Color.foreground, 0.15)
-
-          Text {
-            id: searchToggleText
-            anchors.centerIn: parent
-            text: "Filter /"
-            color: root.searchBarVisible ? Commons.Color.accent : Commons.Color.foreground
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.caption
-            font.bold: root.searchBarVisible
-          }
-
-          MouseArea {
-            objectName: "chatSearchToggleMouseArea"
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.toggleSearchBar()
-          }
+          mouseAreaObjectName: "chatSearchToggleMouseArea"
+          text: "Filter /"
+          variant: "subtle"
+          active: root.searchBarVisible
+          bold: root.searchBarVisible
+          compact: true
+          buttonHeight: Commons.Style.space(22)
+          horizontalPadding: Commons.Style.space(12)
+          buttonRadius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
+          uiFont: root.uiFont
+          onClicked: root.toggleSearchBar()
         }
 
         // Multi-monitor Screen Switcher (Detached only, multi-monitor)
-        Rectangle {
+        CompanionButton {
           id: screenSwitchBtn
           objectName: "detachedScreenSwitchButton"
           visible: root.detached && Quickshell.screens && Quickshell.screens.length > 1
-          height: Commons.Style.space(22)
-          width: Math.min(parent.width, screenSwitchText.implicitWidth + Commons.Style.space(12))
-          radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
-          color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
-          border.width: 1
-          border.color: Commons.Util.alpha(Commons.Color.foreground, 0.18)
-
-          Text {
-            id: screenSwitchText
-            anchors.centerIn: parent
-            width: Math.min(implicitWidth, parent.width - Commons.Style.space(12))
-            text: "Screen: " + (root.controller && root.controller.petScreen && root.controller.petScreen.name ? root.controller.petScreen.name : "Display")
-            color: Commons.Color.foreground
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.caption
-            elide: Text.ElideRight
-          }
-
-          MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: {
-              if (root.controller && typeof root.controller.cyclePetScreen === "function") {
-                root.controller.cyclePetScreen()
-              }
+          text: "Screen: " + (root.controller && root.controller.petScreen && root.controller.petScreen.name ? root.controller.petScreen.name : "Display")
+          variant: "subtle"
+          bold: false
+          compact: true
+          elideMode: Text.ElideRight
+          buttonHeight: Commons.Style.space(22)
+          horizontalPadding: Commons.Style.space(12)
+          buttonRadius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
+          width: Math.min(parent.width, implicitWidth)
+          uiFont: root.uiFont
+          onClicked: {
+            if (root.controller && typeof root.controller.cyclePetScreen === "function") {
+              root.controller.cyclePetScreen()
             }
           }
         }
@@ -323,9 +279,17 @@ Item {
       width: parent.width
       implicitHeight: alertRow.implicitHeight + Commons.Style.space(12)
       radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(6)
-      color: Commons.Util.alpha(Commons.Color.urgent, 0.14)
+      color: providerAlertMouse.pressed
+        ? Commons.Util.alpha(Commons.Color.urgent, 0.28)
+        : (providerAlertMouse.containsMouse
+          ? Commons.Util.alpha(Commons.Color.urgent, 0.2)
+          : Commons.Util.alpha(Commons.Color.urgent, 0.14))
       border.width: 1
       border.color: Commons.Color.urgent
+
+      Behavior on color {
+        ColorAnimation { duration: 100 }
+      }
 
       Row {
         id: alertRow
@@ -357,8 +321,10 @@ Item {
       }
 
       MouseArea {
+        id: providerAlertMouse
         objectName: "providerAlertMouseArea"
         anchors.fill: parent
+        hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
         onClicked: root.openSettingsRequested()
       }
@@ -409,33 +375,21 @@ Item {
           }
         }
 
-        Rectangle {
+        CompanionButton {
           id: clearFilterBtn
           objectName: "clearFilterButton"
           visible: root.searchQuery.trim() !== ""
-          height: Commons.Style.space(26)
+          text: "✕"
+          variant: "subtle"
+          compact: true
+          buttonHeight: Commons.Style.space(26)
           width: Commons.Style.space(26)
-          radius: Commons.Style.space(4)
-          color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
-          border.width: 1
-          border.color: Commons.Util.alpha(Commons.Color.foreground, 0.18)
-
-          Text {
-            anchors.centerIn: parent
-            text: "✕"
-            color: Commons.Color.foreground
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.caption
-            font.bold: true
-          }
-
-          MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: {
-              root.searchQuery = ""
-              chatSearchInput.clear()
-            }
+          horizontalPadding: 0
+          buttonRadius: Commons.Style.space(4)
+          uiFont: root.uiFont
+          onClicked: {
+            root.searchQuery = ""
+            chatSearchInput.clear()
           }
         }
       }
@@ -458,72 +412,43 @@ Item {
             { id: "workspace", label: "By Workspace", btnName: "groupModeWorkspaceBtn", mouseName: "groupModeWorkspaceMouseArea" }
           ]
 
-          Rectangle {
+          CompanionButton {
             id: groupModePill
             required property var modelData
             readonly property bool selected: root.groupMode === modelData.id
             objectName: modelData.btnName
-            height: Commons.Style.space(20)
-            width: groupModePillTxt.implicitWidth + Commons.Style.space(12)
-            radius: Commons.Style.space(4)
-            color: groupModePill.selected
-              ? Commons.Util.alpha(Commons.Color.accent, 0.22)
-              : Commons.Util.alpha(Commons.Color.foreground, 0.06)
-            border.width: 1
-            border.color: groupModePill.selected
-              ? Commons.Color.accent
-              : Commons.Util.alpha(Commons.Color.foreground, 0.14)
-
-            Text {
-              id: groupModePillTxt
-              anchors.centerIn: parent
-              text: groupModePill.modelData.label
-              color: groupModePill.selected ? Commons.Color.accent : Commons.Color.muted
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-              font.bold: groupModePill.selected
-            }
-
-            MouseArea {
-              objectName: groupModePill.modelData.mouseName
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
-              onClicked: root.setGroupMode(groupModePill.modelData.id)
-            }
+            mouseAreaObjectName: modelData.mouseName
+            text: modelData.label
+            variant: "subtle"
+            active: groupModePill.selected
+            bold: groupModePill.selected
+            compact: true
+            buttonHeight: Commons.Style.space(20)
+            horizontalPadding: Commons.Style.space(12)
+            buttonRadius: Commons.Style.space(4)
+            uiFont: root.uiFont
+            onClicked: root.setGroupMode(groupModePill.modelData.id)
           }
         }
 
-        Rectangle {
+        CompanionButton {
           id: filterHistoryLinkBtn
           objectName: "filterHistoryLinkButton"
-          height: Commons.Style.space(20)
-          width: filterHistoryLinkTxt.implicitWidth + Commons.Style.space(10)
-          radius: Commons.Style.space(4)
-          color: Commons.Util.alpha(Commons.Color.foreground, 0.06)
-          border.width: 1
-          border.color: Commons.Util.alpha(Commons.Color.foreground, 0.14)
-
-          Text {
-            id: filterHistoryLinkTxt
-            anchors.centerIn: parent
-            text: "History ↗"
-            color: Commons.Color.accent
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.caption
-            font.bold: true
-          }
-
-          MouseArea {
-            objectName: "filterHistoryLinkMouseArea"
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: {
-              if (typeof newThreadDrawer.openHistoricalSearch === "function") {
-                newThreadDrawer.openHistoricalSearch(root.searchQuery)
-              }
-              if (!root.newThreadDrawerOpen) {
-                root.setNewThreadDrawerOpen(true)
-              }
+          mouseAreaObjectName: "filterHistoryLinkMouseArea"
+          text: "History ↗"
+          variant: "subtle"
+          active: true
+          compact: true
+          buttonHeight: Commons.Style.space(20)
+          horizontalPadding: Commons.Style.space(10)
+          buttonRadius: Commons.Style.space(4)
+          uiFont: root.uiFont
+          onClicked: {
+            if (typeof newThreadDrawer.openHistoricalSearch === "function") {
+              newThreadDrawer.openHistoricalSearch(root.searchQuery)
+            }
+            if (!root.newThreadDrawerOpen) {
+              root.setNewThreadDrawerOpen(true)
             }
           }
         }
@@ -616,13 +541,32 @@ Item {
             width: parent.width
             implicitHeight: cardContent.implicitHeight + (subjectCard.expanded ? Commons.Style.space(14) : Commons.Style.space(10))
             radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(8)
-            color: subjectCard.expanded
-              ? Commons.Util.alpha(subjectCard.urgencyAccentColor, 0.07)
-              : Commons.Util.alpha(Commons.Color.foreground, 0.04)
+            color: cardOpenMouseArea.pressed
+              ? (subjectCard.expanded
+                ? Commons.Util.alpha(subjectCard.urgencyAccentColor, 0.16)
+                : Commons.Util.alpha(Commons.Color.foreground, 0.12))
+              : (cardOpenMouseArea.containsMouse
+                ? (subjectCard.expanded
+                  ? Commons.Util.alpha(subjectCard.urgencyAccentColor, 0.12)
+                  : Commons.Util.alpha(Commons.Color.foreground, 0.08))
+                : (subjectCard.expanded
+                  ? Commons.Util.alpha(subjectCard.urgencyAccentColor, 0.07)
+                  : Commons.Util.alpha(Commons.Color.foreground, 0.04)))
             border.width: 1
-            border.color: subjectCard.expanded
-              ? Commons.Util.alpha(subjectCard.urgencyAccentColor, 0.4)
-              : Commons.Util.alpha(Commons.Color.foreground, 0.08)
+            border.color: cardOpenMouseArea.containsMouse
+              ? (subjectCard.expanded
+                ? Commons.Util.alpha(subjectCard.urgencyAccentColor, 0.65)
+                : Commons.Util.alpha(Commons.Color.foreground, 0.2))
+              : (subjectCard.expanded
+                ? Commons.Util.alpha(subjectCard.urgencyAccentColor, 0.4)
+                : Commons.Util.alpha(Commons.Color.foreground, 0.08))
+
+            Behavior on color {
+              ColorAnimation { duration: 100 }
+            }
+            Behavior on border.color {
+              ColorAnimation { duration: 100 }
+            }
 
             function openContextMenu() {
               root.openChatMenu(subjectCard.modelData, subjectCard)
@@ -633,6 +577,7 @@ Item {
               id: cardOpenMouseArea
               objectName: "chatCardOpenMouseArea"
               anchors.fill: parent
+              hoverEnabled: true
               acceptedButtons: Qt.LeftButton | Qt.RightButton
               cursorShape: Qt.PointingHandCursor
               onClicked: function(mouse) {

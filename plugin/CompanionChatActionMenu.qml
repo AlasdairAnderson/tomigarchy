@@ -61,9 +61,20 @@ Item {
       root.closeMenu()
       return
     }
+    if (actionId === "resume") {
+      if (root.controller && typeof root.controller.resumeSubject === "function") {
+        var ctrl = root.controller
+        ctrl.resumeSubject(sid, "", function(ok, errMsg) {
+          if (!ok && typeof ctrl.showToast === "function") {
+            ctrl.showToast(errMsg || "Could not resume chat", "error", "auto")
+          }
+        })
+      }
+      root.closeMenu()
+      return
+    }
     var methodByAction = {
       stop: "stopSubject",
-      resume: "resumeSubject",
       acknowledge: "acknowledgeSubject"
     }
     var methodName = methodByAction[actionId]
@@ -103,9 +114,15 @@ Item {
     width: parent ? parent.width : 0
     height: Commons.Style.space(26)
     radius: Commons.Style.space(4)
-    color: rowMouse.containsMouse
-      ? Commons.Util.alpha(menuRow.destructive ? Commons.Color.urgent : Commons.Color.accent, 0.16)
-      : Commons.Util.alpha(Commons.Color.background, 0.0)
+    color: rowMouse.pressed
+      ? Commons.Util.alpha(menuRow.destructive ? Commons.Color.urgent : Commons.Color.accent, 0.26)
+      : (rowMouse.containsMouse
+        ? Commons.Util.alpha(menuRow.destructive ? Commons.Color.urgent : Commons.Color.accent, 0.16)
+        : Commons.Util.alpha(Commons.Color.background, 0.0))
+
+    Behavior on color {
+      ColorAnimation { duration: 100 }
+    }
 
     Row {
       anchors.fill: parent
@@ -231,9 +248,15 @@ Item {
                 width: parent.width - Commons.Style.space(10)
                 height: Commons.Style.space(24)
                 radius: Commons.Style.space(4)
-                color: forkTargetMouse.containsMouse
-                  ? Commons.Util.alpha(Commons.Color.accent, 0.18)
-                  : Commons.Util.alpha(Commons.Color.foreground, 0.05)
+                color: forkTargetMouse.pressed
+                  ? Commons.Util.alpha(Commons.Color.accent, 0.28)
+                  : (forkTargetMouse.containsMouse
+                    ? Commons.Util.alpha(Commons.Color.accent, 0.18)
+                    : Commons.Util.alpha(Commons.Color.foreground, 0.05))
+
+                Behavior on color {
+                  ColorAnimation { duration: 100 }
+                }
 
                 Text {
                   anchors.verticalCenter: parent.verticalCenter
