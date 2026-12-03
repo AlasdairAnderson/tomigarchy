@@ -275,8 +275,9 @@ ShellRoot {
     if (findByObjectName(dockedCompactActions, "surfaceToggleButton")) {
       fail("Surface detach/dock control must not live in compactHeaderActions toolbar");
     }
-    if (visibleSurfaceToggle.x + visibleSurfaceToggle.width > dockedHeroItem.width + 1) {
-      fail("Surface detach/dock control must fit within dockedHero width");
+    var toggleRightInHero = visibleSurfaceToggle.mapToItem(dockedHeroItem, visibleSurfaceToggle.width, 0).x;
+    if (toggleRightInHero > dockedHeroItem.width + 1) {
+      fail("Surface detach/dock control must fit within dockedHero width (right=" + toggleRightInHero + " > " + dockedHeroItem.width + ")");
     }
 
     // Switch to Avatars tab via click

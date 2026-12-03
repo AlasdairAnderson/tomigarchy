@@ -276,7 +276,7 @@ FocusScope {
               variant: isActive ? "subtle" : "ghost"
               active: isActive
               iconText: modelData.icon
-              iconPixelSize: Commons.Style.font.iconSmall || Commons.Style.font.bodySmall
+              iconPixelSize: Commons.Style.font.iconSmall || Commons.Style.font.bodySmall || Commons.Style.font.caption
               text: modelData.label
               uiFont: root.uiFont
               bold: isActive

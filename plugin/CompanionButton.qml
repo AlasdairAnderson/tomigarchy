@@ -125,7 +125,7 @@ CompanionInteractiveSurface {
       id: labelText
       visible: root.displayText !== ""
       width: root.elideMode !== Text.ElideNone
-        ? Math.min(implicitWidth, Math.max(0, root.width - Commons.Style.space(8) - root.iconWidthWithSpacing))
+        ? Math.min(implicitWidth, Math.max(0, root.width - root.horizontalPadding - root.iconWidthWithSpacing))
         : implicitWidth
       text: root.displayText
       textFormat: Text.PlainText
