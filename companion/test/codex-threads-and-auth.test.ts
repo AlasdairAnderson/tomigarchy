@@ -10,11 +10,16 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import {
   createCompanion,
+  createDaemonSocketServer,
   CompanionCommandError,
   extractProviderAuthUrl,
   formatSubjectKey,
+  handleDaemonRequest,
+  isValidDirectory,
   mapServerProviderToCompanionStatus,
   mapThreadShellToObservation,
+  parseApprovalDecision,
+  resolveAndValidateWorkspaceDirectory,
   resolveWorkspacePath,
   validateWorkspaceDirectory,
   T3_ENGINE_SOURCE_ID,
@@ -23,19 +28,8 @@ import {
   type SubjectKey,
 } from "../src/index.ts";
 import {
-  createDaemonSocketServer,
-  decodeAnswerRequest,
-  decodeApproveRequest,
-  decodePromptRequest,
-  decodeProviderTarget,
-  decodeResumeRequest,
-  decodeStartRequest,
-  isValidDirectory,
-  parseApprovalDecision,
   parseAuthCliArgs,
-  parseSocketSubjectKey,
   requireCliSubjectId,
-  resolveAndValidateWorkspaceDirectory,
 } from "../src/cli.ts";
 
 const tempDirs: string[] = [];
@@ -1307,20 +1301,20 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     expect(invalidCheck.ok).toBe(false);
   });
 
-  it("parses socket subject key and validates CLI subject ID helper", () => {
-    expect(parseSocketSubjectKey({})).toBeNull();
-    expect(parseSocketSubjectKey({ subjectId: "invalid" })).toBeNull();
-
-    const validId = "env-local:agent-thread:codex:codex-instance:thread-123";
-    const parsed = parseSocketSubjectKey({ subjectId: validId });
-    expect(parsed).toEqual({
-      environmentId: "env-local",
-      kind: "agent-thread",
-      providerId: "codex",
-      providerInstanceId: "codex-instance",
-      nativeId: "thread-123",
+  it("validates socket subject keys through handleDaemonRequest and CLI subject ID helper", async () => {
+    const stubCompanion = createCompanion();
+    expect(await handleDaemonRequest(stubCompanion, { command: "acknowledge" })).toEqual({
+      ok: false,
+      error: "invalid_subject_id",
+    });
+    expect(
+      await handleDaemonRequest(stubCompanion, { command: "acknowledge", subjectId: "invalid" }),
+    ).toEqual({
+      ok: false,
+      error: "invalid_subject_id",
     });
 
+    const validId = "env-local:agent-thread:codex:codex-instance:thread-123";
     expect(requireCliSubjectId(validId, "Usage...")).toBe(validId);
   });
 
@@ -1434,83 +1428,164 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     expect(obs!.capabilities).toContain("prompt");
   });
 
-  it("decodes and validates daemon socket request payloads using centralized helpers", async () => {
+  it("decodes and validates daemon socket request payloads through handleDaemonRequest", async () => {
     const validSubjectId = "env-local:agent-thread:codex:codex%3Adefault:thread-10";
+    const companion = createCompanion();
+    const seen: Array<{ type: string; payload: unknown }> = [];
+    companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
+      approve: async (input) => {
+        seen.push({ type: "approve", payload: input });
+      },
+      answer: async (input) => {
+        seen.push({ type: "answer", payload: input });
+      },
+      prompt: async (subjectKey, text, options) => {
+        seen.push({ type: "prompt", payload: { subjectKey, text, deliveryMode: options?.deliveryMode } });
+      },
+      resume: async (input) => {
+        seen.push({ type: "resume", payload: input });
+      },
+    });
+    companion.ingestSourceSnapshot({
+      sourceId: T3_ENGINE_SOURCE_ID,
+      epoch: 1,
+      sequence: 1,
+      subjects: [
+        {
+          key: {
+            environmentId: "env-local",
+            kind: "agent-thread",
+            providerId: "codex",
+            providerInstanceId: "codex:default",
+            nativeId: "thread-10",
+          },
+          coverage: "managed",
+          freshness: "current",
+          execution: "running",
+          currentTurnId: "turn-1",
+          attention: [
+            {
+              requestId: "req-1",
+              turnId: "turn-1",
+              kind: "approval",
+              summary: "Approve command",
+              live: true,
+            },
+            {
+              requestId: "req-2",
+              turnId: "turn-1",
+              kind: "answer",
+              summary: "Choose DB",
+              questionId: "q-db",
+              live: true,
+            },
+          ],
+          capabilities: ["approve", "answer", "prompt", "resume"],
+          title: "Protocol test chat",
+        },
+      ],
+    });
 
-    // 1. decodeApproveRequest enforces valid decision
-    const approveReq = decodeApproveRequest({
-      subjectId: validSubjectId,
+    // 1. approve enforces valid decision
+    expect(
+      await handleDaemonRequest(companion, {
+        command: "approve",
+        subjectId: validSubjectId,
+        turnId: "turn-1",
+        requestId: "req-1",
+        decision: "accept",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(seen.pop()?.payload).toMatchObject({
+      decision: "accept",
       turnId: "turn-1",
       requestId: "req-1",
-      decision: "accept",
     });
-    expect(approveReq.decision).toBe("accept");
-    expect(approveReq.turnId).toBe("turn-1");
-    expect(approveReq.requestId).toBe("req-1");
 
-    expect(() =>
-      decodeApproveRequest({
+    expect(
+      await handleDaemonRequest(companion, {
+        command: "approve",
         subjectId: validSubjectId,
         turnId: "turn-1",
         requestId: "req-1",
         decision: "invalid_choice",
       }),
-    ).toThrow("invalid_decision");
+    ).toEqual({ ok: false, error: "invalid_decision" });
 
-    // 2. decodeAnswerRequest normalizes answers map
-    const answerReq = decodeAnswerRequest({
-      subjectId: validSubjectId,
-      turnId: "turn-1",
-      requestId: "req-2",
-      answer: "my-response",
+    // 2. answer normalizes answers map
+    expect(
+      await handleDaemonRequest(companion, {
+        command: "answer",
+        subjectId: validSubjectId,
+        turnId: "turn-1",
+        requestId: "req-2",
+        answer: "my-response",
+        questionId: "q-db",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(seen.pop()?.payload).toMatchObject({
+      text: "my-response",
       questionId: "q-db",
+      answers: { "q-db": "my-response" },
     });
-    expect(answerReq.text).toBe("my-response");
-    expect(answerReq.questionId).toBe("q-db");
-    expect(answerReq.answers).toEqual({ "q-db": "my-response" });
 
-    // 3. decodePromptRequest and decodeResumeRequest
-    const promptReq = decodePromptRequest({
-      subjectId: validSubjectId,
-      text: "hello world",
-    });
-    expect(promptReq.text).toBe("hello world");
-    expect(promptReq.deliveryMode).toBeUndefined();
+    // 3. prompt deliveryMode validation and resume
+    expect(
+      await handleDaemonRequest(companion, {
+        command: "prompt",
+        subjectId: validSubjectId,
+        text: "hello world",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(seen.pop()?.payload).toMatchObject({ text: "hello world" });
 
-    const promptSteerReq = decodePromptRequest({
-      subjectId: validSubjectId,
-      text: "steer prompt",
-      deliveryMode: "steer",
-    });
-    expect(promptSteerReq.deliveryMode).toBe("steer");
+    expect(
+      await handleDaemonRequest(companion, {
+        command: "prompt",
+        subjectId: validSubjectId,
+        text: "steer prompt",
+        deliveryMode: "steer",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(seen.pop()?.payload).toMatchObject({ deliveryMode: "steer" });
 
-    const promptQueueReq = decodePromptRequest({
-      subjectId: validSubjectId,
-      text: "queue prompt",
-      deliveryMode: "queue",
-    });
-    expect(promptQueueReq.deliveryMode).toBe("queue");
+    expect(
+      await handleDaemonRequest(companion, {
+        command: "prompt",
+        subjectId: validSubjectId,
+        text: "queue prompt",
+        deliveryMode: "queue",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(seen.pop()?.payload).toMatchObject({ deliveryMode: "queue" });
 
-    expect(() =>
-      decodePromptRequest({
+    expect(
+      await handleDaemonRequest(companion, {
+        command: "prompt",
         subjectId: validSubjectId,
         text: "invalid mode",
-        deliveryMode: "invalid" as any,
+        deliveryMode: "invalid",
       }),
-    ).toThrow("invalid_delivery_mode");
+    ).toEqual({ ok: false, error: "invalid_delivery_mode" });
 
-    const ignoredModeAliasReq = decodePromptRequest({
-      subjectId: validSubjectId,
-      text: "no mode alias",
-      mode: "steer",
-    });
-    expect(ignoredModeAliasReq.deliveryMode).toBeUndefined();
+    expect(
+      await handleDaemonRequest(companion, {
+        command: "prompt",
+        subjectId: validSubjectId,
+        text: "no mode alias",
+        mode: "steer",
+      }),
+    ).toMatchObject({ ok: true });
+    expect((seen.pop()?.payload as any)?.deliveryMode).toBeUndefined();
 
-    const resumeReq = decodeResumeRequest({
-      subjectId: validSubjectId,
-      prompt: "continue task",
-    });
-    expect(resumeReq.prompt).toBe("continue task");
+    expect(
+      await handleDaemonRequest(companion, {
+        command: "resume",
+        subjectId: validSubjectId,
+        prompt: "continue task",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(seen.pop()?.payload).toMatchObject({ prompt: "continue task" });
   });
 
   it("represents individual provider instances in snapshot with instanceId, status kinds, authMethod, and rateLimitResetAt", async () => {
@@ -1904,13 +1979,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     expect(extractProviderAuthUrl(null)).toBeUndefined();
   });
 
-  it("decodes socket ProviderTarget payloads and parses CLI auth arguments regardless of flag order", () => {
-    expect(decodeProviderTarget({})).toEqual({ providerId: "codex" });
-    expect("instanceId" in decodeProviderTarget({})).toBe(false);
-    expect(decodeProviderTarget({ providerId: "  claudeAgent ", instanceId: " claude-work " })).toEqual({
-      providerId: "claudeAgent",
-      instanceId: "claude-work",
-    });
+  it("parses CLI auth arguments regardless of flag order", () => {
 
     expect(
       parseAuthCliArgs("setup", ["--provider=claudeAgent", "--instance=claude-work", "managed"]),
@@ -2236,7 +2305,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       expect(mutationCalls.at(-1)).toEqual({ operation: "remove", instanceId: "claude-work" });
       await expect(run("provider", "create", "missing-driver")).rejects.toMatchObject({ code: 1 });
     } finally {
-      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      await new Promise<void>((resolve, reject) => server.close((error?: Error) => error ? reject(error) : resolve()));
       await companion.dispose();
     }
   });

@@ -9,7 +9,6 @@ import {
   buildAvatarGenerationPrompt,
   createCompanion,
   createDaemonSocketServer,
-  decodeAvatarGenerateRequest,
   deriveAvatarPackId,
   discoverAvatarPacks,
   parseAvatarGenerateCliArgs,
@@ -211,17 +210,17 @@ describe("Tomigarchy Avatar Builder, presets, studio workspace provisioning, and
   });
 
   it("constructs structured builder prompts with preset constraints and optional Omarchy theme palette", () => {
-    const req = decodeAvatarGenerateRequest({
+    const req = {
       prompt: "Neon space cat with headset",
       displayName: "Space Cat",
-      preset: "hd-illustrated",
+      preset: "hd-illustrated" as const,
       seedFromOmarchyTheme: true,
       themePalette: {
         background: "#0f172a",
         accent: "#38bdf8",
         urgent: "#f43f5e",
       },
-    });
+    };
     const spec = resolveAvatarBuilderSpec(req);
     const prompt = buildAvatarGenerationPrompt({
       request: req,

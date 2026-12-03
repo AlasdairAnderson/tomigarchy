@@ -8,9 +8,8 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import {
   createCompanion,
   createDaemonSocketServer,
-  decodeSearchHistoricalRequest,
-  decodeStartRequest,
   formatSubjectKey,
+  handleDaemonRequest,
   resolveDefaultScratchWorkspaceDir,
   sendSocketCommand,
   startCompanionRuntime,
@@ -617,17 +616,19 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
     expect(diskSnapshot).not.toContain(scratchDir);
     expect(diskSnapshot).not.toContain("secret-token-999");
 
-    // Validation guards
-    expect(() => decodeStartRequest({ mode: "invalid-mode", prompt: "hi" })).toThrow("invalid_start_mode");
-    expect(() => decodeSearchHistoricalRequest({ limit: -5 })).toThrow("invalid_limit");
-    expect(decodeStartRequest({ mode: "blank", prompt: "hi" })).toEqual({
-      mode: "blank",
-      prompt: "hi",
-    });
-    expect(decodeStartRequest({ mode: "same-as-last", prompt: "hi" })).toEqual({
-      mode: "same-as-last",
-      prompt: "hi",
-    });
+    // Validation guards through the daemon protocol seam
+    expect(
+      await handleDaemonRequest(companion, { command: "start", mode: "invalid-mode", prompt: "hi" }),
+    ).toEqual({ ok: false, error: "invalid_start_mode" });
+    expect(
+      await handleDaemonRequest(companion, { command: "searchHistorical", limit: -5 }),
+    ).toEqual({ ok: false, error: "invalid_limit" });
+    expect(
+      (await handleDaemonRequest(companion, { command: "start", mode: "blank", prompt: "hi" })).ok,
+    ).toBe(true);
+    expect(
+      (await handleDaemonRequest(companion, { command: "start", mode: "same-as-last", prompt: "hi" })).ok,
+    ).toBe(true);
   });
 
   it("provisions and reuses the Scratch project and Same-as-last config against a live headless T3 engine", async () => {
