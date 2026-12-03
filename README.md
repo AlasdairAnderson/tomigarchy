@@ -89,6 +89,11 @@ Run the automated installer script:
 
 # Or install everything above, enable the Omarchy bar widget, and enable/start the background service
 ./install-omarchy-plugin.sh --enable
+
+# Upgrading an existing install automatically restarts an active companion service and reloads
+# a live Omarchy shell so QML updates take effect immediately (use --no-restart-shell to skip
+# the shell restart, or --reload / --restart-shell to force it)
+./install-omarchy-plugin.sh --install --no-restart-shell
 ```
 
 Check installation status:
