@@ -72,18 +72,69 @@ echo "  ✓ Unified CLI entrypoint responds to help and canonical commands"
 echo "  ✓ Plugin uninstaller cleanly removes all registered components including avatar assets"
 
 # 2.5 Test --enable and --disable on a fresh home (with stateful sandboxed mocks, never touching host bus)
-run_isolated_installer() {
+PYTHON3_BIN="$(command -v python3)"
+
+run_installer_in_env() {
   local target_home="$1"
-  local mock_bin="$2"
+  local target_path="$2"
   shift 2
-  env -u DBUS_SESSION_BUS_ADDRESS \
+  env \
     HOME="$target_home" \
     XDG_CONFIG_HOME="$target_home/.config" \
     XDG_DATA_HOME="$target_home/.local/share" \
     XDG_STATE_HOME="$target_home/.local/state" \
     XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
-    PATH="$mock_bin:$PATH" \
+    PATH="$target_path" \
+    "$@"
+}
+
+run_installer_in_pty() {
+  local target_home="$1"
+  local target_path="$2"
+  shift 2
+  run_installer_in_env "$target_home" "$target_path" \
+    "$PYTHON3_BIN" -c 'import pty, sys; st = pty.spawn(sys.argv[1:]); sys.exit((st >> 8) if (st & 0xff) == 0 else 1)' \
+    "$@"
+}
+
+run_isolated_installer() {
+  local target_home="$1"
+  local mock_bin="$2"
+  shift 2
+  run_installer_in_env "$target_home" "$mock_bin:$PATH" \
+    env -u DBUS_SESSION_BUS_ADDRESS -u TOMIGARCHY_SANDBOX -u CI -u WAYLAND_DISPLAY -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE \
     "$REPO_DIR/install-omarchy-plugin.sh" "$@"
+}
+
+write_stateful_systemctl_mock() {
+  local mock_bin="$1"
+  local log_file="$2"
+  local state_file="$3"
+  cat > "$mock_bin/systemctl" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$log_file"
+case "\$*" in
+  "--user show-environment"|"--user is-system-running"|"--user daemon-reload")
+    exit 0
+    ;;
+  "--user enable --now tomigarchy-companion.service"|"--user restart tomigarchy-companion.service")
+    touch "$state_file"
+    exit 0
+    ;;
+  "--user disable --now tomigarchy-companion.service")
+    rm -f "$state_file"
+    exit 0
+    ;;
+  "--user is-active --quiet tomigarchy-companion.service")
+    [[ -f "$state_file" ]]
+    exit \$?
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+EOF
+  chmod +x "$mock_bin/systemctl"
 }
 
 write_plugin_mocks() {
@@ -111,35 +162,7 @@ SYSTEMCTL_STATE="$SANDBOX_DIR/fresh-service-active"
 PLUGIN_LOG="$SANDBOX_DIR/fresh-plugin-cmds.log"
 mkdir -p "$FRESH_HOME/.local/bin" "$FRESH_MOCK_BIN"
 
-cat > "$FRESH_MOCK_BIN/systemctl" <<EOF
-#!/usr/bin/env bash
-printf '%s\n' "\$*" >> "$SYSTEMCTL_LOG"
-case "\$*" in
-  "--user show-environment"|"--user is-system-running")
-    exit 0
-    ;;
-  "--user daemon-reload")
-    exit 0
-    ;;
-  "--user enable --now tomigarchy-companion.service")
-    touch "$SYSTEMCTL_STATE"
-    exit 0
-    ;;
-  "--user disable --now tomigarchy-companion.service")
-    rm -f "$SYSTEMCTL_STATE"
-    exit 0
-    ;;
-  "--user is-active --quiet tomigarchy-companion.service")
-    [[ -f "$SYSTEMCTL_STATE" ]]
-    exit \$?
-    ;;
-  *)
-    exit 0
-    ;;
-esac
-EOF
-chmod +x "$FRESH_MOCK_BIN/systemctl"
-
+write_stateful_systemctl_mock "$FRESH_MOCK_BIN" "$SYSTEMCTL_LOG" "$SYSTEMCTL_STATE"
 write_plugin_mocks "$FRESH_MOCK_BIN" "$PLUGIN_LOG"
 
 run_isolated_installer "$FRESH_HOME" "$FRESH_MOCK_BIN" --enable
@@ -200,6 +223,187 @@ if grep -q "disable --now" "$NOSYS_LOG"; then
   exit 1
 fi
 echo "  ✓ --enable installs, enables widget, and starts service (and --disable mirrors it cleanly)"
+
+# 2.6 Test upgrade QML shell reload, active service restart, and sandbox/headless/non-interactive guards
+UPGRADE_HOME="$SANDBOX_DIR/upgrade-home"
+UPGRADE_MOCK_BIN="$SANDBOX_DIR/upgrade-mock-bin"
+UPGRADE_SYS_LOG="$SANDBOX_DIR/upgrade-systemctl.log"
+UPGRADE_SYS_STATE="$SANDBOX_DIR/upgrade-service-active"
+UPGRADE_SHELL_LOG="$SANDBOX_DIR/upgrade-shell.log"
+UPGRADE_RESTART_LOG="$SANDBOX_DIR/upgrade-restart.log"
+UPGRADE_PLUGIN_LOG="$SANDBOX_DIR/upgrade-plugin.log"
+mkdir -p "$UPGRADE_HOME/.local/bin" "$UPGRADE_MOCK_BIN"
+
+write_stateful_systemctl_mock "$UPGRADE_MOCK_BIN" "$UPGRADE_SYS_LOG" "$UPGRADE_SYS_STATE"
+
+cat > "$UPGRADE_MOCK_BIN/omarchy-shell" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$UPGRADE_SHELL_LOG"
+case "\$*" in
+  "shell ping"|"shell rescanPlugins")
+    exit 0
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+EOF
+chmod +x "$UPGRADE_MOCK_BIN/omarchy-shell"
+
+write_mock_restart_shell() {
+  cat > "$UPGRADE_MOCK_BIN/omarchy-restart-shell" <<EOF
+#!/usr/bin/env bash
+printf 'restarted\n' >> "$UPGRADE_RESTART_LOG"
+exit 0
+EOF
+  chmod +x "$UPGRADE_MOCK_BIN/omarchy-restart-shell"
+}
+
+write_mock_restart_shell
+write_plugin_mocks "$UPGRADE_MOCK_BIN" "$UPGRADE_PLUGIN_LOG"
+
+SAFE_UPGRADE_PATH="$UPGRADE_MOCK_BIN:$PATH"
+
+run_live_mock_installer() {
+  local target_home="$1"
+  local target_path="$2"
+  shift 2
+  run_installer_in_pty "$target_home" "$target_path" \
+    env -u DBUS_SESSION_BUS_ADDRESS -u TOMIGARCHY_SANDBOX -u CI WAYLAND_DISPLAY="wayland-mock" \
+    "$REPO_DIR/install-omarchy-plugin.sh" "$@"
+}
+
+# 2.6a Fresh install in live interactive session: rescans plugins, does NOT restart shell or inactive service
+run_live_mock_installer "$UPGRADE_HOME" "$SAFE_UPGRADE_PATH" --install >/dev/null
+grep -qx "shell rescanPlugins" "$UPGRADE_SHELL_LOG" || { echo "FAIL: fresh install did not trigger rescanPlugins"; cat "$UPGRADE_SHELL_LOG" 2>/dev/null || true; exit 1; }
+[[ ! -s "$UPGRADE_RESTART_LOG" ]] || { echo "FAIL: fresh install should not restart Omarchy shell"; cat "$UPGRADE_RESTART_LOG"; exit 1; }
+if grep -q -- "--user restart tomigarchy-companion.service" "$UPGRADE_SYS_LOG"; then
+  echo "FAIL: fresh install should not restart inactive companion service"
+  cat "$UPGRADE_SYS_LOG"
+  exit 1
+fi
+
+# 2.6b Upgrade in live interactive session with active service: restarts active service AND restarts Omarchy shell
+: > "$UPGRADE_SYS_LOG"
+: > "$UPGRADE_SHELL_LOG"
+: > "$UPGRADE_RESTART_LOG"
+touch "$UPGRADE_SYS_STATE"
+
+run_live_mock_installer "$UPGRADE_HOME" "$SAFE_UPGRADE_PATH" --install >/dev/null
+grep -qx -- "--user daemon-reload" "$UPGRADE_SYS_LOG" || { echo "FAIL: upgrade did not reload systemd"; cat "$UPGRADE_SYS_LOG"; exit 1; }
+grep -qx -- "--user restart tomigarchy-companion.service" "$UPGRADE_SYS_LOG" || { echo "FAIL: upgrade did not restart active companion service"; cat "$UPGRADE_SYS_LOG"; exit 1; }
+grep -qx "restarted" "$UPGRADE_RESTART_LOG" || { echo "FAIL: upgrade did not invoke omarchy-restart-shell"; cat "$UPGRADE_RESTART_LOG" 2>/dev/null || true; exit 1; }
+
+# 2.6c Upgrade with --no-restart-shell: restarts active service, skips shell restart, rescans + hints
+: > "$UPGRADE_SYS_LOG"
+: > "$UPGRADE_SHELL_LOG"
+: > "$UPGRADE_RESTART_LOG"
+
+NO_RESTART_OUT=$(run_live_mock_installer "$UPGRADE_HOME" "$SAFE_UPGRADE_PATH" --install --no-restart-shell)
+grep -qx -- "--user restart tomigarchy-companion.service" "$UPGRADE_SYS_LOG" || { echo "FAIL: --no-restart-shell upgrade did not restart active service"; exit 1; }
+[[ ! -s "$UPGRADE_RESTART_LOG" ]] || { echo "FAIL: --no-restart-shell should not invoke omarchy-restart-shell"; exit 1; }
+grep -qx "shell rescanPlugins" "$UPGRADE_SHELL_LOG" || { echo "FAIL: --no-restart-shell should fall back to rescanPlugins"; exit 1; }
+echo "$NO_RESTART_OUT" | grep -q "omarchy-restart-shell" || { echo "FAIL: --no-restart-shell should print omarchy-restart-shell hint"; echo "$NO_RESTART_OUT"; exit 1; }
+
+# 2.6d Upgrade via --enable with active service: restarts service, enables widget/service, restarts shell
+: > "$UPGRADE_SYS_LOG"
+: > "$UPGRADE_SHELL_LOG"
+: > "$UPGRADE_RESTART_LOG"
+: > "$UPGRADE_PLUGIN_LOG"
+
+run_live_mock_installer "$UPGRADE_HOME" "$SAFE_UPGRADE_PATH" --enable >/dev/null
+grep -qx -- "--user restart tomigarchy-companion.service" "$UPGRADE_SYS_LOG" || { echo "FAIL: --enable upgrade did not restart active service"; cat "$UPGRADE_SYS_LOG"; exit 1; }
+grep -qx -- "--user enable --now tomigarchy-companion.service" "$UPGRADE_SYS_LOG" || { echo "FAIL: --enable upgrade did not ensure service enabled"; cat "$UPGRADE_SYS_LOG"; exit 1; }
+grep -q "^enable tomigarchy.companion" "$UPGRADE_PLUGIN_LOG" || { echo "FAIL: --enable upgrade did not enable widget"; exit 1; }
+grep -qx "restarted" "$UPGRADE_RESTART_LOG" || { echo "FAIL: --enable upgrade did not restart Omarchy shell"; exit 1; }
+
+# 2.6e Upgrade when omarchy-restart-shell is missing: degrades cleanly with rescan + hint
+NO_RESTART_BIN="$SANDBOX_DIR/no-restart-bin"
+mkdir -p "$NO_RESTART_BIN"
+for tool in bash env dirname mkdir ln chmod cp rm rmdir readlink node getent cut grep cat touch; do
+  tool_path="$(command -v "$tool" || true)"
+  [[ -n "$tool_path" ]] && ln -sf "$tool_path" "$NO_RESTART_BIN/$tool"
+done
+ln -sf "$UPGRADE_MOCK_BIN/systemctl" "$NO_RESTART_BIN/systemctl"
+ln -sf "$UPGRADE_MOCK_BIN/omarchy-shell" "$NO_RESTART_BIN/omarchy-shell"
+: > "$UPGRADE_SHELL_LOG"
+
+MISSING_RESTART_OUT=$(run_live_mock_installer "$UPGRADE_HOME" "$NO_RESTART_BIN" --install)
+grep -qx "shell rescanPlugins" "$UPGRADE_SHELL_LOG" || { echo "FAIL: missing omarchy-restart-shell did not fall back to rescanPlugins"; cat "$UPGRADE_SHELL_LOG" 2>/dev/null || true; exit 1; }
+echo "$MISSING_RESTART_OUT" | grep -q "omarchy-restart-shell" || { echo "FAIL: missing omarchy-restart-shell did not print hint"; echo "$MISSING_RESTART_OUT"; exit 1; }
+
+# 2.6e2 Upgrade when omarchy-restart-shell fails (e.g., locked session): degrades cleanly without failing install
+cat > "$UPGRADE_MOCK_BIN/omarchy-restart-shell" <<EOF
+#!/usr/bin/env bash
+exit 1
+EOF
+chmod +x "$UPGRADE_MOCK_BIN/omarchy-restart-shell"
+: > "$UPGRADE_SHELL_LOG"
+
+FAILED_RESTART_OUT=$(run_live_mock_installer "$UPGRADE_HOME" "$SAFE_UPGRADE_PATH" --install)
+grep -qx "shell rescanPlugins" "$UPGRADE_SHELL_LOG" || { echo "FAIL: failed omarchy-restart-shell did not fall back to rescanPlugins"; exit 1; }
+echo "$FAILED_RESTART_OUT" | grep -q "omarchy-restart-shell" || { echo "FAIL: failed omarchy-restart-shell did not print hint"; echo "$FAILED_RESTART_OUT"; exit 1; }
+write_mock_restart_shell
+
+# 2.6f Sandbox guard (TOMIGARCHY_SANDBOX=1): never touches systemctl, omarchy-plugin-*, omarchy-shell, or omarchy-restart-shell
+: > "$UPGRADE_SYS_LOG"
+: > "$UPGRADE_PLUGIN_LOG"
+: > "$UPGRADE_SHELL_LOG"
+: > "$UPGRADE_RESTART_LOG"
+
+run_installer_in_pty "$UPGRADE_HOME" "$SAFE_UPGRADE_PATH" \
+  env -u DBUS_SESSION_BUS_ADDRESS -u CI TOMIGARCHY_SANDBOX=1 WAYLAND_DISPLAY="wayland-mock" \
+  "$REPO_DIR/install-omarchy-plugin.sh" --install --restart-shell >/dev/null
+run_installer_in_pty "$UPGRADE_HOME" "$SAFE_UPGRADE_PATH" \
+  env -u DBUS_SESSION_BUS_ADDRESS -u CI TOMIGARCHY_SANDBOX=1 WAYLAND_DISPLAY="wayland-mock" \
+  "$REPO_DIR/install-omarchy-plugin.sh" --enable >/dev/null
+
+[[ ! -s "$UPGRADE_SYS_LOG" ]] || { echo "FAIL: TOMIGARCHY_SANDBOX=1 should never invoke systemctl"; cat "$UPGRADE_SYS_LOG"; exit 1; }
+[[ ! -s "$UPGRADE_PLUGIN_LOG" ]] || { echo "FAIL: TOMIGARCHY_SANDBOX=1 should never invoke omarchy-plugin-enable/disable"; cat "$UPGRADE_PLUGIN_LOG"; exit 1; }
+[[ ! -s "$UPGRADE_SHELL_LOG" ]] || { echo "FAIL: TOMIGARCHY_SANDBOX=1 should never invoke omarchy-shell"; cat "$UPGRADE_SHELL_LOG"; exit 1; }
+[[ ! -s "$UPGRADE_RESTART_LOG" ]] || { echo "FAIL: TOMIGARCHY_SANDBOX=1 should never invoke omarchy-restart-shell"; cat "$UPGRADE_RESTART_LOG"; exit 1; }
+
+# 2.6g Headless, non-interactive, and CI guards: never auto-touch omarchy-shell or omarchy-restart-shell
+: > "$UPGRADE_SHELL_LOG"
+: > "$UPGRADE_RESTART_LOG"
+
+# Headless (no graphical display env vars, even with TTY)
+run_installer_in_pty "$UPGRADE_HOME" "$SAFE_UPGRADE_PATH" \
+  env -u DBUS_SESSION_BUS_ADDRESS -u TOMIGARCHY_SANDBOX -u CI -u WAYLAND_DISPLAY -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE \
+  "$REPO_DIR/install-omarchy-plugin.sh" --install >/dev/null
+
+[[ ! -s "$UPGRADE_SHELL_LOG" ]] || { echo "FAIL: headless install should not invoke omarchy-shell"; cat "$UPGRADE_SHELL_LOG"; exit 1; }
+[[ ! -s "$UPGRADE_RESTART_LOG" ]] || { echo "FAIL: headless install should not invoke omarchy-restart-shell"; cat "$UPGRADE_RESTART_LOG"; exit 1; }
+
+# Non-interactive (no TTY, even with WAYLAND_DISPLAY set)
+NON_INTERACTIVE_OUT=$(run_installer_in_env "$UPGRADE_HOME" "$SAFE_UPGRADE_PATH" \
+  env -u DBUS_SESSION_BUS_ADDRESS -u TOMIGARCHY_SANDBOX -u CI WAYLAND_DISPLAY="wayland-mock" \
+  "$REPO_DIR/install-omarchy-plugin.sh" --install </dev/null)
+
+[[ ! -s "$UPGRADE_SHELL_LOG" ]] || { echo "FAIL: non-interactive install should not invoke omarchy-shell"; cat "$UPGRADE_SHELL_LOG"; exit 1; }
+[[ ! -s "$UPGRADE_RESTART_LOG" ]] || { echo "FAIL: non-interactive install should not invoke omarchy-restart-shell"; cat "$UPGRADE_RESTART_LOG"; exit 1; }
+echo "$NON_INTERACTIVE_OUT" | grep -q "omarchy-restart-shell" || { echo "FAIL: non-interactive upgrade did not print hint"; echo "$NON_INTERACTIVE_OUT"; exit 1; }
+
+# CI environment (CI=true, even with TTY and WAYLAND_DISPLAY)
+CI_OUT=$(run_installer_in_pty "$UPGRADE_HOME" "$SAFE_UPGRADE_PATH" \
+  env -u DBUS_SESSION_BUS_ADDRESS -u TOMIGARCHY_SANDBOX CI=true WAYLAND_DISPLAY="wayland-mock" \
+  "$REPO_DIR/install-omarchy-plugin.sh" --install)
+
+[[ ! -s "$UPGRADE_SHELL_LOG" ]] || { echo "FAIL: CI=true install should not invoke omarchy-shell"; cat "$UPGRADE_SHELL_LOG"; exit 1; }
+[[ ! -s "$UPGRADE_RESTART_LOG" ]] || { echo "FAIL: CI=true install should not invoke omarchy-restart-shell"; cat "$UPGRADE_RESTART_LOG"; exit 1; }
+echo "$CI_OUT" | grep -q "omarchy-restart-shell" || { echo "FAIL: CI=true upgrade did not print hint"; echo "$CI_OUT"; exit 1; }
+
+# 2.6h Explicit --reload on fresh install (and non-interactive script) invokes omarchy-restart-shell
+RELOAD_FRESH_HOME="$SANDBOX_DIR/reload-fresh-home"
+mkdir -p "$RELOAD_FRESH_HOME/.local/bin"
+: > "$UPGRADE_RESTART_LOG"
+
+run_installer_in_env "$RELOAD_FRESH_HOME" "$SAFE_UPGRADE_PATH" \
+  env -u DBUS_SESSION_BUS_ADDRESS -u TOMIGARCHY_SANDBOX -u CI WAYLAND_DISPLAY="wayland-mock" \
+  "$REPO_DIR/install-omarchy-plugin.sh" --install --reload </dev/null >/dev/null
+grep -qx "restarted" "$UPGRADE_RESTART_LOG" || { echo "FAIL: --reload on fresh install did not invoke omarchy-restart-shell"; exit 1; }
+
+echo "  ✓ Upgrade reloads live Omarchy shell, restarts active companion service, and respects sandbox/headless/non-interactive/CI/no-restart guards"
 
 echo "=== 3. Testing systemctl --user service lifecycle CLI (sandboxed mock, never touches host bus) ==="
 MOCK_SYS_BIN="$SANDBOX_DIR/mock-sys-bin"

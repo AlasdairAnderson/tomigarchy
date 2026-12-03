@@ -37,21 +37,113 @@ Installs, validates, and registers the Tomigarchy companion plugin and systemd
 user service into Omarchy.
 
 Options:
-  --install, -i     Install and register plugin, binaries, avatars, and service (default)
-  --uninstall, -u   Remove plugin registration, systemd service, and binary links
-  --enable, -e      Install plugin and service, enable Omarchy bar widget, and enable/start service
-  --disable, -d     Disable Omarchy bar widget and stop/disable background service
-  --status, -s      Check installation and runtime status
-  --validate, -v    Validate plugin manifest and structure against Omarchy schema
-  --help, -h        Show this help message
+  --install, -i        Install or upgrade plugin, binaries, avatars, and service (default)
+  --uninstall, -u      Remove plugin registration, systemd service, and binary links
+  --enable, -e         Install/upgrade plugin and service, enable Omarchy bar widget, and enable/start service
+  --disable, -d        Disable Omarchy bar widget and stop/disable background service
+  --status, -s         Check installation and runtime status
+  --validate, -v       Validate plugin manifest and structure against Omarchy schema
+  --restart-shell      Force reloading the running Omarchy shell after install/enable (alias: --reload)
+  --reload             Alias for --restart-shell
+  --no-restart-shell   Skip restarting the running Omarchy shell on upgrade
+  --help, -h           Show this help message
 HELP
 }
 
+is_sandboxed() {
+  [[ "${TOMIGARCHY_SANDBOX:-0}" == "1" ]]
+}
+
+is_ci() {
+  [[ -n "${CI:-}" && "${CI:-}" != "0" && "${CI:-}" != "false" ]]
+}
+
+is_interactive_session() {
+  ! is_ci && [[ -t 0 || -t 1 ]]
+}
+
+has_graphical_session() {
+  [[ -n "${WAYLAND_DISPLAY:-}" || -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" || -n "${DISPLAY:-}" ]]
+}
+
+is_plugin_installed() {
+  [[ -e "$OMARCHY_PLUGIN_TARGET/manifest.json" || -e "$OMARCHY_PLUGIN_ALIAS/manifest.json" || -L "$OMARCHY_PLUGIN_TARGET" || -L "$OMARCHY_PLUGIN_ALIAS" ]]
+}
+
 has_user_systemd() {
+  if is_sandboxed; then
+    return 1
+  fi
   command -v systemctl >/dev/null 2>&1 && (
     systemctl --user show-environment >/dev/null 2>&1 ||
     systemctl --user is-system-running >/dev/null 2>&1
   )
+}
+
+is_omarchy_shell_running() {
+  if is_sandboxed || ! has_graphical_session; then
+    return 1
+  fi
+  command -v omarchy-shell >/dev/null 2>&1 &&
+    OMARCHY_SHELL_IPC_TIMEOUT="${OMARCHY_SHELL_IPC_TIMEOUT:-1s}" omarchy-shell shell ping >/dev/null 2>&1
+}
+
+rescan_omarchy_plugins() {
+  OMARCHY_SHELL_IPC_TIMEOUT="${OMARCHY_SHELL_IPC_TIMEOUT:-1s}" omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
+}
+
+reload_omarchy_shell() {
+  local was_installed="$1"
+
+  if is_sandboxed; then
+    if [[ "$was_installed" == "1" || "$RESTART_SHELL_MODE" == "force" ]]; then
+      echo "  ! Sandbox detected (TOMIGARCHY_SANDBOX=1); skipping Omarchy shell reload"
+    fi
+    return 0
+  fi
+
+  if [[ "$RESTART_SHELL_MODE" != "force" ]] && ! is_interactive_session; then
+    if [[ "$was_installed" == "1" ]]; then
+      echo "  ! Non-interactive or CI session detected; skipping Omarchy shell reload (run 'omarchy-restart-shell' or pass --restart-shell to apply updated QML)"
+    fi
+    return 0
+  fi
+
+  if ! is_omarchy_shell_running; then
+    if [[ "$was_installed" == "1" || "$RESTART_SHELL_MODE" == "force" ]]; then
+      echo "  ! Omarchy shell is not running in this session; skipping shell reload"
+    fi
+    return 0
+  fi
+
+  local should_restart=0
+  if [[ "$RESTART_SHELL_MODE" == "force" ]]; then
+    should_restart=1
+  elif [[ "$RESTART_SHELL_MODE" == "auto" && "$was_installed" == "1" ]]; then
+    should_restart=1
+  fi
+
+  if [[ "$should_restart" == "1" ]]; then
+    if command -v omarchy-restart-shell >/dev/null 2>&1; then
+      if omarchy-restart-shell; then
+        echo "  ✓ Restarted Omarchy shell to reload updated QML"
+      else
+        rescan_omarchy_plugins
+        echo "  ! Could not restart Omarchy shell automatically; run 'omarchy-restart-shell' to apply updated QML"
+      fi
+    else
+      rescan_omarchy_plugins
+      echo "  ✓ Triggered Omarchy shell plugin rescan"
+      echo "  ! omarchy-restart-shell not found; run 'omarchy-restart-shell' or log out/in to reload updated QML"
+    fi
+    return 0
+  fi
+
+  rescan_omarchy_plugins
+  echo "  ✓ Triggered Omarchy shell plugin rescan"
+  if [[ "$was_installed" == "1" && "$RESTART_SHELL_MODE" == "never" ]]; then
+    echo "  ! Skipped Omarchy shell restart (--no-restart-shell); run 'omarchy-restart-shell' to reload updated QML"
+  fi
 }
 
 validate_plugin() {
@@ -80,7 +172,7 @@ NODE_VAL
   fi
 }
 
-install_plugin() {
+install_core_artifacts() {
   validate_plugin
 
   echo "Installing Tomigarchy companion..."
@@ -113,17 +205,25 @@ install_plugin() {
     echo "  ✓ Installed systemd service to $SYSTEMD_USER_DIR/$SERVICE_NAME"
   fi
 
-  # Reload systemd if available
+  # Reload systemd and restart active service if available
   if has_user_systemd; then
     systemctl --user daemon-reload || true
     echo "  ✓ Reloaded systemd user daemon"
+    if systemctl --user is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
+      systemctl --user restart "$SERVICE_NAME"
+      echo "  ✓ Restarted active $SERVICE_NAME"
+    fi
+  fi
+}
+
+install_plugin() {
+  local was_installed=0
+  if is_plugin_installed; then
+    was_installed=1
   fi
 
-  # Trigger Omarchy shell rescan if running
-  if command -v omarchy-shell >/dev/null 2>&1; then
-    omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
-    echo "  ✓ Triggered Omarchy shell plugin rescan"
-  fi
+  install_core_artifacts
+  reload_omarchy_shell "$was_installed"
 
   echo "Tomigarchy companion installation complete!"
 }
@@ -132,24 +232,28 @@ uninstall_plugin() {
   echo "Uninstalling Tomigarchy companion..."
 
   # 1. Stop and disable service
-  if systemctl --user is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
-    echo "  Stopping $SERVICE_NAME..."
-    systemctl --user stop "$SERVICE_NAME" || true
-  fi
-  if systemctl --user is-enabled --quiet "$SERVICE_NAME" 2>/dev/null; then
-    echo "  Disabling $SERVICE_NAME..."
-    systemctl --user disable "$SERVICE_NAME" || true
+  if has_user_systemd; then
+    if systemctl --user is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
+      echo "  Stopping $SERVICE_NAME..."
+      systemctl --user stop "$SERVICE_NAME" || true
+    fi
+    if systemctl --user is-enabled --quiet "$SERVICE_NAME" 2>/dev/null; then
+      echo "  Disabling $SERVICE_NAME..."
+      systemctl --user disable "$SERVICE_NAME" || true
+    fi
   fi
 
   # 2. Remove service file
   if [[ -f "$SYSTEMD_USER_DIR/$SERVICE_NAME" ]]; then
     rm -f "$SYSTEMD_USER_DIR/$SERVICE_NAME"
-    systemctl --user daemon-reload 2>/dev/null || true
+    if has_user_systemd; then
+      systemctl --user daemon-reload 2>/dev/null || true
+    fi
     echo "  ✓ Removed $SYSTEMD_USER_DIR/$SERVICE_NAME"
   fi
 
   # 3. Disable plugin in Omarchy
-  if command -v omarchy-plugin-disable >/dev/null 2>&1; then
+  if ! is_sandboxed && command -v omarchy-plugin-disable >/dev/null 2>&1; then
     omarchy-plugin-disable "tomigarchy.companion" 2>/dev/null || true
   fi
 
@@ -191,19 +295,24 @@ uninstall_plugin() {
     fi
   fi
 
-  # Trigger Omarchy shell rescan
-  if command -v omarchy-shell >/dev/null 2>&1; then
-    omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
+  # Trigger Omarchy shell rescan when a live shell is running
+  if is_omarchy_shell_running; then
+    rescan_omarchy_plugins
   fi
 
   echo "Tomigarchy companion uninstalled successfully."
 }
 
 enable_plugin() {
-  install_plugin
+  local was_installed=0
+  if is_plugin_installed; then
+    was_installed=1
+  fi
+
+  install_core_artifacts
 
   # Enable Omarchy plugin in the bar
-  if command -v omarchy-plugin-enable >/dev/null 2>&1; then
+  if ! is_sandboxed && command -v omarchy-plugin-enable >/dev/null 2>&1; then
     omarchy-plugin-enable "tomigarchy.companion" --section right 2>/dev/null || omarchy-plugin-enable "tomigarchy.companion" 2>/dev/null || true
     echo "  ✓ Enabled plugin in Omarchy bar"
   fi
@@ -215,10 +324,14 @@ enable_plugin() {
   else
     echo "  ! User systemd session unavailable; skipping $SERVICE_NAME enable/start"
   fi
+
+  reload_omarchy_shell "$was_installed"
+
+  echo "Tomigarchy companion installation complete!"
 }
 
 disable_plugin() {
-  if command -v omarchy-plugin-disable >/dev/null 2>&1; then
+  if ! is_sandboxed && command -v omarchy-plugin-disable >/dev/null 2>&1; then
     omarchy-plugin-disable "tomigarchy.companion" 2>/dev/null || true
     echo "  ✓ Disabled plugin in Omarchy bar"
   fi
@@ -263,7 +376,7 @@ check_status() {
   fi
 
   # Service Runtime
-  if systemctl --user is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
+  if has_user_systemd && systemctl --user is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
     echo "Service Status:     Active (running)"
   else
     echo "Service Status:     Inactive (stopped)"
@@ -271,6 +384,7 @@ check_status() {
 }
 
 ACTION="install"
+RESTART_SHELL_MODE="auto"
 
 while (( $# > 0 )); do
   case "$1" in
@@ -296,6 +410,14 @@ while (( $# > 0 )); do
       ;;
     --validate|-v)
       ACTION="validate"
+      shift
+      ;;
+    --restart-shell|--reload)
+      RESTART_SHELL_MODE="force"
+      shift
+      ;;
+    --no-restart-shell)
+      RESTART_SHELL_MODE="never"
       shift
       ;;
     --help|-h)
