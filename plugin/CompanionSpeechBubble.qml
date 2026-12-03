@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import qs.Commons as Commons
 import "AvatarLoader.js" as Helpers
+import "NotificationRouter.js" as Router
 
 FocusScope {
   id: root
@@ -18,13 +19,19 @@ FocusScope {
   readonly property string bubbleKey: bubble && bubble.key ? String(bubble.key) : ""
   readonly property string subjectId: bubble && bubble.subjectId ? String(bubble.subjectId) : ""
   readonly property var choicesList: Helpers.toList(bubble && bubble.choices)
-  readonly property bool hasDiscreteChoices: Helpers.hasDiscreteBubbleChoices(root.bubble)
+  readonly property bool hasDiscreteChoices: Router.hasDiscreteBubbleChoices(root.bubble)
   readonly property bool isUrgentTier: root.tier === "attention" || root.tier === "failed"
   readonly property color accentTone: root.isUrgentTier ? Commons.Color.urgent : Commons.Color.accent
 
-  property int focusedChoiceIndex: -1
+  property int _localFocusedChoiceIndex: -1
+  readonly property int focusedChoiceIndex: (root.controller && typeof root.controller.focusedBubbleKey === "string")
+    ? (root.controller.focusedBubbleKey === root.bubbleKey ? root.controller.focusedChoiceIndex : -1)
+    : root._localFocusedChoiceIndex
   readonly property bool isChoicesFocused: root.focusedChoiceIndex >= 0 && (root.activeFocus || root.focus)
   property bool fadingOut: false
+  property bool _destroying: false
+
+  Component.onDestruction: root._destroying = true
 
   objectName: "speechBubble_" + root.bubbleKey
   activeFocusOnTab: root.hasDiscreteChoices
@@ -53,28 +60,43 @@ FocusScope {
 
   function focusChoices() {
     if (!root.hasDiscreteChoices || root.choicesList.length === 0) return false
-    root.focusedChoiceIndex = 0
+    if (root.controller && typeof root.controller.setFocusedBubble === "function") {
+      var targetIdx = (root.controller.focusedBubbleKey === root.bubbleKey && root.controller.focusedChoiceIndex >= 0)
+        ? root.controller.focusedChoiceIndex
+        : 0
+      root.controller.setFocusedBubble(root.bubbleKey, targetIdx)
+    } else {
+      root._localFocusedChoiceIndex = 0
+    }
     root.focus = true
     root.forceActiveFocus()
     return true
   }
 
   function clearChoiceFocus() {
-    root.focusedChoiceIndex = -1
+    root._localFocusedChoiceIndex = -1
+    if (root.controller && root.controller.focusedBubbleKey === root.bubbleKey && typeof root.controller.clearBubbleChoicesFocus === "function") {
+      root.controller.clearBubbleChoicesFocus()
+    }
     root.focus = false
   }
 
   function stepChoiceFocus(delta, event) {
     if (root.choicesList.length === 0) return
-    var cur = root.focusedChoiceIndex >= 0 ? root.focusedChoiceIndex : 0
-    root.focusedChoiceIndex = (cur + delta + root.choicesList.length) % root.choicesList.length
-    event.accepted = true
+    if (root.controller && typeof root.controller.stepFocusedBubbleChoice === "function") {
+      root.controller.stepFocusedBubbleChoice(delta, root.bubbleKey)
+    } else {
+      var cur = root._localFocusedChoiceIndex >= 0 ? root._localFocusedChoiceIndex : 0
+      root._localFocusedChoiceIndex = (cur + delta + root.choicesList.length) % root.choicesList.length
+    }
+    if (event) event.accepted = true
   }
 
   function activateFocusedChoice(event) {
-    if (root.focusedChoiceIndex >= 0 && root.focusedChoiceIndex < root.choicesList.length) {
-      root.triggerChoice(root.choicesList[root.focusedChoiceIndex])
-      event.accepted = true
+    var idx = root.focusedChoiceIndex
+    if (idx >= 0 && idx < root.choicesList.length) {
+      root.triggerChoice(root.choicesList[idx])
+      if (event) event.accepted = true
     }
   }
 
@@ -142,9 +164,23 @@ FocusScope {
 
   onActiveFocusChanged: {
     if (!activeFocus) {
-      root.focusedChoiceIndex = -1
-    } else if (root.focusedChoiceIndex < 0 && root.choicesList.length > 0) {
-      root.focusedChoiceIndex = 0
+      root._localFocusedChoiceIndex = -1
+      if (root._destroying) return
+      var keyAtBlur = root.bubbleKey
+      Qt.callLater(function() {
+        if (!root || root._destroying || root.activeFocus) return
+        if (root.controller && root.controller.focusedBubbleKey === keyAtBlur && typeof root.controller.clearBubbleChoicesFocus === "function") {
+          root.controller.clearBubbleChoicesFocus()
+        }
+      })
+    } else if (root.choicesList.length > 0) {
+      if (root.controller && typeof root.controller.setFocusedBubble === "function") {
+        if (root.controller.focusedBubbleKey !== root.bubbleKey || root.controller.focusedChoiceIndex < 0) {
+          root.controller.setFocusedBubble(root.bubbleKey, 0)
+        }
+      } else if (root._localFocusedChoiceIndex < 0) {
+        root._localFocusedChoiceIndex = 0
+      }
     }
   }
 

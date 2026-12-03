@@ -16,17 +16,13 @@ FocusScope {
   readonly property string monoFont: Commons.Style.font && Commons.Style.font.mono ? Commons.Style.font.mono : "monospace"
   readonly property var snapshot: controller ? controller.snapshot : null
   readonly property bool hasDiffCommand: controller ? Boolean(controller.hasDiffCommand) : false
-  readonly property var detailsByKey: controller ? controller.detailsByKey : localDetailsByKey
-  readonly property var expandedDetailKeys: controller ? controller.expandedDetailKeys : localExpandedDetailKeys
+  readonly property var detailsByKey: controller && controller.detailsByKey ? controller.detailsByKey : ({})
+  readonly property var expandedDetailKeys: controller && controller.expandedDetailKeys ? controller.expandedDetailKeys : ({})
   readonly property string backButtonText: "← Back to Chats"
   signal backRequested()
   signal closeRequested()
   function triggerBack() { root.backRequested() }
   implicitHeight: Commons.Style.space(500)
-  property string localSelectedChatId: ""
-  property var localDraftsBySubjectId: ({})
-  property var localDetailsByKey: ({})
-  property var localExpandedDetailKeys: ({})
   property var focusedTextInputs: []
   readonly property bool anyTextInputFocused: root.focusedTextInputs.length > 0
   property string lastFocusedControl: ""
@@ -655,8 +651,6 @@ FocusScope {
   function openChat(subjectId) {
     if (root.controller && typeof root.controller.openChat === "function") {
       root.controller.openChat(subjectId)
-    } else {
-      root.localSelectedChatId = subjectId ? String(subjectId) : ""
     }
   }
 
@@ -712,10 +706,7 @@ FocusScope {
     if (root.controller && typeof root.controller.cycleActiveChat === "function") {
       return root.controller.cycleActiveChat(delta)
     }
-    var nextId = Helpers.nextWrappedChatId(root.activeChats || [], root.effectiveSelectedChatId, delta)
-    if (!nextId) return ""
-    root.localSelectedChatId = nextId
-    return nextId
+    return ""
   }
 
   function loadOlder() {
@@ -729,16 +720,14 @@ FocusScope {
     if (root.controller && typeof root.controller.getDraft === "function") {
       return root.controller.getDraft(subjectId)
     }
-    return typeof root.localDraftsBySubjectId[subjectId] === "string" ? root.localDraftsBySubjectId[subjectId] : ""
+    return ""
   }
 
   function setDraft(subjectId, text) {
     if (!subjectId) return
     if (root.controller && typeof root.controller.setDraft === "function") {
       root.controller.setDraft(subjectId, text)
-      return
     }
-    root.localDraftsBySubjectId = Helpers.withUpdatedDraft(root.localDraftsBySubjectId, subjectId, text)
   }
 
   function submitThread(workspace, prompt) {
@@ -786,10 +775,7 @@ FocusScope {
     if (!target || !target.subjectId) return
     if (controller && typeof controller.toggleDetail === "function") {
       controller.toggleDetail(target)
-      return
     }
-    var key = Helpers.detailCacheKey(target)
-    root.localExpandedDetailKeys = Helpers.withToggledKey(root.localExpandedDetailKeys, key)
   }
 
   function openArtifact(subjectId, relativePath) {

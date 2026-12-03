@@ -6,6 +6,7 @@ import qs.Ui
 import qs.Commons as Commons
 import qs.Commons
 import "AvatarLoader.js" as Helpers
+import "NotificationRouter.js" as Router
 import "PetPhysics.js" as Physics
 
 PanelWindow {
@@ -24,7 +25,7 @@ PanelWindow {
     if (!petWindow.bubblesVisible) return false
     for (var i = 0; i < petWindow.visibleBubbles.length; i++) {
       var b = petWindow.visibleBubbles[i]
-      if (Helpers.hasDiscreteBubbleChoices(b)) return true
+      if (Router.hasDiscreteBubbleChoices(b)) return true
     }
     return false
   }
@@ -62,20 +63,28 @@ PanelWindow {
     focusReleaseTimer.restart()
   }
 
-  function getFocusedBubbleInfo() {
-    if (!petWindow.bubblesVisible) return null
+  readonly property string focusedBubbleKey: controller ? String(controller.focusedBubbleKey || "") : ""
+
+  function syncFocusedBubbleFromRouter() {
+    var key = petWindow.focusedBubbleKey
+    if (!petWindow.bubblesVisible || key === "") {
+      petWindow.clearAllBubbleFocus()
+      return
+    }
     for (var i = 0; i < bubbleRepeater.count; i++) {
       var item = bubbleRepeater.itemAt(i)
-      if (item && item.isChoicesFocused && item.bubble) {
-        return {
-          key: item.bubbleKey,
-          subjectId: item.subjectId,
-          requestId: item.bubble.requestId ? String(item.bubble.requestId) : ""
+      if (!item) continue
+      if (item.bubbleKey === key && item.hasDiscreteChoices) {
+        if (item.focusChoices()) {
+          petWindow.primeKeyboardFocus()
         }
+      } else if (typeof item.clearChoiceFocus === "function") {
+        item.clearChoiceFocus()
       }
     }
-    return null
   }
+
+  onFocusedBubbleKeyChanged: petWindow.syncFocusedBubbleFromRouter()
 
   function clearAllBubbleFocus() {
     for (var i = 0; i < bubbleRepeater.count; i++) {
@@ -84,24 +93,6 @@ PanelWindow {
         item.clearChoiceFocus()
       }
     }
-  }
-
-  function focusBubbleChoiceByKey(bubbleKey) {
-    if (!petWindow.bubblesVisible) return false
-    for (var i = 0; i < bubbleRepeater.count; i++) {
-      var item = bubbleRepeater.itemAt(i)
-      if (item && item.hasDiscreteChoices && (!bubbleKey || item.bubbleKey === bubbleKey)) {
-        if (item.focusChoices()) {
-          petWindow.primeKeyboardFocus()
-          return true
-        }
-      }
-    }
-    return false
-  }
-
-  function focusFirstBubbleChoice() {
-    return petWindow.focusBubbleChoiceByKey("")
   }
 
   // Configurable physics & motion state
@@ -223,9 +214,7 @@ PanelWindow {
   )
 
   onBubblesVisibleChanged: {
-    if (!bubblesVisible) {
-      clearAllBubbleFocus()
-    }
+    petWindow.syncFocusedBubbleFromRouter()
   }
 
   function focusOverlay() {
@@ -932,6 +921,14 @@ PanelWindow {
     Repeater {
       id: bubbleRepeater
       model: petWindow.visibleBubbles
+      onItemAdded: function(index, item) {
+        if (petWindow.bubblesVisible && item && petWindow.focusedBubbleKey !== "" && item.bubbleKey === petWindow.focusedBubbleKey) {
+          Qt.callLater(function() {
+            if (!petWindow || !bubbleRepeater) return
+            petWindow.syncFocusedBubbleFromRouter()
+          })
+        }
+      }
 
       CompanionSpeechBubble {
         required property var modelData
@@ -949,7 +946,12 @@ PanelWindow {
             petWindow.controller.dismissSpeechBubble(bubbleKey)
           }
         }
-        onFocusReleased: petWindow.releaseKeyboardFocus()
+        onFocusReleased: {
+          if (petWindow.controller && typeof petWindow.controller.clearBubbleChoicesFocus === "function") {
+            petWindow.controller.clearBubbleChoicesFocus()
+          }
+          petWindow.releaseKeyboardFocus()
+        }
       }
     }
 

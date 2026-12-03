@@ -14,10 +14,7 @@ Item {
   property bool detached: false
   property string uiFont: Commons.Style.font.family
   property string selectedSubjectId: ""
-  property bool _localNewThreadDrawerOpen: false
-  readonly property bool newThreadDrawerOpen: root.controller && typeof root.controller.newThreadDrawerOpen === "boolean"
-    ? root.controller.newThreadDrawerOpen
-    : root._localNewThreadDrawerOpen
+  readonly property bool newThreadDrawerOpen: Boolean(root.controller && root.controller.newThreadDrawerOpen)
   property real conversationHeight: Commons.Style.space(500)
 
   // Issue #67: Search, filter & grouping state
@@ -26,10 +23,8 @@ Item {
   property string groupMode: "priority" // "priority" | "workspace"
 
   function setNewThreadDrawerOpen(open) {
-    var next = !!open
-    root._localNewThreadDrawerOpen = next
     if (root.controller && typeof root.controller.setNewThreadDrawerOpen === "function") {
-      root.controller.setNewThreadDrawerOpen(next)
+      root.controller.setNewThreadDrawerOpen(!!open)
     }
   }
 

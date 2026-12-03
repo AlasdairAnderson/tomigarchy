@@ -1,11 +1,7 @@
-// Pure JS helpers for avatar manifest validation, animation resolution, and companion status logic.
+// Pure JS helpers for avatar sprite playback, animation resolution, and companion status logic.
 .pragma library
 .import "ProviderHelpers.js" as ProviderHelpers
 
-var MAX_AVATAR_SOUND_BYTES = 524288;
-var MAX_AVATAR_FRAME_COUNT = 64;
-var MIN_AVATAR_FPS = 0.5;
-var MAX_AVATAR_FPS = 60;
 var DEFAULT_FALLBACK_AVATAR_ID = "starter-tomigarchy";
 var DEFAULT_FALLBACK_AVATAR_NAME = "Starter Tomigarchy";
 var LEGACY_DEFAULT_AVATAR_IDS = ["starter-sentinel"];
@@ -50,6 +46,17 @@ function safeJsonParse(text, fallback) {
   }
 }
 
+function cloneObj(src) {
+  var out = {};
+  if (src && typeof src === "object") {
+    var keys = Object.keys(src);
+    for (var i = 0; i < keys.length; i++) {
+      out[keys[i]] = src[keys[i]];
+    }
+  }
+  return out;
+}
+
 function resolveTimingMs(timings, key, fallback) {
   if (timings && typeof timings === "object") {
     var val = timings[key];
@@ -74,12 +81,26 @@ function normalizeTopLevelState(stateKey) {
   return top;
 }
 
+function hasPlayableAnimationDef(def) {
+  return Boolean(
+    def &&
+    typeof def === "object" &&
+    !Array.isArray(def) &&
+    typeof def.row === "number" &&
+    isFinite(def.row) &&
+    def.row >= 0 &&
+    typeof def.frameCount === "number" &&
+    isFinite(def.frameCount) &&
+    def.frameCount >= 1
+  );
+}
+
 function hasExplicitAnimation(manifest, stateKey) {
   if (!manifest || !manifest.animations || typeof stateKey !== "string" || stateKey === "") {
     return false;
   }
   return Object.prototype.hasOwnProperty.call(manifest.animations, stateKey) &&
-    isValidAnimationDef(manifest.animations[stateKey]);
+    hasPlayableAnimationDef(manifest.animations[stateKey]);
 }
 
 var ACTIVITY_HINTS = ["typing", "searching", "pondering"];
@@ -191,170 +212,6 @@ function isSafeRelativePath(candidate) {
   return true;
 }
 
-function isIntInRange(val, min, max) {
-  return typeof val === "number" && isFinite(val) && Math.floor(val) === val && val >= min && (max === undefined || val <= max);
-}
-
-function isValidFps(val) {
-  return typeof val === "number" && isFinite(val) && val >= MIN_AVATAR_FPS && val <= MAX_AVATAR_FPS;
-}
-
-function isValidAnimationDef(def) {
-  if (!def || typeof def !== "object" || Array.isArray(def)) return false;
-  if (!isIntInRange(def.row, 0)) {
-    return false;
-  }
-  if (!isIntInRange(def.frameCount, 1, MAX_AVATAR_FRAME_COUNT)) {
-    return false;
-  }
-  if (def.rowSpan !== undefined && !isIntInRange(def.rowSpan, 1)) {
-    return false;
-  }
-  if (def.columnsPerRow !== undefined && !isIntInRange(def.columnsPerRow, 1, MAX_AVATAR_FRAME_COUNT)) {
-    return false;
-  }
-  if (typeof def.rowSpan === "number" && typeof def.columnsPerRow === "number" && def.frameCount > def.rowSpan * def.columnsPerRow) {
-    return false;
-  }
-  if (def.fps !== undefined && !isValidFps(def.fps)) {
-    return false;
-  }
-  if (def.loop !== undefined && typeof def.loop !== "boolean") {
-    return false;
-  }
-  if (def.frameDurations !== undefined) {
-    if (!def.frameDurations || typeof def.frameDurations !== "object" || (!Array.isArray(def.frameDurations) && typeof def.frameDurations.length !== "number")) {
-      return false;
-    }
-    var durations = toList(def.frameDurations);
-    if (durations.length !== def.frameCount) {
-      return false;
-    }
-    for (var i = 0; i < durations.length; i++) {
-      var dur = durations[i];
-      if (typeof dur !== "number" || !isFinite(dur) || dur <= 0) {
-        return false;
-      }
-    }
-  }
-  if (def.loopDelayMs !== undefined && (typeof def.loopDelayMs !== "number" || !isFinite(def.loopDelayMs) || def.loopDelayMs < 0)) {
-    return false;
-  }
-  if (def.next !== undefined && (typeof def.next !== "string" || def.next.trim() === "")) {
-    return false;
-  }
-  if (def.flipX !== undefined && typeof def.flipX !== "boolean") {
-    return false;
-  }
-  return true;
-}
-
-function validateManifest(raw, sourceDir) {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-
-  if (raw.schemaVersion !== 1) return null;
-  if (typeof raw.id !== "string" || !/^[a-zA-Z0-9_-]+$/.test(raw.id)) return null;
-  if (typeof raw.name !== "string" || raw.name.trim() === "") return null;
-  if (typeof raw.spriteSheet !== "string" || raw.spriteSheet.trim() === "") return null;
-  if (typeof raw.frameWidth !== "number" || !isFinite(raw.frameWidth) || raw.frameWidth <= 0) return null;
-  if (typeof raw.frameHeight !== "number" || !isFinite(raw.frameHeight) || raw.frameHeight <= 0) return null;
-
-  if (raw.fps !== undefined && !isValidFps(raw.fps)) {
-    return null;
-  }
-  if (raw.scalingMode !== undefined && raw.scalingMode !== "pixel" && raw.scalingMode !== "smooth") {
-    return null;
-  }
-  if (raw.smooth !== undefined && typeof raw.smooth !== "boolean") {
-    return null;
-  }
-
-  var anims = raw.animations;
-  if (!anims || typeof anims !== "object" || Array.isArray(anims)) return null;
-  if (!isValidAnimationDef(anims.idle)) return null;
-
-  var validAnims = {};
-  for (var key in anims) {
-    if (!Object.prototype.hasOwnProperty.call(anims, key)) continue;
-    if (!isValidAnimationDef(anims[key])) {
-      return null;
-    }
-    var src = anims[key];
-    var entry = {
-      row: src.row,
-      frameCount: src.frameCount,
-      fps: src.fps !== undefined ? src.fps : (raw.fps || 8),
-      loop: src.loop !== undefined ? src.loop : defaultLoopForState(key),
-      loopDelayMs: src.loopDelayMs !== undefined ? src.loopDelayMs : 0,
-      flipX: src.flipX !== undefined ? src.flipX : false
-    };
-    if (src.rowSpan !== undefined) {
-      entry.rowSpan = src.rowSpan;
-    }
-    if (src.columnsPerRow !== undefined) {
-      entry.columnsPerRow = src.columnsPerRow;
-    }
-    if (src.frameDurations !== undefined) {
-      entry.frameDurations = toList(src.frameDurations).slice();
-    }
-    if (src.next !== undefined) {
-      entry.next = src.next;
-    }
-    validAnims[key] = entry;
-  }
-
-  var base = String(sourceDir || "").replace(/\/$/, "");
-  var validSounds;
-  if (raw.sounds !== undefined) {
-    if (!raw.sounds || typeof raw.sounds !== "object" || Array.isArray(raw.sounds)) {
-      return null;
-    }
-    validSounds = {};
-    for (var sKey in raw.sounds) {
-      if (!Object.prototype.hasOwnProperty.call(raw.sounds, sKey)) continue;
-      if (String(sKey).trim() === "") return null;
-      var sPath = raw.sounds[sKey];
-      if (!isSafeRelativePath(sPath) || !/\.(ogg|wav)$/i.test(sPath)) {
-        return null;
-      }
-      validSounds[sKey] = base !== "" ? (base + "/" + sPath) : sPath;
-    }
-  }
-
-  var spritePath = raw.spriteSheet;
-  if (base !== "" && spritePath.indexOf("/") !== 0 && spritePath.indexOf("file://") !== 0) {
-    if (!isSafeRelativePath(spritePath)) return null;
-    spritePath = base + "/" + spritePath;
-  }
-
-  var resolvedScalingMode = (raw.scalingMode === "smooth" || raw.scalingMode === "pixel")
-    ? raw.scalingMode
-    : (raw.smooth === true ? "smooth" : "pixel");
-
-  var manifest = {
-    schemaVersion: 1,
-    id: raw.id,
-    name: raw.name,
-    version: raw.version || "1.0.0",
-    author: raw.author || "Unknown",
-    license: raw.license || "CC0-1.0",
-    description: raw.description || "",
-    spriteSheet: spritePath,
-    frameWidth: Math.floor(raw.frameWidth),
-    frameHeight: Math.floor(raw.frameHeight),
-    fps: raw.fps && raw.fps >= MIN_AVATAR_FPS ? raw.fps : 8,
-    scalingMode: resolvedScalingMode,
-    smooth: resolvedScalingMode === "smooth",
-    animations: validAnims
-  };
-
-  if (validSounds !== undefined) {
-    manifest.sounds = validSounds;
-  }
-
-  return manifest;
-}
-
 function defaultLoopForState(stateKey) {
   return stateKey === "completed" ? false : true;
 }
@@ -443,13 +300,13 @@ function computeFrameCoords(anim, frameIndex, metrics) {
 }
 
 function findAnimationWithUnreadAlias(anims, stateKey) {
-  if (Object.prototype.hasOwnProperty.call(anims, stateKey) && isValidAnimationDef(anims[stateKey])) {
+  if (Object.prototype.hasOwnProperty.call(anims, stateKey) && hasPlayableAnimationDef(anims[stateKey])) {
     return { key: stateKey, def: anims[stateKey] };
   }
-  if (stateKey === "unread_outcome" && Object.prototype.hasOwnProperty.call(anims, "unread") && isValidAnimationDef(anims.unread)) {
+  if (stateKey === "unread_outcome" && Object.prototype.hasOwnProperty.call(anims, "unread") && hasPlayableAnimationDef(anims.unread)) {
     return { key: "unread", def: anims.unread };
   }
-  if (stateKey === "unread" && Object.prototype.hasOwnProperty.call(anims, "unread_outcome") && isValidAnimationDef(anims.unread_outcome)) {
+  if (stateKey === "unread" && Object.prototype.hasOwnProperty.call(anims, "unread_outcome") && hasPlayableAnimationDef(anims.unread_outcome)) {
     return { key: "unread_outcome", def: anims.unread_outcome };
   }
   return null;
@@ -482,7 +339,7 @@ function resolveAnimation(manifest, requestedState, sheetMetrics) {
   // 2. Directional walk fallback from pet:walk
   if ((req === "pet:walk_left" || req === "pet:walk_right") &&
       Object.prototype.hasOwnProperty.call(anims, "pet:walk") &&
-      isValidAnimationDef(anims["pet:walk"])) {
+      hasPlayableAnimationDef(anims["pet:walk"])) {
     var petWalk = anims["pet:walk"];
     var flipX = req === "pet:walk_left" ? !(petWalk.flipX === true) : (petWalk.flipX === true);
     var walkRes = pickIfInBounds(formatResolvedAnimation(petWalk, "pet:walk", packFps, flipX));
@@ -500,7 +357,7 @@ function resolveAnimation(manifest, requestedState, sheetMetrics) {
   }
 
   // 4. Fallback to idle
-  if (Object.prototype.hasOwnProperty.call(anims, "idle") && isValidAnimationDef(anims.idle)) {
+  if (Object.prototype.hasOwnProperty.call(anims, "idle") && hasPlayableAnimationDef(anims.idle)) {
     var idleRes = pickIfInBounds(formatResolvedAnimation(anims.idle, "idle", packFps));
     if (idleRes) return idleRes;
   }
@@ -828,41 +685,6 @@ function filterLiveAttention(attentionList) {
   return out;
 }
 
-function collectLiveAttentionIds(snapshot) {
-  var ids = [];
-  if (!snapshot || !Array.isArray(snapshot.subjects)) return ids;
-  for (var i = 0; i < snapshot.subjects.length; i++) {
-    var subj = snapshot.subjects[i];
-    if (!subj || !Array.isArray(subj.attention)) continue;
-    var live = filterLiveAttention(subj.attention);
-    for (var j = 0; j < live.length; j++) {
-      if (live[j].requestId) {
-        ids.push(String(live[j].requestId));
-      }
-    }
-  }
-  return ids;
-}
-
-function findAddedKeys(prevKeys, nextKeys) {
-  if (!Array.isArray(nextKeys) || nextKeys.length === 0) return [];
-  var prevSet = {};
-  if (Array.isArray(prevKeys)) {
-    for (var i = 0; i < prevKeys.length; i++) {
-      prevSet[String(prevKeys[i])] = true;
-    }
-  }
-  var added = [];
-  for (var j = 0; j < nextKeys.length; j++) {
-    var key = String(nextKeys[j]);
-    if (!prevSet[key]) {
-      added.push(key);
-    }
-  }
-  return added;
-}
-
-var MAX_VISIBLE_SPEECH_BUBBLES = 3;
 
 function normalizeOneLineSummary(text, fallback) {
   var raw = typeof text === "string" ? text : "";
@@ -958,411 +780,6 @@ function dispatchAttentionChoice(controller, subjectId, attnData, choice, fallba
       choiceId
     );
   }
-}
-
-function buildBubbleChoices(attention) {
-  if (!attention || typeof attention !== "object") return [];
-  if (attention.kind === "approval") {
-    return [
-      { id: "accept", label: "Approve", action: "approve", style: "accent" },
-      { id: "decline", label: "Decline", action: "approve", style: "urgent" },
-      { id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" }
-    ];
-  }
-  if (attention.kind === "answer") {
-    var rawChoices = toList(attention.choices);
-    var validChoices = [];
-    for (var i = 0; i < rawChoices.length; i++) {
-      var c = rawChoices[i];
-      if (!c || typeof c !== "object") continue;
-      var cid = c.id !== undefined && c.id !== null ? String(c.id).trim() : "";
-      if (cid === "") continue;
-      validChoices.push({
-        id: cid,
-        label: normalizeOneLineSummary(c.label, cid),
-        action: "answer",
-        style: typeof c.style === "string" ? c.style : "neutral"
-      });
-    }
-    if (validChoices.length >= 2 && validChoices.length <= 3) {
-      validChoices.push({ id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" });
-      return validChoices;
-    }
-    return [
-      { id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" }
-    ];
-  }
-  if (attention.kind === "remediation") {
-    var remChoices = toList(attention.choices);
-    var bubbleChoices = [];
-    for (var r = 0; r < remChoices.length && bubbleChoices.length < 3; r++) {
-      var parsed = parseRemediationChoice(remChoices[r], "");
-      if (parsed) bubbleChoices.push(parsed);
-    }
-    bubbleChoices.push({ id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" });
-    return bubbleChoices;
-  }
-  return [
-    { id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" }
-  ];
-}
-
-function countDiscreteBubbleChoices(bubble) {
-  if (!bubble || typeof bubble !== "object" || bubble.tier !== "attention") return 0;
-  var choices = toList(bubble.choices);
-  var count = 0;
-  for (var i = 0; i < choices.length; i++) {
-    var c = choices[i];
-    if (c && (c.action === "approve" || c.action === "answer" || c.action === "fork" || c.action === "wait")) {
-      count += 1;
-    }
-  }
-  return count;
-}
-
-function hasDiscreteBubbleChoices(bubble) {
-  var discreteCount = countDiscreteBubbleChoices(bubble);
-  return discreteCount >= 2 && discreteCount <= 3;
-}
-
-function parseTimestampMs(raw) {
-  if (typeof raw === "number" && isFinite(raw)) return raw;
-  if (typeof raw === "string" && raw.trim() !== "") {
-    var parsed = Date.parse(raw);
-    if (!isNaN(parsed)) return parsed;
-  }
-  return 0;
-}
-
-function attentionEventKey(subjectId, requestId) {
-  return "attention:" + String(subjectId || "") + ":" + String(requestId || "");
-}
-
-function outcomeEventKey(subjectId, turnId, result) {
-  return "outcome:" + String(subjectId || "") + ":" + String(turnId || "") + ":" + String(result || "completed");
-}
-
-function collectSnapshotUnresolvedEntries(snapshot) {
-  var entries = [];
-  var seenKeys = {};
-  var subjects = snapshot && Array.isArray(snapshot.subjects) ? snapshot.subjects : [];
-  var orderIdx = 0;
-  for (var i = 0; i < subjects.length; i++) {
-    var subj = subjects[i];
-    if (!subj || !subj.id || subj.coverage === "historical") continue;
-    var subjId = String(subj.id);
-    var obsMs = parseTimestampMs(subj.observedAt);
-
-    if (Array.isArray(subj.attention)) {
-      var liveAttn = filterLiveAttention(subj.attention);
-      for (var j = 0; j < liveAttn.length; j++) {
-        var attn = liveAttn[j];
-        if (!attn || !attn.requestId) continue;
-        var attnKey = attentionEventKey(subjId, attn.requestId);
-        if (seenKeys[attnKey]) continue;
-        seenKeys[attnKey] = true;
-        entries.push({
-          key: attnKey,
-          tier: "attention",
-          subjectId: subjId,
-          requestId: String(attn.requestId),
-          observedAtMs: obsMs,
-          index: orderIdx++
-        });
-      }
-    }
-
-    if (subj.unreadOutcome && subj.unreadOutcome.unread === true) {
-      var result = String(subj.unreadOutcome.result || "completed");
-      var turnId = subj.unreadOutcome.turnId ? String(subj.unreadOutcome.turnId) : "";
-      var outKey = outcomeEventKey(subjId, turnId, result);
-      if (!seenKeys[outKey]) {
-        seenKeys[outKey] = true;
-        entries.push({
-          key: outKey,
-          tier: result === "failed" ? "failed" : "completed",
-          subjectId: subjId,
-          requestId: "",
-          observedAtMs: obsMs,
-          index: orderIdx++
-        });
-      }
-    }
-  }
-  return entries;
-}
-
-function updateUnresolvedArrivalSeq(prevSeqByKey, currentBatchSeq, snapshot, speechBubbles) {
-  var prevSeq = prevSeqByKey && typeof prevSeqByKey === "object" ? prevSeqByKey : {};
-  var nextSeq = {};
-  var currentKeys = [];
-  var seen = {};
-  var entries = collectSnapshotUnresolvedEntries(snapshot);
-  for (var i = 0; i < entries.length; i++) {
-    if (!seen[entries[i].key]) {
-      seen[entries[i].key] = true;
-      currentKeys.push(entries[i].key);
-    }
-  }
-  var bubblesList = toList(speechBubbles);
-  for (var b = 0; b < bubblesList.length; b++) {
-    var bub = bubblesList[b];
-    if (bub && bub.key && !seen[bub.key]) {
-      seen[bub.key] = true;
-      currentKeys.push(String(bub.key));
-    }
-  }
-  var hasNew = false;
-  for (var k = 0; k < currentKeys.length; k++) {
-    if (typeof prevSeq[currentKeys[k]] !== "number") {
-      hasNew = true;
-      break;
-    }
-  }
-  var baseSeq = typeof currentBatchSeq === "number" ? currentBatchSeq : 0;
-  var batch = hasNew ? (baseSeq + 1) : baseSeq;
-  for (var m = 0; m < currentKeys.length; m++) {
-    var key = currentKeys[m];
-    nextSeq[key] = typeof prevSeq[key] === "number" ? prevSeq[key] : batch;
-  }
-  return { seqByKey: nextSeq, batchSeq: batch };
-}
-
-function collectUnresolvedItems(snapshot, arrivalSeqByKey, speechBubbles) {
-  var seqMap = arrivalSeqByKey && typeof arrivalSeqByKey === "object" ? arrivalSeqByKey : {};
-  var entries = collectSnapshotUnresolvedEntries(snapshot);
-  var items = [];
-  var seenKeys = {};
-  var orderIdx = 0;
-
-  for (var i = 0; i < entries.length; i++) {
-    var e = entries[i];
-    seenKeys[e.key] = true;
-    items.push({
-      key: e.key,
-      tier: e.tier,
-      subjectId: e.subjectId,
-      requestId: e.requestId,
-      seq: typeof seqMap[e.key] === "number" ? seqMap[e.key] : 0,
-      observedAtMs: e.observedAtMs,
-      index: orderIdx++
-    });
-  }
-
-  var bubblesList = toList(speechBubbles);
-  for (var k = 0; k < bubblesList.length; k++) {
-    var extra = bubblesList[k];
-    if (!extra || !extra.key || !extra.subjectId || seenKeys[extra.key]) continue;
-    var extraKey = String(extra.key);
-    seenKeys[extraKey] = true;
-    items.push({
-      key: extraKey,
-      tier: extra.tier ? String(extra.tier) : "completed",
-      subjectId: String(extra.subjectId),
-      requestId: extra.requestId ? String(extra.requestId) : "",
-      seq: typeof seqMap[extraKey] === "number" ? seqMap[extraKey] : 0,
-      observedAtMs: typeof extra.createdAtMs === "number" ? extra.createdAtMs : 0,
-      index: orderIdx++
-    });
-  }
-
-  items.sort(function(a, b) {
-    if (a.seq !== b.seq) return b.seq - a.seq;
-    if (a.observedAtMs !== b.observedAtMs) return b.observedAtMs - a.observedAtMs;
-    var ra = bubbleUrgencyRank(a.tier);
-    var rb = bubbleUrgencyRank(b.tier);
-    if (ra !== rb) return ra - rb;
-    return a.index - b.index;
-  });
-
-  return items;
-}
-
-function resolveGlobalHotkeyAction(ctx) {
-  var c = ctx && typeof ctx === "object" ? ctx : {};
-  var detachedOnFocused = c.detachedOnFocusedMonitor === true;
-  var overlayOpen = c.overlayOpen === true;
-  var visibleBubbles = toList(c.visibleBubbles);
-  var focusedBubble = c.focusedBubble && typeof c.focusedBubble === "object" ? c.focusedBubble : null;
-  var unresolvedItems = toList(c.unresolvedItems);
-  var inNewChatMenu = c.inNewChatMenu === true;
-
-  // Rule 1: If Detached Tomigarchy is displaying an unresolved Speech Bubble with 2-3 discrete options
-  // and the bubble's option list does not yet have focus, focus the bubble's inline options.
-  if (detachedOnFocused && !overlayOpen && visibleBubbles.length > 0) {
-    if (focusedBubble && focusedBubble.subjectId) {
-      // Pressing the global hotkey a second time while a bubble is focused opens the card directly to that chat.
-      return {
-        action: "open_unresolved",
-        subjectId: String(focusedBubble.subjectId),
-        requestId: focusedBubble.requestId ? String(focusedBubble.requestId) : "",
-        bubbleKey: focusedBubble.key ? String(focusedBubble.key) : ""
-      };
-    }
-    var topBubble = visibleBubbles[0];
-    if (topBubble && hasDiscreteBubbleChoices(topBubble)) {
-      return {
-        action: "focus_bubble",
-        bubbleKey: String(topBubble.key || ""),
-        subjectId: String(topBubble.subjectId || ""),
-        requestId: topBubble.requestId ? String(topBubble.requestId) : ""
-      };
-    }
-  }
-
-  // Rule 2: Otherwise, if any unresolved attention request or unacknowledged notification/Speech Bubble exists,
-  // open the card directly into the chat of the most recent unresolved item.
-  if (unresolvedItems.length > 0) {
-    var target = unresolvedItems[0];
-    return {
-      action: "open_unresolved",
-      subjectId: String(target.subjectId || ""),
-      requestId: target.requestId ? String(target.requestId) : "",
-      bubbleKey: target.key ? String(target.key) : ""
-    };
-  }
-
-  // Rule 3: No unresolved items — open (or toggle closed if already open on active-chat menu with New chat focused).
-  if (overlayOpen && inNewChatMenu) {
-    return { action: "close_card" };
-  }
-  return { action: "open_new_chat" };
-}
-
-function collectLiveAttentionEvents(snapshot) {
-  var events = [];
-  if (!snapshot || !Array.isArray(snapshot.subjects)) return events;
-  for (var i = 0; i < snapshot.subjects.length; i++) {
-    var subj = snapshot.subjects[i];
-    if (!subj || !subj.id || !Array.isArray(subj.attention)) continue;
-    var live = filterLiveAttention(subj.attention);
-    for (var j = 0; j < live.length; j++) {
-      var attn = live[j];
-      if (!attn.requestId) continue;
-      var opSummary = attn.operation
-        ? (String(attn.operation) + (attn.resource ? (" on " + String(attn.resource)) : ""))
-        : "";
-      var kindMeta = attentionKindMeta(attn.kind);
-      var summary = normalizeOneLineSummary(
-        attn.prompt || attn.summary || attn.questionHeader || opSummary,
-        kindMeta.fallbackSummary
-      );
-      events.push({
-        key: attentionEventKey(subj.id, attn.requestId),
-        tier: "attention",
-        subjectId: String(subj.id),
-        title: normalizeOneLineSummary(subj.title, "Untitled Chat"),
-        summary: summary,
-        requestId: String(attn.requestId),
-        turnId: attn.turnId ? String(attn.turnId) : "",
-        questionId: attn.questionId ? String(attn.questionId) : "",
-        attentionKind: kindMeta.kind,
-        choices: buildBubbleChoices(attn)
-      });
-    }
-  }
-  return events;
-}
-
-function collectUnreadOutcomeEvents(snapshot) {
-  var events = [];
-  if (!snapshot || !Array.isArray(snapshot.subjects)) return events;
-  for (var i = 0; i < snapshot.subjects.length; i++) {
-    var subj = snapshot.subjects[i];
-    if (!subj || !subj.id || !subj.unreadOutcome || subj.unreadOutcome.unread !== true) continue;
-    var result = String(subj.unreadOutcome.result || "");
-    if (result !== "failed" && result !== "completed") continue;
-    var turnId = subj.unreadOutcome.turnId ? String(subj.unreadOutcome.turnId) : "";
-    var fallback = result === "failed" ? "Turn failed" : "Turn completed";
-    var summary = normalizeOneLineSummary(
-      subj.unreadOutcome.diagnostic || subj.unreadOutcome.summary || "",
-      fallback
-    );
-    events.push({
-      key: outcomeEventKey(subj.id, turnId, result),
-      tier: result,
-      subjectId: String(subj.id),
-      title: normalizeOneLineSummary(subj.title, "Untitled Chat"),
-      summary: summary,
-      turnId: turnId,
-      result: result,
-      choices: []
-    });
-  }
-  return events;
-}
-
-function bubbleUrgencyRank(tier) {
-  if (tier === "attention") return 0;
-  if (tier === "failed") return 1;
-  if (tier === "completed") return 2;
-  return 3;
-}
-
-function sortSpeechBubbles(bubbles) {
-  var list = toList(bubbles).slice();
-  list.sort(function(a, b) {
-    var ra = bubbleUrgencyRank(a && a.tier);
-    var rb = bubbleUrgencyRank(b && b.tier);
-    if (ra !== rb) return ra - rb;
-    var sa = a && typeof a.seq === "number" ? a.seq : 0;
-    var sb = b && typeof b.seq === "number" ? b.seq : 0;
-    if (sa !== sb) return sb - sa;
-    var ta = a && typeof a.createdAtMs === "number" ? a.createdAtMs : 0;
-    var tb = b && typeof b.createdAtMs === "number" ? b.createdAtMs : 0;
-    return tb - ta;
-  });
-  return list;
-}
-
-function partitionSpeechBubbles(bubbles, maxVisible) {
-  var limit = typeof maxVisible === "number" && maxVisible > 0 ? Math.floor(maxVisible) : MAX_VISIBLE_SPEECH_BUBBLES;
-  var sorted = sortSpeechBubbles(bubbles);
-  return {
-    visible: sorted.slice(0, limit),
-    overflowCount: Math.max(0, sorted.length - limit),
-    totalCount: sorted.length
-  };
-}
-
-function resolveNotificationRoute(tier, isDetachedOnFocusedMonitor, doNotDisturb) {
-  var focusedDetached = isDetachedOnFocusedMonitor === true;
-  var dnd = doNotDisturb === true;
-  if (tier === "attention" || tier === "failed") {
-    if (focusedDetached) {
-      return { showBubble: true, sendDesktopNotification: false, triggerCompletedAnimation: false };
-    }
-    return { showBubble: false, sendDesktopNotification: !dnd, triggerCompletedAnimation: false };
-  }
-  if (tier === "completed") {
-    if (focusedDetached) {
-      return { showBubble: true, sendDesktopNotification: false, triggerCompletedAnimation: true };
-    }
-    return { showBubble: false, sendDesktopNotification: false, triggerCompletedAnimation: false };
-  }
-  return { showBubble: false, sendDesktopNotification: false, triggerCompletedAnimation: false };
-}
-
-function shouldPlayAttentionChime(soundEnabled, doNotDisturb, newAttentionCount) {
-  return Boolean(soundEnabled === true && doNotDisturb !== true && newAttentionCount > 0);
-}
-
-function formatDesktopNotification(tier, event) {
-  var titleText = event && event.title ? String(event.title) : "Chat";
-  var summaryText = event && event.summary ? String(event.summary) : "";
-  if (tier === "attention") {
-    var prefix = attentionKindMeta(event && event.attentionKind).notificationPrefix;
-    return {
-      urgency: "normal",
-      title: prefix + titleText,
-      body: summaryText !== "" ? summaryText : "Needs your attention"
-    };
-  }
-  return {
-    urgency: "normal",
-    title: "Tomigarchy · Failed: " + titleText,
-    body: summaryText !== "" ? summaryText : "Turn failed"
-  };
 }
 
 function resolveAnimationDurationMs(manifest, stateKey, fallbackMs) {

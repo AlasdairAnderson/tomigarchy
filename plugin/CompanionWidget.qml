@@ -38,38 +38,9 @@ Panel {
   property string companionState: "stale"
   property string companionActivityHint: ""
   property string companionSummary: "Offline · Stale"
-  property var _knownLiveAttentionIds: []
-  property var _knownUnreadOutcomeKeys: []
-  property bool _hasSeenConnectedSnapshot: false
-  property int chimeTriggerCount: 0
-  property int packSoundCooldownMs: 5000
-  readonly property bool packSoundCooldownActive: packSoundCooldownTimer.running
-  property int packSoundTriggerCount: 0
-  property string lastPackSoundPath: ""
-  property string lastPackSoundState: ""
 
-  // Issue #62: Speech bubbles, urgency routing, focused-monitor detection, desktop DND, and completed-turn animation hook
-  property var speechBubbles: []
-  readonly property var speechBubblePartition: Helpers.partitionSpeechBubbles(root.speechBubbles, Helpers.MAX_VISIBLE_SPEECH_BUBBLES)
-  readonly property var visibleSpeechBubbles: root.speechBubblePartition.visible
-  readonly property int overflowSpeechBubbleCount: root.speechBubblePartition.overflowCount
-  property int failedBubbleDurationMs: 8000
-  property int completedBubbleDurationMs: 4000
-  property int _bubbleSeq: 0
-  property var _dismissedBubbleKeys: ({})
-  property int _unresolvedBatchSeq: 0
-  property var _unresolvedArrivalSeqByKey: ({})
-  property string pendingFocusIntent: ""
-  property string pendingFocusRequestId: ""
-  property int focusRequestSeq: 0
-  property var desktopNotificationsSent: []
-  property int desktopNotificationCount: 0
-  property int completedAnimationTriggerCount: 0
-  property string lastCompletedAnimationSubjectId: ""
+  // Focused-monitor & multi-monitor primary owner detection
   property string focusedMonitorOverride: ""
-  property var dndOverride: null
-  property bool _polledDesktopDnd: false
-  property bool desktopDoNotDisturb: false
   readonly property string petScreenName: root.petScreen && root.petScreen.name ? String(root.petScreen.name) : ""
   readonly property string focusedMonitorName: {
     if (root.focusedMonitorOverride !== "") return root.focusedMonitorOverride
@@ -89,39 +60,122 @@ Panel {
       ? (root.petScreenName !== "" && root.petScreenName === root.focusedMonitorName)
       : (!Quickshell.screens || Quickshell.screens.length <= 1)
   )
-  readonly property bool hasExpiringBubbles: {
-    for (var i = 0; i < root.speechBubbles.length; i++) {
-      if (root.speechBubbles[i] && root.speechBubbles[i].expiresAtMs > 0) return true
-    }
-    return false
-  }
+
+  // Deep Notification, Speech Bubble, DND, Audio & Hotkey Router (Issue #112)
+  property alias speechBubbles: notificationRouter.speechBubbles
+  readonly property var visibleSpeechBubbles: notificationRouter.visibleSpeechBubbles
+  readonly property int overflowSpeechBubbleCount: notificationRouter.overflowSpeechBubbleCount
+  property alias focusedBubbleKey: notificationRouter.focusedBubbleKey
+  property alias focusedChoiceIndex: notificationRouter.focusedChoiceIndex
+  property alias failedBubbleDurationMs: notificationRouter.failedBubbleDurationMs
+  property alias completedBubbleDurationMs: notificationRouter.completedBubbleDurationMs
+  property alias pendingFocusIntent: notificationRouter.pendingFocusIntent
+  property alias pendingFocusRequestId: notificationRouter.pendingFocusRequestId
+  property alias focusRequestSeq: notificationRouter.focusRequestSeq
+  property alias desktopNotificationsSent: notificationRouter.desktopNotificationsSent
+  property alias desktopNotificationCount: notificationRouter.desktopNotificationCount
+  property alias chimeTriggerCount: notificationRouter.chimeTriggerCount
+  property alias completedAnimationTriggerCount: notificationRouter.completedAnimationTriggerCount
+  property alias lastCompletedAnimationSubjectId: notificationRouter.lastCompletedAnimationSubjectId
+  property alias dndOverride: notificationRouter.dndOverride
+  property alias desktopDoNotDisturb: notificationRouter.desktopDoNotDisturb
+  property alias packSoundCooldownMs: notificationRouter.packSoundCooldownMs
+  readonly property bool packSoundCooldownActive: notificationRouter.packSoundCooldownActive
+  property alias packSoundTriggerCount: notificationRouter.packSoundTriggerCount
+  property alias lastPackSoundPath: notificationRouter.lastPackSoundPath
+  property alias lastPackSoundState: notificationRouter.lastPackSoundState
 
   signal completedTurnAnimationTriggered(string subjectId)
 
-  // Asymmetric navigation & drill-down state
-  property string activeTab: "chats"
-  property string selectedSubjectId: ""
+  CompanionNotificationRouter {
+    id: notificationRouter
+    snapshot: root.snapshot
+    detached: root.detached
+    isPrimaryNotificationOwner: root.isPrimaryNotificationOwner
+    isDetachedOnFocusedMonitor: root.isDetachedOnFocusedMonitor
+    soundEnabled: root.soundEnabled
+    soundsEnabled: root.soundsEnabled
+    activeAvatarManifest: root.activeAvatarManifest
+    xdgStateHome: root.xdgStateHome
+    isOverlayOpenFn: function() { return root.isSurfaceOverlayOpen() }
+    isInNewChatMenuFn: function() { return root.isInNewChatMenu() }
+    onCompletedTurnAnimationTriggered: function(subjectId) {
+      root.completedTurnAnimationTriggered(subjectId)
+    }
+    onOpenChatRequested: function(subjectId, requestId) {
+      if (subjectId) {
+        root.activeTab = "chats"
+        root.openChat(subjectId)
+      }
+      root.openSurfaceOverlay()
+    }
+    onOpenNewChatRequested: {
+      root.goBackToMenu()
+      root.activeTab = "chats"
+      root.openSurfaceOverlay()
+    }
+    onCloseOverlayRequested: root.closeSurfaceOverlay()
+    onOutcomesArrived: root.checkUserPacksHotReload(false)
+  }
 
-  // Issue #56 & #60: Strictly in-memory active chat navigation, per-chat drafts, paginated history, and inspection details
-  property string selectedChatId: ""
-  property var draftsBySubjectId: ({})
-  property var historyBySubjectId: ({})
-  property var pendingHistoryRefreshBySubject: ({})
-  property var detailsByKey: ({})
-  property var expandedDetailKeys: ({})
-  property var userSettings: ({})
+  // Deep Daemon Client, Chat/Draft/History/Detail Store & Settings Persistence (Issue #113)
+  property alias activeTab: clientStore.activeTab
+  readonly property string selectedSubjectId: clientStore.selectedSubjectId
+  property alias selectedChatId: clientStore.selectedChatId
+  property alias newThreadDrawerOpen: clientStore.newThreadDrawerOpen
+  property alias draftsBySubjectId: clientStore.draftsBySubjectId
+  property alias historyBySubjectId: clientStore.historyBySubjectId
+  property alias detailsByKey: clientStore.detailsByKey
+  property alias expandedDetailKeys: clientStore.expandedDetailKeys
+  property alias userSettings: clientStore.userSettings
+  property alias lastLaunchConfig: clientStore.lastLaunchConfig
+  property alias scratchWorkspaceDir: clientStore.scratchWorkspaceDir
+  property alias historicalSearchResults: clientStore.historicalSearchResults
+  property alias historicalSearchLoading: clientStore.historicalSearchLoading
+  property alias historicalSearchError: clientStore.historicalSearchError
+  property alias historicalSearchQuery: clientStore.historicalSearchQuery
   property bool _diffCommandTouched: false
   readonly property var activeChats: Helpers.getActiveChats(root.snapshot)
   readonly property bool hasDiffCommand: Helpers.hasConfiguredDiffCommand(root.userSettings)
 
-  // Issue #61: Strictly in-memory New chat launch defaults & historical search results
-  property var lastLaunchConfig: null
-  property string scratchWorkspaceDir: ""
-  property var historicalSearchResults: []
-  property bool historicalSearchLoading: false
-  property string historicalSearchError: ""
-  property string historicalSearchQuery: ""
-  property int _historicalRequestSeq: 0
+  CompanionClientStore {
+    id: clientStore
+    pluginSourceDir: root.pluginSourceDir
+    settingsPath: root.settingsPath
+    snapshot: root.snapshot
+    activeChats: root.activeChats
+    hasDiffCommand: root.hasDiffCommand
+    detached: root.detached
+    cliJsonOverride: function(tag, args, onDone) { root.runCliJson(tag, args, onDone) }
+    dispatchCliOverride: function(actionArgs) { root.dispatchCli(actionArgs) }
+    buildSettingsUpdatesFn: function() {
+      var updates = {
+        avatarPack: root.selectedAvatarId,
+        detached: root.detached,
+        petLocked: root.petLocked,
+        soundEnabled: root.soundEnabled,
+        soundsEnabled: root.soundsEnabled,
+        reducedMotion: root.reducedMotion,
+        petPhysicsMode: Physics.normalizePetPhysicsMode(root.petPhysicsMode),
+        petPerchedEdge: Physics.normalizePetPerchedEdge(root.petPerchedEdge),
+        petStrollEnabled: root.petStrollEnabled,
+        terminalCommand: root.terminalCommand,
+        editorCommand: root.editorCommand,
+        fileManagerCommand: root.fileManagerCommand,
+        petX: root.petX,
+        petY: root.petY,
+        petScreenName: root.petScreen && root.petScreen.name ? root.petScreen.name : ""
+      }
+      if (root._diffCommandTouched || root.diffCommand !== "") {
+        updates.diffCommand = root.diffCommand
+      }
+      return updates
+    }
+    onSnapshotReloadRequested: snapshotView.reload()
+    onSettingsLoaded: function(conf) { root.applyLoadedSettings(conf) }
+    onSubjectSelected: function(subjectId) { root.selectSubject(subjectId) }
+    onUserPacksHotReloadRequested: root.checkUserPacksHotReload(false)
+  }
 
   // Avatar pack inventory & live hot-reload registry
   property alias availablePacks: avatarRegistry.availablePacks
@@ -136,7 +190,6 @@ Panel {
     runCliJsonFn: root.runCliJson
     onSettingsSaveNeeded: function(immediate) {
       if (immediate) {
-        settingsSaveDebounceTimer.stop()
         root.performSaveSettings()
       } else {
         root.saveSettings()
@@ -148,7 +201,6 @@ Panel {
   readonly property var externalToolKeys: ["terminalCommand", "editorCommand", "fileManagerCommand", "diffCommand"]
   property bool detached: false
   property bool petLocked: false
-  property bool newThreadDrawerOpen: false
   property bool contextMenuOpen: false
   // soundEnabled: Attention Sound Chime UI toggle (Issue #65).
   // soundsEnabled: Opt-in avatar pack sound effects setting (Issue #70 / #73).
@@ -258,170 +310,22 @@ Panel {
     repeat: true
     onTriggered: {
       snapshotView.reload()
-      settingsView.reload()
+      clientStore.reloadSettings()
       root.probeDesktopDnd()
       root.checkUserPacksHotReload(false)
     }
   }
 
-  Timer {
-    id: bubbleExpiryTimer
-    interval: 250
-    running: root.hasExpiringBubbles
-    repeat: true
-    onTriggered: root.pruneExpiredBubbles()
-  }
-
-  Timer {
-    id: packSoundCooldownTimer
-    interval: Math.max(0, root.packSoundCooldownMs)
-    repeat: false
-  }
-
-  function runAudioProcess(script, tag, args) {
-    if (Quickshell.env("TOMIGARCHY_DISABLE_AUDIO") === "1") {
-      return
-    }
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    var cmd = ["bash", "-c", script]
-    if (tag) cmd.push(tag)
-    if (args && args.length > 0) cmd = cmd.concat(args)
-    proc.command = cmd
-    proc.onExited.connect(function() {
-      proc.destroy()
-    })
-    proc.running = true
-  }
-
   function playAvatarStateSound(stateKey, exactOnly) {
-    var decision = Helpers.shouldPlayPackSound(
-      root.soundsEnabled,
-      root.activeAvatarManifest,
-      stateKey,
-      packSoundCooldownTimer.running,
-      exactOnly === true
-    )
-    if (!decision.play) {
-      return false
-    }
-    if (root.packSoundCooldownMs > 0) {
-      packSoundCooldownTimer.interval = root.packSoundCooldownMs
-      packSoundCooldownTimer.restart()
-    }
-    root.packSoundTriggerCount += 1
-    root.lastPackSoundPath = decision.path
-    root.lastPackSoundState = stateKey
-    var script = 'SOUND="$1"; ' +
-      'if [[ -r "$SOUND" ]] && command -v pw-play >/dev/null 2>&1; then pw-play "$SOUND" >/dev/null 2>&1; ' +
-      'elif [[ -r "$SOUND" ]] && command -v paplay >/dev/null 2>&1; then paplay "$SOUND" >/dev/null 2>&1; fi; true'
-    runAudioProcess(script, "play-avatar-sound", [decision.path])
-    return true
-  }
-
-  onSnapshotChanged: evaluateSnapshotNotifications(root.snapshot)
-
-  onIsDetachedOnFocusedMonitorChanged: {
-    if (root.isDetachedOnFocusedMonitor) {
-      root.syncLiveAttentionBubbles(root.snapshot)
-    } else if (!root.detached) {
-      root.speechBubbles = []
-    }
-  }
-
-  function readDirectDndState() {
-    if (typeof root.dndOverride === "boolean") {
-      return root.dndOverride
-    }
-    if (Commons.IpcRegistry && typeof Commons.IpcRegistry.call === "function") {
-      var res = Commons.IpcRegistry.call("notifications", "isDnd", [])
-      if (res && res.ran) {
-        return String(res.output || "").trim().toLowerCase() === "on"
-      }
-    }
-    return null
-  }
-
-  function isDoNotDisturbActive() {
-    var direct = root.readDirectDndState()
-    return direct !== null ? direct : root._polledDesktopDnd
+    return notificationRouter.playAvatarStateSound(stateKey, exactOnly)
   }
 
   function probeDesktopDnd() {
-    var direct = root.readDirectDndState()
-    if (direct !== null) {
-      root.desktopDoNotDisturb = direct
-      return
-    }
-    if (Quickshell.env("TOMIGARCHY_PLUGIN_SMOKE_FIXTURE") === "1") {
-      return
-    }
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
-    proc.stdout = collector
-    var quietPath = root.xdgStateHome + "/omarchy/notifications/quiet.json"
-    var script = 'QUIET="$1"; ' +
-      'if [[ -r "$QUIET" ]] && grep -q \'"dnd"[[:space:]]*:[[:space:]]*true\' "$QUIET" 2>/dev/null; then echo "on"; exit 0; fi; ' +
-      'if command -v makoctl >/dev/null 2>&1 && makoctl mode 2>/dev/null | grep -qE "^(do-not-disturb|dnd)$"; then echo "on"; exit 0; fi; ' +
-      'if command -v swaync-client >/dev/null 2>&1 && [[ "$(swaync-client -D 2>/dev/null || true)" == "true" ]]; then echo "on"; exit 0; fi; ' +
-      'if command -v dunstctl >/dev/null 2>&1 && [[ "$(dunstctl is-paused 2>/dev/null || true)" == "true" ]]; then echo "on"; exit 0; fi; ' +
-      'echo "off"'
-    proc.command = ["bash", "-c", script, "dnd-probe", quietPath]
-    proc.onExited.connect(function(code) {
-      if (code === 0 && collector.text) {
-        var on = String(collector.text).trim().toLowerCase() === "on"
-        root._polledDesktopDnd = on
-        root.desktopDoNotDisturb = on
-      }
-      proc.destroy()
-    })
-    proc.running = true
+    notificationRouter.probeDesktopDnd()
   }
 
-  function makeBubbleRecord(event, expiresAtMs, existing) {
-    var seq = existing ? existing.seq : (root._bubbleSeq += 1)
-    var createdAtMs = existing ? existing.createdAtMs : Date.now()
-    return {
-      key: event.key,
-      tier: event.tier,
-      subjectId: event.subjectId,
-      title: event.title,
-      summary: event.summary,
-      requestId: event.requestId || "",
-      turnId: event.turnId || "",
-      questionId: event.questionId || "",
-      attentionKind: event.attentionKind || "",
-      choices: event.choices || [],
-      seq: seq,
-      createdAtMs: createdAtMs,
-      expiresAtMs: expiresAtMs || 0
-    }
-  }
-
-  function isBubbleDismissed(key) {
-    return !!(key && root._dismissedBubbleKeys && root._dismissedBubbleKeys[key] === true)
-  }
-
-  function syncLiveAttentionBubbles(data) {
-    if (!root.isPrimaryNotificationOwner || !data || !data.engine || data.engine.connected === false || !root.isDetachedOnFocusedMonitor) {
-      return
-    }
-    var liveEvents = Helpers.collectLiveAttentionEvents(data)
-    var existingByKey = {}
-    var nextBubbles = []
-    for (var i = 0; i < root.speechBubbles.length; i++) {
-      var b = root.speechBubbles[i]
-      if (!b) continue
-      existingByKey[b.key] = b
-      if (b.tier !== "attention") {
-        nextBubbles.push(b)
-      }
-    }
-    for (var j = 0; j < liveEvents.length; j++) {
-      var ev = liveEvents[j]
-      if (root.isBubbleDismissed(ev.key)) continue
-      nextBubbles.push(root.makeBubbleRecord(ev, 0, existingByKey[ev.key] || null))
-    }
-    root.speechBubbles = Helpers.sortSpeechBubbles(nextBubbles)
+  function isDoNotDisturbActive() {
+    return notificationRouter.isDoNotDisturbActive()
   }
 
   function closeContextMenus() {
@@ -481,325 +385,22 @@ Panel {
     return Boolean(tray && tray.newThreadDrawerOpen)
   }
 
-  function clearPendingFocus() {
-    root.pendingFocusIntent = ""
-    root.pendingFocusRequestId = ""
-  }
-
-  function requestCardFocus(intent, requestId) {
-    root.pendingFocusIntent = intent ? String(intent) : ""
-    root.pendingFocusRequestId = requestId ? String(requestId) : ""
-    root.focusRequestSeq += 1
-  }
-
-  function clearBubbleChoicesFocus() {
-    if (root.detached && petLoader.item && typeof petLoader.item.clearAllBubbleFocus === "function") {
-      petLoader.item.clearAllBubbleFocus()
-    }
-  }
-
-  function focusBubbleChoices() {
-    if (root.detached && petLoader.item && typeof petLoader.item.focusFirstBubbleChoice === "function") {
-      return petLoader.item.focusFirstBubbleChoice()
-    }
-    return false
-  }
-
-  function trackUnresolvedArrivalSeq(data) {
-    var updated = Helpers.updateUnresolvedArrivalSeq(
-      root._unresolvedArrivalSeqByKey,
-      root._unresolvedBatchSeq,
-      data,
-      root.speechBubbles
-    )
-    root._unresolvedArrivalSeqByKey = updated.seqByKey
-    root._unresolvedBatchSeq = updated.batchSeq
-  }
-
-  function handleGlobalHotkey() {
-    var focusedBubble = (root.detached && petLoader.item && typeof petLoader.item.getFocusedBubbleInfo === "function")
-      ? petLoader.item.getFocusedBubbleInfo()
-      : null
-    var unresolvedItems = Helpers.collectUnresolvedItems(
-      root.snapshot,
-      root._unresolvedArrivalSeqByKey,
-      root.speechBubbles
-    )
-    var decision = Helpers.resolveGlobalHotkeyAction({
-      detachedOnFocusedMonitor: root.isDetachedOnFocusedMonitor,
-      overlayOpen: root.isSurfaceOverlayOpen(),
-      visibleBubbles: root.visibleSpeechBubbles,
-      focusedBubble: focusedBubble,
-      unresolvedItems: unresolvedItems,
-      inNewChatMenu: root.isInNewChatMenu()
-    })
-
-    if (decision.action === "focus_bubble") {
-      if (root.detached && petLoader.item && typeof petLoader.item.focusBubbleChoiceByKey === "function" &&
-          petLoader.item.focusBubbleChoiceByKey(decision.bubbleKey)) {
-        return "focus_bubble"
-      }
-      decision = {
-        action: "open_unresolved",
-        subjectId: decision.subjectId,
-        requestId: decision.requestId,
-        bubbleKey: decision.bubbleKey
-      }
-    }
-
-    if (decision.action === "open_unresolved" && decision.subjectId) {
-      root.openUnresolvedChat(decision.subjectId, decision.requestId || "", decision.bubbleKey)
-      return "open_unresolved"
-    }
-
-    if (decision.action === "close_card") {
-      root.closeSurfaceOverlay()
-      return "close_card"
-    }
-
-    root.clearBubbleChoicesFocus()
-    root.goBackToMenu()
-    root.activeTab = "chats"
-    root.requestCardFocus("new_chat", "")
-    root.openSurfaceOverlay()
-    return "open_new_chat"
-  }
-
-  function pruneExpiredBubbles() {
-    var now = Date.now()
-    var kept = []
-    var changed = false
-    for (var i = 0; i < root.speechBubbles.length; i++) {
-      var b = root.speechBubbles[i]
-      if (!b) {
-        changed = true
-        continue
-      }
-      if (b.expiresAtMs > 0 && now >= b.expiresAtMs) {
-        changed = true
-      } else {
-        kept.push(b)
-      }
-    }
-    if (changed) {
-      root.speechBubbles = Helpers.sortSpeechBubbles(kept)
-    }
-  }
-
-  function dismissSpeechBubble(bubbleKey) {
-    if (!bubbleKey) return
-    var nextDismissed = cloneObj(root._dismissedBubbleKeys)
-    nextDismissed[String(bubbleKey)] = true
-    root._dismissedBubbleKeys = nextDismissed
-    var kept = []
-    for (var i = 0; i < root.speechBubbles.length; i++) {
-      if (root.speechBubbles[i] && root.speechBubbles[i].key !== bubbleKey) {
-        kept.push(root.speechBubbles[i])
-      }
-    }
-    root.speechBubbles = Helpers.sortSpeechBubbles(kept)
-  }
-
-  function findSpeechBubble(bubbleKey) {
-    if (!bubbleKey) return null
-    for (var i = 0; i < root.speechBubbles.length; i++) {
-      var b = root.speechBubbles[i]
-      if (b && b.key === bubbleKey) return b
-    }
-    return null
-  }
-
-  function bubbleRequestId(bubbleKey) {
-    var b = root.findSpeechBubble(bubbleKey)
-    return b && b.requestId ? String(b.requestId) : ""
-  }
-
-  function dismissNonAttentionBubble(bubbleKey) {
-    var b = root.findSpeechBubble(bubbleKey)
-    if (b && b.tier !== "attention") {
-      root.dismissSpeechBubble(bubbleKey)
-    }
-  }
-
-  function openUnresolvedChat(subjectId, requestId, bubbleKey) {
-    root.dismissNonAttentionBubble(bubbleKey)
-    root.clearBubbleChoicesFocus()
-    if (subjectId) {
-      root.activeTab = "chats"
-      root.openChat(subjectId)
-      root.requestCardFocus("chat_response", requestId || "")
-    }
-    root.openSurfaceOverlay()
-  }
-
-  function openChatFromBubble(subjectId, bubbleKey) {
-    root.openUnresolvedChat(subjectId, root.bubbleRequestId(bubbleKey), bubbleKey)
-  }
+  function clearPendingFocus() { notificationRouter.clearPendingFocus() }
+  function requestCardFocus(intent, requestId) { notificationRouter.requestCardFocus(intent, requestId) }
+  function clearBubbleChoicesFocus() { notificationRouter.clearBubbleChoicesFocus() }
+  function setFocusedBubble(bubbleKey, choiceIndex) { return notificationRouter.setFocusedBubble(bubbleKey, choiceIndex) }
+  function stepFocusedBubbleChoice(delta, bubbleKey) { return notificationRouter.stepFocusedBubbleChoice(delta, bubbleKey) }
+  function focusBubbleChoices() { return notificationRouter.focusBubbleChoices("") }
+  function handleGlobalHotkey() { return notificationRouter.handleGlobalHotkey() }
+  function pruneExpiredBubbles() { notificationRouter.pruneExpiredBubbles() }
+  function dismissSpeechBubble(bubbleKey) { notificationRouter.dismissSpeechBubble(bubbleKey) }
+  function openUnresolvedChat(subjectId, requestId, bubbleKey) { notificationRouter.openUnresolvedChat(subjectId, requestId, bubbleKey) }
+  function openChatFromBubble(subjectId, bubbleKey) { notificationRouter.openChatFromBubble(subjectId, bubbleKey) }
 
   function openChatsMenuFromBubbleOverflow() {
     root.goBackToMenu()
     root.activeTab = "chats"
     root.openSurfaceOverlay()
-  }
-
-  function triggerCompletedTurnAnimation(subjectId) {
-    root.completedAnimationTriggerCount += 1
-    root.lastCompletedAnimationSubjectId = subjectId ? String(subjectId) : ""
-    root.completedTurnAnimationTriggered(root.lastCompletedAnimationSubjectId)
-  }
-
-  function sendDesktopNotification(tier, event) {
-    var payload = Helpers.formatDesktopNotification(tier, event)
-    root.desktopNotificationCount += 1
-    var nextLog = root.desktopNotificationsSent.slice()
-    nextLog.push({
-      tier: tier,
-      subjectId: event && event.subjectId ? String(event.subjectId) : "",
-      title: payload.title,
-      body: payload.body,
-      urgency: payload.urgency
-    })
-    root.desktopNotificationsSent = nextLog
-    if (Quickshell.env("TOMIGARCHY_DISABLE_NOTIFICATIONS") === "1" || Quickshell.env("TOMIGARCHY_PLUGIN_SMOKE_FIXTURE") === "1") {
-      return
-    }
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    proc.command = [
-      "notify-send",
-      "-a", "Tomigarchy",
-      "-u", payload.urgency,
-      "--",
-      payload.title,
-      payload.body
-    ]
-    proc.onExited.connect(function() {
-      proc.destroy()
-    })
-    proc.running = true
-  }
-
-  function evaluateSnapshotNotifications(data) {
-    if (!root.isPrimaryNotificationOwner || !data || !data.engine || data.engine.connected === false) {
-      return
-    }
-    root.trackUnresolvedArrivalSeq(data)
-    var liveAttentionEvents = Helpers.collectLiveAttentionEvents(data)
-    var unreadOutcomeEvents = Helpers.collectUnreadOutcomeEvents(data)
-
-    var nextAttentionIds = []
-    var liveAttentionByKey = {}
-    for (var i = 0; i < liveAttentionEvents.length; i++) {
-      nextAttentionIds.push(liveAttentionEvents[i].requestId)
-      liveAttentionByKey[liveAttentionEvents[i].key] = liveAttentionEvents[i]
-    }
-    var nextOutcomeKeys = []
-    var unreadOutcomeByKey = {}
-    for (var j = 0; j < unreadOutcomeEvents.length; j++) {
-      nextOutcomeKeys.push(unreadOutcomeEvents[j].key)
-      unreadOutcomeByKey[unreadOutcomeEvents[j].key] = unreadOutcomeEvents[j]
-    }
-
-    var dnd = root.isDoNotDisturbActive()
-    root.desktopDoNotDisturb = dnd
-    var onFocusedDetached = root.isDetachedOnFocusedMonitor
-
-    if (!root._hasSeenConnectedSnapshot) {
-      root._hasSeenConnectedSnapshot = true
-      root._knownLiveAttentionIds = nextAttentionIds
-      root._knownUnreadOutcomeKeys = nextOutcomeKeys
-      if (onFocusedDetached) {
-        root.syncLiveAttentionBubbles(data)
-      }
-      return
-    }
-
-    var newAttentionIds = Helpers.findAddedKeys(root._knownLiveAttentionIds, nextAttentionIds)
-    var newOutcomeKeys = Helpers.findAddedKeys(root._knownUnreadOutcomeKeys, nextOutcomeKeys)
-    root._knownLiveAttentionIds = nextAttentionIds
-    root._knownUnreadOutcomeKeys = nextOutcomeKeys
-
-    var newAttentionSet = {}
-    for (var a = 0; a < newAttentionIds.length; a++) newAttentionSet[newAttentionIds[a]] = true
-    var newOutcomeSet = {}
-    for (var o = 0; o < newOutcomeKeys.length; o++) newOutcomeSet[newOutcomeKeys[o]] = true
-
-    if (Helpers.shouldPlayAttentionChime(root.soundEnabled, dnd, newAttentionIds.length)) {
-      root.playAttentionChime()
-    }
-
-    // Reconcile existing bubbles (drop resolved attention requests, acknowledged outcomes, expired or dismissed bubbles)
-    var now = Date.now()
-    var nextBubblesByKey = {}
-    var existingList = root.speechBubbles || []
-    for (var bIdx = 0; bIdx < existingList.length; bIdx++) {
-      var existing = existingList[bIdx]
-      if (!existing || !existing.key) continue
-      if (root.isBubbleDismissed(existing.key)) continue
-      if (existing.expiresAtMs > 0 && now >= existing.expiresAtMs) continue
-
-      if (existing.tier === "attention") {
-        var liveEv = liveAttentionByKey[existing.key]
-        if (!liveEv) continue
-        nextBubblesByKey[existing.key] = root.makeBubbleRecord(liveEv, 0, existing)
-      } else {
-        if (unreadOutcomeByKey[existing.key]) {
-          nextBubblesByKey[existing.key] = existing
-        }
-      }
-    }
-
-    // Route newly arrived attention requests
-    for (var na = 0; na < liveAttentionEvents.length; na++) {
-      var attnEv = liveAttentionEvents[na]
-      var isNewAttn = newAttentionSet[attnEv.requestId] === true
-      if (isNewAttn) {
-        var attnRoute = Helpers.resolveNotificationRoute("attention", onFocusedDetached, dnd)
-        if (attnRoute.showBubble && !root.isBubbleDismissed(attnEv.key)) {
-          nextBubblesByKey[attnEv.key] = root.makeBubbleRecord(attnEv, 0)
-        }
-        if (attnRoute.sendDesktopNotification) {
-          root.sendDesktopNotification("attention", attnEv)
-        }
-      } else if (onFocusedDetached && !nextBubblesByKey[attnEv.key] && !root.isBubbleDismissed(attnEv.key)) {
-        nextBubblesByKey[attnEv.key] = root.makeBubbleRecord(attnEv, 0)
-      }
-    }
-
-    // Route newly arrived failed / completed turn outcomes
-    if (newOutcomeKeys.length > 0) {
-      root.checkUserPacksHotReload(false)
-    }
-    for (var no = 0; no < unreadOutcomeEvents.length; no++) {
-      var outEv = unreadOutcomeEvents[no]
-      if (newOutcomeSet[outEv.key] !== true) continue
-      var outRoute = Helpers.resolveNotificationRoute(outEv.tier, onFocusedDetached, dnd)
-      if (outRoute.triggerCompletedAnimation) {
-        root.triggerCompletedTurnAnimation(outEv.subjectId)
-      }
-      if (outRoute.showBubble && !root.isBubbleDismissed(outEv.key)) {
-        var ttl = outEv.tier === "failed" ? root.failedBubbleDurationMs : root.completedBubbleDurationMs
-        nextBubblesByKey[outEv.key] = root.makeBubbleRecord(outEv, now + ttl)
-      }
-      if (outRoute.sendDesktopNotification) {
-        root.sendDesktopNotification(outEv.tier, outEv)
-      }
-    }
-
-    var finalBubbles = []
-    var bKeys = Object.keys(nextBubblesByKey)
-    for (var k = 0; k < bKeys.length; k++) {
-      finalBubbles.push(nextBubblesByKey[bKeys[k]])
-    }
-    root.speechBubbles = Helpers.sortSpeechBubbles(finalBubbles)
-  }
-
-  function playAttentionChime() {
-    root.chimeTriggerCount += 1
-    var script = 'SOUND="/usr/share/sounds/freedesktop/stereo/bell.oga"; ' +
-      'if command -v canberra-gtk-play >/dev/null 2>&1; then canberra-gtk-play -i bell >/dev/null 2>&1; ' +
-      'elif [[ -r "$SOUND" ]] && command -v pw-play >/dev/null 2>&1; then pw-play "$SOUND" >/dev/null 2>&1; ' +
-      'elif [[ -r "$SOUND" ]] && command -v paplay >/dev/null 2>&1; then paplay "$SOUND" >/dev/null 2>&1; fi; true'
-    runAudioProcess(script, "", [])
   }
 
   function handleSnapshotMissing() {
@@ -846,91 +447,66 @@ Panel {
     }
   }
 
-  // ---------------------------------------------------- Avatar Pack Loader
-  FileView {
-    id: settingsView
-    path: root.settingsPath
-    watchChanges: true
-    printErrors: false
-    onFileChanged: reload()
-    onLoadFailed: {
-      root.userSettings = ({})
+  // -------------------------------------------------- Settings Hydration
+  function applyLoadedSettings(conf) {
+    root._diffCommandTouched = false
+    var configuredPack = conf && typeof conf.avatarPack === "string"
+      ? Helpers.normalizeAvatarPackId(conf.avatarPack)
+      : ""
+    if (configuredPack && configuredPack !== root.selectedAvatarId && !clientStore.settingsSaveInFlight) {
+      root.selectedAvatarId = configuredPack
+      root.refreshActiveAvatar()
     }
-    onLoaded: {
-      if (settingsSaveDebounceTimer.running || root._settingsSaveSeq > root._settingsSavedSeq) {
-        return
-      }
-      var conf = Helpers.safeJsonParse(text(), {})
-      root.userSettings = (conf && typeof conf === "object" && !Array.isArray(conf)) ? conf : ({})
-      root._diffCommandTouched = false
-      var configuredPack = conf && typeof conf.avatarPack === "string"
-        ? Helpers.normalizeAvatarPackId(conf.avatarPack)
-        : ""
-      if (configuredPack && configuredPack !== root.selectedAvatarId && !settingsSaveDebounceTimer.running) {
-        root.selectedAvatarId = configuredPack
-        root.refreshActiveAvatar()
-      }
-      if (conf && typeof conf.detached === "boolean" && conf.detached !== root.detached) {
-        root.detached = conf.detached
-      }
-      if (conf && typeof conf.petLocked === "boolean") {
-        root.petLocked = conf.petLocked
-      }
-      if (conf && typeof conf.petX === "number") {
-        root.petX = conf.petX
-      }
-      if (conf && typeof conf.petY === "number") {
-        root.petY = conf.petY
-      }
-      if (conf && conf.petScreenName && Quickshell.screens) {
-        for (var s = 0; s < Quickshell.screens.length; s++) {
-          if (Quickshell.screens[s].name === conf.petScreenName) {
-            root.petScreen = Quickshell.screens[s]
-            break
-          }
+    if (conf && typeof conf.detached === "boolean" && conf.detached !== root.detached) {
+      root.detached = conf.detached
+    }
+    if (conf && typeof conf.petLocked === "boolean") {
+      root.petLocked = conf.petLocked
+    }
+    if (conf && typeof conf.petX === "number") {
+      root.petX = conf.petX
+    }
+    if (conf && typeof conf.petY === "number") {
+      root.petY = conf.petY
+    }
+    if (conf && conf.petScreenName && Quickshell.screens) {
+      for (var s = 0; s < Quickshell.screens.length; s++) {
+        if (Quickshell.screens[s].name === conf.petScreenName) {
+          root.petScreen = Quickshell.screens[s]
+          break
         }
       }
-      if (conf && typeof conf.soundEnabled === "boolean") {
-        root.soundEnabled = conf.soundEnabled
-      }
-      if (conf && typeof conf.soundsEnabled === "boolean") {
-        root.soundsEnabled = conf.soundsEnabled
-      }
-      if (conf && typeof conf.reducedMotion === "boolean") {
-        root.reducedMotion = conf.reducedMotion
-      }
-      if (conf && Physics.isValidPetPhysicsMode(conf.petPhysicsMode)) {
-        root.petPhysicsMode = conf.petPhysicsMode
-      }
-      if (conf && Physics.isValidPetPerchedEdge(conf.petPerchedEdge)) {
-        root.petPerchedEdge = conf.petPerchedEdge
-      }
-      if (conf && typeof conf.petStrollEnabled === "boolean") {
-        root.petStrollEnabled = conf.petStrollEnabled
-      }
-      for (var k = 0; k < root.externalToolKeys.length; k++) {
-        var keyName = root.externalToolKeys[k]
-        root[keyName] = (conf && typeof conf[keyName] === "string") ? conf[keyName] : ""
-      }
+    }
+    if (conf && typeof conf.soundEnabled === "boolean") {
+      root.soundEnabled = conf.soundEnabled
+    }
+    if (conf && typeof conf.soundsEnabled === "boolean") {
+      root.soundsEnabled = conf.soundsEnabled
+    }
+    if (conf && typeof conf.reducedMotion === "boolean") {
+      root.reducedMotion = conf.reducedMotion
+    }
+    if (conf && Physics.isValidPetPhysicsMode(conf.petPhysicsMode)) {
+      root.petPhysicsMode = conf.petPhysicsMode
+    }
+    if (conf && Physics.isValidPetPerchedEdge(conf.petPerchedEdge)) {
+      root.petPerchedEdge = conf.petPerchedEdge
+    }
+    if (conf && typeof conf.petStrollEnabled === "boolean") {
+      root.petStrollEnabled = conf.petStrollEnabled
+    }
+    for (var k = 0; k < root.externalToolKeys.length; k++) {
+      var keyName = root.externalToolKeys[k]
+      root[keyName] = (conf && typeof conf[keyName] === "string") ? conf[keyName] : ""
     }
   }
 
-  function selectTab(tabName) {
-    root.activeTab = Helpers.resolveEffectiveTab(root.detached, tabName)
-  }
-
-  function selectSubject(subjectId) {
-    root.selectedSubjectId = subjectId || ""
-    root.openChat(root.selectedSubjectId)
-    if (root.selectedSubjectId !== "") {
-      root.activeTab = "chats"
-    }
-  }
-
-  function clearSelectedSubject() {
-    root.selectedSubjectId = ""
-    root.goBackToMenu()
-  }
+  function selectTab(tabName) { clientStore.selectTab(tabName) }
+  function selectSubject(subjectId) { clientStore.selectSubject(subjectId) }
+  function clearSelectedSubject() { clientStore.clearSelectedSubject() }
+  function setNewThreadDrawerOpen(open) { clientStore.setNewThreadDrawerOpen(open) }
+  function saveSettings() { clientStore.saveSettings() }
+  function performSaveSettings() { clientStore.performSaveSettings() }
 
   function openSettingsTab() {
     root.closeContextMenus()
@@ -939,10 +515,6 @@ Panel {
       root.dock()
     }
     root.open()
-  }
-
-  function setNewThreadDrawerOpen(open) {
-    root.newThreadDrawerOpen = !!open
   }
 
   function openNewChat() {
@@ -990,67 +562,6 @@ Panel {
   function addPack(manifest, isBundled) { avatarRegistry.addPack(manifest, isBundled) }
   function checkUserPacksHotReload(forceRescan) { avatarRegistry.checkUserPacksHotReload(forceRescan) }
   function scanUserPacks() { avatarRegistry.scanUserPacks() }
-
-  property int _settingsSaveSeq: 0
-  property int _settingsSavedSeq: 0
-
-  Timer {
-    id: settingsSaveDebounceTimer
-    interval: 80
-    repeat: false
-    onTriggered: root.performSaveSettings()
-  }
-
-  function saveSettings() {
-    root._settingsSaveSeq += 1
-    settingsSaveDebounceTimer.restart()
-  }
-
-  function performSaveSettings() {
-    settingsSaveDebounceTimer.stop()
-    var saveSeq = root._settingsSaveSeq
-    // Enforce 0700 dir and 0600 file permissions matching ADR-0004 while preserving user keys on disk (e.g. diffCommand arrays)
-    var updates = {
-      avatarPack: root.selectedAvatarId,
-      detached: root.detached,
-      petLocked: root.petLocked,
-      soundEnabled: root.soundEnabled,
-      soundsEnabled: root.soundsEnabled,
-      reducedMotion: root.reducedMotion,
-      petPhysicsMode: Physics.normalizePetPhysicsMode(root.petPhysicsMode),
-      petPerchedEdge: Physics.normalizePetPerchedEdge(root.petPerchedEdge),
-      petStrollEnabled: root.petStrollEnabled,
-      terminalCommand: root.terminalCommand,
-      editorCommand: root.editorCommand,
-      fileManagerCommand: root.fileManagerCommand,
-      petX: root.petX,
-      petY: root.petY,
-      petScreenName: root.petScreen && root.petScreen.name ? root.petScreen.name : ""
-    }
-    if (root._diffCommandTouched || root.diffCommand !== "") {
-      updates.diffCommand = root.diffCommand
-    }
-    var merged = Helpers.mergeSettingsPayload(root.userSettings, updates)
-    root.userSettings = merged
-    var updatesPayload = JSON.stringify(updates)
-    var fallbackPayload = JSON.stringify(merged)
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    var script = 'mkdir -m 700 -p "$(dirname "$0")" 2>/dev/null && chmod 700 "$(dirname "$0")" 2>/dev/null && ' +
-      'if command -v node >/dev/null 2>&1; then ' +
-      'node -e \'const fs=require("node:fs");const p=process.argv[1],u=JSON.parse(process.argv[2]);let c={};try{const d=JSON.parse(fs.readFileSync(p,"utf8"));if(d&&typeof d==="object"&&!Array.isArray(d))c=d;}catch{}const m=Object.assign({},c,u);const t=p+"."+process.pid+".tmp";fs.writeFileSync(t,JSON.stringify(m)+"\\n",{mode:0o600});fs.renameSync(t,p);\' "$0" "$1"; ' +
-      'else (umask 077 && printf \'%s\\n\' "$2" > "$0"); fi'
-    proc.command = ["bash", "-c", script, root.settingsPath, updatesPayload, fallbackPayload]
-    proc.onExited.connect(function(code) {
-      proc.destroy()
-      if (saveSeq > root._settingsSavedSeq) {
-        root._settingsSavedSeq = saveSeq
-      }
-      if (!settingsSaveDebounceTimer.running && root._settingsSaveSeq <= root._settingsSavedSeq) {
-        settingsView.reload()
-      }
-    })
-    proc.running = true
-  }
 
   function updatePetPosition(x, y, perchedEdge) {
     root.petX = Math.round(x)
@@ -1100,262 +611,7 @@ Panel {
     }
   }
 
-  // ------------------------------------------------- Command Dispatcher & History
-  readonly property string cliRunnerScript: 'PLUGIN_DIR="$1"; shift; ' +
-    'if command -v tomigarchy >/dev/null 2>&1; then tomigarchy companion "$@"; ' +
-    'elif [[ -x "$HOME/.local/bin/tomigarchy" ]]; then "$HOME/.local/bin/tomigarchy" companion "$@"; ' +
-    'elif [[ -x "$PLUGIN_DIR/../bin/tomigarchy" ]]; then "$PLUGIN_DIR/../bin/tomigarchy" companion "$@"; ' +
-    'elif [[ -x "$PLUGIN_DIR/bin/tomigarchy" ]]; then "$PLUGIN_DIR/bin/tomigarchy" companion "$@"; ' +
-    'elif command -v tomigarchy-companion >/dev/null 2>&1; then tomigarchy-companion "$@"; ' +
-    'elif [[ -x "$HOME/.local/bin/tomigarchy-companion" ]]; then "$HOME/.local/bin/tomigarchy-companion" "$@"; ' +
-    'elif [[ -x "$PLUGIN_DIR/../bin/tomigarchy-companion" ]]; then "$PLUGIN_DIR/../bin/tomigarchy-companion" "$@"; ' +
-    'elif [[ -x "$PLUGIN_DIR/bin/tomigarchy-companion" ]]; then "$PLUGIN_DIR/bin/tomigarchy-companion" "$@"; fi'
-
-  function cloneObj(src) {
-    var out = {}
-    if (src && typeof src === "object") {
-      var keys = Object.keys(src)
-      for (var i = 0; i < keys.length; i++) {
-        out[keys[i]] = src[keys[i]]
-      }
-    }
-    return out
-  }
-
-  function getDraft(subjectId) {
-    if (!subjectId || !root.draftsBySubjectId) return ""
-    var val = root.draftsBySubjectId[subjectId]
-    return typeof val === "string" ? val : ""
-  }
-
-  function setDraft(subjectId, text) {
-    if (!subjectId) return
-    root.draftsBySubjectId = Helpers.withUpdatedDraft(root.draftsBySubjectId, subjectId, text)
-  }
-
-  function clearDraft(subjectId) {
-    setDraft(subjectId, "")
-  }
-
-  function getHistoryState(subjectId) {
-    if (!subjectId || !root.historyBySubjectId || !root.historyBySubjectId[subjectId]) {
-      return { entries: [], nextCursor: null, hasMore: false, olderLoaded: false, loading: false, loadingOlder: false, error: "" }
-    }
-    return root.historyBySubjectId[subjectId]
-  }
-
-  function openChat(subjectId) {
-    var id = subjectId ? String(subjectId) : ""
-    root.selectedChatId = id
-    root.selectedSubjectId = id
-    settingsView.reload()
-    if (id !== "") {
-      fetchChatHistory(id, "", false)
-    }
-  }
-
-  function goBackToMenu() {
-    root.selectedChatId = ""
-    root.selectedSubjectId = ""
-  }
-
-  function cycleActiveChat(delta) {
-    var nextId = Helpers.nextWrappedChatId(root.activeChats || [], root.selectedChatId, delta)
-    if (!nextId) return ""
-    openChat(nextId)
-    return nextId
-  }
-
-  function fetchChatHistory(subjectId, cursor, appendOlder) {
-    if (!subjectId) return
-    var curMap = cloneObj(root.historyBySubjectId)
-    var existing = curMap[subjectId] || { entries: [], nextCursor: null, hasMore: false, olderLoaded: false, loading: false, loadingOlder: false, error: "" }
-    if (existing.loading || existing.loadingOlder) {
-      if (!appendOlder) {
-        var queued = cloneObj(root.pendingHistoryRefreshBySubject)
-        queued[subjectId] = true
-        root.pendingHistoryRefreshBySubject = queued
-      }
-      return
-    }
-
-    curMap[subjectId] = {
-      entries: existing.entries || [],
-      nextCursor: existing.nextCursor !== undefined ? existing.nextCursor : null,
-      hasMore: Boolean(existing.hasMore),
-      olderLoaded: Boolean(existing.olderLoaded),
-      loading: !appendOlder,
-      loadingOlder: Boolean(appendOlder),
-      error: ""
-    }
-    root.historyBySubjectId = curMap
-
-    var args = ["history", subjectId]
-    if (cursor && String(cursor).trim() !== "") {
-      args.push("--cursor=" + String(cursor).trim())
-    }
-
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
-    proc.stdout = collector
-    proc.command = ["bash", "-c", root.cliRunnerScript, "history", root.pluginSourceDir].concat(args)
-    proc.onExited.connect(function(code) {
-      var parsed = code === 0 && collector.text ? Helpers.safeJsonParse(collector.text, null) : null
-      var nextMap = cloneObj(root.historyBySubjectId)
-      var prevState = nextMap[subjectId] || { entries: [], nextCursor: null, hasMore: false, olderLoaded: false, loading: false, loadingOlder: false, error: "" }
-      if (parsed && parsed.ok === true && parsed.history && Array.isArray(parsed.history.entries)) {
-        var prevEntries = prevState.entries || []
-        var olderWasLoaded = Boolean(appendOlder || prevState.olderLoaded)
-        var merged = Helpers.mergeHistoryEntries(
-          prevEntries,
-          parsed.history.entries,
-          Boolean(appendOlder),
-          Boolean(prevState.olderLoaded)
-        )
-        var keepOlderPagination = !appendOlder && prevState.olderLoaded && prevEntries.length > 0 && merged.length > parsed.history.entries.length
-        nextMap[subjectId] = {
-          entries: merged,
-          nextCursor: keepOlderPagination ? prevState.nextCursor : (parsed.history.nextCursor || null),
-          hasMore: keepOlderPagination ? Boolean(prevState.hasMore) : Boolean(parsed.history.hasMore),
-          olderLoaded: olderWasLoaded,
-          loading: false,
-          loadingOlder: false,
-          error: ""
-        }
-      } else {
-        var errMsg = parsed && parsed.error ? String(parsed.error) : (code !== 0 ? "Failed to load chat history" : "Unavailable")
-        nextMap[subjectId] = {
-          entries: prevState.entries || [],
-          nextCursor: prevState.nextCursor !== undefined ? prevState.nextCursor : null,
-          hasMore: Boolean(prevState.hasMore),
-          olderLoaded: Boolean(prevState.olderLoaded),
-          loading: false,
-          loadingOlder: false,
-          error: errMsg
-        }
-      }
-      root.historyBySubjectId = nextMap
-      proc.destroy()
-
-      if (root.pendingHistoryRefreshBySubject && root.pendingHistoryRefreshBySubject[subjectId]) {
-        var nextPending = cloneObj(root.pendingHistoryRefreshBySubject)
-        delete nextPending[subjectId]
-        root.pendingHistoryRefreshBySubject = nextPending
-        if (root.selectedChatId === subjectId) {
-          fetchChatHistory(subjectId, "", false)
-        }
-      }
-    })
-    proc.running = true
-  }
-
-  function loadOlderTurns(subjectId) {
-    if (!subjectId) return
-    var state = getHistoryState(subjectId)
-    if (!state.hasMore || !state.nextCursor || state.loadingOlder) return
-    fetchChatHistory(subjectId, state.nextCursor, true)
-  }
-
-  function refreshOpenChatHistory() {
-    if (!root.selectedChatId) return
-    fetchChatHistory(root.selectedChatId, "", false)
-  }
-
-  function toggleDetail(target) {
-    if (!target || !target.subjectId) return
-    var key = Helpers.detailCacheKey(target)
-    var nextExpanded = Helpers.withToggledKey(root.expandedDetailKeys, key)
-    root.expandedDetailKeys = nextExpanded
-    if (nextExpanded[key] === true) {
-      fetchDetail(target)
-    }
-  }
-
-  function fetchDetail(target) {
-    if (!target || !target.subjectId) return
-    var key = Helpers.detailCacheKey(target)
-    var curMap = cloneObj(root.detailsByKey)
-    var existing = curMap[key] || { loading: false, error: "", detail: null }
-    if (existing.loading) return
-
-    curMap[key] = {
-      loading: true,
-      error: "",
-      detail: existing.detail || null
-    }
-    root.detailsByKey = curMap
-
-    var args = ["detail", String(target.subjectId)]
-    if (target.itemId && String(target.itemId).trim() !== "") {
-      args.push("--item-id=" + String(target.itemId).trim())
-    }
-    if (target.requestId && String(target.requestId).trim() !== "") {
-      args.push("--request-id=" + String(target.requestId).trim())
-    }
-    if (target.turnId && String(target.turnId).trim() !== "") {
-      args.push("--turn-id=" + String(target.turnId).trim())
-    }
-
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
-    proc.stdout = collector
-    proc.command = ["bash", "-c", root.cliRunnerScript, "detail", root.pluginSourceDir].concat(args)
-    proc.onExited.connect(function(code) {
-      var parsed = code === 0 && collector.text ? Helpers.safeJsonParse(collector.text, null) : null
-      var nextMap = cloneObj(root.detailsByKey)
-      var prev = nextMap[key] || { loading: false, error: "", detail: null }
-      if (parsed && parsed.ok === true && parsed.detail && typeof parsed.detail === "object") {
-        nextMap[key] = {
-          loading: false,
-          error: "",
-          detail: parsed.detail
-        }
-      } else {
-        var errMsg = parsed && parsed.error ? String(parsed.error) : "Failed to load details"
-        nextMap[key] = {
-          loading: false,
-          error: errMsg,
-          detail: prev.detail || null
-        }
-      }
-      root.detailsByKey = nextMap
-      proc.destroy()
-    })
-    proc.running = true
-  }
-
-  function openArtifact(subjectId, relativePath) {
-    if (!subjectId || !Helpers.isSafeRelativePath(relativePath)) return
-    dispatchCli(["open-artifact", subjectId, relativePath])
-  }
-
-  // Daemon-backed open-diff (used by IPC, detail header button, and inline diff blocks)
-  function openDiff(subjectId) {
-    if (!subjectId || !root.hasDiffCommand) return
-    dispatchCli(["open-diff", subjectId])
-  }
-
-  function forkSubject(subjectId, targetInstanceId, targetProviderId) {
-    if (!subjectId) return
-    var args = ["fork", String(subjectId)]
-    if (targetInstanceId && String(targetInstanceId).trim() !== "") {
-      args.push("--instance=" + String(targetInstanceId).trim())
-    }
-    if (targetProviderId && String(targetProviderId).trim() !== "") {
-      args.push("--provider=" + String(targetProviderId).trim())
-    }
-    dispatchCli(args)
-  }
-
-  function dismissRemediation(subjectId, requestId) {
-    if (!subjectId) return
-    var args = ["dismiss-remediation", String(subjectId)]
-    if (requestId && String(requestId).trim() !== "") {
-      args.push("--request-id=" + String(requestId).trim())
-    }
-    dispatchCli(args)
-  }
-
+  // ------------------------------------- Workspace Shortcut Runner & Client Forwarding
   property var localShortcutSpawnHook: null
 
   CompanionShortcutRunner {
@@ -1377,314 +633,43 @@ Panel {
     }
   }
 
-  function executeWorkspaceShortcut(subject, actionId) {
-    shortcutRunner.execute(subject, actionId)
-  }
-
-  function dispatchCli(actionArgs) {
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    proc.command = ["bash", "-c", root.cliRunnerScript, "dispatch", root.pluginSourceDir].concat(actionArgs)
-    proc.onExited.connect(function(code) {
-      proc.destroy()
-      snapshotView.reload()
-    })
-    proc.running = true
-  }
-
-  function acknowledgeSubject(subjectId) {
-    if (!subjectId) return
-    dispatchCli(["acknowledge", subjectId])
-  }
-
-  function promptSubject(subjectId, text, deliveryMode) {
-    if (!subjectId || !text) return
-    clearDraft(subjectId)
-    var args = ["prompt", subjectId, text]
-    if (deliveryMode === "queue") {
-      args.push("--queue")
-    } else if (deliveryMode === "steer") {
-      args.push("--steer")
-    }
-    dispatchCli(args)
-  }
-
-  function stopSubject(subjectId) {
-    if (!subjectId) return
-    dispatchCli(["stop", subjectId])
-  }
-
-  function runCliJson(tag, args, onDone) {
-    var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', root)
-    var collector = Qt.createQmlObject('import Quickshell.Io; StdioCollector { waitForEnd: true }', proc)
-    proc.stdout = collector
-    proc.command = ["bash", "-c", root.cliRunnerScript, tag, root.pluginSourceDir].concat(args)
-    proc.onExited.connect(function(code) {
-      var parsed = code === 0 && collector.text ? Helpers.safeJsonParse(collector.text, null) : null
-      proc.destroy()
-      onDone(code, parsed)
-    })
-    proc.running = true
-  }
-
-  function formatUiError(rawError, fallback) {
-    var text = rawError !== undefined && rawError !== null ? String(rawError).trim() : ""
-    if (text === "") return fallback
-    return text
-      .replace(/\bThreads\b/g, "Chats")
-      .replace(/\bthreads\b/g, "chats")
-      .replace(/\bThread\b/g, "Chat")
-      .replace(/\bthread\b/g, "chat")
-  }
-
-  function dispatchCliWithResult(tag, args, fallbackError, onResult) {
-    if (typeof onResult !== "function") {
-      dispatchCli(args)
-      return
-    }
-    runCliJson(tag, args, function(code, parsed) {
-      var ok = Boolean(code === 0 && parsed && parsed.ok === true)
-      var errMsg = ok
-        ? ""
-        : formatUiError(parsed && parsed.error ? parsed.error : "", fallbackError)
-      snapshotView.reload()
-      onResult(ok, errMsg)
-    })
-  }
-
-  function resumeSubject(subjectId, prompt, onResult) {
-    if (!subjectId) return
-    if (prompt) clearDraft(subjectId)
-    var args = ["resume", subjectId]
-    if (prompt) args.push(prompt)
-    dispatchCliWithResult("resume", args, "Could not resume chat", onResult)
-  }
-
-  function approveSubject(subjectId, requestId, turnId, decision) {
-    if (!subjectId || !requestId) {
-      console.warn("[CompanionWidget] approveSubject missing required argument:", subjectId, requestId)
-      return
-    }
-    dispatchCli(["approve", subjectId, requestId, turnId || "", decision || "accept"])
-  }
-
-  function answerSubject(subjectId, requestId, turnId, answer, questionId) {
-    if (!subjectId || !requestId || !answer) {
-      console.warn("[CompanionWidget] answerSubject missing required argument:", subjectId, requestId, answer)
-      return
-    }
-    var args = ["answer", subjectId, requestId, turnId || "", answer]
-    if (questionId) {
-      args.push("--question-id=" + questionId)
-    }
-    dispatchCli(args)
-  }
-
-  function startThread(workspace, prompt) {
-    var args = ["start"]
-    if (workspace && workspace.trim() !== "") {
-      args.push("--workspace=" + workspace.trim())
-    }
-    if (prompt && prompt.trim() !== "") {
-      args.push("--prompt=" + prompt.trim())
-    }
-    dispatchCli(args)
-  }
-
-  function startNewChat(options, onResult) {
-    var opts = options && typeof options === "object" ? options : {}
-    var mode = opts.mode ? String(opts.mode).trim() : ""
-    var prompt = opts.prompt ? String(opts.prompt).trim() : ""
-    var args = ["start"]
-
-    if (mode === "blank") {
-      args.push("--blank")
-      if (prompt !== "") {
-        args.push("--prompt=" + prompt)
-      }
-    } else {
-      if (mode === "same-as-last") {
-        args.push("--same-as-last")
-      }
-      var workspace = opts.workspace ? String(opts.workspace).trim() : ""
-      var providerId = opts.providerId ? String(opts.providerId).trim() : ""
-      var providerInstanceId = opts.providerInstanceId ? String(opts.providerInstanceId).trim() : ""
-      var model = opts.model ? String(opts.model).trim() : ""
-
-      if (workspace !== "") {
-        args.push("--workspace=" + workspace)
-      }
-      if (providerId !== "") {
-        args.push("--provider=" + providerId)
-      }
-      if (providerInstanceId !== "") {
-        args.push("--instance=" + providerInstanceId)
-      }
-      if (model !== "") {
-        args.push("--model=" + model)
-      }
-      if (prompt !== "") {
-        args.push("--prompt=" + prompt)
-      }
-    }
-
-    dispatchCliWithResult("start", args, "Could not start chat", onResult)
-  }
-
-  function generateAvatarPack(options, onResult) {
-    var opts = options && typeof options === "object" ? options : {}
-    var prompt = opts.prompt ? String(opts.prompt).trim() : ""
-    if (prompt === "") {
-      if (typeof onResult === "function") {
-        onResult(false, "Describe your Tomigarchy character before generating.")
-      }
-      return
-    }
-    var args = ["avatars", "generate", "--prompt=" + prompt]
-    if (opts.displayName && String(opts.displayName).trim() !== "") {
-      args.push("--name=" + String(opts.displayName).trim())
-    }
-    if (opts.preset && String(opts.preset).trim() !== "") {
-      args.push("--preset=" + String(opts.preset).trim())
-    }
-    if (opts.artStyle && String(opts.artStyle).trim() !== "") {
-      args.push("--art-style=" + String(opts.artStyle).trim())
-    }
-    if (opts.frameWidth !== undefined && opts.frameWidth !== null && Number(opts.frameWidth) > 0) {
-      args.push("--frame-width=" + String(opts.frameWidth))
-    }
-    if (opts.frameHeight !== undefined && opts.frameHeight !== null && Number(opts.frameHeight) > 0) {
-      args.push("--frame-height=" + String(opts.frameHeight))
-    }
-    if (opts.fps !== undefined && opts.fps !== null && Number(opts.fps) > 0) {
-      args.push("--fps=" + String(opts.fps))
-    }
-    if (opts.rowSet && String(opts.rowSet).trim() !== "") {
-      args.push("--row-set=" + String(opts.rowSet).trim())
-    }
-    if (opts.seedFromOmarchyTheme === true) {
-      args.push("--seed-theme")
-      if (opts.themePalette && typeof opts.themePalette === "object") {
-        args.push("--theme-palette=" + JSON.stringify(opts.themePalette))
-      }
-    }
-
-    runCliJson("avatar-generate", args, function(code, parsed) {
-      var ok = Boolean(code === 0 && parsed && parsed.ok === true && parsed.result)
-      if (!ok) {
-        var errMsg = formatUiError(
-          parsed && parsed.error ? parsed.error : "",
-          "Could not start Tomigarchy Builder chat"
-        )
-        if (typeof onResult === "function") {
-          onResult(false, errMsg)
-        }
-        return
-      }
-      var res = parsed.result
-      var subjectId = typeof res.subjectId === "string" ? res.subjectId.trim() : ""
-      if (!subjectId && res.subjectKey && typeof res.subjectKey === "object") {
-        var k = res.subjectKey
-        if (k.environmentId && k.kind && k.providerId && k.providerInstanceId && k.nativeId) {
-          subjectId = k.environmentId + ":" + k.kind + ":" + k.providerId + ":" + k.providerInstanceId + ":" + k.nativeId
-        }
-      }
-      snapshotView.reload()
-      if (subjectId !== "") {
-        root.selectSubject(subjectId)
-      }
-      root.checkUserPacksHotReload(false)
-      if (typeof onResult === "function") {
-        onResult(true, "")
-      }
-    })
-  }
-
-  function runHistoricalQuery(subcmd, query, onSuccess, fallbackError) {
-    var q = typeof query === "string" ? query.trim() : ""
-    root.historicalSearchQuery = q
-    root.historicalSearchLoading = true
-    root.historicalSearchError = ""
-    root._historicalRequestSeq += 1
-    var seq = root._historicalRequestSeq
-
-    var args = [subcmd]
-    if (q !== "") {
-      args.push("--query=" + q)
-    }
-
-    runCliJson(subcmd, args, function(code, parsed) {
-      if (seq === root._historicalRequestSeq) {
-        if (parsed && parsed.ok === true && onSuccess(parsed)) {
-          root.historicalSearchError = ""
-        } else {
-          root.historicalSearchError = formatUiError(
-            parsed && parsed.error ? parsed.error : "",
-            code !== 0 ? fallbackError : "Unavailable"
-          )
-        }
-        root.historicalSearchLoading = false
-      }
-    })
-  }
-
-  function loadNewChatContext(query) {
-    runHistoricalQuery(
-      "new-thread-context",
-      query,
-      function(parsed) {
-        if (!parsed.context) return false
-        root.lastLaunchConfig = Helpers.normalizeLastLaunchConfig(parsed.context.lastLaunch)
-        root.scratchWorkspaceDir = typeof parsed.context.scratchWorkspaceDir === "string"
-          ? parsed.context.scratchWorkspaceDir
-          : ""
-        root.historicalSearchResults = Array.isArray(parsed.context.historicalThreads)
-          ? parsed.context.historicalThreads
-          : []
-        return true
-      },
-      "Could not load launch options"
-    )
-  }
-
-  function searchHistoricalChats(query) {
-    runHistoricalQuery(
-      "historical",
-      query,
-      function(parsed) {
-        if (!parsed.historical || !Array.isArray(parsed.historical.threads)) return false
-        root.historicalSearchResults = parsed.historical.threads
-        return true
-      },
-      "Search failed"
-    )
-  }
-
-  function dispatchProviderAuth(subArgs, instanceId, providerId) {
-    var args = ["auth"].concat(subArgs)
-    if (instanceId && String(instanceId).trim() !== "") {
-      args.push("--instance-id=" + String(instanceId).trim())
-    }
-    if (providerId && String(providerId).trim() !== "") {
-      args.push("--provider-id=" + String(providerId).trim())
-    }
-    dispatchCli(args)
-  }
-
-  function configureProvider(setupMode, instanceId, providerId) {
-    dispatchProviderAuth(["setup", setupMode === "managed" ? "managed" : "existing"], instanceId, providerId)
-  }
-
-  function authLogin(instanceId, providerId) {
-    dispatchProviderAuth(["login"], instanceId, providerId)
-  }
-
-  function authLogout(instanceId, providerId) {
-    dispatchProviderAuth(["logout"], instanceId, providerId)
-  }
+  function executeWorkspaceShortcut(subject, actionId) { shortcutRunner.execute(subject, actionId) }
+  function runCliJson(tag, args, onDone) { clientStore.executeRunCliJson(tag, args, onDone) }
+  function dispatchCli(actionArgs) { clientStore.executeDispatchCli(actionArgs) }
+  function getDraft(subjectId) { return clientStore.getDraft(subjectId) }
+  function setDraft(subjectId, text) { clientStore.setDraft(subjectId, text) }
+  function clearDraft(subjectId) { clientStore.clearDraft(subjectId) }
+  function getHistoryState(subjectId) { return clientStore.getHistoryState(subjectId) }
+  function openChat(subjectId) { clientStore.openChat(subjectId) }
+  function goBackToMenu() { clientStore.goBackToMenu() }
+  function cycleActiveChat(delta) { return clientStore.cycleActiveChat(delta) }
+  function fetchChatHistory(subjectId, cursor, appendOlder) { clientStore.fetchChatHistory(subjectId, cursor, appendOlder) }
+  function loadOlderTurns(subjectId) { clientStore.loadOlderTurns(subjectId) }
+  function refreshOpenChatHistory() { clientStore.refreshOpenChatHistory() }
+  function toggleDetail(target) { clientStore.toggleDetail(target) }
+  function fetchDetail(target) { clientStore.fetchDetail(target) }
+  function openArtifact(subjectId, relativePath) { clientStore.openArtifact(subjectId, relativePath) }
+  function openDiff(subjectId) { clientStore.openDiff(subjectId) }
+  function forkSubject(subjectId, targetInstanceId, targetProviderId) { clientStore.forkSubject(subjectId, targetInstanceId, targetProviderId) }
+  function dismissRemediation(subjectId, requestId) { clientStore.dismissRemediation(subjectId, requestId) }
+  function acknowledgeSubject(subjectId) { clientStore.acknowledgeSubject(subjectId) }
+  function promptSubject(subjectId, text, deliveryMode) { clientStore.promptSubject(subjectId, text, deliveryMode) }
+  function stopSubject(subjectId) { clientStore.stopSubject(subjectId) }
+  function resumeSubject(subjectId, prompt, onResult) { clientStore.resumeSubject(subjectId, prompt, onResult) }
+  function approveSubject(subjectId, requestId, turnId, decision) { clientStore.approveSubject(subjectId, requestId, turnId, decision) }
+  function answerSubject(subjectId, requestId, turnId, answer, questionId) { clientStore.answerSubject(subjectId, requestId, turnId, answer, questionId) }
+  function startThread(workspace, prompt) { clientStore.startThread(workspace, prompt) }
+  function startNewChat(options, onResult) { clientStore.startNewChat(options, onResult) }
+  function generateAvatarPack(options, onResult) { clientStore.generateAvatarPack(options, onResult) }
+  function loadNewChatContext(query) { clientStore.loadNewChatContext(query) }
+  function searchHistoricalChats(query) { clientStore.searchHistoricalChats(query) }
+  function configureProvider(setupMode, instanceId, providerId) { clientStore.configureProvider(setupMode, instanceId, providerId) }
+  function authLogin(instanceId, providerId) { clientStore.authLogin(instanceId, providerId) }
+  function authLogout(instanceId, providerId) { clientStore.authLogout(instanceId, providerId) }
 
   Component.onCompleted: {
     scanUserPacks()
-    settingsView.reload()
+    clientStore.reloadSettings()
     snapshotView.reload()
     probeDesktopDnd()
   }
