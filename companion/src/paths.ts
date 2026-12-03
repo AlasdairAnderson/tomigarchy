@@ -1,6 +1,7 @@
 import * as FS from "node:fs";
 import * as OS from "node:os";
 import * as Path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { CompanionCommandError } from "./types.ts";
 
@@ -78,6 +79,63 @@ export function resolveDefaultScratchWorkspaceDir(options?: {
     Path.join(homeDir, ".local", "state"),
   );
   return Path.join(stateHome, "tomigarchy", "scratch");
+}
+
+export function resolveXdgPaths(): {
+  configDir: string;
+  dataDir: string;
+  stateDir: string;
+  runtimeDir: string;
+  snapshotPath: string;
+  statePath: string;
+  scratchWorkspaceDir: string;
+  companionSettingsPath: string;
+  socketPath: string;
+  userAvatarsDir: string;
+  avatarStudioDir: string;
+  bundledAvatarsDir: string;
+} {
+  const home = resolveHomeDir();
+  const configHome = resolveXdgBaseDir(process.env.XDG_CONFIG_HOME, Path.join(home, ".config"));
+  const dataHome = resolveXdgBaseDir(process.env.XDG_DATA_HOME, Path.join(home, ".local", "share"));
+  const stateHome = resolveXdgBaseDir(process.env.XDG_STATE_HOME, Path.join(home, ".local", "state"));
+  const runtimeHome = resolveXdgBaseDir(process.env.XDG_RUNTIME_DIR, stateHome);
+
+  const configDir = Path.join(configHome, "tomigarchy");
+  const dataDir = Path.join(dataHome, "tomigarchy");
+  const stateDir = Path.join(stateHome, "tomigarchy");
+  const runtimeDir = Path.join(runtimeHome, "tomigarchy");
+
+  const snapshotPath = Path.join(stateDir, "snapshot.json");
+  const statePath = Path.join(stateDir, "companion.json");
+  const scratchWorkspaceDir = resolveDefaultScratchWorkspaceDir({ stateDir });
+  // Kept separate from T3 Engine's schema-enforced settings.json
+  const companionSettingsPath = Path.join(configDir, "companion-settings.json");
+  const socketPath = Path.join(runtimeDir, "companion.sock");
+  const userAvatarsDir = Path.join(dataDir, "avatars");
+  const avatarStudioDir = Path.join(dataDir, "avatar-studio");
+
+  // Locate bundled avatars relative to this file or repository root
+  const currentDir = Path.dirname(fileURLToPath(import.meta.url));
+  let bundledAvatarsDir = Path.resolve(currentDir, "../../avatars");
+  if (!FS.existsSync(bundledAvatarsDir)) {
+    bundledAvatarsDir = Path.resolve(currentDir, "../avatars");
+  }
+
+  return {
+    configDir,
+    dataDir,
+    stateDir,
+    runtimeDir,
+    snapshotPath,
+    statePath,
+    scratchWorkspaceDir,
+    companionSettingsPath,
+    socketPath,
+    userAvatarsDir,
+    avatarStudioDir,
+    bundledAvatarsDir,
+  };
 }
 
 function safeRealpath(targetPath: string): string {

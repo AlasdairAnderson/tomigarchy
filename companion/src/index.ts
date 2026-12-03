@@ -22,6 +22,7 @@ export {
   resolveHomeDir,
   resolveWorkspacePath,
   resolveXdgBaseDir,
+  resolveXdgPaths,
   validateWorkspaceDirectory,
 } from "./paths.ts";
 export {
@@ -188,32 +189,17 @@ export {
 } from "./avatarBuilder.ts";
 export {
   createDaemonSocketServer,
-  decodeAnswerRequest,
-  decodeApproveRequest,
-  decodeAvatarGenerateRequest,
-  decodeDismissRemediationRequest,
-  decodeForkRequest,
-  decodeMutateProviderInstanceRequest,
-  decodeGetDetailRequest,
-  decodeGetHistoryRequest,
-  decodeOpenArtifactRequest,
-  decodeOpenDiffRequest,
-  decodePromptRequest,
-  decodeProviderTarget,
-  decodeResumeRequest,
-  decodeSearchHistoricalRequest,
-  decodeSetDefaultProviderInstanceRequest,
-  decodeStartRequest,
-  executeSocketCommand,
+  handleDaemonRequest,
   parseApprovalDecision,
+  sendSocketCommand,
+} from "./daemonProtocol.ts";
+export {
+  executeSocketCommand,
   parseAuthCliArgs,
   parseProviderCliArgs,
-  parseSocketSubjectKey,
   requireCliSubjectId,
-  resolveXdgPaths,
   runCli,
   runDaemon,
-  sendSocketCommand,
   type ParsedAuthCliCommand,
   type ParsedProviderCliCommand,
 } from "./cli.ts";

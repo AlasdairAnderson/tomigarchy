@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, it } from "vite-plus/test";
 
-import { sendSocketCommand } from "../src/cli.ts";
+import { sendSocketCommand } from "../src/index.ts";
 import type { CompanionSnapshot } from "../src/types.ts";
 
 const repoDir = fileURLToPath(new URL("../../", import.meta.url));

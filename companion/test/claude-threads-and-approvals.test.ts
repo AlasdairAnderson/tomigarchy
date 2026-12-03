@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import {
   createCompanion,
-  decodeStartRequest,
+  handleDaemonRequest,
   mapThreadShellToObservation,
   mapTurnItemsToHistoryEntries,
   resolveDefaultModelForProvider,
@@ -111,31 +111,6 @@ describe("Claude Code thread lifecycle, model resolution, and session-scoped app
   it("validates start requests with Claude runtimeMode/model and rejects provider/instance driver mismatches", async () => {
     const workspaceDir = await makeTempDir("tg-claude-start-");
 
-    const decoded = decodeStartRequest({
-      cwd: workspaceDir,
-      prompt: "Inspect repo",
-      providerId: "claudeAgent",
-      providerInstanceId: "claude-work",
-      runtimeMode: "approval-required",
-      model: "claude-sonnet-5-5",
-    });
-    expect(decoded).toEqual({
-      cwd: workspaceDir,
-      prompt: "Inspect repo",
-      providerId: "claudeAgent",
-      providerInstanceId: "claude-work",
-      runtimeMode: "approval-required",
-      model: "claude-sonnet-5-5",
-    });
-
-    expect(() =>
-      decodeStartRequest({
-        cwd: workspaceDir,
-        prompt: "Inspect repo",
-        runtimeMode: "invalid-mode",
-      }),
-    ).toThrow("invalid_runtime_mode");
-
     const companion = createCompanion();
     companion.setEngineStatus({
       connected: true,
@@ -158,6 +133,35 @@ describe("Claude Code thread lifecycle, model resolution, and session-scoped app
         };
       },
     });
+
+    expect(
+      await handleDaemonRequest(companion, {
+        command: "start",
+        cwd: workspaceDir,
+        prompt: "Inspect repo",
+        runtimeMode: "invalid-mode",
+      }),
+    ).toEqual({ ok: false, error: "invalid_runtime_mode" });
+
+    const validResp = await handleDaemonRequest(companion, {
+      command: "start",
+      cwd: workspaceDir,
+      prompt: "Inspect repo",
+      providerId: "claudeAgent",
+      providerInstanceId: "claude-work",
+      runtimeMode: "approval-required",
+      model: "claude-sonnet-5-5",
+    });
+    expect(validResp.ok).toBe(true);
+    expect(startCalls[0]).toMatchObject({
+      cwd: workspaceDir,
+      prompt: "Inspect repo",
+      providerId: "claudeAgent",
+      providerInstanceId: "claude-work",
+      runtimeMode: "approval-required",
+      model: "claude-sonnet-5-5",
+    });
+    startCalls.length = 0;
 
     // Starting by configured instance ID binds to claudeAgent without requiring providerId
     const started = await companion.dispatch({
