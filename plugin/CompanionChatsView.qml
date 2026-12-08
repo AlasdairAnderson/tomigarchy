@@ -44,9 +44,8 @@ Item {
   readonly property var providersList: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers
     ? root.snapshot.engine.providers
     : []
-  readonly property var unhealthyProvidersList: ProviderHelpers.unhealthyProviders(root.providersList)
-  readonly property string providerAlertText: ProviderHelpers.providerAlertSummary(root.providersList)
-  readonly property bool providerAlertVisible: root.unhealthyProvidersList.length > 0
+  property int providerIssueCount: 0
+  readonly property bool detachedSettingsBadgeHovered: detachedSettingsIssueBadge.badgeHovered
   readonly property bool engineConnected: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
   readonly property bool chatMenuOpen: chatActionMenu.open
   readonly property string detailLastFocusedControl: detailView.lastFocusedControl
@@ -181,11 +180,28 @@ Item {
             parent.width
               - activeChatsHeading.implicitWidth
               - (root.detached ? (detachedConnBadge.width + Commons.Style.space(6)) : 0)
+              - (detachedSettingsIssueBadge.visible ? (detachedSettingsIssueBadge.width + Commons.Style.space(6)) : 0)
               - (root.detached ? (detachedSurfaceToggleBtn.width + Commons.Style.space(6)) : 0)
               - (root.detached ? (detachedCloseBtn.width + Commons.Style.space(6)) : 0)
               - Commons.Style.space(6)
           )
           height: 1
+        }
+
+        // Compact Settings Issue-Count Badge (Detached only, when providers have issues)
+        CompanionProviderIssueBadge {
+          id: detachedSettingsIssueBadge
+          objectName: "detachedSettingsIssueBadge"
+          mouseAreaObjectName: "detachedSettingsIssueBadgeMouseArea"
+          visible: root.detached && root.providerIssueCount > 0
+          anchors.verticalCenter: parent.verticalCenter
+          count: root.providerIssueCount
+          prefix: "⚙ ⚠ "
+          clickable: true
+          filled: false
+          badgeHeight: Commons.Style.space(18)
+          uiFont: root.uiFont
+          onClicked: root.openSettingsRequested()
         }
 
         // Surface Dock Toggle (Detached only; Docked displays it in Hero Header)
@@ -271,65 +287,6 @@ Item {
             }
           }
         }
-      }
-    }
-
-    // ---------------------------------- Conditional Provider Alert Banner
-    Rectangle {
-      id: providerAlertBanner
-      objectName: "providerAlertBanner"
-      visible: root.providerAlertVisible
-      width: parent.width
-      implicitHeight: alertRow.implicitHeight + Commons.Style.space(12)
-      radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(6)
-      color: providerAlertMouse.pressed
-        ? Commons.Util.alpha(Commons.Color.urgent, 0.28)
-        : (providerAlertMouse.containsMouse
-          ? Commons.Util.alpha(Commons.Color.urgent, 0.2)
-          : Commons.Util.alpha(Commons.Color.urgent, 0.14))
-      border.width: 1
-      border.color: Commons.Color.urgent
-
-      Behavior on color {
-        ColorAnimation { duration: 100 }
-      }
-
-      Row {
-        id: alertRow
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.verticalCenter: parent.verticalCenter
-        anchors.margins: Commons.Style.space(8)
-        spacing: Commons.Style.space(6)
-
-        Text {
-          text: "⚠"
-          color: Commons.Color.urgent
-          font.family: root.uiFont
-          font.pixelSize: Commons.Style.font.caption
-          font.bold: true
-          anchors.verticalCenter: parent.verticalCenter
-        }
-
-        Text {
-          width: parent.width - Commons.Style.space(24)
-          text: root.providerAlertText
-          color: Commons.Color.urgent
-          font.family: root.uiFont
-          font.pixelSize: Commons.Style.font.caption
-          font.bold: true
-          wrapMode: Text.WordWrap
-          anchors.verticalCenter: parent.verticalCenter
-        }
-      }
-
-      MouseArea {
-        id: providerAlertMouse
-        objectName: "providerAlertMouseArea"
-        anchors.fill: parent
-        hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
-        onClicked: root.openSettingsRequested()
       }
     }
 

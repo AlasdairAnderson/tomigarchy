@@ -447,29 +447,32 @@ ShellRoot {
       fail("Clicking ← Back to Chats in Detached mode must return to Chats list");
     }
 
-    // --- Test 5: Conditional Provider Alert Banner (Unauthenticated, Error, Rate-Limited) ---
-    console.log("Cycle 1: Testing conditional provider alert banner...");
+    // --- Test 5: Compact Settings Issue Badge (Unauthenticated, Error, Rate-Limited) ---
+    console.log("Cycle 1: Testing compact Settings issue badge...");
+    if (findByObjectName(tray, "providerAlertBanner")) {
+      fail("Full-width providerAlertBanner must be removed from CompanionChatsView");
+    }
     instance1.snapshot = makeSnapshot("unauthenticated", null);
-    if (!tray.providerAlertVisible) fail("Unauthenticated provider must show alert banner");
+    if (!tray.providerAlertVisible) fail("Unauthenticated provider must trigger Settings issue badge");
     instance1.snapshot = makeSnapshot("error", null);
-    if (!tray.providerAlertVisible) fail("Errored provider must show alert banner");
+    if (!tray.providerAlertVisible) fail("Errored provider must trigger Settings issue badge");
     instance1.snapshot = makeSnapshot("rate_limited", null);
-    if (!tray.providerAlertVisible) fail("Rate-limited provider must show alert banner");
-    if (tray.providerAlertText.indexOf("Codex") !== 0) {
-      fail("providerAlertText must format Codex nicely per ADR-0006, got: " + tray.providerAlertText);
+    if (!tray.providerAlertVisible) fail("Rate-limited provider must trigger Settings issue badge");
+    if (tray.providerIssuesTooltip.indexOf("• Codex") === -1) {
+      fail("providerIssuesTooltip must format Codex nicely per ADR-0006, got: " + tray.providerIssuesTooltip);
     }
     instance1.snapshot = makeSnapshot("rate_limited", { providerId: "claudeAgent", label: "", accountLabel: "" });
-    if (tray.providerAlertText.indexOf("Claude ") !== 0) {
-      fail("providerAlertText must format claudeAgent as Claude, got: " + tray.providerAlertText);
+    if (tray.providerIssuesTooltip.indexOf("• Claude") === -1) {
+      fail("providerIssuesTooltip must format claudeAgent as Claude, got: " + tray.providerIssuesTooltip);
     }
     instance1.snapshot = makeSnapshot("rate_limited", null);
 
-    // Clicking alert banner navigates to Settings (docking & opening if detached)
-    var alertMouse = findByObjectName(tray, "providerAlertMouseArea");
-    if (!alertMouse) fail("missing providerAlertMouseArea");
+    // Clicking detached Settings issue badge navigates to Settings (docking & opening if detached)
+    var alertMouse = findByObjectName(tray, "detachedSettingsIssueBadgeMouseArea");
+    if (!alertMouse) fail("missing detachedSettingsIssueBadgeMouseArea");
     else alertMouse.clicked(null);
     if (instance1.detached !== false || tray.effectiveTab !== "settings" || !tray.settingsTabVisible) {
-      fail("Clicking provider alert banner must navigate to Docked Settings tab");
+      fail("Clicking Settings issue badge must navigate to Docked Settings tab");
     }
     if (!hasVisibleText(tray, "RATE LIMITED") || hasVisibleText(tray, "READY")) {
       fail("Rate-limited provider must display RATE LIMITED pill instead of READY");
@@ -485,7 +488,7 @@ ShellRoot {
     // Clear back to healthy
     tray.selectTab("chats");
     instance1.snapshot = makeSnapshot("ready", null);
-    if (tray.providerAlertVisible) fail("Healthy provider must hide alert banner");
+    if (tray.providerAlertVisible) fail("Healthy provider must hide Settings issue badge");
 
     // --- Test 6: Drag / Position Persistence & Toggle Detached ---
     console.log("Cycle 1: Testing pet position update and toggleDetached()...");

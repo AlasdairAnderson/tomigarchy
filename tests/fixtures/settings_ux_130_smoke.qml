@@ -1,0 +1,282 @@
+import QtQuick
+import Quickshell
+import qs.Commons as Commons
+import "ProviderHelpers.js" as ProviderHelpers
+
+Item {
+  id: testRoot
+  width: 420
+  height: 640
+
+  property int failures: 0
+
+  function fail(msg) {
+    console.error("SMOKE FAIL (Issue #130): " + msg);
+    failures += 1;
+  }
+
+  function findByObjectName(item, name) {
+    if (!item) return null;
+    if (item.objectName === name) return item;
+    var kids = item.children || [];
+    for (var i = 0; i < kids.length; i++) {
+      var found = findByObjectName(kids[i], name);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function findAllCardsInOrder(container, out) {
+    if (!container) return;
+    var kids = container.children || [];
+    for (var i = 0; i < kids.length; i++) {
+      var child = kids[i];
+      if (child && typeof child.objectName === "string" && child.objectName.indexOf("providerCard_") === 0) {
+        out.push(child);
+      }
+      findAllCardsInOrder(child, out);
+    }
+  }
+
+  function collectVisibleTexts(item, out) {
+    if (!item || !item.visible) return;
+    if (typeof item.text === "string" && item.text.length > 0) {
+      out.push(item.text);
+    }
+    var kids = item.children || [];
+    for (var i = 0; i < kids.length; i++) {
+      collectVisibleTexts(kids[i], out);
+    }
+  }
+
+  function hasVisibleText(rootItem, needle) {
+    var texts = [];
+    collectVisibleTexts(rootItem, texts);
+    for (var i = 0; i < texts.length; i++) {
+      if (texts[i].indexOf(needle) !== -1) return true;
+    }
+    return false;
+  }
+
+  function makeMockController() {
+    return Qt.createQmlObject(
+      'import QtQuick\n' +
+      'QtObject {\n' +
+      '  property var snapshot: null\n' +
+      '  property string companionState: "idle"\n' +
+      '  property string companionSummary: "Connected · 0 active"\n' +
+      '  property var activeAvatarManifest: null\n' +
+      '  property var availablePacks: []\n' +
+      '  property string selectedAvatarId: "starter-tomigarchy"\n' +
+      '  property bool detached: false\n' +
+      '  property bool reducedMotion: false\n' +
+      '  property bool soundEnabled: false\n' +
+      '  property string activeTab: "chats"\n' +
+      '  property string selectedSubjectId: ""\n' +
+      '  property bool newThreadDrawerOpen: false\n' +
+      '  property string companionActivityHint: ""\n' +
+      '  property string pendingFocusIntent: ""\n' +
+      '  property string pendingFocusRequestId: ""\n' +
+      '  property int focusRequestSeq: 0\n' +
+      '  property var activeToast: null\n' +
+      '  property bool hasDiffCommand: false\n' +
+      '  function selectTab(t) { activeTab = t }\n' +
+      '  function openSettingsTab() { detached = false; activeTab = "settings" }\n' +
+      '  function selectSubject(id) { selectedSubjectId = id }\n' +
+      '  function clearSelectedSubject() { selectedSubjectId = "" }\n' +
+      '  function setNewThreadDrawerOpen(open) { newThreadDrawerOpen = !!open }\n' +
+      '  function clearPendingFocus() { pendingFocusIntent = ""; pendingFocusRequestId = "" }\n' +
+      '}',
+      testRoot,
+      "mockCtrl130"
+    );
+  }
+
+  Component.onCompleted: {
+    console.log("=== Issue #130 Settings UX Fixes Smoke Test ===");
+
+    // 1. Pure helper tests: sorting (Ready -> Error -> Unconfigured, then Installed -> Not Installed)
+    var unsorted = [
+      { instanceId: "unconf-missing", providerId: "codex", label: "Unconf Missing", status: "unconfigured", installed: false },
+      { instanceId: "err-missing", providerId: "claudeAgent", label: "Err Missing", status: "error", installed: false, message: "Binary missing" },
+      { instanceId: "unconf-inst", providerId: "claudeAgent", label: "Unconf Inst", status: "unconfigured", installed: true },
+      { instanceId: "ready-missing", providerId: "codex", label: "Ready Missing", status: "ready", installed: false },
+      { instanceId: "err-inst", providerId: "codex", label: "Err Inst", status: "error", installed: true, message: "Crash on init" },
+      { instanceId: "unauth-inst", providerId: "claudeAgent", label: "Unauth Inst", status: "unauthenticated", installed: true },
+      { instanceId: "ready-inst", providerId: "codex", label: "Ready Inst", status: "ready", installed: true }
+    ];
+    var sorted = ProviderHelpers.sortProviders(unsorted);
+    var expectedOrder = [
+      "ready-inst",
+      "ready-missing",
+      "err-inst",
+      "unauth-inst",
+      "err-missing",
+      "unconf-inst",
+      "unconf-missing"
+    ];
+    var actualOrder = [];
+    for (var i = 0; i < sorted.length; i++) actualOrder.push(sorted[i].instanceId);
+    if (actualOrder.join(",") !== expectedOrder.join(",")) {
+      fail("sortProviders order mismatch: expected " + expectedOrder.join(",") + ", got " + actualOrder.join(","));
+    }
+
+    // Tooltip text formatting and issue count cap
+    if (ProviderHelpers.formatIssueCountBadge(0) !== "" ||
+        ProviderHelpers.formatIssueCountBadge(3) !== "3" ||
+        ProviderHelpers.formatIssueCountBadge(12) !== "9+") {
+      fail("formatIssueCountBadge returned unexpected values");
+    }
+    var tip = ProviderHelpers.providerIssuesTooltip(unsorted);
+    if (tip.indexOf("3 provider issues") === -1) {
+      fail("providerIssuesTooltip should report 3 issues, got: " + tip);
+    }
+    if (tip.indexOf("Err Inst: Error — Crash on init") === -1 || tip.indexOf("Unauth Inst: Unauthenticated") === -1) {
+      fail("providerIssuesTooltip missing expected provider details, got: " + tip);
+    }
+
+    // 2. Instantiate CompanionTrayContent with mixed providers
+    var trayComp = Qt.createComponent(Qt.resolvedUrl("CompanionTrayContent.qml"));
+    if (trayComp.status !== Component.Ready) {
+      fail("CompanionTrayContent load error: " + trayComp.errorString());
+      Qt.quit();
+      return;
+    }
+    var ctrl = makeMockController();
+    ctrl.snapshot = {
+      schemaVersion: 1,
+      revision: 1,
+      generatedAt: "2026-12-03T21:30:00Z",
+      engine: {
+        mode: "managed-headless",
+        connected: true,
+        providers: unsorted
+      },
+      aggregate: {
+        priority: "idle",
+        freshness: "current",
+        hasStaleSubjects: false,
+        hasUnknownSubjects: false,
+        counts: { total: 0, attention: 0, failed: 0, unreadOutcome: 0, running: 0, idle: 0, stale: 0, unknown: 0 }
+      },
+      subjects: [],
+      settings: { defaultProviderInstanceId: "ready-inst" }
+    };
+
+    var tray = trayComp.createObject(testRoot, {
+      width: 380,
+      height: 580,
+      controller: ctrl
+    });
+    if (!tray) {
+      fail("Failed to instantiate CompanionTrayContent");
+      Qt.quit();
+      return;
+    }
+
+    // 3. Full-width providerAlertBanner must be gone
+    if (findByObjectName(tray, "providerAlertBanner")) {
+      fail("Full-width providerAlertBanner must not exist in CompanionChatsView");
+    }
+
+    // 4. Compact Settings issue-count badge must be visible on Settings tab with count 3
+    var badge = findByObjectName(tray, "settingsIssueBadge");
+    var badgeText = findByObjectName(tray, "settingsIssueBadgeText");
+    var badgeMouse = findByObjectName(tray, "settingsIssueBadgeMouseArea");
+    var tooltip = findByObjectName(tray, "settingsIssueTooltip");
+    var tooltipText = findByObjectName(tray, "settingsIssueTooltipText");
+
+    if (!badge || !badge.visible) fail("settingsIssueBadge must be visible when providers have issues");
+    if (!badgeText || badgeText.text.indexOf("3") === -1) {
+      fail("settingsIssueBadgeText must show count 3, got: " + (badgeText ? badgeText.text : "null"));
+    }
+    if (!tooltip || tooltip.visible) fail("settingsIssueTooltip must be hidden when badge is not hovered");
+
+    // Simulate hovering the badge
+    tray.settingsIssueBadgeHovered = true;
+    if (!tooltip || !tooltip.visible) fail("settingsIssueTooltip must appear when Settings issue badge is hovered");
+    if (!tooltipText || tooltipText.text.indexOf("Err Inst: Error — Crash on init") === -1) {
+      fail("settingsIssueTooltipText must contain issue details, got: " + (tooltipText ? tooltipText.text : "null"));
+    }
+    tray.settingsIssueBadgeHovered = false;
+    if (tooltip.visible) fail("settingsIssueTooltip must hide when hover ends");
+
+    // 5. Clicking the Settings issue badge navigates to Settings tab
+    if (!badgeMouse) fail("missing settingsIssueBadgeMouseArea");
+    else badgeMouse.clicked(null);
+    if (tray.effectiveTab !== "settings" || !tray.settingsTabVisible) {
+      fail("Clicking settingsIssueBadge must open Settings tab");
+    }
+
+    // 6. Verify Providers section is sorted and displays CLI Installed / CLI Not Installed badges
+    var providersContainer = findByObjectName(tray, "providersListContainer");
+    if (!providersContainer || !providersContainer.visible) {
+      fail("providersListContainer must be visible by default");
+    }
+    var cards = [];
+    findAllCardsInOrder(providersContainer, cards);
+    if (cards.length !== expectedOrder.length) {
+      fail("Expected " + expectedOrder.length + " provider cards, found " + cards.length);
+    } else {
+      for (var c = 0; c < expectedOrder.length; c++) {
+        var expectedName = "providerCard_" + expectedOrder[c];
+        if (cards[c].objectName !== expectedName) {
+          fail("Card index " + c + " mismatch: expected " + expectedName + ", got " + cards[c].objectName);
+        }
+      }
+    }
+
+    var instBadge = findByObjectName(tray, "providerInstalledBadge_ready-inst");
+    var missingBadge = findByObjectName(tray, "providerInstalledBadge_unconf-missing");
+    if (!instBadge || !hasVisibleText(instBadge, "CLI Installed")) {
+      fail("Installed provider must display 'CLI Installed' badge");
+    }
+    if (!missingBadge || !hasVisibleText(missingBadge, "CLI Not Installed")) {
+      fail("Uninstalled provider must display 'CLI Not Installed' badge");
+    }
+
+    // 7. Verify Providers section collapses & expands cleanly
+    var toggleMouse = findByObjectName(tray, "providersSectionToggleMouseArea");
+    var chevron = findByObjectName(tray, "providersSectionChevron");
+    if (!toggleMouse) fail("missing providersSectionToggleMouseArea");
+    if (!chevron || chevron.text !== "▾") fail("Expanded chevron should be ▾");
+
+    toggleMouse.clicked(null);
+    if (providersContainer.visible) fail("Clicking Providers header must collapse providersListContainer");
+    if (chevron.text !== "▸") fail("Collapsed chevron should be ▸");
+
+    toggleMouse.clicked(null);
+    if (!providersContainer.visible) fail("Clicking Providers header again must expand providersListContainer");
+    if (chevron.text !== "▾") fail("Re-expanded chevron should be ▾");
+
+    // 8. Healthy providers hide the Settings issue badge; unknown installed hides CLI badge
+    ctrl.snapshot = {
+      schemaVersion: 1,
+      revision: 2,
+      generatedAt: "2026-12-03T21:31:00Z",
+      engine: {
+        mode: "managed-headless",
+        connected: true,
+        providers: [
+          { instanceId: "ready-inst", providerId: "codex", label: "Codex", status: "ready", installed: true },
+          { instanceId: "unknown-inst", providerId: "claudeAgent", label: "Claude", status: "ready" }
+        ]
+      },
+      aggregate: ctrl.snapshot.aggregate,
+      subjects: [],
+      settings: { defaultProviderInstanceId: "ready-inst" }
+    };
+    if (badge.visible) fail("settingsIssueBadge must hide when all providers are healthy");
+    var unknownBadge = findByObjectName(tray, "providerInstalledBadge_unknown-inst");
+    if (unknownBadge && unknownBadge.visible) {
+      fail("providerInstalledBadge must stay hidden when installed flag is unknown/omitted");
+    }
+
+    if (failures === 0) {
+      console.log("COMPANION PLUGIN DUAL-SURFACE SMOKE PASS (SETTINGS UX ISSUE #130 VERIFIED)");
+    } else {
+      console.error("SMOKE FAIL (Issue #130): " + failures + " failure(s).");
+    }
+    Qt.quit();
+  }
+}

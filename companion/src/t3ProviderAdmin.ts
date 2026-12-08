@@ -183,7 +183,7 @@ export function mapServerProviderToCompanionStatus(
 
   let status: CompanionProviderStatusKind = "ready";
   if (
-    !provider.installed ||
+    provider.installed === false ||
     provider.enabled === false ||
     settingsInstance?.enabled === false ||
     provider.status === "disabled"
@@ -234,12 +234,15 @@ export function mapServerProviderToCompanionStatus(
     provider.label ??
     settingsInstance?.displayName;
 
+  const installed = typeof provider.installed === "boolean" ? provider.installed : undefined;
+
   return {
     instanceId,
     providerId,
     ...(label ? { label: sanitizeDisplayLabel(String(label)) } : {}),
     setupMode,
     status,
+    ...(installed !== undefined ? { installed } : {}),
     ...(authMethod !== undefined ? { authMethod } : {}),
     ...(accountLabel !== undefined ? { accountLabel } : {}),
     ...(provider.message ? { message: String(provider.message) } : {}),
@@ -296,7 +299,6 @@ export function mapServerProvidersToCompanionStatuses(
         instanceId,
         driver: instance.driver,
         displayName: instance.displayName,
-        installed: true,
         enabled: instance.enabled !== false,
         status: instance.enabled === false ? "unconfigured" : "ready",
       },
