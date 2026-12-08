@@ -18,6 +18,7 @@ CompanionInteractiveSurface {
   property int fontPixelSize: Commons.Style.font.caption
   property bool bold: true
   property int elideMode: Text.ElideNone
+  property int trailingReserve: 0
 
   readonly property string displayText: (root.busy && root.busyText !== "") ? root.busyText : root.text
   readonly property alias labelItem: labelText
@@ -100,8 +101,9 @@ CompanionInteractiveSurface {
   Text {
     id: labelText
     anchors.centerIn: parent
+    anchors.horizontalCenterOffset: -Math.round(root.trailingReserve / 2)
     width: root.elideMode !== Text.ElideNone
-      ? Math.min(implicitWidth, Math.max(0, root.width - Commons.Style.space(8)))
+      ? Math.min(implicitWidth, Math.max(0, root.width - Commons.Style.space(8) - root.trailingReserve))
       : implicitWidth
     text: root.displayText
     color: root.variantPalette.fg

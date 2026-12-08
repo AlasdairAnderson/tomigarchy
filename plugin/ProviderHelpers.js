@@ -39,22 +39,92 @@ function formatProviderName(providerId) {
   return capitalizeWord(raw);
 }
 
-function providerAlertSummary(providers) {
+function isProviderInstalled(provider) {
+  if (!provider || typeof provider !== "object") return false;
+  if (typeof provider.installed === "boolean") return provider.installed;
+  var status = String(provider.status || "").toLowerCase();
+  return status === "ready" || isProviderAlert(provider);
+}
+
+function providerAvailabilityTier(provider) {
+  if (!provider || typeof provider !== "object") return 2;
+  var status = String(provider.status || "").toLowerCase();
+  if (status === "ready") return 0;
+  if (isProviderAlert(provider)) return 1;
+  return 2;
+}
+
+function formatIssueCountBadge(count) {
+  var n = Number(count) || 0;
+  if (n <= 0) return "";
+  return n > 9 ? "9+" : String(n);
+}
+
+function sortProviders(providers) {
+  if (!Array.isArray(providers) || providers.length === 0) return [];
+  var indexed = [];
+  for (var i = 0; i < providers.length; i++) {
+    indexed.push({ item: providers[i], index: i });
+  }
+  indexed.sort(function(a, b) {
+    var tierA = providerAvailabilityTier(a.item);
+    var tierB = providerAvailabilityTier(b.item);
+    if (tierA !== tierB) return tierA - tierB;
+    var instA = isProviderInstalled(a.item) ? 0 : 1;
+    var instB = isProviderInstalled(b.item) ? 0 : 1;
+    if (instA !== instB) return instA - instB;
+    return a.index - b.index;
+  });
+  var out = [];
+  for (var j = 0; j < indexed.length; j++) {
+    out.push(indexed[j].item);
+  }
+  return out;
+}
+
+function formatProviderDisplayLabel(provider) {
+  if (!provider || typeof provider !== "object") return "Provider";
+  var label = provider.label ? String(provider.label).trim() : "";
+  if (label) return label;
+  var base = formatProviderName(provider.providerId || "Provider");
+  if (provider.accountLabel) {
+    base += " (" + String(provider.accountLabel) + ")";
+  }
+  return base;
+}
+
+function formatProviderIssueLine(provider, nowMs) {
+  if (!provider || typeof provider !== "object") return "";
+  var label = formatProviderDisplayLabel(provider);
+  var kind = providerAlertKind(provider);
+  var statusText = "Error";
+  if (kind === "rate_limited") {
+    statusText = "Rate limited";
+  } else if (kind === "unauthenticated") {
+    statusText = "Unauthenticated";
+  }
+  var detail = "";
+  if (kind === "rate_limited" && provider.rateLimitResetAt) {
+    detail = formatRateLimitCountdown(provider.rateLimitResetAt, nowMs);
+  }
+  if (!detail && provider.message) {
+    detail = String(provider.message).trim();
+  }
+  return detail ? (label + ": " + statusText + " — " + detail) : (label + ": " + statusText);
+}
+
+function providerIssuesTooltip(providers, nowMs) {
   var list = unhealthyProviders(providers);
   if (list.length === 0) return "";
-  if (list.length === 1) {
-    var p = list[0];
-    var label = p.label ? String(p.label) : formatProviderName(p.providerId || "Provider");
-    if (!p.label && p.accountLabel) label += " (" + p.accountLabel + ")";
-    var kind = providerAlertKind(p);
-    var suffixByKind = {
-      rate_limited: " rate-limited — Open Settings",
-      unauthenticated: " unauthenticated — Open Settings",
-      error: " error — Open Settings"
-    };
-    return label + (suffixByKind[kind] || " error — Open Settings");
+  var header = list.length === 1
+    ? "1 provider issue (click to open Settings)"
+    : (list.length + " provider issues (click to open Settings)");
+  var lines = [header];
+  for (var i = 0; i < list.length; i++) {
+    var line = formatProviderIssueLine(list[i], nowMs);
+    if (line) lines.push("• " + line);
   }
-  return list.length + " providers need attention — Open Settings";
+  return lines.join("\n");
 }
 
 function formatProviderBadge(providerId, providerInstanceId) {
