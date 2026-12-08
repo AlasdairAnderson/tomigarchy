@@ -161,7 +161,7 @@ ShellRoot {
     var lockItem = findByObjectName(dMenu, "ctxItem_lockPosition");
     var nextMonItem = findByObjectName(dMenu, "ctxItem_nextMonitor");
     var surfItem = findByObjectName(dMenu, "ctxItem_surfaceToggle");
-    if (!lockItem || !lockItem.visible) fail("Lock Position must be visible when Detached");
+    if (lockItem) fail("Lock Position must be removed from Detached Quick Context Menu");
     if (!surfItem || !hasVisibleText(surfItem, "Dock to Bar")) fail("Surface toggle must read 'Dock to Bar' when Detached");
 
     // Single-monitor hides Move to Next Monitor; multi-monitor shows it
@@ -191,9 +191,9 @@ ShellRoot {
     var positions = [
       { name: "top-left", x: pw.leftEdgeX, y: pw.topEdgeY, expectQuad: "bottom-right" },
       { name: "top-right", x: pw.rightEdgeX, y: pw.topEdgeY, expectQuad: "bottom-left" },
-      { name: "bottom-left", x: pw.leftEdgeX, y: pw.floorY, expectQuad: "top-right" },
-      { name: "bottom-right", x: pw.rightEdgeX, y: pw.floorY, expectQuad: "top-left" },
-      { name: "center", x: Math.round((pw.leftEdgeX + pw.rightEdgeX) / 2), y: Math.round((pw.topEdgeY + pw.floorY) / 2), expectQuad: "" }
+      { name: "bottom-left", x: pw.leftEdgeX, y: pw.bottomEdgeY, expectQuad: "top-right" },
+      { name: "bottom-right", x: pw.rightEdgeX, y: pw.bottomEdgeY, expectQuad: "top-left" },
+      { name: "center", x: Math.round((pw.leftEdgeX + pw.rightEdgeX) / 2), y: Math.round((pw.topEdgeY + pw.bottomEdgeY) / 2), expectQuad: "" }
     ];
 
     for (var pi = 0; pi < positions.length; pi++) {
@@ -222,17 +222,12 @@ ShellRoot {
       dMenu.avatarSubmenuOpen = false;
     }
 
-    // 5. Toggle Lock Position via detached Quick Context Menu and verify drag prevention
-    pw.contextMenuOpen = true;
-    clickAction(dMenu, "ctxAction_lockPosition");
-    if (!w.petLocked || !pw.petLocked) fail("Clicking Lock Position must set petLocked=true");
-    if (pw.petMouseRef.drag.target !== null) fail("Lock Position must disable MouseArea drag.target");
-    pw.beginDrag();
-    if (pw.isDraggingPet || pw.petPoseOverride === "pet:drag") {
-      fail("beginDrag() must be a no-op when petLocked is true");
+    // 5. Verify Lock Position / petLocked state is removed and dragging stays enabled
+    if (typeof w.petLocked !== "undefined" || typeof pw.petLocked !== "undefined") {
+      fail("petLocked property must be removed from CompanionWidget and CompanionPetWindow");
     }
-    if (pw.canAutonomousStroll) {
-      fail("canAutonomousStroll must be false when petLocked is true");
+    if (pw.petMouseRef.drag.target !== pw.petItemRef) {
+      fail("Detached avatar MouseArea drag.target must remain enabled");
     }
 
     // 6. Test detached left-click HUD toggle (after debounce)
@@ -272,7 +267,7 @@ ShellRoot {
       }
     }
 
-    // Persist settings (with petLocked=true and soundEnabled=true) and verify on disk
+    // Persist settings (with soundEnabled=true) and verify on disk
     w.performSaveSettings();
     finishTimer.start();
   }
@@ -317,7 +312,7 @@ ShellRoot {
     var dockedLock = findByObjectName(menu, "ctxItem_lockPosition");
     var dockedNextMon = findByObjectName(menu, "ctxItem_nextMonitor");
     var dockedSurf = findByObjectName(menu, "ctxItem_surfaceToggle");
-    if (!dockedLock || dockedLock.visible) fail("Lock Position must be hidden when Docked");
+    if (dockedLock) fail("Lock Position must be removed from Docked Quick Context Menu");
     if (!dockedNextMon || dockedNextMon.visible) fail("Move to Next Monitor must be hidden when Docked");
     if (!dockedSurf || !hasVisibleText(dockedSurf, "Detach to Desktop")) {
       fail("Surface toggle must read 'Detach to Desktop' when Docked");

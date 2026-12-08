@@ -5,7 +5,6 @@ import Quickshell.Wayland
 import qs.Ui
 import qs.Commons as Commons
 import qs.Commons
-import "AvatarLoader.js" as Helpers
 import "NotificationRouter.js" as Router
 import "PetPhysics.js" as Physics
 
@@ -15,7 +14,6 @@ PanelWindow {
   property var controller: null
   property bool overlayOpen: false
   property bool contextMenuOpen: false
-  readonly property bool petLocked: controller ? (controller.petLocked === true) : false
   readonly property int petSize: Commons.Style.space(56)
   readonly property string uiFont: controller ? controller.uiFont : Commons.Style.font.family
   readonly property var visibleBubbles: controller && controller.visibleSpeechBubbles ? controller.visibleSpeechBubbles : []
@@ -95,17 +93,12 @@ PanelWindow {
     }
   }
 
-  // Configurable physics & motion state
-  readonly property string petPhysicsMode: controller ? Physics.normalizePetPhysicsMode(controller.petPhysicsMode) : "free"
-  readonly property string petPerchedEdge: controller ? Physics.normalizePetPerchedEdge(controller.petPerchedEdge) : "bottom"
-  readonly property bool petStrollEnabled: controller ? (controller.petStrollEnabled === true) : false
+  // Configurable motion & display state
   readonly property bool reducedMotion: controller ? (controller.reducedMotion === true) : false
   readonly property string companionState: controller ? controller.companionState : "idle"
 
   // Single-output headless test seam (-1 uses Quickshell.screens.length)
   property int screenCountOverride: -1
-  readonly property int strollMinIntervalMs: 25000
-  readonly property int strollMaxIntervalMs: 45000
 
   readonly property int effectiveScreenCount: screenCountOverride >= 0
     ? screenCountOverride
@@ -135,25 +128,15 @@ PanelWindow {
   readonly property real leftEdgeX: petBounds.left
   readonly property real rightEdgeX: petBounds.right
   readonly property real topEdgeY: petBounds.top
-  readonly property real floorY: petBounds.bottom
+  readonly property real bottomEdgeY: petBounds.bottom
 
-  // Physics simulation state
+  // Drag & placement state
   property string petPoseOverride: ""
-  property real velocityX: 0
-  property real velocityY: 0
-  property bool physicsActive: false
-  property string physicsModeActive: ""
-  property bool strollingActive: false
-  property real strollTargetX: 0
   property bool isDraggingPet: false
   property bool _initialPositionApplied: false
   property bool _userMovedPet: false
-  property bool _edgeAnchored: true
   property real _appliedLayoutWidth: 0
   property real _appliedLayoutHeight: 0
-  property double _lastPhysicsMs: 0
-  property double _freeSettleStartMs: 0
-  property double _lastStrollStepMs: 0
 
   readonly property alias petItemRef: petItem
   readonly property alias avatarSpriteRef: avatarSprite
@@ -194,25 +177,6 @@ PanelWindow {
     Commons.Style.space(10)
   )
 
-  readonly property bool canAutonomousStroll: Boolean(
-    controller &&
-    controller.detached === true &&
-    !petLocked &&
-    petPhysicsMode === "perch" &&
-    petPerchedEdge === "bottom" &&
-    Math.abs(petItem.y - petWindow.floorY) <= 2 &&
-    petStrollEnabled &&
-    !reducedMotion &&
-    !overlayOpen &&
-    !contextMenuOpen &&
-    !petMouse.containsMouse &&
-    !isDraggingPet &&
-    !physicsActive &&
-    !landPoseTimer.running &&
-    companionState === "idle" &&
-    petWindow.width > petWindow.petSize + 40
-  )
-
   onBubblesVisibleChanged: {
     petWindow.syncFocusedBubbleFromRouter()
   }
@@ -235,7 +199,6 @@ PanelWindow {
     if (overlayOpen) {
       clearAllBubbleFocus()
       contextMenuOpen = false
-      stopStroll()
       primeKeyboardFocus()
       Qt.callLater(function() {
         if (petWindow.overlayOpen) {
@@ -245,46 +208,22 @@ PanelWindow {
     } else {
       petWindow.focusPrimed = false
       focusPrimeTimer.stop()
-      syncStrollSchedule()
     }
   }
 
   onContextMenuOpenChanged: {
     if (contextMenuOpen) {
       overlayOpen = false
-      stopStroll()
     } else {
       detachedQuickMenu.avatarSubmenuOpen = false
-      syncStrollSchedule()
-    }
-  }
-
-  onPetLockedChanged: {
-    if (petLocked) {
-      stopStroll()
-      stopPhysics()
-      isDraggingPet = false
-      if (petPoseOverride === "pet:drag") {
-        petPoseOverride = ""
-      }
-    } else {
-      syncStrollSchedule()
-    }
-  }
-
-  onCanAutonomousStrollChanged: {
-    if (!canAutonomousStroll) {
-      stopStroll()
-    } else {
-      syncStrollSchedule()
     }
   }
 
   onWidthChanged: applyInitialPositionIfReady()
   onHeightChanged: applyInitialPositionIfReady()
   onBottomBarOffsetChanged: {
-    if (_initialPositionApplied && !isDraggingPet && !physicsActive && petPhysicsMode === "perch" && petPerchedEdge === "bottom" && petWindow.height > 0) {
-      petItem.y = petWindow.floorY
+    if (_initialPositionApplied && !isDraggingPet && petWindow.height > 0) {
+      clampToBounds()
     }
   }
 
@@ -296,18 +235,6 @@ PanelWindow {
       petWindow.petSize,
       petWindow.barOffsets
     )
-  }
-
-  function snapToEdge(edge, bounds) {
-    if (edge === "bottom") {
-      petItem.y = bounds.bottom
-    } else if (edge === "top") {
-      petItem.y = bounds.top
-    } else if (edge === "left") {
-      petItem.x = bounds.left
-    } else if (edge === "right") {
-      petItem.x = bounds.right
-    }
   }
 
   function clampToBounds() {
@@ -329,19 +256,15 @@ PanelWindow {
     if (preConfigureSize && !petWindow._userMovedPet) {
       return
     }
-    var b = computeCurrentBounds()
     var shouldReapplyInitial = !petWindow._initialPositionApplied || (
       !petWindow._userMovedPet &&
       !isDraggingPet &&
-      !physicsActive &&
-      !strollingActive &&
       (petWindow.width > petWindow._appliedLayoutWidth || petWindow.height > petWindow._appliedLayoutHeight)
     )
     if (shouldReapplyInitial) {
       petWindow._initialPositionApplied = true
       petWindow._appliedLayoutWidth = petWindow.width
       petWindow._appliedLayoutHeight = petWindow.height
-      petWindow._edgeAnchored = (petWindow.petPhysicsMode === "perch")
       if (controller && typeof controller.petX === "number" && controller.petX >= 0) {
         petItem.x = controller.petX
       } else {
@@ -352,131 +275,27 @@ PanelWindow {
       } else {
         petItem.y = petWindow.height - petWindow.petSize - Commons.Style.space(96)
       }
-    } else if (isDraggingPet || physicsActive) {
+    } else if (isDraggingPet) {
       return
-    }
-    if (petWindow.petPhysicsMode === "perch" && petWindow._edgeAnchored) {
-      snapToEdge(petWindow.petPerchedEdge, b)
     }
     clampToBounds()
-    syncStrollSchedule()
   }
 
-  function persistPetState(edge) {
+  function persistPetState() {
     petWindow._userMovedPet = true
     if (petWindow.controller && typeof petWindow.controller.updatePetPosition === "function") {
-      if (edge) {
-        petWindow.controller.updatePetPosition(petItem.x, petItem.y, edge)
-      } else {
-        petWindow.controller.updatePetPosition(petItem.x, petItem.y)
-      }
+      petWindow.controller.updatePetPosition(petItem.x, petItem.y)
     }
-  }
-
-  function triggerLandPose() {
-    var manifest = petWindow.controller ? petWindow.controller.activeAvatarManifest : null
-    petWindow.petPoseOverride = "pet:land"
-    if (petWindow.controller && typeof petWindow.controller.playAvatarStateSound === "function") {
-      petWindow.controller.playAvatarStateSound("pet:land")
-    }
-    landPoseTimer.interval = Helpers.resolveAnimationDurationMs(manifest, "pet:land", 180)
-    landPoseTimer.restart()
-  }
-
-  function stopLandPose() {
-    landPoseTimer.stop()
-    if (petWindow.petPoseOverride === "pet:land") {
-      petWindow.petPoseOverride = ""
-    }
-  }
-
-  function stopPhysics() {
-    physicsTimer.stop()
-    petWindow.physicsActive = false
-    petWindow.physicsModeActive = ""
-    petWindow.velocityX = 0
-    petWindow.velocityY = 0
-    if (petWindow.petPoseOverride === "pet:fall") {
-      petWindow.petPoseOverride = ""
-    }
-  }
-
-  function stopStroll() {
-    strollScheduleTimer.stop()
-    strollStepTimer.stop()
-    if (petWindow.strollingActive) {
-      petWindow.strollingActive = false
-      if (petWindow.petPoseOverride === "pet:walk_left" || petWindow.petPoseOverride === "pet:walk_right") {
-        petWindow.petPoseOverride = ""
-      }
-    }
-  }
-
-  function syncStrollSchedule() {
-    if (!petWindow.canAutonomousStroll) {
-      stopStroll()
-      return
-    }
-    if (petWindow.strollingActive || strollScheduleTimer.running) {
-      return
-    }
-    var minMs = Math.max(50, petWindow.strollMinIntervalMs)
-    var maxMs = Math.max(minMs, petWindow.strollMaxIntervalMs)
-    strollScheduleTimer.interval = minMs + Math.floor(Math.random() * (maxMs - minMs + 1))
-    strollScheduleTimer.restart()
-  }
-
-  function startAutonomousStroll(forcedDirection, forcedDistance) {
-    if (!petWindow.canAutonomousStroll) {
-      stopStroll()
-      return false
-    }
-    var leftRoom = petItem.x - petWindow.leftEdgeX
-    var rightRoom = petWindow.rightEdgeX - petItem.x
-    var minDist = 40
-    var maxDist = 120
-    var dist = (typeof forcedDistance === "number" && forcedDistance > 0)
-      ? Physics.clampNumber(forcedDistance, minDist, maxDist)
-      : (minDist + Math.random() * (maxDist - minDist))
-
-    var dir = (forcedDirection === -1 || forcedDirection === 1)
-      ? forcedDirection
-      : (Math.random() < 0.5 ? -1 : 1)
-
-    if (dir < 0 && leftRoom < minDist && rightRoom >= minDist) {
-      dir = 1
-    } else if (dir > 0 && rightRoom < minDist && leftRoom >= minDist) {
-      dir = -1
-    }
-
-    var targetX = Physics.clampNumber(petItem.x + dir * dist, petWindow.leftEdgeX, petWindow.rightEdgeX)
-    if (Math.abs(targetX - petItem.x) < 4) {
-      syncStrollSchedule()
-      return false
-    }
-
-    petWindow.strollTargetX = targetX
-    petWindow.strollingActive = true
-    petWindow.petPoseOverride = (targetX < petItem.x) ? "pet:walk_left" : "pet:walk_right"
-    petWindow._lastStrollStepMs = Date.now()
-    strollStepTimer.restart()
-    return true
   }
 
   function beginDrag() {
-    if (petWindow.petLocked) return
     petWindow._userMovedPet = true
-    stopPhysics()
-    stopStroll()
-    stopLandPose()
     petWindow.isDraggingPet = true
     petWindow.petPoseOverride = "pet:drag"
   }
 
-  function releasePet(vx, vy) {
+  function releasePet() {
     petWindow.isDraggingPet = false
-    var throwVx = Physics.clampNumber(typeof vx === "number" && isFinite(vx) ? vx : 0, -1800, 1800)
-    var throwVy = Physics.clampNumber(typeof vy === "number" && isFinite(vy) ? vy : 0, -1800, 1800)
 
     // 1. Multi-monitor horizontal edge handoff first (relative to usable horizontal edges so vertical bars never block handoff)
     var handoffThreshold = 12
@@ -493,164 +312,16 @@ PanelWindow {
           ? Math.max(petWindow.leftEdgeX, Commons.Style.space(20))
           : Math.min(petWindow.rightEdgeX, Math.max(Commons.Style.space(20), petWindow.width - petItem.width - Commons.Style.space(24)))
         petWindow.petPoseOverride = ""
-        var nextEdge = ""
-        if (petWindow.petPhysicsMode === "perch" && (petWindow.petPerchedEdge === "left" || petWindow.petPerchedEdge === "right")) {
-          nextEdge = handoffDir === "right" ? "left" : "right"
-          petWindow.controller.petPerchedEdge = nextEdge
-          petWindow._edgeAnchored = true
-        } else {
-          // Preserve mid-air vertical position if the target monitor has different dimensions
-          petWindow._edgeAnchored = false
-        }
-        persistPetState(nextEdge)
-        syncStrollSchedule()
+        persistPetState()
         return "handoff-" + handoffDir
       }
     }
 
-    // 2. Free-float mode: damped 2D inertia settle within screen bounds without gravity drop
-    if (petWindow.petPhysicsMode === "free") {
-      petWindow.petPoseOverride = ""
-      clampToBounds()
-      if (petWindow.reducedMotion || Math.hypot(throwVx, throwVy) < 15) {
-        stopPhysics()
-        persistPetState()
-        return "free-settled"
-      }
-      petWindow.velocityX = throwVx
-      petWindow.velocityY = throwVy
-      petWindow.physicsModeActive = "free"
-      petWindow.physicsActive = true
-      petWindow._lastPhysicsMs = Date.now()
-      petWindow._freeSettleStartMs = petWindow._lastPhysicsMs
-      physicsTimer.restart()
-      return "free-inertia"
-    }
-
-    // 3. Perch mode: check top/left/right magnetic edge latching within 24px
-    var latchedEdge = Physics.detectPerchEdgeLatch(petItem.x, petItem.y, petWindow.petBounds, 24)
-    if (latchedEdge !== "") {
-      stopPhysics()
-      petWindow._edgeAnchored = true
-      snapToEdge(latchedEdge, petWindow.petBounds)
-      clampToBounds()
-      if (petWindow.controller) {
-        petWindow.controller.petPerchedEdge = latchedEdge
-      }
-      triggerLandPose()
-      persistPetState(latchedEdge)
-      return "latched-" + latchedEdge
-    }
-
-    // 4. Perch mode: gravity drop onto the bar-aware bottom floor
-    if (petWindow.controller) {
-      petWindow.controller.petPerchedEdge = "bottom"
-    }
-    petItem.x = Physics.clampNumber(petItem.x, petWindow.leftEdgeX, petWindow.rightEdgeX)
-    if (petItem.y >= petWindow.floorY && throwVy >= 0) {
-      stopPhysics()
-      petWindow._edgeAnchored = true
-      petItem.y = petWindow.floorY
-      triggerLandPose()
-      persistPetState("bottom")
-      return "landed-bottom"
-    }
-
-    petWindow.velocityX = throwVx
-    petWindow.velocityY = throwVy
-    petWindow.petPoseOverride = "pet:fall"
-    petWindow.physicsModeActive = "perch"
-    petWindow.physicsActive = true
-    petWindow._lastPhysicsMs = Date.now()
-    physicsTimer.restart()
-    return "falling"
-  }
-
-  Timer {
-    id: landPoseTimer
-    interval: 180
-    repeat: false
-    onTriggered: {
-      if (petWindow.petPoseOverride === "pet:land") {
-        petWindow.petPoseOverride = ""
-      }
-      petWindow.syncStrollSchedule()
-    }
-  }
-
-  Timer {
-    id: physicsTimer
-    interval: 16
-    repeat: true
-    onTriggered: {
-      if (!petWindow.physicsActive) {
-        physicsTimer.stop()
-        return
-      }
-      var now = Date.now()
-      var dt = Physics.computeStepDt(petWindow._lastPhysicsMs, now)
-      petWindow._lastPhysicsMs = now
-
-      if (petWindow.physicsModeActive === "free") {
-        var freeStep = Physics.stepFreeInertia(petItem.x, petItem.y, petWindow.velocityX, petWindow.velocityY, dt, petWindow.petBounds)
-        petItem.x = freeStep.x
-        petItem.y = freeStep.y
-        petWindow.velocityX = freeStep.vx
-        petWindow.velocityY = freeStep.vy
-        if (Math.hypot(petWindow.velocityX, petWindow.velocityY) < 15 || (now - petWindow._freeSettleStartMs) >= 420) {
-          petWindow.stopPhysics()
-          petWindow.persistPetState()
-        }
-        return
-      }
-
-      var perchStep = Physics.stepPerchGravity(petItem.x, petItem.y, petWindow.velocityX, petWindow.velocityY, dt, petWindow.petBounds)
-      petItem.x = perchStep.x
-      petItem.y = perchStep.y
-      petWindow.velocityX = perchStep.vx
-      petWindow.velocityY = perchStep.vy
-      if (perchStep.landed) {
-        petWindow.stopPhysics()
-        petWindow._edgeAnchored = true
-        petWindow.triggerLandPose()
-        petWindow.persistPetState("bottom")
-      }
-    }
-  }
-
-  Timer {
-    id: strollScheduleTimer
-    interval: 30000
-    repeat: false
-    onTriggered: {
-      petWindow.startAutonomousStroll(0, 0)
-    }
-  }
-
-  Timer {
-    id: strollStepTimer
-    interval: 16
-    repeat: true
-    onTriggered: {
-      if (!petWindow.strollingActive || !petWindow.canAutonomousStroll) {
-        petWindow.stopStroll()
-        return
-      }
-      var now = Date.now()
-      var dt = Physics.computeStepDt(petWindow._lastStrollStepMs, now)
-      petWindow._lastStrollStepMs = now
-
-      var step = 28.0 * dt
-      var delta = petWindow.strollTargetX - petItem.x
-      if (Math.abs(delta) <= step) {
-        petItem.x = Physics.clampNumber(petWindow.strollTargetX, petWindow.leftEdgeX, petWindow.rightEdgeX)
-        petWindow.stopStroll()
-        petWindow.persistPetState("bottom")
-        petWindow.syncStrollSchedule()
-        return
-      }
-      petItem.x = Physics.clampNumber(petItem.x + (delta > 0 ? step : -step), petWindow.leftEdgeX, petWindow.rightEdgeX)
-    }
+    // 2. Free placement: stay strictly where dropped within screen bounds (no gravity or slide)
+    petWindow.petPoseOverride = ""
+    clampToBounds()
+    persistPetState()
+    return "settled"
   }
 
   Connections {
@@ -733,7 +404,7 @@ PanelWindow {
       manifest: petWindow.controller ? petWindow.controller.activeAvatarManifest : null
       stateName: petWindow.petPoseOverride !== ""
         ? petWindow.petPoseOverride
-        : (petWindow.controller ? petWindow.controller.companionState : "idle")
+        : petWindow.companionState
       activityHint: petWindow.controller ? petWindow.controller.companionActivityHint : ""
       reducedMotion: petWindow.reducedMotion
       targetSize: petWindow.petSize
@@ -746,7 +417,7 @@ PanelWindow {
       anchors.topMargin: -Commons.Style.space(2)
       anchors.rightMargin: -Commons.Style.space(2)
       count: petWindow.controller ? petWindow.controller.unreadCount : 0
-      stateName: petWindow.controller ? petWindow.controller.companionState : "idle"
+      stateName: petWindow.companionState
       fontFamily: petWindow.uiFont
     }
 
@@ -756,34 +427,19 @@ PanelWindow {
       objectName: "detachedPetMouseArea"
       anchors.fill: parent
       hoverEnabled: true
-      cursorShape: petWindow.petLocked
-        ? Qt.PointingHandCursor
-        : ((drag.active || petWindow.isDraggingPet) ? Qt.ClosedHandCursor : Qt.OpenHandCursor)
+      cursorShape: (drag.active || petWindow.isDraggingPet) ? Qt.ClosedHandCursor : Qt.OpenHandCursor
       acceptedButtons: Qt.LeftButton | Qt.RightButton
 
-      drag.target: petWindow.petLocked ? null : petItem
+      drag.target: petItem
       drag.axis: Drag.XAndYAxis
       drag.minimumX: petWindow.leftEdgeX
       drag.maximumX: petWindow.rightEdgeX
       drag.minimumY: petWindow.topEdgeY
-      drag.maximumY: petWindow.floorY
+      drag.maximumY: petWindow.bottomEdgeY
 
       property real startX: 0
       property real startY: 0
-      property real lastSampleX: 0
-      property real lastSampleY: 0
-      property double lastSampleMs: 0
-      property real sampledVx: 0
-      property real sampledVy: 0
       property bool wasDragged: false
-
-      onContainsMouseChanged: {
-        if (containsMouse) {
-          petWindow.stopStroll()
-        } else {
-          petWindow.syncStrollSchedule()
-        }
-      }
 
       Timer {
         id: clickDebounceTimer
@@ -796,43 +452,21 @@ PanelWindow {
       }
 
       onPressed: function(mouse) {
-        petWindow.stopStroll()
         wasDragged = false
         if (mouse && mouse.button === Qt.RightButton) {
           return
         }
-        if (petWindow.petLocked) {
-          return
-        }
-        petWindow.stopPhysics()
-        petWindow.stopLandPose()
         startX = petItem.x
         startY = petItem.y
-        lastSampleX = petItem.x
-        lastSampleY = petItem.y
-        lastSampleMs = Date.now()
-        sampledVx = 0
-        sampledVy = 0
       }
 
       onPositionChanged: function(mouse) {
-        if (!pressed || petWindow.petLocked) return
+        if (!pressed) return
         if (mouse && (mouse.buttons & Qt.LeftButton) === 0) return
-        var now = Date.now()
         if (!wasDragged && (Math.abs(petItem.x - startX) > 4 || Math.abs(petItem.y - startY) > 4)) {
           wasDragged = true
           clickDebounceTimer.stop()
           petWindow.beginDrag()
-        }
-        var dtMs = now - lastSampleMs
-        if (dtMs > 0) {
-          var instVx = ((petItem.x - lastSampleX) * 1000.0) / dtMs
-          var instVy = ((petItem.y - lastSampleY) * 1000.0) / dtMs
-          sampledVx = Physics.clampNumber(sampledVx * 0.35 + instVx * 0.65, -1800, 1800)
-          sampledVy = Physics.clampNumber(sampledVy * 0.35 + instVy * 0.65, -1800, 1800)
-          lastSampleX = petItem.x
-          lastSampleY = petItem.y
-          lastSampleMs = now
         }
       }
 
@@ -840,15 +474,8 @@ PanelWindow {
         if (mouse && mouse.button === Qt.RightButton) {
           return
         }
-        if (wasDragged && !petWindow.petLocked) {
-          var staleMs = Date.now() - lastSampleMs
-          var releaseVx = staleMs > 120 ? 0 : sampledVx
-          var releaseVy = staleMs > 120 ? 0 : sampledVy
-          petWindow.releasePet(releaseVx, releaseVy)
-        } else if (!petWindow.petLocked && petWindow.petPhysicsMode === "perch" && petWindow.petPerchedEdge === "bottom" && petItem.y < petWindow.floorY - 1) {
-          petWindow.releasePet(0, 0)
-        } else {
-          petWindow.syncStrollSchedule()
+        if (wasDragged) {
+          petWindow.releasePet()
         }
       }
 
@@ -857,7 +484,6 @@ PanelWindow {
         if (petWindow.petPoseOverride === "pet:drag") {
           petWindow.petPoseOverride = ""
         }
-        petWindow.syncStrollSchedule()
       }
 
       onClicked: function(mouse) {
@@ -871,7 +497,6 @@ PanelWindow {
   }
 
   function handlePetClick(button) {
-    petWindow.stopStroll()
     if (button === Qt.RightButton) {
       clickDebounceTimer.stop()
       petWindow.overlayOpen = false
@@ -887,8 +512,6 @@ PanelWindow {
   function handlePetDoubleClick(button) {
     if (button !== Qt.LeftButton) return
     clickDebounceTimer.stop()
-    petWindow.stopStroll()
-    petWindow.stopPhysics()
     petWindow.overlayOpen = false
     petWindow.contextMenuOpen = false
     if (petWindow.controller && typeof petWindow.controller.dock === "function") {

@@ -14,11 +14,9 @@ Column {
 
   signal closeRequested()
 
-  readonly property bool petLocked: controller ? !!controller.petLocked : false
   readonly property bool soundEnabled: controller ? !!controller.soundEnabled : false
   readonly property var availablePacks: controller && Array.isArray(controller.availablePacks) ? controller.availablePacks : []
   readonly property string selectedAvatarId: controller && typeof controller.selectedAvatarId === "string" ? controller.selectedAvatarId : ""
-  readonly property bool showLockPosition: menuRoot.detached
   readonly property bool showNextMonitor: menuRoot.detached && menuRoot.screenCount > 1
   readonly property int itemRadius: Commons.Style.cornerRadius > 0
     ? Math.max(Commons.Style.space(2), Commons.Style.cornerRadius - Commons.Style.space(2))
@@ -140,27 +138,7 @@ Column {
     onTriggered: menuRoot.closeAndRun(function(c) { c.toggleDetached() })
   }
 
-  // 3. Lock Position (visible when Detached)
-  MenuRow {
-    id: lockPositionItem
-    objectName: "ctxItem_lockPosition"
-    mouseObjectName: "ctxAction_lockPosition"
-    visible: menuRoot.showLockPosition
-    label: "Lock Position"
-    checkable: true
-    checked: menuRoot.petLocked
-    onTriggered: {
-      var nextLocked = !menuRoot.petLocked
-      menuRoot.closeAndRun(function(c) {
-        c.togglePetLocked()
-        if (menuRoot.detached && typeof c.showToast === "function") {
-          c.showToast(nextLocked ? "Position locked" : "Position unlocked", "info", "pet")
-        }
-      })
-    }
-  }
-
-  // 4. Move to Next Monitor (visible when Detached on multi-monitor setups)
+  // 3. Move to Next Monitor (visible when Detached on multi-monitor setups)
   MenuRow {
     id: nextMonitorItem
     objectName: "ctxItem_nextMonitor"
