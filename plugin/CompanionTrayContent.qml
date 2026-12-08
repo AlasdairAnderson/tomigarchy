@@ -166,6 +166,7 @@ FocusScope {
       // =====================================================================
       Item {
         id: dockedHero
+        objectName: "dockedHero"
         visible: !root.detached
         width: parent.width
         implicitHeight: visible ? Math.max(heroAvatar.implicitHeight, heroInfo.implicitHeight) : 0
@@ -187,23 +188,43 @@ FocusScope {
           anchors.leftMargin: Commons.Style.space(12)
           anchors.right: parent.right
           anchors.verticalCenter: parent.verticalCenter
-          spacing: Commons.Style.space(2)
+          spacing: Commons.Style.space(4)
 
-          Row {
+          Item {
             id: heroTitleRow
             width: parent.width
-            spacing: Commons.Style.space(8)
+            implicitHeight: Math.max(heroTitleText.implicitHeight, heroSurfaceToggle.implicitHeight)
 
             Text {
-              width: Math.min(implicitWidth, Math.max(0, heroTitleRow.width - heroConnBadge.width - heroTitleRow.spacing))
+              id: heroTitleText
+              anchors.left: parent.left
+              anchors.right: heroSurfaceToggle.left
+              anchors.rightMargin: Commons.Style.space(8)
+              anchors.verticalCenter: parent.verticalCenter
               text: root.activeAvatarManifest ? root.activeAvatarManifest.name : Helpers.DEFAULT_FALLBACK_AVATAR_NAME
               color: Commons.Color.foreground
               font.family: root.uiFont
               font.pixelSize: Commons.Style.font.heading
               font.bold: true
               elide: Text.ElideRight
-              anchors.verticalCenter: parent.verticalCenter
             }
+
+            // Surface Detach / Dock Toggle (Docked Tomigarchy header)
+            CompanionSurfaceToggleButton {
+              id: heroSurfaceToggle
+              objectName: "surfaceToggleButton"
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              controller: root.effectiveController
+              detached: root.detached
+              uiFont: root.uiFont
+            }
+          }
+
+          Row {
+            id: heroStatusRow
+            width: parent.width
+            spacing: Commons.Style.space(6)
 
             CompanionConnectionBadge {
               id: heroConnBadge
@@ -211,19 +232,22 @@ FocusScope {
               connected: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
               uiFont: root.uiFont
             }
-          }
 
-          Text {
-            text: root.companionSummary
-            color: root.companionState === "attention"
-              ? Commons.Color.urgent
-              : (root.companionState === "failed"
+            Text {
+              width: Math.max(0, heroStatusRow.width - heroConnBadge.width - heroStatusRow.spacing)
+              text: root.companionSummary
+              color: root.companionState === "attention"
                 ? Commons.Color.urgent
-                : (root.companionState === "unread_outcome" || root.companionState === "unread"
-                  ? Commons.Color.accent
-                  : Commons.Color.muted))
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.body
+                : (root.companionState === "failed"
+                  ? Commons.Color.urgent
+                  : (root.companionState === "unread_outcome" || root.companionState === "unread"
+                    ? Commons.Color.accent
+                    : Commons.Color.muted))
+              font.family: root.uiFont
+              font.pixelSize: Commons.Style.font.body
+              elide: Text.ElideRight
+              anchors.verticalCenter: parent.verticalCenter
+            }
           }
         }
       }
@@ -249,9 +273,9 @@ FocusScope {
 
           Repeater {
             model: [
-              { id: "chats", label: "💬 Chats" },
-              { id: "avatars", label: "👾 Avatars" },
-              { id: "settings", label: "⚙ Settings" }
+              { id: "chats", icon: "\uf086", label: "Chats" },
+              { id: "avatars", icon: "\uf477", label: "Avatars" },
+              { id: "settings", icon: "\uf013", label: "Settings" }
             ]
 
             CompanionButton {
@@ -260,6 +284,7 @@ FocusScope {
               readonly property bool isActive: root.effectiveTab === modelData.id
               readonly property bool isSettingsTab: modelData.id === "settings"
               readonly property bool showIssueBadge: tabBtn.isSettingsTab && root.providerAlertVisible
+              objectName: "tabButton_" + modelData.id
               width: Math.floor((dockedTabBar.width - Commons.Style.space(14)) / 3)
               buttonHeight: dockedTabBar.height - Commons.Style.space(6)
               buttonRadius: Commons.Style.cornerRadius > 0
@@ -267,6 +292,8 @@ FocusScope {
                 : Commons.Style.space(4)
               variant: isActive ? "subtle" : "ghost"
               active: isActive
+              iconText: modelData.icon
+              iconPixelSize: Commons.Style.font.iconSmall || Commons.Style.font.bodySmall || Commons.Style.font.caption
               text: modelData.label
               uiFont: root.uiFont
               bold: isActive

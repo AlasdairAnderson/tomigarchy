@@ -181,6 +181,7 @@ Item {
               - activeChatsHeading.implicitWidth
               - (root.detached ? (detachedConnBadge.width + Commons.Style.space(6)) : 0)
               - (detachedSettingsIssueBadge.visible ? (detachedSettingsIssueBadge.width + Commons.Style.space(6)) : 0)
+              - (root.detached ? (detachedSurfaceToggleBtn.width + Commons.Style.space(6)) : 0)
               - (root.detached ? (detachedCloseBtn.width + Commons.Style.space(6)) : 0)
               - Commons.Style.space(6)
           )
@@ -201,6 +202,18 @@ Item {
           badgeHeight: Commons.Style.space(18)
           uiFont: root.uiFont
           onClicked: root.openSettingsRequested()
+        }
+
+        // Surface Dock Toggle (Detached only; Docked displays it in Hero Header)
+        CompanionSurfaceToggleButton {
+          id: detachedSurfaceToggleBtn
+          objectName: "detachedSurfaceToggleButton"
+          visible: root.detached
+          anchors.verticalCenter: parent.verticalCenter
+          controller: root.controller
+          detached: root.detached
+          dockOnly: true
+          uiFont: root.uiFont
         }
 
         // Close Overlay button (Detached only)
@@ -273,16 +286,6 @@ Item {
               root.controller.cyclePetScreen()
             }
           }
-        }
-
-        // Surface Detach / Dock Toggle
-        CompanionSurfaceToggleButton {
-          id: surfaceToggleBtn
-          objectName: "surfaceToggleButton"
-          width: Math.min(parent.width, implicitWidth)
-          controller: root.controller
-          detached: root.detached
-          uiFont: root.uiFont
         }
       }
     }
