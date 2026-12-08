@@ -7,7 +7,6 @@ import qs.Ui
 import qs.Commons as Commons
 import qs.Commons
 import "AvatarLoader.js" as Helpers
-import "PetPhysics.js" as Physics
 
 Panel {
   id: root
@@ -160,13 +159,9 @@ Panel {
       var updates = {
         avatarPack: root.selectedAvatarId,
         detached: root.detached,
-        petLocked: root.petLocked,
         soundEnabled: root.soundEnabled,
         soundsEnabled: root.soundsEnabled,
         reducedMotion: root.reducedMotion,
-        petPhysicsMode: Physics.normalizePetPhysicsMode(root.petPhysicsMode),
-        petPerchedEdge: Physics.normalizePetPerchedEdge(root.petPerchedEdge),
-        petStrollEnabled: root.petStrollEnabled,
         terminalCommand: root.terminalCommand,
         editorCommand: root.editorCommand,
         fileManagerCommand: root.fileManagerCommand,
@@ -208,16 +203,12 @@ Panel {
   // Dual surface & user settings state (Docked bar mode vs Detached desktop pet mode)
   readonly property var externalToolKeys: ["terminalCommand", "editorCommand", "fileManagerCommand", "diffCommand"]
   property bool detached: false
-  property bool petLocked: false
   property bool contextMenuOpen: false
   // soundEnabled: Attention Sound Chime UI toggle (Issue #65).
   // soundsEnabled: Opt-in avatar pack sound effects setting (Issue #70 / #73).
   property bool soundEnabled: false
   property bool soundsEnabled: false
   property bool reducedMotion: false
-  property string petPhysicsMode: "free"
-  property string petPerchedEdge: "bottom"
-  property bool petStrollEnabled: false
   property string terminalCommand: ""
   property string editorCommand: ""
   property string fileManagerCommand: ""
@@ -471,9 +462,6 @@ Panel {
     if (conf && typeof conf.detached === "boolean" && conf.detached !== root.detached) {
       root.detached = conf.detached
     }
-    if (conf && typeof conf.petLocked === "boolean") {
-      root.petLocked = conf.petLocked
-    }
     if (conf && typeof conf.petX === "number") {
       root.petX = conf.petX
     }
@@ -496,15 +484,6 @@ Panel {
     }
     if (conf && typeof conf.reducedMotion === "boolean") {
       root.reducedMotion = conf.reducedMotion
-    }
-    if (conf && Physics.isValidPetPhysicsMode(conf.petPhysicsMode)) {
-      root.petPhysicsMode = conf.petPhysicsMode
-    }
-    if (conf && Physics.isValidPetPerchedEdge(conf.petPerchedEdge)) {
-      root.petPerchedEdge = conf.petPerchedEdge
-    }
-    if (conf && typeof conf.petStrollEnabled === "boolean") {
-      root.petStrollEnabled = conf.petStrollEnabled
     }
     for (var k = 0; k < root.externalToolKeys.length; k++) {
       var keyName = root.externalToolKeys[k]
@@ -540,15 +519,6 @@ Panel {
     root.openSurfaceOverlay()
   }
 
-  function setPetLocked(locked) {
-    root.petLocked = !!locked
-    saveSettings()
-  }
-
-  function togglePetLocked() {
-    setPetLocked(!root.petLocked)
-  }
-
   function setSoundEnabled(enabled) {
     root.soundEnabled = !!enabled
     saveSettings()
@@ -574,12 +544,9 @@ Panel {
   function checkUserPacksHotReload(forceRescan) { avatarRegistry.checkUserPacksHotReload(forceRescan) }
   function scanUserPacks() { avatarRegistry.scanUserPacks() }
 
-  function updatePetPosition(x, y, perchedEdge) {
+  function updatePetPosition(x, y) {
     root.petX = Math.round(x)
     root.petY = Math.round(y)
-    if (Physics.isValidPetPerchedEdge(perchedEdge)) {
-      root.petPerchedEdge = perchedEdge
-    }
     saveSettings()
   }
 

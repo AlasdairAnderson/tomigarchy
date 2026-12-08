@@ -2,7 +2,6 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "AvatarLoader.js" as Helpers
-import "PetPhysics.js" as Physics
 
 // Deep daemon client, in-memory chat/draft/history/detail store, and atomic settings persistence module.
 QtObject {
@@ -37,6 +36,7 @@ QtObject {
   property int _historicalRequestSeq: 0
 
   // Settings save state
+  readonly property var retiredSettingsKeys: ["petLocked", "petPhysicsMode", "petPerchedEdge", "petStrollEnabled"]
   property var userSettings: ({})
   property var buildSettingsUpdatesFn: null
   property int _settingsSaveSeq: 0
@@ -456,16 +456,17 @@ QtObject {
     store._settingsSaveSeq += 1
     var saveSeq = store._settingsSaveSeq
     var updates = store.buildSettingsUpdatesFn()
-    var merged = Helpers.mergeSettingsPayload(store.userSettings, updates)
+    var merged = Helpers.mergeSettingsPayload(store.userSettings, updates, store.retiredSettingsKeys)
     store.userSettings = merged
     var updatesPayload = JSON.stringify(updates)
+    var retiredPayload = JSON.stringify(store.retiredSettingsKeys)
     var fallbackPayload = JSON.stringify(merged)
     var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', store)
     var script = 'mkdir -m 700 -p "$(dirname "$0")" 2>/dev/null && chmod 700 "$(dirname "$0")" 2>/dev/null && ' +
       'if command -v node >/dev/null 2>&1; then ' +
-      'node -e \'const fs=require("node:fs");const p=process.argv[1],u=JSON.parse(process.argv[2]);let c={};try{const d=JSON.parse(fs.readFileSync(p,"utf8"));if(d&&typeof d==="object"&&!Array.isArray(d))c=d;}catch{}const m=Object.assign({},c,u);const t=p+"."+process.pid+".tmp";fs.writeFileSync(t,JSON.stringify(m)+"\\n",{mode:0o600});fs.renameSync(t,p);\' "$0" "$1"; ' +
-      'else (umask 077 && printf \'%s\\n\' "$2" > "$0"); fi'
-    proc.command = ["bash", "-c", script, store.settingsPath, updatesPayload, fallbackPayload]
+      'node -e \'const fs=require("node:fs");const p=process.argv[1],u=JSON.parse(process.argv[2]),r=JSON.parse(process.argv[3]);let c={};try{const d=JSON.parse(fs.readFileSync(p,"utf8"));if(d&&typeof d==="object"&&!Array.isArray(d))c=d;}catch{}const m=Object.assign({},c,u);for(const k of r)delete m[k];const t=p+"."+process.pid+".tmp";fs.writeFileSync(t,JSON.stringify(m)+"\\n",{mode:0o600});fs.renameSync(t,p);\' "$0" "$1" "$2"; ' +
+      'else (umask 077 && printf \'%s\\n\' "$3" > "$0"); fi'
+    proc.command = ["bash", "-c", script, store.settingsPath, updatesPayload, retiredPayload, fallbackPayload]
     proc.onExited.connect(function(code) {
       proc.destroy()
       if (saveSeq > store._settingsSavedSeq) {

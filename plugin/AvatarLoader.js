@@ -638,7 +638,7 @@ function withToggledKey(existingMap, key) {
   return next;
 }
 
-function mergeSettingsPayload(existingSettings, updates) {
+function mergeSettingsPayload(existingSettings, updates, retiredKeys) {
   var out = {};
   if (existingSettings && typeof existingSettings === "object" && !Array.isArray(existingSettings)) {
     var existingKeys = Object.keys(existingSettings);
@@ -650,6 +650,11 @@ function mergeSettingsPayload(existingSettings, updates) {
     var updateKeys = Object.keys(updates);
     for (var j = 0; j < updateKeys.length; j++) {
       out[updateKeys[j]] = updates[updateKeys[j]];
+    }
+  }
+  if (Array.isArray(retiredKeys)) {
+    for (var r = 0; r < retiredKeys.length; r++) {
+      delete out[retiredKeys[r]];
     }
   }
   return out;
