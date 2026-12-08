@@ -434,13 +434,13 @@ function hasLiveAttention(subject) {
   return false;
 }
 
+function isHistoricalChat(subject) {
+  return Boolean(subject && typeof subject === "object" && subject.coverage === "historical");
+}
+
 function isActiveChat(subject) {
   if (!subject || typeof subject !== "object") return false;
-  if (subject.coverage === "historical") return false;
-  if (subject.execution === "running") return true;
-  if (hasLiveAttention(subject)) return true;
-  if (subject.unreadOutcome && subject.unreadOutcome.unread === true) return true;
-  return false;
+  return !isHistoricalChat(subject);
 }
 
 var URGENCY_TIER_RANK = {
