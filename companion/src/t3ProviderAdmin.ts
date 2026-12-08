@@ -34,6 +34,22 @@ export interface ProviderModelDescriptor {
 
 export type ProviderConfigSnapshot = Pick<EngineServerConfig, "providers" | "settings">;
 
+export interface ProviderAuthStateLike {
+  readonly phase?: string | undefined;
+  readonly flowId?: string | null | undefined;
+  readonly operationId?: string | null | undefined;
+  readonly authorizationUrl?: string | null | undefined;
+  readonly url?: string | null | undefined;
+  readonly message?: string | null | undefined;
+  readonly interaction?: unknown;
+}
+
+export interface ProviderInstallStateLike {
+  readonly phase?: string | undefined;
+  readonly operationId?: string | null | undefined;
+  readonly message?: string | null | undefined;
+}
+
 export interface T3ProviderAdminRpc {
   getServerConfig(): Promise<ProviderConfigSnapshot>;
   updateSettings(input: {
@@ -52,11 +68,28 @@ export interface T3ProviderAdminRpc {
     readonly reloadSecrets?: boolean;
   }): Promise<unknown>;
   authStart(input: { readonly instanceId: ProviderInstanceId }): Promise<unknown>;
+  authSubscribe?(
+    input: { readonly instanceId: ProviderInstanceId },
+    callbacks: {
+      readonly onState: (state: ProviderAuthStateLike) => void;
+      readonly onError?: (err: unknown) => void;
+      readonly onComplete?: () => void;
+    },
+  ): () => void;
   authCancel(input: {
     readonly instanceId: ProviderInstanceId;
     readonly flowId: string;
   }): Promise<unknown>;
   authLogout(input: { readonly instanceId: ProviderInstanceId }): Promise<unknown>;
+  installStart?(input: { readonly instanceId: ProviderInstanceId }): Promise<unknown>;
+  installSubscribe?(
+    input: { readonly instanceId: ProviderInstanceId },
+    callbacks: {
+      readonly onState: (state: ProviderInstallStateLike) => void;
+      readonly onError?: (err: unknown) => void;
+      readonly onComplete?: () => void;
+    },
+  ): () => void;
 }
 
 export interface T3ProviderAdmin extends Required<ProviderAdminCommandHandlers> {
@@ -166,6 +199,11 @@ export function mapServerProviderToCompanionStatus(
     settingsInstance?.config?.setupMode === "managed" || provider.setupMode === "managed"
       ? "managed"
       : "existing";
+  const supportsSetupMode =
+    settingsInstance?.config?.setupMode !== undefined ||
+    provider.setupMode !== undefined ||
+    providerId === "codex" ||
+    providerId === "claudeAgent";
 
   let isRateLimited = false;
   let rateLimitResetAt: string | undefined = undefined;
@@ -195,6 +233,8 @@ export function mapServerProviderToCompanionStatus(
     status = "unauthenticated";
   } else if (isRateLimited || provider.status === "rate_limited") {
     status = "rate_limited";
+  } else if (provider.status === "warning" && provider.auth?.status === "unknown") {
+    status = "unauthenticated";
   } else if (provider.status === "unconfigured") {
     status = "unconfigured";
   } else {
@@ -208,13 +248,23 @@ export function mapServerProviderToCompanionStatus(
     const authType = provider.auth?.type;
     if (authType === "chatgpt" || authType === "chatgptAuthTokens") {
       authMethod = "chatgpt";
-    } else if (authType === "apiKey" || authType === "api_key") {
+    } else if (
+      authType === "apiKey" ||
+      authType === "api_key" ||
+      authType === "gemini-api-key" ||
+      authType === "agent-platform"
+    ) {
       authMethod = "api_key";
-    } else if (authType === "oauth" || authType === "browser") {
+    } else if (
+      authType === "oauth" ||
+      authType === "browser" ||
+      authType === "oauth-personal" ||
+      authType === "oauth-business"
+    ) {
       authMethod = "oauth";
     } else if (authType === "cli" || authType === "terminal") {
       authMethod = "cli";
-    } else if (setupMode === "managed") {
+    } else if (setupMode === "managed" || provider.setup?.canAuthenticate === true) {
       authMethod = "oauth";
     } else {
       authMethod = "cli";
@@ -239,6 +289,7 @@ export function mapServerProviderToCompanionStatus(
     providerId,
     ...(label ? { label: sanitizeDisplayLabel(String(label)) } : {}),
     setupMode,
+    ...(!supportsSetupMode ? { supportsSetupMode: false } : {}),
     status,
     ...(authMethod !== undefined ? { authMethod } : {}),
     ...(accountLabel !== undefined ? { accountLabel } : {}),
@@ -331,17 +382,49 @@ export function createT3ProviderAdmin(options: {
   const providerModelsByInstanceId = new Map<string, ReadonlyArray<ProviderModelDescriptor>>();
   const knownEngineDrivers = new Set<string>(SUPPORTED_START_PROVIDERS);
   const authFlowIdsByInstance = new Map<string, string>();
+  const authSubscriptionsByInstance = new Map<string, () => void>();
+  const installSubscriptionsByInstance = new Map<string, () => void>();
+  const transientMessageByInstance = new Map<string, string>();
 
   let providerConfig: ProviderConfigSnapshot | undefined;
   let providerConfigVersion = 0;
   let quotaResetTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
 
+  const stopSubscription = (map: Map<string, () => void>, instanceKey: string): void => {
+    const unsubscribe = map.get(instanceKey);
+    if (unsubscribe) {
+      map.delete(instanceKey);
+      try {
+        unsubscribe();
+      } catch {
+        // Best-effort cleanup
+      }
+    }
+  };
+
+  const clearAllSubscriptions = (map: Map<string, () => void>): void => {
+    for (const instanceKey of Array.from(map.keys())) {
+      stopSubscription(map, instanceKey);
+    }
+  };
+
   const publishProviderStatus = (): void => {
     if (quotaResetTimer) clearTimeout(quotaResetTimer);
     quotaResetTimer = undefined;
     if (disposed || !providerConfig) return;
-    const providers = mapServerProvidersToCompanionStatuses(providerConfig);
+    const baseProviders = mapServerProvidersToCompanionStatuses(providerConfig);
+    const providers =
+      transientMessageByInstance.size === 0
+        ? baseProviders
+        : baseProviders.map((provider) => {
+            if (provider.status === "ready" || provider.status === "rate_limited") {
+              transientMessageByInstance.delete(provider.instanceId);
+              return provider;
+            }
+            const overlay = transientMessageByInstance.get(provider.instanceId);
+            return overlay !== undefined ? { ...provider, message: overlay } : provider;
+          });
     const currentProviders = getPublishedProviders();
     if (!currentProviders || JSON.stringify(providers) !== JSON.stringify(currentProviders)) {
       publishProviders(providers);
@@ -356,6 +439,15 @@ export function createT3ProviderAdmin(options: {
       quotaResetTimer = setTimeout(publishProviderStatus, delay);
       quotaResetTimer.unref();
     }
+  };
+
+  const setTransientMessage = (instanceKey: string, message: string | undefined): void => {
+    if (message && message.trim().length > 0) {
+      transientMessageByInstance.set(instanceKey, message.trim());
+    } else {
+      transientMessageByInstance.delete(instanceKey);
+    }
+    publishProviderStatus();
   };
 
   const updateProviderConfig = (config: ProviderConfigSnapshot): void => {
@@ -580,28 +672,245 @@ export function createT3ProviderAdmin(options: {
     return { setupMode: input.setupMode, instanceId: resolvedInstanceId };
   };
 
+  const isActiveAuthPhase = (phase: unknown): boolean =>
+    phase === "starting" || phase === "waiting" || phase === "verifying";
+
+  const isTerminalAuthPhase = (phase: unknown): boolean =>
+    phase === "succeeded" || phase === "failed" || phase === "cancelled";
+
+  const extractFlowId = (state: unknown): string | undefined => {
+    if (!state || typeof state !== "object") return undefined;
+    const candidate = state as { flowId?: unknown; operationId?: unknown };
+    return typeof candidate.flowId === "string"
+      ? candidate.flowId
+      : typeof candidate.operationId === "string"
+        ? candidate.operationId
+        : undefined;
+  };
+
+  const startAuthFlow = async (
+    resolvedInstanceId: string,
+    instanceId: ProviderInstanceId,
+  ): Promise<{ readonly authUrl?: string; readonly instanceId: string }> => {
+    stopSubscription(authSubscriptionsByInstance, resolvedInstanceId);
+    setTransientMessage(resolvedInstanceId, undefined);
+    const authState: any = await rpc.authStart({ instanceId });
+    let authUrl: string | undefined;
+    let launchedUrl: string | undefined;
+    let initialPhase: string | undefined;
+    if (authState && typeof authState === "object") {
+      const flowId = extractFlowId(authState);
+      if (flowId) {
+        authFlowIdsByInstance.set(resolvedInstanceId, flowId);
+      }
+      initialPhase = typeof authState.phase === "string" ? authState.phase : undefined;
+      authUrl = extractProviderAuthUrl(authState);
+      if (authUrl) {
+        launchedUrl = authUrl;
+        launchBrowser(authUrl);
+      }
+      if (isActiveAuthPhase(initialPhase) && typeof authState.message === "string" && authState.message.trim()) {
+        setTransientMessage(resolvedInstanceId, authState.message);
+      }
+    }
+
+    if (
+      rpc.authSubscribe &&
+      !disposed &&
+      (isActiveAuthPhase(initialPhase) || (!authUrl && !isTerminalAuthPhase(initialPhase) && initialPhase !== "idle"))
+    ) {
+      const unsubscribe = rpc.authSubscribe(
+        { instanceId },
+        {
+          onState: (state) => {
+            if (disposed) {
+              stopSubscription(authSubscriptionsByInstance, resolvedInstanceId);
+              return;
+            }
+            const nextFlowId = extractFlowId(state);
+            if (nextFlowId) {
+              authFlowIdsByInstance.set(resolvedInstanceId, nextFlowId);
+            }
+            const nextUrl = extractProviderAuthUrl(state);
+            if (nextUrl && nextUrl !== launchedUrl) {
+              launchedUrl = nextUrl;
+              launchBrowser(nextUrl);
+            }
+            if (isActiveAuthPhase(state.phase)) {
+              if (typeof state.message === "string" && state.message.trim()) {
+                setTransientMessage(resolvedInstanceId, state.message);
+              }
+              return;
+            }
+            if (isTerminalAuthPhase(state.phase)) {
+              stopSubscription(authSubscriptionsByInstance, resolvedInstanceId);
+              authFlowIdsByInstance.delete(resolvedInstanceId);
+              const failMessage =
+                state.phase === "failed" && typeof state.message === "string" && state.message.trim()
+                  ? state.message.trim()
+                  : undefined;
+              setTransientMessage(resolvedInstanceId, failMessage);
+              void refreshProviderStatus();
+            }
+          },
+          onError: () => {
+            stopSubscription(authSubscriptionsByInstance, resolvedInstanceId);
+            setTransientMessage(resolvedInstanceId, undefined);
+            void refreshProviderStatus();
+          },
+          onComplete: () => {
+            stopSubscription(authSubscriptionsByInstance, resolvedInstanceId);
+          },
+        },
+      );
+      authSubscriptionsByInstance.set(resolvedInstanceId, unsubscribe);
+    }
+
+    await refreshProviderStatus();
+    return { ...(authUrl !== undefined ? { authUrl } : {}), instanceId: resolvedInstanceId };
+  };
+
   const authStart: NonNullable<ProviderAdminCommandHandlers["authStart"]> = async (input) => {
     const { resolvedInstanceId, instanceId } = resolveTargetInstance(input);
+    setTransientMessage(resolvedInstanceId, undefined);
     try {
-      const authState: any = await rpc.authStart({ instanceId });
-      let authUrl: string | undefined;
-      if (authState && typeof authState === "object") {
-        const flowId =
-          typeof authState.flowId === "string"
-            ? authState.flowId
-            : typeof authState.operationId === "string"
-              ? authState.operationId
-              : undefined;
-        if (flowId) {
-          authFlowIdsByInstance.set(resolvedInstanceId, flowId);
-        }
-        authUrl = extractProviderAuthUrl(authState);
-        if (authUrl) {
-          launchBrowser(authUrl);
+      let config = providerConfig;
+      if (!config) {
+        try {
+          config = await rpc.getServerConfig();
+          if (!disposed) updateProviderConfig(config);
+        } catch {
+          // Proceed directly to authStart if config fetch fails.
         }
       }
-      await refreshProviderStatus();
-      return { ...(authUrl !== undefined ? { authUrl } : {}), instanceId: resolvedInstanceId };
+
+      if (config) {
+        const settingsInstance = config.settings.providerInstances[instanceId];
+        const reportedProvider = config.providers.find(
+          (provider) => String(provider.instanceId) === resolvedInstanceId,
+        );
+        const driver = String(
+          reportedProvider?.driver ?? settingsInstance?.driver ?? input.providerId,
+        );
+        const isDisabled =
+          settingsInstance?.enabled === false ||
+          reportedProvider?.enabled === false ||
+          reportedProvider?.status === "disabled";
+        if (isDisabled) {
+          await mutateProviderInstance({
+            operation: "upsert",
+            instanceId: resolvedInstanceId,
+            providerId: driver,
+            enabled: true,
+          });
+          config = providerConfig ?? config;
+        }
+
+        const refreshedSettings = config.settings.providerInstances[instanceId];
+        const refreshedProvider = config.providers.find(
+          (provider) => String(provider.instanceId) === resolvedInstanceId,
+        ) as
+          | {
+              readonly installed?: boolean;
+              readonly setup?: { readonly canInstall?: boolean };
+            }
+          | undefined;
+        const customBinaryPath =
+          typeof (refreshedSettings?.config as { readonly binaryPath?: unknown } | undefined)
+            ?.binaryPath === "string" &&
+          String(
+            (refreshedSettings?.config as { readonly binaryPath?: unknown }).binaryPath,
+          ).trim().length > 0;
+
+        if (
+          refreshedProvider?.installed === false &&
+          refreshedProvider.setup?.canInstall === true &&
+          !customBinaryPath &&
+          rpc.installStart &&
+          rpc.installSubscribe
+        ) {
+          stopSubscription(installSubscriptionsByInstance, resolvedInstanceId);
+          const installState: any = await rpc.installStart({ instanceId });
+          if (installState?.phase === "succeeded") {
+            try {
+              await rpc.refreshProviders({ instanceId, fresh: true });
+            } catch {
+              // Non-fatal
+            }
+            return await startAuthFlow(resolvedInstanceId, instanceId);
+          }
+          setTransientMessage(
+            resolvedInstanceId,
+            typeof installState?.message === "string" && installState.message.trim()
+              ? installState.message
+              : "Installing provider runtime...",
+          );
+          const unsubscribeInstall = rpc.installSubscribe(
+            { instanceId },
+            {
+              onState: (state) => {
+                if (disposed) {
+                  stopSubscription(installSubscriptionsByInstance, resolvedInstanceId);
+                  return;
+                }
+                if (
+                  state.phase === "downloading" ||
+                  state.phase === "extracting" ||
+                  state.phase === "verifying"
+                ) {
+                  if (typeof state.message === "string" && state.message.trim()) {
+                    setTransientMessage(resolvedInstanceId, state.message);
+                  }
+                  return;
+                }
+                if (state.phase === "succeeded") {
+                  stopSubscription(installSubscriptionsByInstance, resolvedInstanceId);
+                  setTransientMessage(resolvedInstanceId, "Starting sign-in...");
+                  void (async () => {
+                    try {
+                      await rpc.refreshProviders({ instanceId, fresh: true });
+                    } catch {
+                      // Non-fatal
+                    }
+                    try {
+                      await startAuthFlow(resolvedInstanceId, instanceId);
+                    } catch (err: any) {
+                      setTransientMessage(
+                        resolvedInstanceId,
+                        redactSecrets(err?.message || "Failed to start sign-in after install."),
+                      );
+                    }
+                  })();
+                  return;
+                }
+                if (state.phase === "failed" || state.phase === "cancelled") {
+                  stopSubscription(installSubscriptionsByInstance, resolvedInstanceId);
+                  setTransientMessage(
+                    resolvedInstanceId,
+                    state.phase === "failed" && typeof state.message === "string" && state.message.trim()
+                      ? state.message.trim()
+                      : undefined,
+                  );
+                  void refreshProviderStatus();
+                }
+              },
+              onError: () => {
+                stopSubscription(installSubscriptionsByInstance, resolvedInstanceId);
+                setTransientMessage(resolvedInstanceId, undefined);
+                void refreshProviderStatus();
+              },
+              onComplete: () => {
+                stopSubscription(installSubscriptionsByInstance, resolvedInstanceId);
+              },
+            },
+          );
+          installSubscriptionsByInstance.set(resolvedInstanceId, unsubscribeInstall);
+          await refreshProviderStatus();
+          return { instanceId: resolvedInstanceId };
+        }
+      }
+
+      return await startAuthFlow(resolvedInstanceId, instanceId);
     } catch (err: any) {
       throw new CompanionCommandError(
         "capability_unavailable",
@@ -613,6 +922,9 @@ export function createT3ProviderAdmin(options: {
   const authCancel: NonNullable<ProviderAdminCommandHandlers["authCancel"]> = async (input) => {
     const { resolvedInstanceId, instanceId } = resolveTargetInstance(input);
     try {
+      stopSubscription(authSubscriptionsByInstance, resolvedInstanceId);
+      stopSubscription(installSubscriptionsByInstance, resolvedInstanceId);
+      setTransientMessage(resolvedInstanceId, undefined);
       const flowId = authFlowIdsByInstance.get(resolvedInstanceId);
       if (flowId) {
         await rpc.authCancel({ instanceId, flowId });
@@ -630,6 +942,9 @@ export function createT3ProviderAdmin(options: {
   const authLogout: NonNullable<ProviderAdminCommandHandlers["authLogout"]> = async (input) => {
     const { resolvedInstanceId, instanceId } = resolveTargetInstance(input);
     try {
+      stopSubscription(authSubscriptionsByInstance, resolvedInstanceId);
+      stopSubscription(installSubscriptionsByInstance, resolvedInstanceId);
+      setTransientMessage(resolvedInstanceId, undefined);
       await rpc.authLogout({ instanceId });
       authFlowIdsByInstance.delete(resolvedInstanceId);
       await refreshProviderStatus();
@@ -703,6 +1018,9 @@ export function createT3ProviderAdmin(options: {
     authLogout,
     dispose: () => {
       disposed = true;
+      clearAllSubscriptions(authSubscriptionsByInstance);
+      clearAllSubscriptions(installSubscriptionsByInstance);
+      transientMessageByInstance.clear();
       if (quotaResetTimer) {
         clearTimeout(quotaResetTimer);
         quotaResetTimer = undefined;

@@ -182,6 +182,16 @@ ShellRoot {
             status: "error",
             authMethod: "api_key",
             message: "API key rejected."
+          },
+          {
+            providerId: "antigravity",
+            instanceId: "antigravity",
+            label: "Antigravity",
+            setupMode: "existing",
+            supportsSetupMode: false,
+            status: "unauthenticated",
+            authMethod: "oauth",
+            message: "Sign in with Google to use Antigravity."
           }
         ]
       },
@@ -394,11 +404,17 @@ ShellRoot {
     var personalProvCard = findByObjectName(tray, "providerCard_claude:personal");
     var codexProvCard = findByObjectName(tray, "providerCard_codex:personal");
     var codexApiCard = findByObjectName(tray, "providerCard_codex:api");
-    if (!workProvCard || !personalProvCard || !codexProvCard || !codexApiCard) {
+    var antigravityCard = findByObjectName(tray, "providerCard_antigravity");
+    if (!workProvCard || !personalProvCard || !codexProvCard || !codexApiCard || !antigravityCard) {
       fail("Settings view must render status cards for all configured provider instances");
     } else {
       if (!hasVisibleText(workProvCard, "RATE LIMITED") || !hasVisibleText(workProvCard, "Managed Auth") || !hasVisibleText(workProvCard, "Auth: OAuth")) {
         fail("claude:work provider card missing RATE LIMITED, Managed Auth, or Auth: OAuth");
+      }
+      var workSignOut = findByObjectName(workProvCard, "providerSignOutBtn_claude:work");
+      var workSignIn = findByObjectName(workProvCard, "providerSignInBtn_claude:work");
+      if (!workSignOut || !workSignOut.visible || (workSignIn && workSignIn.visible)) {
+        fail("rate_limited provider must show Sign Out and hide Sign In");
       }
       var workCountdown = findByObjectName(workProvCard, "providerRateLimitCountdown_claude:work");
       if (!workCountdown || !workCountdown.visible || !hasVisibleText(workCountdown, "Resets in ")) {
@@ -411,11 +427,42 @@ ShellRoot {
       if (!hasVisibleText(personalProvCard, "READY")) {
         fail("claude:personal provider card missing READY status");
       }
+      var personalSignOut = findByObjectName(personalProvCard, "providerSignOutBtn_claude:personal");
+      var personalSignIn = findByObjectName(personalProvCard, "providerSignInBtn_claude:personal");
+      if (!personalSignOut || !personalSignOut.visible || (personalSignIn && personalSignIn.visible)) {
+        fail("ready provider must show Sign Out and hide Sign In");
+      }
       if (!hasVisibleText(codexProvCard, "UNAUTHENTICATED") || !hasVisibleText(codexProvCard, "Existing CLI") || !hasVisibleText(codexProvCard, "Auth: CLI")) {
         fail("codex:personal provider card missing UNAUTHENTICATED, Existing CLI, or Auth: CLI");
       }
+      var codexSignIn = findByObjectName(codexProvCard, "providerSignInBtn_codex:personal");
+      var codexSignOut = findByObjectName(codexProvCard, "providerSignOutBtn_codex:personal");
+      if (!codexSignIn || !codexSignIn.visible || (codexSignOut && codexSignOut.visible)) {
+        fail("unauthenticated provider must show Sign In and hide Sign Out");
+      }
       if (!hasVisibleText(codexApiCard, "ERROR") || !hasVisibleText(codexApiCard, "Auth: API Key")) {
         fail("codex:api provider card missing ERROR or Auth: API Key");
+      }
+      var codexApiSignIn = findByObjectName(codexApiCard, "providerSignInBtn_codex:api");
+      var codexApiSignOut = findByObjectName(codexApiCard, "providerSignOutBtn_codex:api");
+      if (!codexApiSignIn || !codexApiSignIn.visible || (codexApiSignOut && codexApiSignOut.visible)) {
+        fail("error provider must show Sign In and hide Sign Out");
+      }
+      if (!hasVisibleText(antigravityCard, "UNAUTHENTICATED") || !hasVisibleText(antigravityCard, "Auth: OAuth")) {
+        fail("antigravity provider card missing UNAUTHENTICATED or Auth: OAuth");
+      }
+      var agSignIn = findByObjectName(antigravityCard, "providerSignInBtn_antigravity");
+      var agSignOut = findByObjectName(antigravityCard, "providerSignOutBtn_antigravity");
+      var agSetupMode = findByObjectName(antigravityCard, "providerSetupModeBtn_antigravity");
+      if (!agSignIn || !agSignIn.visible || (agSignOut && agSignOut.visible)) {
+        fail("unauthenticated antigravity card must show Sign In and hide Sign Out");
+      }
+      if (agSetupMode && agSetupMode.visible) {
+        fail("antigravity card must hide setupMode toggle button");
+      }
+      agSignIn.clicked();
+      if (!hasDispatchedCommand(widget.dispatchedCommands, "auth login --instance-id=antigravity --provider-id=antigravity")) {
+        fail("Clicking Antigravity Sign In must dispatch auth login for antigravity");
       }
     }
 

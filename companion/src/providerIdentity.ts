@@ -6,5 +6,8 @@ export function inferProviderId(instanceId?: string): string {
     return "claudeAgent";
   }
   if (base.startsWith("codex-") || base.startsWith("codex_")) return "codex";
+  if (base === "antigravity" || base.startsWith("antigravity-") || base.startsWith("antigravity_")) {
+    return "antigravity";
+  }
   return base || "unknown";
 }

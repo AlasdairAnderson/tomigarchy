@@ -36,6 +36,7 @@ function formatProviderName(providerId) {
   var lower = raw.toLowerCase();
   if (lower === "claudeagent" || lower === "claude") return "Claude";
   if (lower === "codex") return "Codex";
+  if (lower === "antigravity") return "Antigravity";
   return capitalizeWord(raw);
 }
 
