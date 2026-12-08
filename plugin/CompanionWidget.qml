@@ -97,7 +97,7 @@ Panel {
     soundsEnabled: root.soundsEnabled
     activeAvatarManifest: root.activeAvatarManifest
     xdgStateHome: root.xdgStateHome
-    isOverlayOpenFn: function() { return root.isSurfaceOverlayOpen() }
+    isOverlayOpenFn: function() { return root.surfaceOverlayOpen }
     isInNewChatMenuFn: function() { return root.isInNewChatMenu() }
     onCompletedTurnAnimationTriggered: function(subjectId) {
       root.completedTurnAnimationTriggered(subjectId)
@@ -155,7 +155,7 @@ Panel {
     detached: root.detached
     cliJsonOverride: function(tag, args, onDone) { return root.runCliJson(tag, args, onDone) }
     dispatchCliOverride: function(actionArgs) { root.dispatchCli(actionArgs) }
-    isOverlayOpenFn: function() { return root.isSurfaceOverlayOpen() }
+    isOverlayOpenFn: function() { return root.surfaceOverlayOpen }
     buildSettingsUpdatesFn: function() {
       var updates = {
         avatarPack: root.selectedAvatarId,
@@ -370,11 +370,14 @@ Panel {
     }
   }
 
-  function isSurfaceOverlayOpen() {
-    if (root.detached && petLoader.item) {
-      return Boolean(petLoader.item.overlayOpen)
+  readonly property bool surfaceOverlayOpen: (root.detached && petLoader.item)
+    ? Boolean(petLoader.item.overlayOpen)
+    : Boolean(root.opened)
+
+  onSurfaceOverlayOpenChanged: {
+    if (root.surfaceOverlayOpen) {
+      clientStore.autoAcknowledgeIfViewingSelectedChat()
     }
-    return Boolean(root.opened)
   }
 
   function activeTrayContent() {

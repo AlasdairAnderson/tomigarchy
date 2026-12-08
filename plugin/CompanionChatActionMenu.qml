@@ -73,13 +73,8 @@ Item {
       root.closeMenu()
       return
     }
-    var methodByAction = {
-      stop: "stopSubject",
-      acknowledge: "acknowledgeSubject"
-    }
-    var methodName = methodByAction[actionId]
-    if (methodName && root.controller && typeof root.controller[methodName] === "function") {
-      root.controller[methodName](sid)
+    if (actionId === "stop" && root.controller && typeof root.controller.stopSubject === "function") {
+      root.controller.stopSubject(sid)
     }
     root.closeMenu()
   }
@@ -105,7 +100,6 @@ Item {
     property string actionId: ""
     property string label: ""
     property bool destructive: false
-    property bool boldLabel: false
     property bool hasSubmenu: false
     property bool submenuOpen: false
     signal triggered()
@@ -137,7 +131,7 @@ Item {
         color: menuRow.destructive ? Commons.Color.urgent : Commons.Color.foreground
         font.family: root.uiFont
         font.pixelSize: Commons.Style.font.caption
-        font.bold: menuRow.boldLabel || menuRow.destructive
+        font.bold: menuRow.destructive
         elide: Text.ElideRight
       }
 
@@ -225,7 +219,6 @@ Item {
             actionId: lifeEntry.modelData.id
             label: lifeEntry.modelData.label
             destructive: Boolean(lifeEntry.modelData.destructive)
-            boldLabel: lifeEntry.modelData.id === "acknowledge"
             hasSubmenu: Boolean(lifeEntry.modelData.hasSubmenu)
             submenuOpen: root.forkSubmenuOpen
             onTriggered: root.triggerLifecycle(lifeEntry.modelData.id)

@@ -281,8 +281,8 @@ ShellRoot {
       if (!hasVisibleText(attnCard, "Accept") || !hasVisibleText(attnCard, "Decline")) {
         fail("Expanded attention card must surface inline approval buttons");
       }
-      if (!hasVisibleText(unreadCard, "Acknowledge")) {
-        fail("Expanded unread outcome card must surface inline Acknowledge button");
+      if (hasVisibleText(unreadCard, "Acknowledge")) {
+        fail("Unread outcome card must NOT render a manual Acknowledge button (opening the chat acknowledges it)");
       }
     }
 
@@ -439,8 +439,8 @@ ShellRoot {
         fail("Clicking header ⋯ in Conversation View must open detailChatActionMenu");
       }
       var ackAction = findByObjectName(detailMenu, "chatMenuAction_acknowledge");
-      if (!ackAction || !ackAction.visible) {
-        fail("Unread chat in Conversation View menu must expose Acknowledge");
+      if (ackAction && ackAction.visible) {
+        fail("Conversation View menu must NOT expose a manual Acknowledge button");
       }
       var copyWsMouse = findByObjectName(detailMenu, "chatMenuActionMouse_copy_workspace_path");
       if (!copyWsMouse) {
@@ -493,6 +493,169 @@ ShellRoot {
     var defaultFmCmd = Launcher.buildWorkspaceShortcutCommand("open_file_manager", { workspaceDir: "/tmp/ws" });
     if (defaultFmCmd.length < 4 || defaultFmCmd[2].indexOf("xdg-open") === -1) {
       fail("Default open_file_manager script must include xdg-open");
+    }
+
+    // 6. Issue #125: opening an unread chat auto-acknowledges it and keeps it accessible in the list
+    widget.goBackToMenu();
+    var ackSubjectId = "env:agent-thread:codex:main:sole-ack-1";
+    var histSubjectId = "env:agent-thread:codex:main:hist-only-1";
+    var soleUnreadSubject = {
+      schemaVersion: 1,
+      id: ackSubjectId,
+      key: { environmentId: "env", kind: "agent-thread", providerId: "codex", providerInstanceId: "codex:main", nativeId: "sole-ack-1" },
+      kind: "agent-thread",
+      coverage: "managed",
+      freshness: "current",
+      execution: "idle",
+      attention: [],
+      unreadOutcome: { unread: true, result: "completed", turnId: "t-ack-1" },
+      capabilities: ["prompt", "acknowledge"],
+      title: "Solo Finished Chat",
+      workspaceLabel: "tomigarchy"
+    };
+    var soleAckedSubject = {
+      schemaVersion: 1,
+      id: ackSubjectId,
+      key: { environmentId: "env", kind: "agent-thread", providerId: "codex", providerInstanceId: "codex:main", nativeId: "sole-ack-1" },
+      kind: "agent-thread",
+      coverage: "managed",
+      freshness: "current",
+      execution: "idle",
+      attention: [],
+      unreadOutcome: { unread: false, result: "completed", turnId: "t-ack-1" },
+      capabilities: ["prompt"],
+      title: "Solo Finished Chat",
+      workspaceLabel: "tomigarchy"
+    };
+    var histSubject = {
+      schemaVersion: 1,
+      id: histSubjectId,
+      key: { environmentId: "env", kind: "agent-thread", providerId: "codex", providerInstanceId: "codex:main", nativeId: "hist-only-1" },
+      kind: "agent-thread",
+      coverage: "historical",
+      freshness: "unknown",
+      execution: "unknown",
+      attention: [],
+      capabilities: ["resume"],
+      title: "Archived Historic Chat",
+      workspaceLabel: "tomigarchy"
+    };
+    function countAckCommands(subjectId) {
+      return widget.dispatchedCommands.filter(function(cmd) {
+        return cmd.join(" ") === "acknowledge " + subjectId;
+      }).length;
+    }
+    function makeSoleSnapshot(revision, unread) {
+      return {
+        schemaVersion: 1,
+        revision: revision,
+        generatedAt: new Date().toISOString(),
+        engine: { mode: "managed-headless", connected: true, providers: [] },
+        aggregate: {
+          priority: unread ? "unread_outcome" : "idle",
+          freshness: "current",
+          counts: { total: 2, attention: 0, failed: 0, unreadOutcome: unread ? 1 : 0, running: 0, idle: 1, stale: 0, unknown: 1 }
+        },
+        subjects: [unread ? soleUnreadSubject : soleAckedSubject, histSubject]
+      };
+    }
+
+    if (!Helpers.isActiveChat(soleUnreadSubject) || Helpers.isHistoricalChat(soleUnreadSubject)) {
+      fail("Managed unread thread must be active and not historical");
+    }
+    if (Helpers.isActiveChat(histSubject) || !Helpers.isHistoricalChat(histSubject)) {
+      fail("Historical thread must be historical and not active");
+    }
+    widget.snapshot = makeSoleSnapshot(20, true);
+    var beforeAckCard = findByObjectName(tray, "chatCard_" + ackSubjectId);
+    if (!beforeAckCard || !beforeAckCard.expanded || hasVisibleText(beforeAckCard, "Acknowledge")) {
+      fail("Before open, solo unread card must be expanded without a manual Acknowledge button");
+    }
+
+    // Clicking into the unread chat must automatically dispatch acknowledge
+    var ackCountBefore = countAckCommands(ackSubjectId);
+    var beforeAckOpenMouse = findByObjectName(beforeAckCard, "chatCardOpenMouseArea");
+    if (!beforeAckOpenMouse) {
+      fail("Unread card missing chatCardOpenMouseArea");
+    } else {
+      beforeAckOpenMouse.clicked(null);
+    }
+    if (widget.selectedChatId !== ackSubjectId) {
+      fail("Clicking unread card must open its conversation view");
+    }
+    if (countAckCommands(ackSubjectId) !== ackCountBefore + 1) {
+      fail("Opening an unread chat must automatically dispatch 'acknowledge " + ackSubjectId + "'");
+    }
+
+    // Background auto-acknowledge must NOT fire while user is on Settings/Avatars tab,
+    // and MUST fire once the user switches back to the Chats tab (with overlay open).
+    widget.open();
+    widget.selectTab("settings");
+    widget.snapshot = makeSoleSnapshot(201, false);
+    var ackCountOnSettingsBefore = countAckCommands(ackSubjectId);
+    widget.snapshot = makeSoleSnapshot(202, true);
+    if (countAckCommands(ackSubjectId) !== ackCountOnSettingsBefore) {
+      fail("New unread outcome arriving on Settings tab must NOT auto-acknowledge before switching to Chats");
+    }
+    // Switching back to Chats tab while overlay is open must auto-acknowledge the selected unread chat
+    widget.selectTab("chats");
+    if (countAckCommands(ackSubjectId) !== ackCountOnSettingsBefore + 1) {
+      fail("Switching back to Chats tab with an open unread chat must auto-acknowledge it");
+    }
+
+    // Re-opening the overlay onto an already-selected unread chat must auto-acknowledge
+    widget.close();
+    widget.snapshot = makeSoleSnapshot(203, false);
+    var ackCountClosedBefore = countAckCommands(ackSubjectId);
+    widget.snapshot = makeSoleSnapshot(204, true);
+    if (countAckCommands(ackSubjectId) !== ackCountClosedBefore) {
+      fail("New unread outcome arriving while overlay is closed must NOT auto-acknowledge");
+    }
+    widget.open();
+    if (countAckCommands(ackSubjectId) !== ackCountClosedBefore + 1) {
+      fail("Re-opening overlay onto an already-selected unread chat must auto-acknowledge it");
+    }
+    widget.close();
+
+    // Going back to the list after daemon settles unread: false keeps the chat accessible
+    widget.goBackToMenu();
+    if (!Helpers.isActiveChat(soleAckedSubject)) {
+      fail("Acknowledged managed thread must remain active in isActiveChat()");
+    }
+    widget.snapshot = makeSoleSnapshot(21, false);
+    var afterAckList = Helpers.getActiveChats(widget.snapshot);
+    if (afterAckList.length !== 1 || afterAckList[0].id !== ackSubjectId) {
+      fail("After acknowledge, getActiveChats must still include the acknowledged chat and exclude historical ones");
+    }
+    var emptyActiveTxt = findByObjectName(tray, "emptyActiveChatsText");
+    if (emptyActiveTxt && emptyActiveTxt.visible) {
+      fail("After acknowledge, emptyActiveChatsText ('No active chats.') must NOT be visible");
+    }
+    var afterAckCard = findByObjectName(tray, "chatCard_" + ackSubjectId);
+    if (!afterAckCard) {
+      fail("After acknowledge, chat card must remain rendered in the list");
+    } else {
+      if (afterAckCard.expanded) {
+        fail("After acknowledge, chat card must collapse to compact (expanded === false)");
+      }
+      if (afterAckCard.urgencyTier !== "idle") {
+        fail("After acknowledge, chat card urgencyTier must be 'idle', got " + afterAckCard.urgencyTier);
+      }
+      if (hasVisibleText(afterAckCard, "Acknowledge")) {
+        fail("After acknowledge, inline Acknowledge button must be cleared");
+      }
+      if (!hasVisibleText(afterAckCard, "Idle")) {
+        fail("After acknowledge, chat card must display Idle status pill");
+      }
+      var ackOpenMouse = findByObjectName(afterAckCard, "chatCardOpenMouseArea");
+      if (!ackOpenMouse) {
+        fail("Acknowledged card missing chatCardOpenMouseArea");
+      } else {
+        ackOpenMouse.clicked(null);
+        if (widget.selectedChatId !== ackSubjectId) {
+          fail("Clicking acknowledged chat card must re-open its conversation view");
+        }
+      }
     }
 
     tray.destroy();

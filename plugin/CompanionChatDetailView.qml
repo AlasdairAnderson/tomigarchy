@@ -777,12 +777,6 @@ FocusScope {
     }
   }
 
-  function submitAcknowledge(subjectId) {
-    if (controller && typeof controller.acknowledgeSubject === "function") {
-      controller.acknowledgeSubject(subjectId)
-    }
-  }
-
   function isDetailExpanded(target) {
     if (!target || !target.subjectId) return false
     var map = root.expandedDetailKeys
@@ -867,11 +861,9 @@ FocusScope {
     visible: root.effectiveSelectedChatId !== ""
 
     property bool hasStop: Boolean(root.selectedSubject && root.selectedSubject.capabilities && root.selectedSubject.capabilities.indexOf("stop") !== -1)
-    property bool hasAck: Boolean(root.selectedSubject && root.selectedSubject.unreadOutcome && root.selectedSubject.unreadOutcome.unread === true)
     property bool hasPrompt: Boolean(root.selectedSubject && root.selectedSubject.capabilities && root.selectedSubject.capabilities.indexOf("prompt") !== -1)
     property bool isRunning: Boolean(root.selectedSubject && root.selectedSubject.execution === "running")
     readonly property var stopPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "stop")
-    readonly property var ackPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "acknowledge")
     readonly property var diffPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "open-diff")
     readonly property var promptPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "prompt")
     readonly property string composerErrorText: Helpers.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, "prompt")
@@ -991,7 +983,7 @@ FocusScope {
               }
             }
 
-            // Open diff / Stop / Acknowledge quick controls
+            // Open diff / Stop quick controls
             Row {
               id: chatHeaderActions
               spacing: Commons.Style.space(4)
@@ -1027,22 +1019,6 @@ FocusScope {
                 buttonRadius: Commons.Style.space(4)
                 uiFont: root.uiFont
                 onClicked: root.submitStop(root.effectiveSelectedChatId)
-              }
-
-              CompanionButton {
-                id: ackHeaderBtn
-                objectName: "chatDetailAckBtn"
-                visible: singleChatView.hasAck
-                text: "Acknowledge"
-                busy: singleChatView.ackPending !== null
-                busyText: singleChatView.ackPending && singleChatView.ackPending.label ? singleChatView.ackPending.label : "Acknowledging..."
-                variant: "accent"
-                compact: true
-                buttonHeight: Commons.Style.space(22)
-                horizontalPadding: Commons.Style.space(10)
-                buttonRadius: Commons.Style.space(4)
-                uiFont: root.uiFont
-                onClicked: root.submitAcknowledge(root.effectiveSelectedChatId)
               }
 
               CompanionOverflowButton {

@@ -496,7 +496,7 @@ Item {
               : ""
             readonly property color urgencyAccentColor: urgencyTier === "attention" || urgencyTier === "failed"
               ? Commons.Color.urgent
-              : Commons.Color.accent
+              : (urgencyTier === "idle" ? Commons.Color.muted : Commons.Color.accent)
             objectName: "chatCard_" + subjectCard.modelData.id
             width: parent.width
             implicitHeight: cardContent.implicitHeight + (subjectCard.expanded ? Commons.Style.space(14) : Commons.Style.space(10))
@@ -593,7 +593,7 @@ Item {
                   anchors.verticalCenter: parent.verticalCenter
                   spacing: Commons.Style.space(4)
 
-                  // Inline Resume/Acknowledge actions surfaced automatically on expanded cards
+                  // Inline Resume actions surfaced automatically on expanded cards
                   CompanionSubjectActions {
                     id: cardInlineActions
                     visible: subjectCard.expanded

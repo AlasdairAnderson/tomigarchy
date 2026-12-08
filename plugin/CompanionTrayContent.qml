@@ -134,12 +134,6 @@ FocusScope {
     }
   }
 
-  function submitAcknowledge(subjectId) {
-    if (controller && typeof controller.acknowledgeSubject === "function") {
-      controller.acknowledgeSubject(subjectId)
-    }
-  }
-
   implicitHeight: root.inConversationView ? Commons.Style.space(560) : trayColumn.implicitHeight
 
   Keys.onPressed: function(event) {

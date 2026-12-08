@@ -13,7 +13,6 @@ Column {
   readonly property var pendingMap: root.controller && root.controller.pendingActions ? root.controller.pendingActions : ({})
   readonly property var inlineErrorsMap: root.controller && root.controller.inlineErrors ? root.controller.inlineErrors : ({})
   readonly property var resumePending: Helpers.findPendingAction(root.pendingMap, root.subjectId, "resume")
-  readonly property var ackPending: Helpers.findPendingAction(root.pendingMap, root.subjectId, "acknowledge")
   readonly property string resumeErrorText: Helpers.findInlineError(root.inlineErrorsMap, root.subjectId, "resume")
 
   spacing: Commons.Style.space(4)
@@ -39,26 +38,6 @@ Column {
       onClicked: {
         if (root.subject && root.controller && typeof root.controller.resumeSubject === "function") {
           root.controller.resumeSubject(root.subject.id)
-        }
-      }
-    }
-
-    CompanionButton {
-      id: ackBtn
-      objectName: "subjectActionAcknowledgeBtn"
-      visible: !!(root.subject && root.subject.unreadOutcome && root.subject.unreadOutcome.unread === true)
-      text: "Acknowledge"
-      busy: root.ackPending !== null
-      busyText: root.ackPending && root.ackPending.label ? root.ackPending.label : "Acknowledging..."
-      variant: "accent"
-      compact: true
-      buttonHeight: Commons.Style.space(24)
-      horizontalPadding: Commons.Style.space(14)
-      buttonRadius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
-      uiFont: root.uiFont
-      onClicked: {
-        if (root.subject && root.controller && typeof root.controller.acknowledgeSubject === "function") {
-          root.controller.acknowledgeSubject(root.subject.id)
         }
       }
     }
