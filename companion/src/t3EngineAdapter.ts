@@ -435,6 +435,40 @@ export async function startCompanionRuntime(
   let lastEngineSequence = 0;
   let adapterSequence = 0;
 
+  const subscribeEffectStream = <A, E>(
+    stream: Stream.Stream<A, E>,
+    callbacks: {
+      readonly onState: (state: A) => void;
+      readonly onError?: (err: unknown) => void;
+      readonly onComplete?: () => void;
+    },
+  ): (() => void) => {
+    let stopped = false;
+    const fiber = Effect.runFork(
+      stream.pipe(
+        Stream.runForEach((state) =>
+          Effect.sync(() => {
+            if (!stopped) callbacks.onState(state);
+          }),
+        ),
+        Effect.tap(() =>
+          Effect.sync(() => {
+            if (!stopped) callbacks.onComplete?.();
+          }),
+        ),
+        Effect.catchCause((cause) =>
+          Effect.sync(() => {
+            if (!stopped) callbacks.onError?.(cause);
+          }),
+        ),
+      ),
+    );
+    return () => {
+      stopped = true;
+      Effect.runFork(Fiber.interrupt(fiber));
+    };
+  };
+
   const providerAdmin = createT3ProviderAdmin({
     rpc: {
       getServerConfig: () => Effect.runPromise(rpcClient["server.getConfig"]({})),
@@ -443,6 +477,8 @@ export async function startCompanionRuntime(
       refreshProviders: (input) =>
         Effect.runPromise(rpcClient["server.refreshProviders"](input)),
       authStart: (input) => Effect.runPromise(rpcClient["provider.auth.start"](input)),
+      authSubscribe: (input, callbacks) =>
+        subscribeEffectStream(rpcClient["provider.auth.subscribe"](input), callbacks),
       authCancel: (input) =>
         Effect.runPromise(
           rpcClient["provider.auth.cancel"]({
@@ -451,6 +487,9 @@ export async function startCompanionRuntime(
           }),
         ),
       authLogout: (input) => Effect.runPromise(rpcClient["provider.auth.logout"](input)),
+      installStart: (input) => Effect.runPromise(rpcClient["provider.install.start"](input)),
+      installSubscribe: (input, callbacks) =>
+        subscribeEffectStream(rpcClient["provider.install.subscribe"](input), callbacks),
     },
     getPublishedProviders: () => companion.getSnapshot().engine.providers,
     publishProviders: (providers) => companion.setEngineStatus({ providers }),

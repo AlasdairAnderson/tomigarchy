@@ -112,6 +112,7 @@ export interface CompanionProviderStatus {
   readonly providerId: string;
   readonly label?: string;
   readonly setupMode: CompanionProviderSetupMode;
+  readonly supportsSetupMode?: boolean;
   readonly status: CompanionProviderStatusKind;
   readonly installed?: boolean;
   readonly authMethod?: CompanionAuthMethod;

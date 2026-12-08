@@ -137,10 +137,11 @@ Item {
             readonly property bool isReady: !provCard.isAlert && modelData.status === "ready"
             readonly property bool isInstalled: ProviderHelpers.isProviderInstalled(modelData)
             readonly property bool isDefault: root.defaultProviderInstanceId !== "" && modelData.instanceId === root.defaultProviderInstanceId
+            readonly property bool supportsSetupMode: modelData.supportsSetupMode !== false
             readonly property string setupModeLabel: modelData.setupMode === "managed" ? "Managed Auth" : "Existing CLI"
             readonly property string authMethodLabel: ProviderHelpers.formatAuthMethodLabel(modelData.authMethod)
             readonly property bool canSignIn: modelData.status !== "ready" && modelData.status !== "rate_limited"
-            readonly property bool canSignOut: modelData.status === "ready" || modelData.status === "rate_limited" || modelData.status === "error"
+            readonly property bool canSignOut: modelData.status === "ready" || modelData.status === "rate_limited"
             readonly property color statusToneColor: provCard.isAlert
               ? Commons.Color.urgent
               : (provCard.isReady ? Commons.Color.accent : Commons.Color.muted)
@@ -171,7 +172,7 @@ Item {
                 objectName: "providerTitle_" + modelData.instanceId
                 width: Math.max(0, providerHeader.width - providerStatus.width - providerHeader.spacing)
                 elide: Text.ElideRight
-                text: (modelData.label || ProviderHelpers.formatProviderBadge(modelData.providerId || "Provider", modelData.instanceId || "")) + " (" + provCard.setupModeLabel + ")"
+                text: (modelData.label || ProviderHelpers.formatProviderBadge(modelData.providerId || "Provider", modelData.instanceId || "")) + (provCard.supportsSetupMode ? (" (" + provCard.setupModeLabel + ")") : "")
                 color: Commons.Color.foreground
                 font.family: root.uiFont
                 font.pixelSize: Commons.Style.font.body
@@ -330,6 +331,7 @@ Item {
               readonly property string targetProviderId: modelData.providerId || "codex"
 
               CompanionButton {
+                objectName: "providerSignInBtn_" + providerActionsRow.targetInstanceId
                 visible: provCard.canSignIn
                 text: "Sign In"
                 variant: "accent"
@@ -346,6 +348,8 @@ Item {
               }
 
               CompanionButton {
+                objectName: "providerSetupModeBtn_" + providerActionsRow.targetInstanceId
+                visible: provCard.supportsSetupMode
                 text: modelData.setupMode === "managed" ? "Use Existing CLI" : "Use Managed Auth"
                 variant: "subtle"
                 bold: false
@@ -366,6 +370,7 @@ Item {
               }
 
               CompanionButton {
+                objectName: "providerSignOutBtn_" + providerActionsRow.targetInstanceId
                 visible: provCard.canSignOut
                 text: "Sign Out"
                 variant: "urgent"

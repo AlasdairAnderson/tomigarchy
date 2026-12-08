@@ -2,8 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createT3ProviderAdmin,
+  mapServerProviderToCompanionStatus,
   type CompanionProviderStatus,
+  type ProviderAuthStateLike,
   type ProviderConfigSnapshot,
+  type ProviderInstallStateLike,
   type T3ProviderAdminRpc,
 } from "../src/index.ts";
 
@@ -256,6 +259,374 @@ describe("t3ProviderAdmin over in-memory Engine RPC seam", () => {
     });
     expect(removeRes).toEqual({ operation: "remove", instanceId: "claude-work" });
     expect((fake.getState().settings.providerInstances as Record<string, any>)["claude-work"]).toBeUndefined();
+
+    admin.dispose();
+  });
+
+  it("maps Antigravity warning/unknown auth status to unauthenticated and normalizes Antigravity auth methods", () => {
+    const uncheckedAntigravity = mapServerProviderToCompanionStatus({
+      instanceId: "antigravity",
+      driver: "antigravity",
+      displayName: "Antigravity",
+      installed: true,
+      enabled: true,
+      status: "warning",
+      auth: { status: "unknown", type: "oauth-personal" },
+      setup: { canAuthenticate: true, canInstall: true },
+      message: "Antigravity is installed. Google account access is not checked yet.",
+    });
+    expect(uncheckedAntigravity.status).toBe("unauthenticated");
+    expect(uncheckedAntigravity.authMethod).toBe("oauth");
+    expect(uncheckedAntigravity.supportsSetupMode).toBe(false);
+
+    const apiKeyAntigravity = mapServerProviderToCompanionStatus({
+      instanceId: "antigravity-key",
+      driver: "antigravity",
+      displayName: "Antigravity API",
+      installed: true,
+      enabled: true,
+      status: "ready",
+      auth: { status: "authenticated", type: "gemini-api-key", label: "Gemini API key" },
+    });
+    expect(apiKeyAntigravity.status).toBe("ready");
+    expect(apiKeyAntigravity.authMethod).toBe("api_key");
+    expect(apiKeyAntigravity.supportsSetupMode).toBe(false);
+
+    const unknownWarningOther = mapServerProviderToCompanionStatus({
+      instanceId: "cursor",
+      driver: "cursor",
+      displayName: "Cursor",
+      installed: true,
+      enabled: true,
+      status: "warning",
+      auth: { status: "unknown" },
+      message: "Sign in to Cursor.",
+    });
+    expect(unknownWarningOther.status).toBe("unauthenticated");
+    expect(unknownWarningOther.supportsSetupMode).toBe(false);
+  });
+
+  it("clears stale auth failure messages when a provider transitions to ready or a new authStart begins", async () => {
+    const snapshot: ProviderConfigSnapshot = {
+      providers: [
+        {
+          instanceId: "antigravity" as any,
+          driver: "antigravity" as any,
+          displayName: "Antigravity",
+          installed: true,
+          enabled: true,
+          status: "warning",
+          auth: { status: "unauthenticated", type: "oauth-personal" },
+          setup: { canAuthenticate: true, canInstall: true },
+          message: "Sign in with Google to use Antigravity.",
+        } as any,
+      ],
+      settings: {
+        providerInstances: {
+          antigravity: { driver: "antigravity", enabled: true, config: { authMethod: "oauth-personal" } },
+        },
+      } as any,
+    };
+
+    const fake = makeFakeProviderRpc(snapshot);
+    let authListener: ((state: ProviderAuthStateLike) => void) | undefined;
+    const publishedHistory: Array<ReadonlyArray<CompanionProviderStatus>> = [];
+
+    fake.setNextAuthResponse({
+      phase: "starting",
+      flowId: "ag-fail-1",
+      authorizationUrl: null,
+      message: "Starting Google sign-in.",
+    });
+
+    const rpc: T3ProviderAdminRpc = {
+      ...fake.rpc,
+      authSubscribe: (_input, callbacks) => {
+        authListener = callbacks.onState;
+        return () => {
+          authListener = undefined;
+        };
+      },
+    };
+
+    const admin = createT3ProviderAdmin({
+      rpc,
+      getPublishedProviders: () => publishedHistory[publishedHistory.length - 1],
+      publishProviders: (next) => {
+        publishedHistory.push(next);
+      },
+      launchBrowser: () => {},
+    });
+
+    await admin.refreshProviderStatus();
+    await admin.authStart!({ providerId: "antigravity", instanceId: "antigravity" });
+    authListener!({
+      phase: "failed",
+      flowId: "ag-fail-1",
+      authorizationUrl: null,
+      message: "Google sign-in was not approved.",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(publishedHistory[publishedHistory.length - 1]?.[0]?.message).toBe(
+      "Google sign-in was not approved.",
+    );
+
+    // When the engine later reports the provider as ready, the stale failure message must clear
+    admin.applyServerConfigEvent({
+      type: "providerStatuses",
+      payload: {
+        providers: [
+          {
+            instanceId: "antigravity" as any,
+            driver: "antigravity" as any,
+            displayName: "Antigravity",
+            installed: true,
+            enabled: true,
+            status: "ready",
+            auth: { status: "authenticated", type: "oauth-personal", label: "Google account" },
+          } as any,
+        ],
+      },
+    });
+    expect(publishedHistory[publishedHistory.length - 1]?.[0]?.status).toBe("ready");
+    expect(publishedHistory[publishedHistory.length - 1]?.[0]?.message).toBeUndefined();
+
+    admin.dispose();
+  });
+
+  it("supports Antigravity async authStart via provider.auth.subscribe, auto-enabling disabled instances and launching browser when waiting", async () => {
+    const initialSnapshot: ProviderConfigSnapshot = {
+      providers: [
+        {
+          instanceId: "antigravity" as any,
+          driver: "antigravity" as any,
+          displayName: "Antigravity",
+          installed: true,
+          enabled: false,
+          status: "disabled",
+          auth: { status: "unknown", type: "oauth-personal" },
+          setup: { canAuthenticate: true, canInstall: true },
+          message: "Antigravity is disabled in T3 Code settings.",
+        } as any,
+      ],
+      settings: {
+        providerInstances: {
+          antigravity: {
+            driver: "antigravity",
+            enabled: false,
+            config: { authMethod: "oauth-personal" },
+          },
+        },
+      } as any,
+    };
+
+    const fake = makeFakeProviderRpc(initialSnapshot);
+    let authListener: ((state: ProviderAuthStateLike) => void) | undefined;
+    let authUnsubscribed = false;
+    const launchedUrls: string[] = [];
+    const publishedHistory: Array<ReadonlyArray<CompanionProviderStatus>> = [];
+
+    fake.setNextAuthResponse({
+      instanceId: "antigravity",
+      phase: "starting",
+      flowId: "ag-flow-1",
+      authorizationUrl: null,
+      expiresAt: new Date(Date.now() + 300_000).toISOString(),
+      message: "Starting Google sign-in.",
+    });
+
+    const rpc: T3ProviderAdminRpc = {
+      ...fake.rpc,
+      updateSettings: async (input) => {
+        const res = await fake.rpc.updateSettings(input);
+        const cur = fake.getState();
+        fake.setState({
+          ...cur,
+          providers: cur.providers.map((p: any) =>
+            p.instanceId === "antigravity"
+              ? {
+                  ...p,
+                  enabled: true,
+                  status: "warning",
+                  message: "Antigravity is installed. Google account access is not checked yet.",
+                }
+              : p,
+          ),
+        });
+        return res;
+      },
+      authSubscribe: (_input, callbacks) => {
+        authListener = callbacks.onState;
+        return () => {
+          authUnsubscribed = true;
+          authListener = undefined;
+        };
+      },
+    };
+
+    const admin = createT3ProviderAdmin({
+      rpc,
+      getPublishedProviders: () => publishedHistory[publishedHistory.length - 1],
+      publishProviders: (next) => {
+        publishedHistory.push(next);
+      },
+      launchBrowser: (url) => {
+        launchedUrls.push(url);
+      },
+    });
+
+    await admin.refreshProviderStatus();
+    expect(publishedHistory[publishedHistory.length - 1]?.[0]?.status).toBe("unconfigured");
+
+    const startRes = await admin.authStart!({
+      providerId: "antigravity",
+      instanceId: "antigravity",
+    });
+    expect(startRes).toEqual({ instanceId: "antigravity" });
+    expect((fake.getState().settings.providerInstances as Record<string, any>).antigravity.enabled).toBe(true);
+    expect(launchedUrls).toEqual([]);
+    expect(publishedHistory[publishedHistory.length - 1]?.[0]?.message).toBe("Starting Google sign-in.");
+    expect(authListener).toBeDefined();
+
+    // Antigravity runtime emits Google OAuth URL asynchronously on authSubscribe
+    const googleUrl = "https://accounts.google.com/o/oauth2/v2/auth?state=abc&redirect_uri=http%3A%2F%2F127.0.0.1%3A45678%2F&response_type=code";
+    authListener!({
+      phase: "waiting",
+      flowId: "ag-flow-1",
+      authorizationUrl: googleUrl,
+      interaction: { type: "browser", id: "ag-flow-1", url: googleUrl, requiresConsent: false, acceptsCallback: true },
+      message: "Open the Google sign-in link.",
+    });
+    expect(launchedUrls).toEqual([googleUrl]);
+    expect(publishedHistory[publishedHistory.length - 1]?.[0]?.message).toBe("Open the Google sign-in link.");
+
+    // Duplicate waiting emission should not re-launch browser
+    authListener!({
+      phase: "waiting",
+      flowId: "ag-flow-1",
+      authorizationUrl: googleUrl,
+      message: "Open the Google sign-in link.",
+    });
+    expect(launchedUrls).toEqual([googleUrl]);
+
+    // Sign-in completes: server config reflects authenticated ready status
+    fake.setState({
+      ...fake.getState(),
+      providers: [
+        {
+          instanceId: "antigravity" as any,
+          driver: "antigravity" as any,
+          displayName: "Antigravity",
+          installed: true,
+          enabled: true,
+          status: "ready",
+          auth: { status: "authenticated", type: "oauth-personal", label: "Google account" },
+        } as any,
+      ],
+    });
+    authListener!({
+      phase: "succeeded",
+      flowId: "ag-flow-1",
+      authorizationUrl: null,
+      message: "Signed in with Google.",
+    });
+    expect(authUnsubscribed).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(publishedHistory[publishedHistory.length - 1]?.[0]?.status).toBe("ready");
+
+    admin.dispose();
+  });
+
+  it("installs uninstalled Antigravity runtime before chaining into authStart", async () => {
+    const initialSnapshot: ProviderConfigSnapshot = {
+      providers: [
+        {
+          instanceId: "antigravity" as any,
+          driver: "antigravity" as any,
+          displayName: "Antigravity",
+          installed: false,
+          enabled: true,
+          status: "error",
+          auth: { status: "unknown", type: "oauth-personal" },
+          setup: { canAuthenticate: true, canInstall: true },
+          message: "Antigravity ACP runtime is not installed.",
+        } as any,
+      ],
+      settings: {
+        providerInstances: {
+          antigravity: {
+            driver: "antigravity",
+            enabled: true,
+            config: { authMethod: "oauth-personal" },
+          },
+        },
+      } as any,
+    };
+
+    const fake = makeFakeProviderRpc(initialSnapshot);
+    let installListener: ((state: ProviderInstallStateLike) => void) | undefined;
+    let authListener: ((state: ProviderAuthStateLike) => void) | undefined;
+    let installStarted = false;
+    const launchedUrls: string[] = [];
+    const publishedHistory: Array<ReadonlyArray<CompanionProviderStatus>> = [];
+
+    fake.setNextAuthResponse({
+      phase: "starting",
+      flowId: "ag-post-install",
+      authorizationUrl: null,
+      message: "Starting Google sign-in.",
+    });
+
+    const rpc: T3ProviderAdminRpc = {
+      ...fake.rpc,
+      installStart: async () => {
+        installStarted = true;
+        return { phase: "downloading", operationId: "inst-1", message: "Downloading Antigravity..." };
+      },
+      installSubscribe: (_input, callbacks) => {
+        installListener = callbacks.onState;
+        return () => {
+          installListener = undefined;
+        };
+      },
+      authSubscribe: (_input, callbacks) => {
+        authListener = callbacks.onState;
+        return () => {
+          authListener = undefined;
+        };
+      },
+    };
+
+    const admin = createT3ProviderAdmin({
+      rpc,
+      getPublishedProviders: () => publishedHistory[publishedHistory.length - 1],
+      publishProviders: (next) => {
+        publishedHistory.push(next);
+      },
+      launchBrowser: (url) => {
+        launchedUrls.push(url);
+      },
+    });
+
+    await admin.refreshProviderStatus();
+    await admin.authStart!({ providerId: "antigravity", instanceId: "antigravity" });
+    expect(installStarted).toBe(true);
+    expect(fake.calls.some((c) => c.method === "authStart")).toBe(false);
+    expect(publishedHistory[publishedHistory.length - 1]?.[0]?.message).toBe("Downloading Antigravity...");
+
+    installListener!({ phase: "succeeded", operationId: "inst-1", message: "Installed." });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(fake.calls.some((c) => c.method === "authStart")).toBe(true);
+    expect(authListener).toBeDefined();
+
+    const googleUrl = "https://accounts.google.com/o/oauth2/v2/auth?state=xyz&redirect_uri=http%3A%2F%2F127.0.0.1%3A45679%2F&response_type=code";
+    authListener!({
+      phase: "waiting",
+      flowId: "ag-post-install",
+      authorizationUrl: googleUrl,
+      message: "Open the Google sign-in link.",
+    });
+    expect(launchedUrls).toEqual([googleUrl]);
 
     admin.dispose();
   });

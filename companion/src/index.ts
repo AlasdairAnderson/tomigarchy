@@ -50,6 +50,8 @@ export {
   type ProviderConfigSnapshot,
   type ProviderModelDescriptor,
   type T3ProviderAdmin,
+  type ProviderAuthStateLike,
+  type ProviderInstallStateLike,
   type T3ProviderAdminRpc,
 } from "./t3ProviderAdmin.ts";
 export {

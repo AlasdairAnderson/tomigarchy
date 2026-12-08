@@ -481,8 +481,8 @@ ShellRoot {
       fail("Rate-limited provider must keep Sign Out visible and hide Sign In");
     }
     instance1.snapshot = makeSnapshot("error", null);
-    if (!hasVisibleText(tray, "Sign In") || !hasVisibleText(tray, "Sign Out")) {
-      fail("Errored provider must keep both Sign In and Sign Out accessible");
+    if (!hasVisibleText(tray, "Sign In") || hasVisibleText(tray, "Sign Out")) {
+      fail("Errored provider must keep Sign In visible and hide Sign Out");
     }
 
     // Clear back to healthy
