@@ -8,11 +8,14 @@ Item {
 
   property var controller: null
   property var snapshot: null
+  property int providerIssueCount: 0
   property string uiFont: Commons.Style.font.family
+  property bool providersExpanded: true
 
   readonly property var providersList: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers
     ? root.snapshot.engine.providers
     : []
+  readonly property var sortedProvidersList: ProviderHelpers.sortProviders(root.providersList)
   readonly property string defaultProviderInstanceId: root.snapshot && root.snapshot.settings && typeof root.snapshot.settings.defaultProviderInstanceId === "string"
     ? root.snapshot.settings.defaultProviderInstanceId
     : ""
@@ -25,46 +28,123 @@ Item {
     width: parent.width
     spacing: Commons.Style.space(12)
 
-    // ---------------------------------- Provider Instance Administration
+    // ---------------------------------- Provider Instance Administration (Collapsible & Sorted)
     Column {
+      id: providersSection
+      objectName: "providersSection"
       width: parent.width
       spacing: Commons.Style.space(6)
 
-      Text {
-        text: "PROVIDERS"
-        color: Commons.Color.muted
-        font.family: root.uiFont
-        font.pixelSize: Commons.Style.font.caption
-        font.bold: true
+      CompanionInteractiveSurface {
+        id: providersSectionToggle
+        objectName: "providersSectionToggle"
+        mouseAreaObjectName: "providersSectionToggleMouseArea"
+        width: parent.width
+        height: Commons.Style.space(26)
+        radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
+        color: providersSectionToggle.pressed
+          ? Commons.Util.alpha(Commons.Color.foreground, 0.12)
+          : (providersSectionToggle.hovered
+            ? Commons.Util.alpha(Commons.Color.foreground, 0.07)
+            : "transparent")
+        border.width: providersSectionToggle.showFocusRing ? 2 : 0
+        border.color: Commons.Color.accent
+        onClicked: root.providersExpanded = !root.providersExpanded
+
+        Row {
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          anchors.leftMargin: Commons.Style.space(2)
+          anchors.rightMargin: Commons.Style.space(2)
+          spacing: Commons.Style.space(6)
+
+          Text {
+            id: providersChevron
+            objectName: "providersSectionChevron"
+            text: root.providersExpanded ? "▾" : "▸"
+            color: Commons.Color.muted
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.caption
+            font.bold: true
+            anchors.verticalCenter: parent.verticalCenter
+          }
+
+          Text {
+            text: "PROVIDERS"
+            color: Commons.Color.muted
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.caption
+            font.bold: true
+            anchors.verticalCenter: parent.verticalCenter
+          }
+
+          Rectangle {
+            objectName: "providersCountPill"
+            height: Commons.Style.space(16)
+            width: providersCountText.implicitWidth + Commons.Style.space(8)
+            radius: height / 2
+            color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
+            anchors.verticalCenter: parent.verticalCenter
+
+            Text {
+              id: providersCountText
+              anchors.centerIn: parent
+              text: String(root.sortedProvidersList.length)
+              color: Commons.Color.muted
+              font.family: root.uiFont
+              font.pixelSize: Commons.Style.font.caption
+              font.bold: true
+            }
+          }
+
+          CompanionProviderIssueBadge {
+            objectName: "providersHeaderIssueBadge"
+            count: root.providerIssueCount
+            filled: false
+            uiFont: root.uiFont
+            anchors.verticalCenter: parent.verticalCenter
+          }
+        }
       }
 
-      Text {
-        visible: root.providersList.length === 0
-        text: "No provider instances reported by Tomigarchy Daemon."
-        color: Commons.Color.muted
-        font.family: root.uiFont
-        font.pixelSize: Commons.Style.font.body
-      }
+      Column {
+        id: providersListContainer
+        objectName: "providersListContainer"
+        visible: root.providersExpanded
+        width: parent.width
+        spacing: Commons.Style.space(6)
 
-      Repeater {
-        model: root.providersList
+        Text {
+          visible: root.sortedProvidersList.length === 0
+          text: "No provider instances reported by Tomigarchy Daemon."
+          color: Commons.Color.muted
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.body
+        }
 
-        Rectangle {
-          id: provCard
-          required property var modelData
-          objectName: "providerCard_" + (modelData.instanceId || modelData.providerId || "")
-          readonly property string alertKind: ProviderHelpers.providerAlertKind(modelData)
-          readonly property bool isAlert: provCard.alertKind !== ""
-          readonly property bool isReady: !provCard.isAlert && modelData.status === "ready"
-          readonly property bool isDefault: root.defaultProviderInstanceId !== "" && modelData.instanceId === root.defaultProviderInstanceId
-          readonly property bool supportsSetupMode: modelData.supportsSetupMode !== false
-          readonly property string setupModeLabel: modelData.setupMode === "managed" ? "Managed Auth" : "Existing CLI"
-          readonly property string authMethodLabel: ProviderHelpers.formatAuthMethodLabel(modelData.authMethod)
-          readonly property bool canSignIn: modelData.status !== "ready" && modelData.status !== "rate_limited"
-          readonly property bool canSignOut: modelData.status === "ready" || modelData.status === "rate_limited"
-          readonly property color statusToneColor: provCard.isAlert
-            ? Commons.Color.urgent
-            : (provCard.isReady ? Commons.Color.accent : Commons.Color.muted)
+        Repeater {
+          id: providersRepeater
+          objectName: "providersRepeater"
+          model: root.sortedProvidersList
+
+          Rectangle {
+            id: provCard
+            required property var modelData
+            objectName: "providerCard_" + (modelData.instanceId || modelData.providerId || "")
+            readonly property string alertKind: ProviderHelpers.providerAlertKind(modelData)
+            readonly property bool isAlert: provCard.alertKind !== ""
+            readonly property bool isReady: !provCard.isAlert && modelData.status === "ready"
+            readonly property bool isInstalled: ProviderHelpers.isProviderInstalled(modelData)
+            readonly property bool isDefault: root.defaultProviderInstanceId !== "" && modelData.instanceId === root.defaultProviderInstanceId
+            readonly property bool supportsSetupMode: modelData.supportsSetupMode !== false
+            readonly property string setupModeLabel: modelData.setupMode === "managed" ? "Managed Auth" : "Existing CLI"
+            readonly property string authMethodLabel: ProviderHelpers.formatAuthMethodLabel(modelData.authMethod)
+            readonly property bool canSignIn: modelData.status !== "ready" && modelData.status !== "rate_limited"
+            readonly property bool canSignOut: modelData.status === "ready" || modelData.status === "rate_limited"
+            readonly property color statusToneColor: provCard.isAlert
+              ? Commons.Color.urgent
+              : (provCard.isReady ? Commons.Color.accent : Commons.Color.muted)
           width: parent.width
           implicitHeight: provCol.implicitHeight + Commons.Style.space(12)
           radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(6)
@@ -187,6 +267,31 @@ Item {
                   font.pixelSize: Commons.Style.font.caption
                 }
               }
+
+              Rectangle {
+                objectName: "providerInstalledBadge_" + modelData.instanceId
+                visible: typeof modelData.installed === "boolean"
+                height: Commons.Style.space(16)
+                width: installedBadgeText.implicitWidth + Commons.Style.space(8)
+                radius: Commons.Style.space(3)
+                color: provCard.isInstalled
+                  ? Commons.Util.alpha(Commons.Color.accent, 0.14)
+                  : Commons.Util.alpha(Commons.Color.foreground, 0.06)
+                border.width: 1
+                border.color: provCard.isInstalled
+                  ? Commons.Util.alpha(Commons.Color.accent, 0.45)
+                  : Commons.Util.alpha(Commons.Color.foreground, 0.14)
+
+                Text {
+                  id: installedBadgeText
+                  anchors.centerIn: parent
+                  text: provCard.isInstalled ? "CLI Installed" : "CLI Not Installed"
+                  color: provCard.isInstalled ? Commons.Color.accent : Commons.Color.muted
+                  font.family: root.uiFont
+                  font.pixelSize: Commons.Style.font.caption
+                  font.bold: provCard.isInstalled
+                }
+              }
             }
 
             // Live Rate-Limit Countdown Banner
@@ -283,6 +388,7 @@ Item {
             }
           }
         }
+      }
       }
     }
 

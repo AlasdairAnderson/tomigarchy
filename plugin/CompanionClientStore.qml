@@ -74,6 +74,7 @@ QtObject {
 
   onSnapshotChanged: {
     store.reconcileConfirmedActionsFromSnapshot()
+    store.autoAcknowledgeIfViewingSelectedChat()
   }
 
   property FileView settingsView: FileView {
@@ -480,6 +481,7 @@ QtObject {
   // ------------------------------------------ Navigation, Drafts & Caches
   function selectTab(tabName) {
     store.activeTab = Helpers.resolveEffectiveTab(store.detached, tabName)
+    store.autoAcknowledgeIfViewingSelectedChat()
   }
 
   function setNewThreadDrawerOpen(open) {
@@ -508,12 +510,35 @@ QtObject {
     return store.historyBySubjectId[subjectId]
   }
 
+  function isViewingSelectedChat() {
+    if (store.selectedChatId === "") return false
+    if (Helpers.resolveEffectiveTab(store.detached, store.activeTab) !== "chats") return false
+    if (typeof store.isOverlayOpenFn === "function" && !store.isOverlayOpenFn()) return false
+    return true
+  }
+
+  function autoAcknowledgeIfUnread(subjectId) {
+    var id = subjectId ? String(subjectId) : ""
+    if (id === "") return false
+    if (!store.snapshot || !Array.isArray(store.snapshot.subjects)) return false
+    var subj = Helpers.findSubjectById(store.snapshot.subjects, id)
+    if (!subj || !subj.unreadOutcome || subj.unreadOutcome.unread !== true) return false
+    store.acknowledgeSubject(id)
+    return true
+  }
+
+  function autoAcknowledgeIfViewingSelectedChat() {
+    if (!store.isViewingSelectedChat()) return false
+    return store.autoAcknowledgeIfUnread(store.selectedChatId)
+  }
+
   function openChat(subjectId) {
     var id = subjectId ? String(subjectId) : ""
     store.selectedChatId = id
     store.reloadSettings()
     if (id !== "") {
       store.fetchChatHistory(id, "", false)
+      store.autoAcknowledgeIfUnread(id)
     }
   }
 
@@ -772,7 +797,8 @@ QtObject {
       label: "Acknowledging...",
       confirmedLabel: "Acknowledged",
       fallbackError: "Could not acknowledge chat",
-      successToast: "Acknowledged",
+      successToast: "",
+      suppressErrorToast: true,
       holdUntilSnapshot: true
     })
   }

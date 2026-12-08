@@ -1858,7 +1858,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     });
     expect(apiKeyProvider.authMethod).toBe("api_key");
 
-    // Provider uninstalled or disabled maps to unconfigured
+    // Provider uninstalled or disabled maps to unconfigured and preserves installed flag
     const uninstalledProvider = mapServerProviderToCompanionStatus({
       instanceId: "codex:test",
       driver: "codex",
@@ -1866,6 +1866,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       status: "ready",
     });
     expect(uninstalledProvider.status).toBe("unconfigured");
+    expect(uninstalledProvider.installed).toBe(false);
 
     const disabledSettingsProvider = mapServerProviderToCompanionStatus(
       {
@@ -1877,6 +1878,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       { enabled: false },
     );
     expect(disabledSettingsProvider.status).toBe("unconfigured");
+    expect(disabledSettingsProvider.installed).toBe(true);
 
     const disabledProvider = mapServerProviderToCompanionStatus({
       instanceId: "claude-disabled-direct",

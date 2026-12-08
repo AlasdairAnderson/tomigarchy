@@ -108,14 +108,12 @@ function buildChatMenuActions(subject, options) {
   );
   var canStop = Boolean(subject && caps.indexOf("stop") !== -1);
   var canResume = Boolean(subject && caps.indexOf("resume") !== -1);
-  var hasUnread = Boolean(subject && subject.unreadOutcome && subject.unreadOutcome.unread === true);
   var hasDiff = opts.hasDiffCommand === true;
 
   var lifecycle = [
     { id: "fork", label: "Fork Chat to Account…", visible: canFork, destructive: false, hasSubmenu: true },
     { id: "stop", label: "Stop", visible: canStop, destructive: true, hasSubmenu: false },
-    { id: "resume", label: "Resume", visible: canResume, destructive: false, hasSubmenu: false },
-    { id: "acknowledge", label: "Acknowledge", visible: hasUnread, destructive: false, hasSubmenu: false }
+    { id: "resume", label: "Resume", visible: canResume, destructive: false, hasSubmenu: false }
   ];
 
   var shortcuts = [

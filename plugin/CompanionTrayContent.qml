@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import qs.Commons as Commons
 import "AvatarLoader.js" as Helpers
+import "ProviderHelpers.js" as ProviderHelpers
 
 FocusScope {
   id: root
@@ -44,8 +45,21 @@ FocusScope {
   readonly property bool avatarsTabVisible: !root.detached && root.effectiveTab === "avatars"
   readonly property bool settingsTabVisible: !root.detached && root.effectiveTab === "settings"
   readonly property bool inConversationView: chatsView.inConversationView
-  readonly property bool providerAlertVisible: chatsView.providerAlertVisible
-  readonly property string providerAlertText: chatsView.providerAlertText
+  readonly property var providersList: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers
+    ? root.snapshot.engine.providers
+    : []
+  readonly property var unhealthyProvidersList: ProviderHelpers.unhealthyProviders(root.providersList)
+  readonly property int providerIssueCount: root.unhealthyProvidersList.length
+  readonly property bool providerAlertVisible: root.providerIssueCount > 0
+  property double tooltipNowMs: Date.now()
+  readonly property string providerIssuesTooltip: ProviderHelpers.providerIssuesTooltip(root.providersList, root.tooltipNowMs)
+  property bool settingsIssueBadgeHovered: false
+  readonly property bool settingsIssueTooltipVisible: root.providerAlertVisible && (root.settingsIssueBadgeHovered || chatsView.detachedSettingsBadgeHovered)
+  onSettingsIssueTooltipVisibleChanged: {
+    if (settingsIssueTooltipVisible) {
+      root.tooltipNowMs = Date.now()
+    }
+  }
   readonly property string detailLastFocusedControl: chatsView.detailLastFocusedControl
   readonly property bool newChatInputFocused: chatsView.newChatInputFocused
 
@@ -120,12 +134,6 @@ FocusScope {
     }
   }
 
-  function submitAcknowledge(subjectId) {
-    if (controller && typeof controller.acknowledgeSubject === "function") {
-      controller.acknowledgeSubject(subjectId)
-    }
-  }
-
   implicitHeight: root.inConversationView ? Commons.Style.space(560) : trayColumn.implicitHeight
 
   Keys.onPressed: function(event) {
@@ -152,6 +160,7 @@ FocusScope {
       // =====================================================================
       Item {
         id: dockedHero
+        objectName: "dockedHero"
         visible: !root.detached
         width: parent.width
         implicitHeight: visible ? Math.max(heroAvatar.implicitHeight, heroInfo.implicitHeight) : 0
@@ -173,23 +182,43 @@ FocusScope {
           anchors.leftMargin: Commons.Style.space(12)
           anchors.right: parent.right
           anchors.verticalCenter: parent.verticalCenter
-          spacing: Commons.Style.space(2)
+          spacing: Commons.Style.space(4)
 
-          Row {
+          Item {
             id: heroTitleRow
             width: parent.width
-            spacing: Commons.Style.space(8)
+            implicitHeight: Math.max(heroTitleText.implicitHeight, heroSurfaceToggle.implicitHeight)
 
             Text {
-              width: Math.min(implicitWidth, Math.max(0, heroTitleRow.width - heroConnBadge.width - heroTitleRow.spacing))
+              id: heroTitleText
+              anchors.left: parent.left
+              anchors.right: heroSurfaceToggle.left
+              anchors.rightMargin: Commons.Style.space(8)
+              anchors.verticalCenter: parent.verticalCenter
               text: root.activeAvatarManifest ? root.activeAvatarManifest.name : Helpers.DEFAULT_FALLBACK_AVATAR_NAME
               color: Commons.Color.foreground
               font.family: root.uiFont
               font.pixelSize: Commons.Style.font.heading
               font.bold: true
               elide: Text.ElideRight
-              anchors.verticalCenter: parent.verticalCenter
             }
+
+            // Surface Detach / Dock Toggle (Docked Tomigarchy header)
+            CompanionSurfaceToggleButton {
+              id: heroSurfaceToggle
+              objectName: "surfaceToggleButton"
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              controller: root.effectiveController
+              detached: root.detached
+              uiFont: root.uiFont
+            }
+          }
+
+          Row {
+            id: heroStatusRow
+            width: parent.width
+            spacing: Commons.Style.space(6)
 
             CompanionConnectionBadge {
               id: heroConnBadge
@@ -197,19 +226,22 @@ FocusScope {
               connected: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
               uiFont: root.uiFont
             }
-          }
 
-          Text {
-            text: root.companionSummary
-            color: root.companionState === "attention"
-              ? Commons.Color.urgent
-              : (root.companionState === "failed"
+            Text {
+              width: Math.max(0, heroStatusRow.width - heroConnBadge.width - heroStatusRow.spacing)
+              text: root.companionSummary
+              color: root.companionState === "attention"
                 ? Commons.Color.urgent
-                : (root.companionState === "unread_outcome" || root.companionState === "unread"
-                  ? Commons.Color.accent
-                  : Commons.Color.muted))
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.body
+                : (root.companionState === "failed"
+                  ? Commons.Color.urgent
+                  : (root.companionState === "unread_outcome" || root.companionState === "unread"
+                    ? Commons.Color.accent
+                    : Commons.Color.muted))
+              font.family: root.uiFont
+              font.pixelSize: Commons.Style.font.body
+              elide: Text.ElideRight
+              anchors.verticalCenter: parent.verticalCenter
+            }
           }
         }
       }
@@ -235,14 +267,18 @@ FocusScope {
 
           Repeater {
             model: [
-              { id: "chats", label: "💬 Chats" },
-              { id: "avatars", label: "👾 Avatars" },
-              { id: "settings", label: "⚙ Settings" }
+              { id: "chats", icon: "\uf086", label: "Chats" },
+              { id: "avatars", icon: "\uf477", label: "Avatars" },
+              { id: "settings", icon: "\uf013", label: "Settings" }
             ]
 
             CompanionButton {
+              id: tabBtn
               required property var modelData
               readonly property bool isActive: root.effectiveTab === modelData.id
+              readonly property bool isSettingsTab: modelData.id === "settings"
+              readonly property bool showIssueBadge: tabBtn.isSettingsTab && root.providerAlertVisible
+              objectName: "tabButton_" + modelData.id
               width: Math.floor((dockedTabBar.width - Commons.Style.space(14)) / 3)
               buttonHeight: dockedTabBar.height - Commons.Style.space(6)
               buttonRadius: Commons.Style.cornerRadius > 0
@@ -250,12 +286,40 @@ FocusScope {
                 : Commons.Style.space(4)
               variant: isActive ? "subtle" : "ghost"
               active: isActive
+              iconText: modelData.icon
+              iconPixelSize: Commons.Style.font.iconSmall || Commons.Style.font.bodySmall || Commons.Style.font.caption
               text: modelData.label
               uiFont: root.uiFont
               bold: isActive
               elideMode: Text.ElideRight
+              trailingReserve: tabBtn.showIssueBadge && settingsIssueBadgeLoader.item
+                ? (settingsIssueBadgeLoader.item.width + Commons.Style.space(4))
+                : 0
               mouseAreaObjectName: "tabMouseArea_" + modelData.id
               onClicked: root.selectTab(modelData.id)
+
+              // Compact issue-count warning badge instantiated only on the Settings tab
+              Loader {
+                id: settingsIssueBadgeLoader
+                active: tabBtn.isSettingsTab
+                z: 10
+                anchors.right: parent.right
+                anchors.rightMargin: Commons.Style.space(4)
+                anchors.verticalCenter: parent.verticalCenter
+                sourceComponent: Component {
+                  CompanionProviderIssueBadge {
+                    objectName: "settingsIssueBadge"
+                    textObjectName: "settingsIssueBadgeText"
+                    mouseAreaObjectName: "settingsIssueBadgeMouseArea"
+                    count: root.providerIssueCount
+                    clickable: true
+                    filled: true
+                    uiFont: root.uiFont
+                    onBadgeHoveredChanged: root.settingsIssueBadgeHovered = badgeHovered
+                    onClicked: root.openSettings()
+                  }
+                }
+              }
             }
           }
         }
@@ -271,6 +335,7 @@ FocusScope {
         width: parent.width
         controller: root.effectiveController
         snapshot: root.snapshot
+        providerIssueCount: root.providerIssueCount
         detached: root.detached
         uiFont: root.uiFont
         selectedSubjectId: root.selectedSubjectId
@@ -298,8 +363,58 @@ FocusScope {
         width: parent.width
         controller: root.effectiveController
         snapshot: root.snapshot
+        providerIssueCount: root.providerIssueCount
         uiFont: root.uiFont
       }
+    }
+  }
+
+  // Live 1s countdown refresh only while the Settings issue tooltip is visible
+  Timer {
+    id: settingsIssueTooltipTimer
+    interval: 1000
+    repeat: true
+    running: root.settingsIssueTooltipVisible
+    onTriggered: root.tooltipNowMs = Date.now()
+  }
+
+  // Hover tooltip for Settings issue-count badge (non-clipped overlay)
+  Rectangle {
+    id: settingsIssueTooltip
+    objectName: "settingsIssueTooltip"
+    visible: root.settingsIssueTooltipVisible
+    z: 300
+    anchors.right: parent.right
+    anchors.rightMargin: Commons.Style.space(4)
+    y: Math.max(
+      Commons.Style.space(4),
+      (root.tabBarVisible
+        ? (dockedHero.implicitHeight + dockedTabBar.height + Commons.Style.space(14))
+        : Commons.Style.space(26)) - menuFlickable.contentY
+    )
+    width: Math.min(
+      Math.max(Commons.Style.space(160), root.width - Commons.Style.space(8)),
+      settingsIssueTooltipText.implicitWidth + Commons.Style.space(16)
+    )
+    implicitHeight: settingsIssueTooltipText.implicitHeight + Commons.Style.space(12)
+    height: implicitHeight
+    radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(6)
+    color: Commons.Color.background
+    border.width: 1
+    border.color: Commons.Color.urgent
+
+    Text {
+      id: settingsIssueTooltipText
+      objectName: "settingsIssueTooltipText"
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.margins: Commons.Style.space(8)
+      text: root.providerIssuesTooltip
+      color: Commons.Color.foreground
+      font.family: root.uiFont
+      font.pixelSize: Commons.Style.font.caption
+      wrapMode: Text.WordWrap
     }
   }
 

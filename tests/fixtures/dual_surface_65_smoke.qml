@@ -238,8 +238,20 @@ ShellRoot {
     if (tray.effectiveTab !== "chats" || !tray.chatsTabVisible || tray.avatarsTabVisible || tray.settingsTabVisible) {
       fail("Docked mode must default to Chats tab");
     }
-    if (!hasVisibleText(tray, "💬 Chats") || !hasVisibleText(tray, "👾 Avatars") || !hasVisibleText(tray, "⚙ Settings")) {
+    if (!hasVisibleText(tray, "Chats") || !hasVisibleText(tray, "Avatars") || !hasVisibleText(tray, "Settings")) {
       fail("Docked 3-tab header must render Chats, Avatars, and Settings tabs");
+    }
+    if (hasVisibleText(tray, "💬") || hasVisibleText(tray, "👾") || hasVisibleText(tray, "⚙")) {
+      fail("Docked 3-tab header must not render color emoji icons");
+    }
+    var chatsTabBtn = findByObjectName(tray, "tabButton_chats");
+    var avatarsTabBtn = findByObjectName(tray, "tabButton_avatars");
+    var settingsTabBtn = findByObjectName(tray, "tabButton_settings");
+    if (!chatsTabBtn || chatsTabBtn.iconText !== "\uf086" || !avatarsTabBtn || avatarsTabBtn.iconText !== "\uf477" || !settingsTabBtn || settingsTabBtn.iconText !== "\uf013") {
+      fail("Docked 3-tab header must render monochrome Nerd Font icons");
+    }
+    if (chatsTabBtn.iconItem.color !== chatsTabBtn.labelItem.color || avatarsTabBtn.iconItem.color !== avatarsTabBtn.labelItem.color) {
+      fail("Tab monochrome icons must follow active/inactive theme foreground color");
     }
     if (hasVisibleText(tray, "AVATAR PACKS")) {
       fail("Default Chats view must not show AVATAR PACKS");
@@ -254,9 +266,18 @@ ShellRoot {
       fail("Active chats list cards must display provider/profile badge in ADR-0006 format");
     }
 
-    var visibleSurfaceToggle = findByObjectName(tray, "surfaceToggleButton");
-    if (!visibleSurfaceToggle || !visibleSurfaceToggle.visible || visibleSurfaceToggle.width <= 0 || visibleSurfaceToggle.height <= 0) {
-      fail("Surface detach/dock control must have a visible, non-zero pointer target");
+    var dockedHeroItem = findByObjectName(tray, "dockedHero");
+    var dockedCompactActions = findByObjectName(tray, "compactHeaderActions");
+    var visibleSurfaceToggle = findByObjectName(dockedHeroItem, "surfaceToggleButton");
+    if (!dockedHeroItem || !visibleSurfaceToggle || !visibleSurfaceToggle.visible || visibleSurfaceToggle.width <= 0 || visibleSurfaceToggle.height <= 0) {
+      fail("Surface detach/dock control must live in dockedHero with a visible, non-zero pointer target");
+    }
+    if (findByObjectName(dockedCompactActions, "surfaceToggleButton")) {
+      fail("Surface detach/dock control must not live in compactHeaderActions toolbar");
+    }
+    var toggleRightInHero = visibleSurfaceToggle.mapToItem(dockedHeroItem, visibleSurfaceToggle.width, 0).x;
+    if (toggleRightInHero > dockedHeroItem.width + 1) {
+      fail("Surface detach/dock control must fit within dockedHero width (right=" + toggleRightInHero + " > " + dockedHeroItem.width + ")");
     }
 
     // Switch to Avatars tab via click
@@ -394,6 +415,13 @@ ShellRoot {
     }
     var compactHdr = findByObjectName(tray, "compactHeader");
     var compactActions = findByObjectName(tray, "compactHeaderActions");
+    var detachedToggle = findByObjectName(compactHdr, "detachedSurfaceToggleButton");
+    if (!detachedToggle || !detachedToggle.visible || detachedToggle.width <= 0 || detachedToggle.height <= 0) {
+      fail("Detached Dock to Bar control must live in compactHeader top row");
+    }
+    if (findByObjectName(compactActions, "detachedSurfaceToggleButton")) {
+      fail("Detached Dock to Bar control must not live in compactHeaderActions toolbar");
+    }
     if (!compactHdr || !compactActions || compactHdr.width > tray.width || compactActions.width > tray.width) {
       fail("Detached compact header must fit cleanly within overlay width");
     }
@@ -419,29 +447,32 @@ ShellRoot {
       fail("Clicking ← Back to Chats in Detached mode must return to Chats list");
     }
 
-    // --- Test 5: Conditional Provider Alert Banner (Unauthenticated, Error, Rate-Limited) ---
-    console.log("Cycle 1: Testing conditional provider alert banner...");
+    // --- Test 5: Compact Settings Issue Badge (Unauthenticated, Error, Rate-Limited) ---
+    console.log("Cycle 1: Testing compact Settings issue badge...");
+    if (findByObjectName(tray, "providerAlertBanner")) {
+      fail("Full-width providerAlertBanner must be removed from CompanionChatsView");
+    }
     instance1.snapshot = makeSnapshot("unauthenticated", null);
-    if (!tray.providerAlertVisible) fail("Unauthenticated provider must show alert banner");
+    if (!tray.providerAlertVisible) fail("Unauthenticated provider must trigger Settings issue badge");
     instance1.snapshot = makeSnapshot("error", null);
-    if (!tray.providerAlertVisible) fail("Errored provider must show alert banner");
+    if (!tray.providerAlertVisible) fail("Errored provider must trigger Settings issue badge");
     instance1.snapshot = makeSnapshot("rate_limited", null);
-    if (!tray.providerAlertVisible) fail("Rate-limited provider must show alert banner");
-    if (tray.providerAlertText.indexOf("Codex") !== 0) {
-      fail("providerAlertText must format Codex nicely per ADR-0006, got: " + tray.providerAlertText);
+    if (!tray.providerAlertVisible) fail("Rate-limited provider must trigger Settings issue badge");
+    if (tray.providerIssuesTooltip.indexOf("• Codex") === -1) {
+      fail("providerIssuesTooltip must format Codex nicely per ADR-0006, got: " + tray.providerIssuesTooltip);
     }
     instance1.snapshot = makeSnapshot("rate_limited", { providerId: "claudeAgent", label: "", accountLabel: "" });
-    if (tray.providerAlertText.indexOf("Claude ") !== 0) {
-      fail("providerAlertText must format claudeAgent as Claude, got: " + tray.providerAlertText);
+    if (tray.providerIssuesTooltip.indexOf("• Claude") === -1) {
+      fail("providerIssuesTooltip must format claudeAgent as Claude, got: " + tray.providerIssuesTooltip);
     }
     instance1.snapshot = makeSnapshot("rate_limited", null);
 
-    // Clicking alert banner navigates to Settings (docking & opening if detached)
-    var alertMouse = findByObjectName(tray, "providerAlertMouseArea");
-    if (!alertMouse) fail("missing providerAlertMouseArea");
+    // Clicking detached Settings issue badge navigates to Settings (docking & opening if detached)
+    var alertMouse = findByObjectName(tray, "detachedSettingsIssueBadgeMouseArea");
+    if (!alertMouse) fail("missing detachedSettingsIssueBadgeMouseArea");
     else alertMouse.clicked(null);
     if (instance1.detached !== false || tray.effectiveTab !== "settings" || !tray.settingsTabVisible) {
-      fail("Clicking provider alert banner must navigate to Docked Settings tab");
+      fail("Clicking Settings issue badge must navigate to Docked Settings tab");
     }
     if (!hasVisibleText(tray, "RATE LIMITED") || hasVisibleText(tray, "READY")) {
       fail("Rate-limited provider must display RATE LIMITED pill instead of READY");
@@ -457,7 +488,7 @@ ShellRoot {
     // Clear back to healthy
     tray.selectTab("chats");
     instance1.snapshot = makeSnapshot("ready", null);
-    if (tray.providerAlertVisible) fail("Healthy provider must hide alert banner");
+    if (tray.providerAlertVisible) fail("Healthy provider must hide Settings issue badge");
 
     // --- Test 6: Drag / Position Persistence & Toggle Detached ---
     console.log("Cycle 1: Testing pet position update and toggleDetached()...");

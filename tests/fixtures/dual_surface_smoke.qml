@@ -515,14 +515,18 @@ ShellRoot {
     w.historyBySubjectId = histMap;
   }
 
-  function verifyActiveMenuAndCycling(w, tray, attnId, runId, hasFixtureEnv) {
-    // Return to menu view & verify hidden idle-ack / historical chats are excluded
+  function verifyActiveMenuAndCycling(w, tray, attnId, lastActiveId, hasFixtureEnv) {
+    // Return to menu view & verify acknowledged managed chats stay accessible while historical chats are excluded
     w.goBackToMenu();
     var menuTexts = [];
     harness.collectTextNodes(tray, menuTexts);
     var menuJoined = menuTexts.map(function(t) { return t.text; }).join("\n");
-    if (menuJoined.indexOf("Idle Acknowledged Chat") !== -1 || menuJoined.indexOf("Historical Archived Chat") !== -1) {
-      console.error("SMOKE FAIL: active menu must hide idle acknowledged and historical chats");
+    if (menuJoined.indexOf("Historical Archived Chat") !== -1) {
+      console.error("SMOKE FAIL: active menu must hide historical chats");
+      harness.passed = false;
+    }
+    if (menuJoined.indexOf("Idle Acknowledged Chat") === -1) {
+      console.error("SMOKE FAIL: active menu must keep acknowledged managed chats accessible");
       harness.passed = false;
     }
     if (menuJoined.indexOf("ACTIVE CHATS") === -1) {
@@ -530,7 +534,7 @@ ShellRoot {
       harness.passed = false;
     }
 
-    var titles = ["Implementing active chat history UX", "Failed Unread Chat", "Unread Completed Chat", "Running Background Chat"];
+    var titles = ["Implementing active chat history UX", "Failed Unread Chat", "Unread Completed Chat", "Running Background Chat", "Idle Acknowledged Chat"];
     var lastPosition = -1;
     for (var t = 0; t < titles.length; t++) {
       var position = menuJoined.indexOf(titles[t]);
@@ -542,14 +546,14 @@ ShellRoot {
     }
 
     w.openChat(attnId);
-    // Wrap around backwards: attnId -> runId
+    // Wrap around backwards: attnId -> lastActiveId
     w.cycleActiveChat(-1);
     if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
-    if (w.selectedChatId !== runId) {
-      console.error("SMOKE FAIL: wrap-around backward expected " + runId + ", got " + w.selectedChatId);
+    if (w.selectedChatId !== lastActiveId) {
+      console.error("SMOKE FAIL: wrap-around backward expected " + lastActiveId + ", got " + w.selectedChatId);
       harness.passed = false;
     }
-    // Wrap around forwards: runId -> attnId
+    // Wrap around forwards: lastActiveId -> attnId
     w.cycleActiveChat(1);
     if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
     if (w.selectedChatId !== attnId) {
@@ -570,6 +574,7 @@ ShellRoot {
       var failedId = "env:agent-thread:codex:main:thread-failed";
       var unreadId = "env:agent-thread:codex:main:thread-unread";
       var runId = "env:agent-thread:codex:main:thread-running";
+      var idleAckId = "env:agent-thread:codex:main:thread-idle-ack";
 
       if (harness.issue56Phase === 1) {
         if (!hasFixtureEnv) {
@@ -582,14 +587,14 @@ ShellRoot {
           issue56Timer.restart();
           return;
         }
-        if (!w.activeChats || w.activeChats.length !== 4) {
+        if (!w.activeChats || w.activeChats.length !== 5) {
           harness.issue56Retries += 1;
           if (harness.issue56Retries < 30) {
             issue56Timer.interval = 60;
             issue56Timer.restart();
             return;
           }
-          console.error("SMOKE FAIL: CompanionWidget did not load 4 activeChats from snapshot.json");
+          console.error("SMOKE FAIL: CompanionWidget did not load 5 activeChats from snapshot.json");
           harness.passed = false;
           w.destroy();
           harness.finishSmoke();
@@ -597,7 +602,8 @@ ShellRoot {
         }
         // Check priority order from real snapshot.json
         if (w.activeChats[0].id !== attnId || w.activeChats[1].id !== failedId ||
-            w.activeChats[2].id !== unreadId || w.activeChats[3].id !== runId) {
+            w.activeChats[2].id !== unreadId || w.activeChats[3].id !== runId ||
+            w.activeChats[4].id !== idleAckId) {
           console.error("SMOKE FAIL: activeChats snapshot order incorrect: " + JSON.stringify(w.activeChats.map(function(s) { return s.id; })));
           harness.passed = false;
         }
@@ -879,7 +885,7 @@ ShellRoot {
             return;
           }
 
-          harness.verifyActiveMenuAndCycling(w, tray, attnId, runId, hasFixtureEnv);
+          harness.verifyActiveMenuAndCycling(w, tray, attnId, idleAckId, hasFixtureEnv);
         }
 
         if (harness.issue56Tray) harness.issue56Tray.destroy();
@@ -1003,7 +1009,7 @@ ShellRoot {
         }
 
         // Verify active menu priority order and wrap-around cycling, then run delayed running-chat completion refresh regression
-        harness.verifyActiveMenuAndCycling(w, harness.issue56Tray, attnId, runId, hasFixtureEnv);
+        harness.verifyActiveMenuAndCycling(w, harness.issue56Tray, attnId, idleAckId, hasFixtureEnv);
         w.openChat(runId);
         harness.issue56Phase = 4;
         harness.issue56Retries = 0;
