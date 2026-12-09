@@ -1,13 +1,26 @@
 {
   "repository": "https://github.com/pingdotgg/t3code",
-  "commit": "25bf84ab07f53f141c20239c63e383823a9d5ea0",
+  "commit": "1b1564225e3c7482aa0bfe4ffd46ff75eadbc38f",
   "license": "MIT",
   "licenseFile": "LICENSE",
-  "scope": ["apps/server", "packages/*", "scripts/lib"],
-  "excluded": ["apps/desktop", "apps/web", "apps/mobile", "apps/marketing", "evals", "infra"],
+  "scope": [
+    "apps/server",
+    "packages/*",
+    "scripts/lib"
+  ],
+  "excluded": [
+    "apps/desktop",
+    "apps/web",
+    "apps/mobile",
+    "apps/mobile-nitro",
+    "apps/marketing",
+    "apps/docs",
+    "evals",
+    "infra"
+  ],
   "tomigarchyChanges": [
-    "Headless-only workspace and build entry points; companion workspace package",
-    "Tomigarchy client/OAuth identity and isolated private XDG paths",
-    "Codex-only provider policy until additional authentication routes are validated (ADR-0004)"
+    "Workspace wiring: headless-only workspace scripts, companion workspace package, and @t3tools/web dependency removal",
+    "Tier 1 (functional isolation & primary identity): TOMIGARCHY_* env vars, isolated XDG config/data/state/cache roots, tomigarchy:// deep links, and Tomigarchy OAuth/MCP/Codex/Antigravity client identity",
+    "Tier 2 (branding hygiene): Tomigarchy branding in startup/auth logs, provider status messages, fallback git metadata, and secondary provider clientInfo headers"
   ]
 }

@@ -4,8 +4,8 @@ A native Linux / Omarchy desktop awareness and interactive steering surface (**T
 
 ## Architectural Authority
 
-Follows [ADR-0005](docs/adr/0005-t3code-engine-orchestration-and-omarchy-companion.md), [ADR-0006](docs/adr/0006-claude-code-and-multi-account-management.md), and [ADR-0007](docs/adr/0007-mid-turn-steering-stop-and-tomigarchy-vocabulary.md), superseding ADR-0001, ADR-0002, and ADR-0003, and deepening ADR-0004:
-- **T3 Code Engine (`vendor/t3code/`)**: The authoritative headless orchestrator. Owns thread creation, model execution loops, turn settlement, workspace directory normalization, and runtime request resolution. The vendor seam remains 100% untouched and unpatched.
+Follows [ADR-0005](docs/adr/0005-t3code-engine-orchestration-and-omarchy-companion.md), [ADR-0006](docs/adr/0006-claude-code-and-multi-account-management.md), [ADR-0007](docs/adr/0007-mid-turn-steering-stop-and-tomigarchy-vocabulary.md), [ADR-0008](docs/adr/0008-isolated-verification-sandbox.md), and [ADR-0009](docs/adr/0009-vendor-overlay-and-upstream-refresh.md), superseding ADR-0001, ADR-0002, and ADR-0003, and deepening ADR-0004:
+- **T3 Code Engine (`vendor/t3code/`)**: The authoritative headless orchestrator, tracked strictly from upstream `pingdotgg/t3code` `main` `HEAD`. Owns thread creation, model execution loops, turn settlement, workspace directory normalization, and runtime request resolution. Orchestration, provider execution, and runtime logic remain 100% unmodified from upstream; only the tracked **Vendor Overlay** (workspace wiring, Tier 1 XDG isolation & identity, Tier 2 branding hygiene) is applied via `npm run sync:vendor` (ADR-0009).
 - **Companion Aggregator (`companion/`)**: A reactive headless daemon (`@tomigarchy/companion`). Connects to the T3 engine via Effect RPC / Unix socket, projects live thread states into a unified presentation `snapshot.json`, and routes UI commands (`start`, `prompt`, `stop`, `approve`, `answer`, `resume`, `auth`) back to the engine.
 - **Omarchy Presentation Plugin (`plugin/`)**: Native Quickshell plugin. Renders swappable avatar animations based on aggregate priority (`attention` > `failed` > `unread_outcome` > `running` > `idle`) across dual desktop surfaces (**Docked Tomigarchy** bar widget and **Detached Tomigarchy** floating surface).
 
@@ -38,7 +38,10 @@ _Avoid_: Starter Sentinel, mascot (in UI or spec copy)
 An agent thread whose activity, outcomes, and attention requests the companion tracks.
 
 **Agent Provider**:
-The agent product carrying out work (e.g. Codex or Claude Code), supported behind the unpatched engine seam. A model name or subscription plan is not an agent provider.
+The agent product carrying out work (e.g. Codex, Claude Code, or Antigravity), supported behind the upstream-tracked engine seam. A model name or subscription plan is not an agent provider.
+
+**Vendor Overlay**:
+The tracked, conflict-checked set of non-orchestration edits (`scripts/vendor-overlay/t3code-overlay.mjs`) applied on top of upstream `pingdotgg/t3code` `main` `HEAD` during `npm run sync:vendor`: headless workspace wiring, Tier 1 functional XDG/env/OAuth/deep-link isolation, and Tier 2 branding hygiene. Orchestration and provider runtime logic are never part of the overlay.
 
 **Provider Instance (Account / Profile)**:
 A configured instance of an agent provider with its own identity, credentials, environment, and rate limits (e.g., `claude:work`, `claude:personal`, `codex:default`). Bound to threads at creation.

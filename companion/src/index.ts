@@ -194,6 +194,7 @@ export {
 } from "./avatarBuilder.ts";
 export {
   createDaemonSocketServer,
+  decodeAnswerRequest,
   handleDaemonRequest,
   parseApprovalDecision,
   sendSocketCommand,

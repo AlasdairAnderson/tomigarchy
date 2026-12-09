@@ -174,7 +174,7 @@ function decodeApproveRequest(req: Record<string, unknown>): {
   };
 }
 
-function decodeAnswerRequest(req: Record<string, unknown>): {
+export function decodeAnswerRequest(req: Record<string, unknown>): {
   subjectKey: SubjectKey;
   turnId: string;
   requestId: string;

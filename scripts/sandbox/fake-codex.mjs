@@ -91,7 +91,7 @@ function emitAssistantMessage(threadId, turnId, text) {
   write({
     jsonrpc: "2.0",
     method: "item/started",
-    params: { threadId, turnId, item: { ...item, text: "" } },
+    params: { threadId, turnId, startedAtMs: Date.now(), item: { ...item, text: "" } },
   });
   write({
     jsonrpc: "2.0",
@@ -101,7 +101,7 @@ function emitAssistantMessage(threadId, turnId, text) {
   write({
     jsonrpc: "2.0",
     method: "item/completed",
-    params: { threadId, turnId, item },
+    params: { threadId, turnId, completedAtMs: Date.now(), item },
   });
 }
 
@@ -408,11 +408,12 @@ rl.on("line", (line) => {
   }
 
   if (method === "account/read") {
+    const account = scenario.account ?? { type: "apiKey" };
     write({
       id,
       result: {
-        account: scenario.account ?? { type: "apiKey" },
-        requiresOpenaiAuth: false,
+        account,
+        requiresOpenaiAuth: account.type === "chatgpt",
       },
     });
     return;

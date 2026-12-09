@@ -95,7 +95,11 @@ export function normalizeAnswerMap(
 ): Readonly<Record<string, unknown>> {
   const safeText = text ?? "";
   if (answers && Object.keys(answers).length > 0) {
+    const keys = Object.keys(answers);
     if (questionId && !(questionId in answers) && safeText) {
+      if (keys.length === 1 && keys[0] === "answer") {
+        return { [questionId]: safeText };
+      }
       return { ...answers, [questionId]: safeText };
     }
     return answers;

@@ -430,7 +430,7 @@ export async function startCompanionRuntime(
   const threadsById = new Map<string, OrchestrationV2ThreadShell>();
   const questionsByRequestId = new Map<string, ReadonlyArray<any>>();
   const approvalDetailsByRequestId = new Map<string, PendingApprovalDetails>();
-  const inFlightRequestDetails = new Set<string>();
+  const inFlightRequestDetails = new Map<string, Promise<void>>();
   let epoch = Date.now();
   let lastEngineSequence = 0;
   let adapterSequence = 0;
@@ -522,70 +522,77 @@ export async function startCompanionRuntime(
     if (!isUserInput && !isApproval) return;
     if (isUserInput && questionsByRequestId.has(requestId)) return;
     if (isApproval && approvalDetailsByRequestId.has(requestId)) return;
-    if (inFlightRequestDetails.has(requestId)) return;
-
-    inFlightRequestDetails.add(requestId);
-    try {
-      const projection: any = await Effect.runPromise(
-        rpcClient["orchestration.getThreadProjection"]({ threadId: ThreadId.make(threadId) }),
-      );
-      const thread = threadsById.get(threadId);
-      if (disposed || !thread || thread.pendingRuntimeRequest?.id !== requestId) {
-        return;
-      }
-      const items: any[] = projection?.turnItems ?? [];
-      let updated = false;
-
-      if (isUserInput) {
-        const userInputItem = findLastItem(
-          items,
-          (ti: any) => ti.type === "user_input_request" && ti.requestId === requestId,
-        );
-        if (userInputItem?.questions && userInputItem.questions.length > 0) {
-          questionsByRequestId.set(requestId, userInputItem.questions);
-          updated = true;
-        }
-      } else if (isApproval) {
-        const approvalItem = findLastItem(
-          items,
-          (ti: any) => ti.type === "approval_request" && ti.requestId === requestId,
-        );
-        if (approvalItem) {
-          approvalDetailsByRequestId.set(requestId, {
-            ...(typeof approvalItem.prompt === "string" ? { prompt: approvalItem.prompt } : {}),
-            ...(typeof approvalItem.reason === "string" ? { reason: approvalItem.reason } : {}),
-            ...(typeof approvalItem.appName === "string" ? { appName: approvalItem.appName } : {}),
-            ...(Array.isArray(approvalItem.options) ? { options: approvalItem.options } : {}),
-          });
-          updated = true;
-        }
-      }
-
-      if (updated) {
-        adapterSequence += 1;
-        const mapped = mapThread(thread);
-        if (mapped) {
-          companion.ingestSourceEvent({
-            sourceId: T3_ENGINE_SOURCE_ID,
-            epoch,
-            sequence: adapterSequence,
-            eventId: `request-details-${requestId}-${Date.now()}`,
-            kind: "subject.upsert",
-            subject: mapped,
-          });
-        }
-      }
-    } catch {
-      /* non-fatal fallback */
-    } finally {
-      inFlightRequestDetails.delete(requestId);
+    const existingInFlight = inFlightRequestDetails.get(requestId);
+    if (existingInFlight) {
+      await existingInFlight;
+      return;
     }
+
+    const run = (async () => {
+      try {
+        const projection: any = await Effect.runPromise(
+          rpcClient["orchestration.getThreadProjection"]({ threadId: ThreadId.make(threadId) }),
+        );
+        const thread = threadsById.get(threadId);
+        if (disposed || !thread || thread.pendingRuntimeRequest?.id !== requestId) {
+          return;
+        }
+        const items: any[] = projection?.turnItems ?? [];
+        let updated = false;
+
+        if (isUserInput) {
+          const userInputItem = findLastItem(
+            items,
+            (ti: any) => ti.type === "user_input_request" && ti.requestId === requestId,
+          );
+          if (userInputItem?.questions && userInputItem.questions.length > 0) {
+            questionsByRequestId.set(requestId, userInputItem.questions);
+            updated = true;
+          }
+        } else if (isApproval) {
+          const approvalItem = findLastItem(
+            items,
+            (ti: any) => ti.type === "approval_request" && ti.requestId === requestId,
+          );
+          if (approvalItem) {
+            approvalDetailsByRequestId.set(requestId, {
+              ...(typeof approvalItem.prompt === "string" ? { prompt: approvalItem.prompt } : {}),
+              ...(typeof approvalItem.reason === "string" ? { reason: approvalItem.reason } : {}),
+              ...(typeof approvalItem.appName === "string" ? { appName: approvalItem.appName } : {}),
+              ...(Array.isArray(approvalItem.options) ? { options: approvalItem.options } : {}),
+            });
+            updated = true;
+          }
+        }
+
+        if (updated) {
+          adapterSequence += 1;
+          const mapped = mapThread(thread);
+          if (mapped) {
+            companion.ingestSourceEvent({
+              sourceId: T3_ENGINE_SOURCE_ID,
+              epoch,
+              sequence: adapterSequence,
+              eventId: `request-details-${requestId}-${Date.now()}`,
+              kind: "subject.upsert",
+              subject: mapped,
+            });
+          }
+        }
+      } catch {
+        /* non-fatal fallback */
+      } finally {
+        inFlightRequestDetails.delete(requestId);
+      }
+    })();
+    inFlightRequestDetails.set(requestId, run);
+    await run;
   };
 
   await providerAdmin.refreshProviderStatus();
 
   const handleStreamItem = (item: OrchestrationV2ShellStreamItem) => {
-    if (item.kind === "synchronized") {
+    if (item.kind === "synchronized" || item.kind === "snapshot-required") {
       return;
     }
 
@@ -922,9 +929,7 @@ export async function startCompanionRuntime(
         instanceId: resolvedInstanceId,
         ...(input.model !== undefined ? { requestedModel: input.model } : {}),
       });
-      const runtimeMode: RuntimeMode =
-        input.runtimeMode ??
-        (effectiveProviderId === "claudeAgent" ? "approval-required" : "full-access");
+      const runtimeMode: RuntimeMode = input.runtimeMode ?? "approval-required";
 
       if (input.prompt.trim().length > 0) {
         await Effect.runPromise(
@@ -1057,6 +1062,34 @@ export async function startCompanionRuntime(
 
     answer: async (input) => {
       validatePendingRequestPreconditions(input, "answer");
+      let effectiveQuestionId = input.questionId;
+      let effectiveAnswers = input.answers;
+      const answerKeys = effectiveAnswers ? Object.keys(effectiveAnswers) : [];
+      const isGenericFallbackAnswer =
+        effectiveQuestionId === undefined &&
+        (effectiveAnswers === undefined ||
+          (answerKeys.length === 1 && answerKeys[0] === "answer"));
+      if (isGenericFallbackAnswer) {
+        if (!questionsByRequestId.has(input.requestId)) {
+          await resolvePendingRuntimeRequestDetails(
+            input.subjectKey.nativeId,
+            input.requestId,
+            "user_input",
+          );
+        }
+        const questions = questionsByRequestId.get(input.requestId);
+        const firstQuestionId = questions?.[0]?.id;
+        if (
+          typeof firstQuestionId === "string" &&
+          firstQuestionId.trim() !== "" &&
+          !questions?.some((q) => q?.id === "answer")
+        ) {
+          effectiveQuestionId = firstQuestionId;
+          if (effectiveAnswers !== undefined) {
+            effectiveAnswers = { [firstQuestionId]: effectiveAnswers["answer"] };
+          }
+        }
+      }
       try {
         await Effect.runPromise(
           rpcClient["orchestration.dispatchCommand"]({
@@ -1065,7 +1098,7 @@ export async function startCompanionRuntime(
             threadId: ThreadId.make(input.subjectKey.nativeId),
             requestId: RuntimeRequestId.make(input.requestId),
             decision: "accept",
-            answers: normalizeAnswerMap(input.text, input.questionId, input.answers),
+            answers: normalizeAnswerMap(input.text, effectiveQuestionId, effectiveAnswers),
           }),
         );
       } catch (err: any) {

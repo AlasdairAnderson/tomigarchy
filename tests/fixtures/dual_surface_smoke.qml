@@ -475,6 +475,7 @@ ShellRoot {
     CompanionWidget {
       // Seeded presentation checks must not ingest or dispatch live daemon data.
       function parseSnapshot(rawText) {}
+      function handleSnapshotMissing() {}
       function fetchChatHistory(subjectId, cursor, appendOlder) {}
       function dispatchCli(actionArgs) {}
       function runCliJson(tag, args, onDone) {
