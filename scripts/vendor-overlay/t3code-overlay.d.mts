@@ -10,6 +10,14 @@ export interface OverlayReplacement {
   readonly count?: number;
 }
 
+export interface StructuralOverlayTarget {
+  readonly tier: "workspace" | "tier1" | "tier2";
+  readonly file: string;
+  readonly description: string;
+}
+
+export declare const STRUCTURAL_OVERLAY_TARGETS: readonly StructuralOverlayTarget[];
+
 export interface TextOverlayRule {
   readonly tier: "workspace" | "tier1" | "tier2";
   readonly file: string;

@@ -1083,12 +1083,38 @@ export default defineConfig({
   fs.writeFileSync(vitePath, content, "utf8");
 }
 
-export function applyVendorOverlay(targetDir) {
-  rewriteRootPackageJson(targetDir);
-  rewriteWorkspaceYaml(targetDir);
-  writeHeadlessViteConfig(targetDir);
+const STRUCTURAL_OVERLAY_RULES = [
+  {
+    tier: "workspace",
+    file: "package.json",
+    description: "Rewrite root package.json for headless workspace scripts and devDependencies",
+    apply: rewriteRootPackageJson,
+  },
+  {
+    tier: "workspace",
+    file: "pnpm-workspace.yaml",
+    description: "Replace monorepo packages list with headless scope + ../../companion",
+    apply: rewriteWorkspaceYaml,
+  },
+  {
+    tier: "workspace",
+    file: "vite.config.ts",
+    description: "Write headless vite.config.ts test workspace configuration",
+    apply: writeHeadlessViteConfig,
+  },
+];
 
-  let appliedCount = 3;
+export const STRUCTURAL_OVERLAY_TARGETS = STRUCTURAL_OVERLAY_RULES.map(
+  ({ tier, file, description }) => ({ tier, file, description }),
+);
+
+export function applyVendorOverlay(targetDir) {
+  let appliedCount = 0;
+  for (const structuralRule of STRUCTURAL_OVERLAY_RULES) {
+    structuralRule.apply(targetDir);
+    appliedCount += 1;
+  }
+
   for (const rule of TEXT_OVERLAY_RULES) {
     const absPath = path.join(targetDir, rule.file);
     if (!fs.existsSync(absPath)) {
