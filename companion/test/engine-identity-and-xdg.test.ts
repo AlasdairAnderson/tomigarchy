@@ -8,6 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
+import { buildPairingAppLink } from "@t3tools/shared/remote";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -212,6 +213,9 @@ describe("Headless engine identity and isolated XDG paths", () => {
     expect(providerAuthReturnUrl("tomigarchy://app/settings")).toBe("tomigarchy://app/settings");
     expect(providerAuthReturnUrl("t3code://app/settings")).toBeUndefined();
     expect(providerAuthReturnUrl("https://app.t3.codes/settings")).toBeUndefined();
+    expect(buildPairingAppLink("http://127.0.0.1:3773/pair?token=abc")).toMatch(
+      /^tomigarchy:\/\/pair\?/,
+    );
 
     const callbackHtml = codexAuthCallbackPage(true, "tomigarchy://app/settings", "nonce-123");
     expect(callbackHtml).toContain("Tomigarchy");

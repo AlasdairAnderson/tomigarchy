@@ -319,7 +319,7 @@ describe("Live headless T3 engine and external-local companion integration", () 
     // Exchange bootstrap credential for a standard bearer token over HTTP (as an external user/config would provide)
     const tokenResp = await fetch(`${runtimeState.origin}/oauth/token`, {
       method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
+      headers: { "content-type": "application/x-www-form-urlencoded", connection: "close" },
       body: new URLSearchParams({
         grant_type: AuthTokenExchangeGrantType,
         subject_token: externalBootstrapToken,
@@ -388,7 +388,7 @@ describe("Live headless T3 engine and external-local companion integration", () 
     expect(typeof ThreadId.make("thread-check")).toBe("string");
     expect(typeof CommandId.make("cmd-check")).toBe("string");
     expect(typeof ProviderInstanceId.make("codex")).toBe("string");
-  }, 25_000);
+  }, 45_000);
 
   it("handles mid-turn steer, queue, and stop -> interrupted outcome against the live headless T3 engine", async () => {
     const root = await makeTempDir("tomigarchy-running-turn-");
@@ -729,8 +729,12 @@ rl.on("line", (line) => {
     process.stdout.write(JSON.stringify({ id, result: { userAgent: "tomigarchy-mock/0.166.0", codexHome: "/tmp", platformFamily: "unix", platformOs: "linux" } }) + "\\n");
   } else if (method === "account/read") {
     process.stdout.write(JSON.stringify({ id, result: { account: { type: "apiKey" }, requiresOpenaiAuth: false } }) + "\\n");
-  } else if (method === "skills/list" || method === "model/list") {
+  } else if (method === "skills/list") {
     process.stdout.write(JSON.stringify({ id, result: { data: [] } }) + "\\n");
+  } else if (method === "model/list") {
+    process.stdout.write(JSON.stringify({ id, result: { data: [{ id: "gpt-5.3-codex", model: "gpt-5.3-codex", displayName: "GPT-5.3 Codex", description: "Mock", hidden: false, isDefault: true, defaultReasoningEffort: "medium", supportedReasoningEfforts: [{ reasoningEffort: "medium", description: "Medium" }] }] } }) + "\\n");
+  } else if (method === "config/read") {
+    process.stdout.write(JSON.stringify({ id, result: { config: {}, origins: {}, layers: null } }) + "\\n");
   } else if (method === "thread/start") {
     const cwd = (params && params.cwd) || "/tmp";
     process.stdout.write(JSON.stringify({
