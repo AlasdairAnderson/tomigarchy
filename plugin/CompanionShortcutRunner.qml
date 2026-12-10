@@ -27,7 +27,7 @@ Item {
       open_file_manager: "Opened file manager",
       open_diff: "Opened diff",
       copy_workspace_path: "Copied workspace path",
-      copy_chat_id: "Copied chat ID"
+      copy_chat_id: "Copied session ID"
     }
     return Object.prototype.hasOwnProperty.call(labels, actionId) ? labels[actionId] : "Launched shortcut"
   }
@@ -39,7 +39,7 @@ Item {
       open_file_manager: "Could not open file manager",
       open_diff: "Could not open diff",
       copy_workspace_path: "Could not copy workspace path",
-      copy_chat_id: "Could not copy chat ID"
+      copy_chat_id: "Could not copy session ID"
     }
     return Object.prototype.hasOwnProperty.call(labels, actionId) ? labels[actionId] : "Shortcut failed"
   }

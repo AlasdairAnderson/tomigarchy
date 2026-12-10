@@ -29,6 +29,7 @@ Item {
   }
 
   signal closed()
+  signal settled(string subjectId)
 
   visible: root.open && root.subject !== null
   z: 100
@@ -63,7 +64,11 @@ Item {
     }
     if (actionId === "settle") {
       if (root.controller && typeof root.controller.settleSubject === "function") {
-        root.controller.settleSubject(sid)
+        root.controller.settleSubject(sid, function(ok) {
+          if (ok) {
+            root.settled(sid)
+          }
+        })
       }
       root.closeMenu()
       return

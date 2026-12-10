@@ -162,7 +162,7 @@ Item {
     width: parent.width
     spacing: Commons.Style.space(8)
 
-    // ---------------------------------- Compact Operational Header (Option C)
+    // ---------------------------------- Compact Operational Header
     Column {
       id: compactHeader
       objectName: "compactHeader"
@@ -314,7 +314,7 @@ Item {
       onCloseDrawerRequested: root.setNewThreadDrawerOpen(false)
     }
 
-    // ---------------------------------- Row 2: Search Bar + Filter Popover Trigger (Option C)
+    // ---------------------------------- Row 2: Search Bar + Filter Popover Trigger
     Column {
       id: chatFilterBar
       objectName: "chatFilterBar"

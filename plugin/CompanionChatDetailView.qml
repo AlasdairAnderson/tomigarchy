@@ -1651,6 +1651,7 @@ FocusScope {
       hasDiffCommand: root.hasDiffCommand
       engineConnected: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
       uiFont: root.uiFont
+      onSettled: root.goBack()
     }
   }
 }

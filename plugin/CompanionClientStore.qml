@@ -991,8 +991,8 @@ QtObject {
       tag: "start",
       args: args,
       label: "Launching...",
-      fallbackError: "Could not start chat",
-      successToast: "Started new chat"
+      fallbackError: "Could not start session",
+      successToast: "Started new session"
     })
   }
 

@@ -899,6 +899,17 @@ export async function startCompanionRuntime(
     return thread;
   };
 
+  const dispatchUnsettle = async (threadId: string) => {
+    await Effect.runPromise(
+      rpcClient["orchestration.dispatchCommand"]({
+        type: "thread.unsettle",
+        commandId: CommandId.make(NodeCrypto.randomUUID()),
+        threadId: ThreadId.make(threadId),
+        reason: "user",
+      }),
+    );
+  };
+
   const unregisterHandlers = companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
     start: async (input) => {
       const { resolvedInstanceId, instanceId, effectiveProviderId } =
@@ -1001,14 +1012,7 @@ export async function startCompanionRuntime(
 
       try {
         if (thread.settledOverride === "settled") {
-          await Effect.runPromise(
-            rpcClient["orchestration.dispatchCommand"]({
-              type: "thread.unsettle",
-              commandId: CommandId.make(NodeCrypto.randomUUID()),
-              threadId: ThreadId.make(subjectKey.nativeId),
-              reason: "user",
-            }),
-          );
+          await dispatchUnsettle(subjectKey.nativeId);
         }
         await Effect.runPromise(
           rpcClient["orchestration.dispatchCommand"]({
@@ -1071,14 +1075,7 @@ export async function startCompanionRuntime(
     unsettle: async (subjectKey) => {
       requireManagedThread(subjectKey);
       try {
-        await Effect.runPromise(
-          rpcClient["orchestration.dispatchCommand"]({
-            type: "thread.unsettle",
-            commandId: CommandId.make(NodeCrypto.randomUUID()),
-            threadId: ThreadId.make(subjectKey.nativeId),
-            reason: "user",
-          }),
-        );
+        await dispatchUnsettle(subjectKey.nativeId);
       } catch (err: any) {
         throw new CompanionCommandError(
           "capability_unavailable",
@@ -1160,14 +1157,7 @@ export async function startCompanionRuntime(
       const thread = requireManagedThread(input.subjectKey);
       try {
         if (thread.settledOverride === "settled") {
-          await Effect.runPromise(
-            rpcClient["orchestration.dispatchCommand"]({
-              type: "thread.unsettle",
-              commandId: CommandId.make(NodeCrypto.randomUUID()),
-              threadId: ThreadId.make(input.subjectKey.nativeId),
-              reason: "user",
-            }),
-          );
+          await dispatchUnsettle(input.subjectKey.nativeId);
         }
         await Effect.runPromise(
           rpcClient["orchestration.dispatchCommand"]({
