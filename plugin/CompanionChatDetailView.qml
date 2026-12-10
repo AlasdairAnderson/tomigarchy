@@ -764,7 +764,7 @@ FocusScope {
   }
 
   function submitPrompt(subjectId, text, deliveryMode) {
-    if (!Helpers.hasCapability(root.selectedSubject, "prompt") && Helpers.hasCapability(root.selectedSubject, "resume")) {
+    if (singleChatView.composeViaResume) {
       if (controller && typeof controller.resumeSubject === "function") {
         controller.resumeSubject(subjectId, text)
       }
@@ -908,20 +908,16 @@ FocusScope {
     property bool isHistoric: Helpers.isHistoricSession(root.selectedSubject)
     property bool hasPrompt: Helpers.hasCapability(root.selectedSubject, "prompt")
     property bool canCompose: hasPrompt || hasResume
+    readonly property bool composeViaResume: !hasPrompt && hasResume
+    readonly property string composerActionKey: composeViaResume ? "resume" : "prompt"
     property bool isRunning: Boolean(root.selectedSubject && root.selectedSubject.execution === "running")
     readonly property var stopPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "stop")
     readonly property var settlePending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "settle")
     readonly property var restorePending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "unsettle")
       || Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "resume")
     readonly property var diffPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "open-diff")
-    readonly property var promptPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "prompt")
-      || (!singleChatView.hasPrompt && singleChatView.hasResume
-        ? Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "resume")
-        : null)
-    readonly property string composerErrorText: Helpers.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, "prompt")
-      || (!singleChatView.hasPrompt && singleChatView.hasResume
-        ? Helpers.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, "resume")
-        : "")
+    readonly property var promptPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, singleChatView.composerActionKey)
+    readonly property string composerErrorText: Helpers.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, singleChatView.composerActionKey)
 
     Row {
       id: surfaceActions
@@ -1542,10 +1538,7 @@ FocusScope {
               if (!syncingDraft && root.effectiveSelectedChatId !== "") {
                 root.setDraft(root.effectiveSelectedChatId, text)
                 if (root.controller && typeof root.controller.clearInlineError === "function") {
-                  root.controller.clearInlineError(root.effectiveSelectedChatId, "prompt")
-                  if (!singleChatView.hasPrompt && singleChatView.hasResume) {
-                    root.controller.clearInlineError(root.effectiveSelectedChatId, "resume")
-                  }
+                  root.controller.clearInlineError(root.effectiveSelectedChatId, singleChatView.composerActionKey)
                 }
               }
             }
