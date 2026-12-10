@@ -504,8 +504,8 @@ ShellRoot {
         labels.push(approvalBubble.choices[ci].label);
         ids.push(approvalBubble.choices[ci].id);
       }
-      if (JSON.stringify(labels) !== JSON.stringify(["Approve", "Decline", "Open chat"])) {
-        fail("Approval bubble choices must be strictly [Approve, Decline, Open chat], got " + JSON.stringify(labels));
+      if (JSON.stringify(labels) !== JSON.stringify(["Approve", "Decline", "Open session"])) {
+        fail("Approval bubble choices must be strictly [Approve, Decline, Open session], got " + JSON.stringify(labels));
       }
       if (ids.indexOf("acceptForSession") !== -1) {
         fail("Approval bubble must NEVER include acceptForSession");
@@ -520,8 +520,8 @@ ShellRoot {
       for (var qi = 0; qi < questionBubble.choices.length; qi++) {
         qLabels.push(questionBubble.choices[qi].label);
       }
-      if (JSON.stringify(qLabels) !== JSON.stringify(["Staging", "Production", "Open chat"])) {
-        fail("Question bubble with 2 options must render [Staging, Production, Open chat], got " + JSON.stringify(qLabels));
+      if (JSON.stringify(qLabels) !== JSON.stringify(["Staging", "Production", "Open session"])) {
+        fail("Question bubble with 2 options must render [Staging, Production, Open session], got " + JSON.stringify(qLabels));
       }
     }
 

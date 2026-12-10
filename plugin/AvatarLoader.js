@@ -434,13 +434,23 @@ function hasLiveAttention(subject) {
   return false;
 }
 
-function isHistoricalChat(subject) {
-  return Boolean(subject && typeof subject === "object" && subject.coverage === "historical");
+function isHistoricSession(subject) {
+  return Boolean(
+    subject &&
+    typeof subject === "object" &&
+    (subject.coverage === "historical" || subject.settled === true)
+  );
+}
+
+function hasCapability(subject, cap) {
+  if (!subject || typeof subject !== "object" || !cap) return false;
+  var caps = toList(subject.capabilities);
+  return caps.indexOf(cap) !== -1;
 }
 
 function isActiveChat(subject) {
   if (!subject || typeof subject !== "object") return false;
-  return !isHistoricalChat(subject);
+  return !isHistoricSession(subject);
 }
 
 var URGENCY_TIER_RANK = {
@@ -448,10 +458,12 @@ var URGENCY_TIER_RANK = {
   failed: 1,
   unread_outcome: 2,
   running: 3,
-  idle: 4
+  idle: 4,
+  historic: 5
 };
 
 function chatUrgencyTier(subject) {
+  if (isHistoricSession(subject)) return "historic";
   if (hasLiveAttention(subject)) return "attention";
   if (subject && subject.unreadOutcome && subject.unreadOutcome.unread === true) {
     return subject.unreadOutcome.result === "failed" ? "failed" : "unread_outcome";
@@ -463,6 +475,40 @@ function chatUrgencyTier(subject) {
 function chatPriorityRank(subject) {
   var tier = chatUrgencyTier(subject);
   return Object.prototype.hasOwnProperty.call(URGENCY_TIER_RANK, tier) ? URGENCY_TIER_RANK[tier] : 4;
+}
+
+function historicSortTimestamp(subject) {
+  if (!subject || typeof subject !== "object") return 0;
+  var raw = subject.settledAt || subject.observedAt || "";
+  if (!raw) return 0;
+  var parsed = Date.parse(raw);
+  return isFinite(parsed) ? parsed : 0;
+}
+
+function sortHistoricSessions(subjects) {
+  if (!Array.isArray(subjects) || subjects.length === 0) return [];
+  var copy = subjects.slice();
+  copy.sort(function(a, b) {
+    var ta = historicSortTimestamp(a);
+    var tb = historicSortTimestamp(b);
+    if (tb !== ta) return tb - ta;
+    var titleA = String((a && a.title) || "");
+    var titleB = String((b && b.title) || "");
+    var cmp = titleA.localeCompare(titleB);
+    if (cmp !== 0) return cmp;
+    return String((a && a.id) || "").localeCompare(String((b && b.id) || ""));
+  });
+  return copy;
+}
+
+function restoreActionForSubject(subject) {
+  if (hasCapability(subject, "unsettle")) return "unsettle";
+  if (hasCapability(subject, "resume")) return "resume";
+  return "";
+}
+
+function canRestoreSubject(subject) {
+  return restoreActionForSubject(subject) !== "";
 }
 
 function sortActiveChats(subjects) {
@@ -482,6 +528,20 @@ function sortActiveChats(subjects) {
   return out;
 }
 
+function sortSessions(subjects) {
+  if (!Array.isArray(subjects)) return [];
+  var active = [];
+  var historic = [];
+  for (var i = 0; i < subjects.length; i++) {
+    if (isHistoricSession(subjects[i])) {
+      historic.push(subjects[i]);
+    } else {
+      active.push(subjects[i]);
+    }
+  }
+  return sortActiveChats(active).concat(sortHistoricSessions(historic));
+}
+
 function getActiveChats(snapshot) {
   if (!snapshot || !Array.isArray(snapshot.subjects)) return [];
   var active = [];
@@ -491,6 +551,25 @@ function getActiveChats(snapshot) {
     }
   }
   return sortActiveChats(active);
+}
+
+function getHistoricSessions(snapshot) {
+  if (!snapshot || !Array.isArray(snapshot.subjects)) return [];
+  var historic = [];
+  for (var i = 0; i < snapshot.subjects.length; i++) {
+    if (isHistoricSession(snapshot.subjects[i])) {
+      historic.push(snapshot.subjects[i]);
+    }
+  }
+  return sortHistoricSessions(historic);
+}
+
+function getSessionsByFilter(snapshot, filterMode) {
+  if (!snapshot || !Array.isArray(snapshot.subjects)) return [];
+  var mode = filterMode === "historic" || filterMode === "all" ? filterMode : "active";
+  if (mode === "historic") return getHistoricSessions(snapshot);
+  if (mode === "all") return sortSessions(snapshot.subjects);
+  return getActiveChats(snapshot);
 }
 
 function mergeHistoryEntries(existing, incoming, prependOlder, preserveDisjointOlder) {

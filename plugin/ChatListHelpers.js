@@ -8,7 +8,8 @@ var URGENCY_TIER_LABELS = {
   failed: "Failed",
   unread_outcome: "Unread",
   running: "Running",
-  idle: "Idle"
+  idle: "Idle",
+  historic: "Historic"
 };
 
 function urgencyTierLabel(tier) {
@@ -17,20 +18,20 @@ function urgencyTierLabel(tier) {
     : "Running";
 }
 
+function sessionFilterLabel(filterMode) {
+  if (filterMode === "historic") return "Historic";
+  if (filterMode === "all") return "All";
+  return "Active";
+}
+
 function isChatCardExpanded(subject) {
+  if (Helpers.isHistoricSession(subject)) return false;
   var tier = Helpers.chatUrgencyTier(subject);
   return tier === "attention" || tier === "failed" || tier === "unread_outcome";
 }
 
-function shouldShowChatFilterBar(totalActiveCount, forcedOpen, searchQuery) {
-  if (typeof totalActiveCount === "number" && totalActiveCount > 3) return true;
-  if (forcedOpen === true) return true;
-  if (typeof searchQuery === "string" && searchQuery.trim().length > 0) return true;
-  return false;
-}
-
-function filterActiveChats(chats, query) {
-  var list = Helpers.toList(chats);
+function filterSessions(sessions, query) {
+  var list = Helpers.toList(sessions);
   var q = typeof query === "string" ? query.trim().toLowerCase() : "";
   if (q === "") return list.slice();
   var out = [];
@@ -57,8 +58,8 @@ function filterActiveChats(chats, query) {
   return out;
 }
 
-function groupActiveChats(chats, groupMode) {
-  var list = Helpers.sortActiveChats(Helpers.toList(chats));
+function groupSessions(sessions, groupMode) {
+  var list = Helpers.sortSessions(Helpers.toList(sessions));
   if (groupMode !== "workspace") {
     return list.length > 0
       ? [{ key: "__flat__", label: "", showHeader: false, subjects: list }]
@@ -107,13 +108,15 @@ function buildChatMenuActions(subject, options) {
     opts.engineConnected !== false
   );
   var canStop = Boolean(subject && caps.indexOf("stop") !== -1);
-  var canResume = Boolean(subject && caps.indexOf("resume") !== -1);
+  var canSettle = Boolean(subject && caps.indexOf("settle") !== -1);
+  var restoreAction = Helpers.restoreActionForSubject(subject);
   var hasDiff = opts.hasDiffCommand === true;
 
   var lifecycle = [
-    { id: "fork", label: "Fork Chat to Account…", visible: canFork, destructive: false, hasSubmenu: true },
-    { id: "stop", label: "Stop", visible: canStop, destructive: true, hasSubmenu: false },
-    { id: "resume", label: "Resume", visible: canResume, destructive: false, hasSubmenu: false }
+    { id: "settle", label: "Archive", visible: canSettle, destructive: false, hasSubmenu: false },
+    { id: restoreAction || "resume", label: "Restore", visible: restoreAction !== "", destructive: false, hasSubmenu: false },
+    { id: "fork", label: "Fork Session to Account…", visible: canFork, destructive: false, hasSubmenu: true },
+    { id: "stop", label: "Stop", visible: canStop, destructive: true, hasSubmenu: false }
   ];
 
   var shortcuts = [
@@ -122,7 +125,7 @@ function buildChatMenuActions(subject, options) {
     { id: "open_file_manager", label: "Open in File Manager", visible: true },
     { id: "open_diff", label: "Open Diff", visible: hasDiff },
     { id: "copy_workspace_path", label: "Copy Workspace Path", visible: true },
-    { id: "copy_chat_id", label: "Copy Chat ID", visible: true }
+    { id: "copy_chat_id", label: "Copy Session ID", visible: true }
   ];
 
   var providers = Helpers.toList(opts.providers);

@@ -17,8 +17,9 @@ Item {
   readonly property bool newThreadDrawerOpen: Boolean(root.controller && root.controller.newThreadDrawerOpen)
   property real conversationHeight: Commons.Style.space(500)
 
-  // Issue #67: Search, filter & grouping state
-  property bool searchBarForcedOpen: false
+  // Issue #67 / #126: Search, filter & grouping state
+  property string sessionFilter: "active" // "active" | "historic" | "all"
+  property bool filterPopoverOpen: false
   property string searchQuery: ""
   property string groupMode: "priority" // "priority" | "workspace"
 
@@ -28,14 +29,10 @@ Item {
     }
   }
 
-  readonly property var subjectsList: Helpers.getActiveChats(root.snapshot)
-  readonly property var filteredSubjects: ChatHelpers.filterActiveChats(root.subjectsList, root.searchQuery)
-  readonly property var groupedSubjects: ChatHelpers.groupActiveChats(root.filteredSubjects, root.groupMode)
-  readonly property bool searchBarVisible: ChatHelpers.shouldShowChatFilterBar(
-    root.subjectsList.length,
-    root.searchBarForcedOpen,
-    root.searchQuery
-  )
+  readonly property var subjectsList: Helpers.getSessionsByFilter(root.snapshot, root.sessionFilter)
+  readonly property var filteredSubjects: ChatHelpers.filterSessions(root.subjectsList, root.searchQuery)
+  readonly property var groupedSubjects: ChatHelpers.groupSessions(root.filteredSubjects, root.groupMode)
+  readonly property bool hasNonDefaultFilter: root.sessionFilter !== "active" || root.groupMode !== "priority"
   readonly property bool hasDiffCommand: root.controller ? Boolean(root.controller.hasDiffCommand) : false
 
   readonly property var selectedSubject: Helpers.findSubjectById(root.subjectsList, root.selectedSubjectId)
@@ -66,21 +63,40 @@ Item {
   signal clearSelectedSubjectRequested()
   signal closeRequested()
 
-  function toggleSearchBar() {
-    if (root.searchBarVisible && root.searchQuery.trim() === "" && root.subjectsList.length <= 3) {
-      root.searchBarForcedOpen = false
-    } else {
-      root.searchBarForcedOpen = true
-      chatSearchInput.focusInput()
+  function setSessionFilter(mode) {
+    root.sessionFilter = (mode === "historic" || mode === "all") ? mode : "active"
+  }
+
+  property real filterMenuY: Commons.Style.space(62)
+
+  function toggleFilterPopover() {
+    if (!root.filterPopoverOpen && filterPopoverBtn) {
+      var mapped = filterPopoverBtn.mapToItem(root, 0, filterPopoverBtn.height)
+      if (mapped && typeof mapped.y === "number") {
+        root.filterMenuY = mapped.y + Commons.Style.space(8)
+      }
     }
+    root.filterPopoverOpen = !root.filterPopoverOpen
+  }
+
+  function closeFilterPopover() {
+    root.filterPopoverOpen = false
   }
 
   function setGroupMode(mode) {
     root.groupMode = (mode === "workspace") ? "workspace" : "priority"
   }
 
+  function restoreHistoricSession(subj) {
+    if (!subj || !root.controller) return
+    if (typeof root.controller.restoreSubject === "function") {
+      root.controller.restoreSubject(subj)
+    }
+  }
+
   function openChatMenu(subj, anchorItem) {
     if (!subj) return
+    root.filterPopoverOpen = false
     var yPos = Commons.Style.space(32)
     if (anchorItem) {
       var mapped = anchorItem.mapToItem(root, 0, anchorItem.height)
@@ -101,12 +117,15 @@ Item {
       chatActionMenu.closeMenu()
       return true
     }
+    if (key === Qt.Key_Escape && root.filterPopoverOpen) {
+      root.filterPopoverOpen = false
+      return true
+    }
     if (root.newThreadDrawerOpen || chatSearchInput.inputActiveFocus) {
       return false
     }
     var hasCtrlOrAlt = (modifiers & (Qt.ControlModifier | Qt.AltModifier)) !== 0
     if (!hasCtrlOrAlt && key === Qt.Key_Slash) {
-      root.searchBarForcedOpen = true
       chatSearchInput.focusInput()
       return true
     }
@@ -115,7 +134,11 @@ Item {
 
   implicitHeight: root.inConversationView
     ? root.conversationHeight
-    : Math.max(listCol.implicitHeight, chatActionMenu.open ? Commons.Style.space(320) : 0)
+    : Math.max(
+        listCol.implicitHeight,
+        chatActionMenu.open ? Commons.Style.space(320) : 0,
+        root.filterPopoverOpen ? (root.filterMenuY + filterPopover.implicitHeight + Commons.Style.space(8)) : 0
+      )
 
   // =========================================================================
   // Single-Chat Conversation View (Drill-Down on Docked & Detached)
@@ -150,25 +173,16 @@ Item {
       width: parent.width
       spacing: Commons.Style.space(6)
 
+      // Detached-only top window chrome strip so SESSIONS + New Session stays clean & single-row
       Row {
-        id: compactTitleRow
+        id: detachedChromeRow
+        objectName: "detachedChromeRow"
+        visible: root.detached
         width: parent.width
         spacing: Commons.Style.space(6)
 
-        Text {
-          id: activeChatsHeading
-          text: "ACTIVE CHATS"
-          color: Commons.Color.muted
-          font.family: root.uiFont
-          font.pixelSize: Commons.Style.font.caption
-          font.bold: true
-          anchors.verticalCenter: parent.verticalCenter
-        }
-
-        // Compact Connection Badge when Detached (Docked displays it in Hero)
         CompanionConnectionBadge {
           id: detachedConnBadge
-          visible: root.detached
           anchors.verticalCenter: parent.verticalCenter
           connected: root.engineConnected
           uiFont: root.uiFont
@@ -178,17 +192,16 @@ Item {
           width: Math.max(
             0,
             parent.width
-              - activeChatsHeading.implicitWidth
-              - (root.detached ? (detachedConnBadge.width + Commons.Style.space(6)) : 0)
+              - detachedConnBadge.width
               - (detachedSettingsIssueBadge.visible ? (detachedSettingsIssueBadge.width + Commons.Style.space(6)) : 0)
-              - (root.detached ? (detachedSurfaceToggleBtn.width + Commons.Style.space(6)) : 0)
-              - (root.detached ? (detachedCloseBtn.width + Commons.Style.space(6)) : 0)
-              - Commons.Style.space(6)
+              - (screenSwitchBtn.visible ? (screenSwitchBtn.width + Commons.Style.space(6)) : 0)
+              - detachedSurfaceToggleBtn.width
+              - detachedCloseBtn.width
+              - Commons.Style.space(18)
           )
           height: 1
         }
 
-        // Compact Settings Issue-Count Badge (Detached only, when providers have issues)
         CompanionProviderIssueBadge {
           id: detachedSettingsIssueBadge
           objectName: "detachedSettingsIssueBadge"
@@ -196,7 +209,7 @@ Item {
           visible: root.detached && root.providerIssueCount > 0
           anchors.verticalCenter: parent.verticalCenter
           count: root.providerIssueCount
-          prefix: "⚙ ⚠ "
+          prefix: "\uf013 ⚠ "
           clickable: true
           filled: false
           badgeHeight: Commons.Style.space(18)
@@ -204,11 +217,31 @@ Item {
           onClicked: root.openSettingsRequested()
         }
 
-        // Surface Dock Toggle (Detached only; Docked displays it in Hero Header)
+        CompanionButton {
+          id: screenSwitchBtn
+          objectName: "detachedScreenSwitchButton"
+          visible: root.detached && Quickshell.screens && Quickshell.screens.length > 1
+          anchors.verticalCenter: parent.verticalCenter
+          text: "Screen: " + (root.controller && root.controller.petScreen && root.controller.petScreen.name ? root.controller.petScreen.name : "Display")
+          variant: "subtle"
+          bold: false
+          compact: true
+          elideMode: Text.ElideRight
+          buttonHeight: Commons.Style.space(20)
+          horizontalPadding: Commons.Style.space(8)
+          buttonRadius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
+          width: Math.min(Commons.Style.space(110), implicitWidth)
+          uiFont: root.uiFont
+          onClicked: {
+            if (root.controller && typeof root.controller.cyclePetScreen === "function") {
+              root.controller.cyclePetScreen()
+            }
+          }
+        }
+
         CompanionSurfaceToggleButton {
           id: detachedSurfaceToggleBtn
           objectName: "detachedSurfaceToggleButton"
-          visible: root.detached
           anchors.verticalCenter: parent.verticalCenter
           controller: root.controller
           detached: root.detached
@@ -216,28 +249,48 @@ Item {
           uiFont: root.uiFont
         }
 
-        // Close Overlay button (Detached only)
         CompanionCloseButton {
           id: detachedCloseBtn
-          visible: root.detached
           anchors.verticalCenter: parent.verticalCenter
           uiFont: root.uiFont
           onCloseRequested: root.closeRequested()
         }
       }
 
-      Flow {
-        id: headerActionsRow
+      // Row 1: Inline SESSIONS heading + + New Session CTA (consistent on Docked & Detached)
+      Row {
+        id: compactTitleRow
         objectName: "compactHeaderActions"
         width: parent.width
         spacing: Commons.Style.space(6)
 
-        // + New Chat Launcher
+        Text {
+          id: activeChatsHeading
+          text: "SESSIONS"
+          color: Commons.Color.muted
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.caption
+          font.bold: true
+          anchors.verticalCenter: parent.verticalCenter
+        }
+
+        Item {
+          width: Math.max(
+            0,
+            parent.width
+              - activeChatsHeading.implicitWidth
+              - newChatBtn.width
+              - Commons.Style.space(12)
+          )
+          height: 1
+        }
+
         CompanionButton {
           id: newChatBtn
           objectName: "newChatButton"
           mouseAreaObjectName: "newChatMouseArea"
-          text: root.newThreadDrawerOpen ? "Hide" : "+ New Chat"
+          anchors.verticalCenter: parent.verticalCenter
+          text: root.newThreadDrawerOpen ? "Hide" : "+ New Session"
           variant: "subtle"
           active: root.newThreadDrawerOpen
           compact: true
@@ -246,51 +299,15 @@ Item {
           buttonRadius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
           width: Math.min(parent.width, implicitWidth)
           uiFont: root.uiFont
-          onClicked: root.setNewThreadDrawerOpen(!root.newThreadDrawerOpen)
-        }
-
-        // Search / Filter Toggle Button (also triggered by '/')
-        CompanionButton {
-          id: searchToggleBtn
-          objectName: "chatSearchToggleButton"
-          mouseAreaObjectName: "chatSearchToggleMouseArea"
-          text: "Filter /"
-          variant: "subtle"
-          active: root.searchBarVisible
-          bold: root.searchBarVisible
-          compact: true
-          buttonHeight: Commons.Style.space(22)
-          horizontalPadding: Commons.Style.space(12)
-          buttonRadius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
-          uiFont: root.uiFont
-          onClicked: root.toggleSearchBar()
-        }
-
-        // Multi-monitor Screen Switcher (Detached only, multi-monitor)
-        CompanionButton {
-          id: screenSwitchBtn
-          objectName: "detachedScreenSwitchButton"
-          visible: root.detached && Quickshell.screens && Quickshell.screens.length > 1
-          text: "Screen: " + (root.controller && root.controller.petScreen && root.controller.petScreen.name ? root.controller.petScreen.name : "Display")
-          variant: "subtle"
-          bold: false
-          compact: true
-          elideMode: Text.ElideRight
-          buttonHeight: Commons.Style.space(22)
-          horizontalPadding: Commons.Style.space(12)
-          buttonRadius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
-          width: Math.min(parent.width, implicitWidth)
-          uiFont: root.uiFont
           onClicked: {
-            if (root.controller && typeof root.controller.cyclePetScreen === "function") {
-              root.controller.cyclePetScreen()
-            }
+            root.filterPopoverOpen = false
+            root.setNewThreadDrawerOpen(!root.newThreadDrawerOpen)
           }
         }
       }
     }
 
-    // ---------------------------------- + New Chat Composer & Historical Resume Drawer
+    // ---------------------------------- + New Session Composer Drawer
     CompanionNewChatDrawer {
       id: newThreadDrawer
       width: parent.width
@@ -299,14 +316,12 @@ Item {
       uiFont: root.uiFont
       open: root.newThreadDrawerOpen
       onCloseDrawerRequested: root.setNewThreadDrawerOpen(false)
-      onChatResumed: function(subjectId) { root.selectSubjectRequested(subjectId) }
     }
 
-    // ---------------------------------- Search, Filter & Grouping Bar
+    // ---------------------------------- Row 2: Search Bar + Filter Popover Trigger
     Column {
       id: chatFilterBar
       objectName: "chatFilterBar"
-      visible: root.searchBarVisible
       width: parent.width
       spacing: Commons.Style.space(6)
 
@@ -317,9 +332,15 @@ Item {
         CompanionTextInput {
           id: chatSearchInput
           objectName: "chatSearchInput"
-          width: parent.width - (clearFilterBtn.visible ? (clearFilterBtn.width + Commons.Style.space(6)) : 0)
+          width: Math.max(
+            Commons.Style.space(80),
+            parent.width
+              - (clearFilterBtn.visible ? (clearFilterBtn.width + Commons.Style.space(6)) : 0)
+              - filterPopoverBtn.width
+              - Commons.Style.space(6)
+          )
           uiFont: root.uiFont
-          placeholder: "Filter by title, workspace, or account…"
+          placeholder: "Search sessions…"
           highlightOnFocus: true
           syncExternalText: true
           externalText: root.searchQuery
@@ -330,7 +351,7 @@ Item {
               root.searchQuery = ""
               chatSearchInput.clear()
             } else {
-              root.searchBarForcedOpen = false
+              root.filterPopoverOpen = false
             }
           }
         }
@@ -352,65 +373,21 @@ Item {
             chatSearchInput.clear()
           }
         }
-      }
-
-      Row {
-        width: parent.width
-        spacing: Commons.Style.space(6)
-
-        Text {
-          anchors.verticalCenter: parent.verticalCenter
-          text: "Group:"
-          color: Commons.Color.muted
-          font.family: root.uiFont
-          font.pixelSize: Commons.Style.font.caption
-        }
-
-        Repeater {
-          model: [
-            { id: "priority", label: "Priority (Flat)", btnName: "groupModePriorityBtn", mouseName: "groupModePriorityMouseArea" },
-            { id: "workspace", label: "By Workspace", btnName: "groupModeWorkspaceBtn", mouseName: "groupModeWorkspaceMouseArea" }
-          ]
-
-          CompanionButton {
-            id: groupModePill
-            required property var modelData
-            readonly property bool selected: root.groupMode === modelData.id
-            objectName: modelData.btnName
-            mouseAreaObjectName: modelData.mouseName
-            text: modelData.label
-            variant: "subtle"
-            active: groupModePill.selected
-            bold: groupModePill.selected
-            compact: true
-            buttonHeight: Commons.Style.space(20)
-            horizontalPadding: Commons.Style.space(12)
-            buttonRadius: Commons.Style.space(4)
-            uiFont: root.uiFont
-            onClicked: root.setGroupMode(groupModePill.modelData.id)
-          }
-        }
 
         CompanionButton {
-          id: filterHistoryLinkBtn
-          objectName: "filterHistoryLinkButton"
-          mouseAreaObjectName: "filterHistoryLinkMouseArea"
-          text: "History ↗"
+          id: filterPopoverBtn
+          objectName: "sessionFilterPopoverButton"
+          mouseAreaObjectName: "sessionFilterPopoverMouseArea"
+          text: ChatHelpers.sessionFilterLabel(root.sessionFilter) + " ▾"
           variant: "subtle"
-          active: true
+          active: root.filterPopoverOpen || root.hasNonDefaultFilter
+          bold: root.filterPopoverOpen || root.hasNonDefaultFilter
           compact: true
-          buttonHeight: Commons.Style.space(20)
+          buttonHeight: Commons.Style.space(26)
           horizontalPadding: Commons.Style.space(10)
-          buttonRadius: Commons.Style.space(4)
+          buttonRadius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
           uiFont: root.uiFont
-          onClicked: {
-            if (typeof newThreadDrawer.openHistoricalSearch === "function") {
-              newThreadDrawer.openHistoricalSearch(root.searchQuery)
-            }
-            if (!root.newThreadDrawerOpen) {
-              root.setNewThreadDrawerOpen(true)
-            }
-          }
+          onClicked: root.toggleFilterPopover()
         }
       }
     }
@@ -419,7 +396,9 @@ Item {
     Text {
       objectName: "emptyActiveChatsText"
       visible: root.subjectsList.length === 0
-      text: "No active chats."
+      text: root.sessionFilter === "historic"
+        ? "No historic sessions."
+        : (root.sessionFilter === "all" ? "No sessions yet." : "No active sessions.")
       color: Commons.Color.muted
       font.family: root.uiFont
       font.pixelSize: Commons.Style.font.body
@@ -429,7 +408,7 @@ Item {
       objectName: "emptyFilterStateText"
       visible: root.subjectsList.length > 0 && root.filteredSubjects.length === 0
       width: parent.width
-      text: "No chats match \"" + root.searchQuery.trim() + "\"."
+      text: "No sessions match \"" + root.searchQuery.trim() + "\"."
       color: Commons.Color.muted
       font.family: root.uiFont
       font.pixelSize: Commons.Style.font.caption
@@ -489,6 +468,8 @@ Item {
           Rectangle {
             id: subjectCard
             required property var modelData
+            readonly property bool isHistoric: Helpers.isHistoricSession(subjectCard.modelData)
+            readonly property bool canRestore: Helpers.canRestoreSubject(subjectCard.modelData)
             readonly property bool expanded: ChatHelpers.isChatCardExpanded(subjectCard.modelData)
             readonly property string urgencyTier: Helpers.chatUrgencyTier(subjectCard.modelData)
             readonly property string providerBadgeLabel: subjectCard.modelData && subjectCard.modelData.key
@@ -496,8 +477,9 @@ Item {
               : ""
             readonly property color urgencyAccentColor: urgencyTier === "attention" || urgencyTier === "failed"
               ? Commons.Color.urgent
-              : (urgencyTier === "idle" ? Commons.Color.muted : Commons.Color.accent)
+              : (urgencyTier === "idle" || urgencyTier === "historic" ? Commons.Color.muted : Commons.Color.accent)
             objectName: "chatCard_" + subjectCard.modelData.id
+            opacity: subjectCard.isHistoric ? 0.88 : 1.0
             width: parent.width
             implicitHeight: cardContent.implicitHeight + (subjectCard.expanded ? Commons.Style.space(14) : Commons.Style.space(10))
             radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(8)
@@ -593,16 +575,35 @@ Item {
                   anchors.verticalCenter: parent.verticalCenter
                   spacing: Commons.Style.space(4)
 
+                  // Inline Restore button on Historic cards
+                  CompanionButton {
+                    id: historicRestoreBtn
+                    objectName: "restoreSessionBtn_" + subjectCard.modelData.id
+                    mouseAreaObjectName: "restoreSessionMouseArea_" + subjectCard.modelData.id
+                    visible: subjectCard.isHistoric
+                    text: subjectCard.canRestore ? "Restore" : "Unavailable"
+                    disabled: !subjectCard.canRestore
+                    variant: "subtle"
+                    active: subjectCard.canRestore
+                    bold: subjectCard.canRestore
+                    compact: true
+                    buttonHeight: Commons.Style.space(20)
+                    horizontalPadding: Commons.Style.space(8)
+                    buttonRadius: Commons.Style.space(4)
+                    uiFont: root.uiFont
+                    onClicked: root.restoreHistoricSession(subjectCard.modelData)
+                  }
+
                   // Inline Resume actions surfaced automatically on expanded cards
                   CompanionSubjectActions {
                     id: cardInlineActions
-                    visible: subjectCard.expanded
+                    visible: subjectCard.expanded && !subjectCard.isHistoric
                     controller: root.controller
                     subject: subjectCard.modelData
                     uiFont: root.uiFont
                   }
 
-                  // Per-Chat (⋯) Overflow Action Menu Button
+                  // Per-Session (⋯) Overflow Action Menu Button
                   CompanionOverflowButton {
                     id: overflowMenuBtn
                     objectName: "chatMenuButton_" + subjectCard.modelData.id
@@ -691,7 +692,161 @@ Item {
   }
 
   // =========================================================================
-  // Per-Chat (⋯) / Right-Click Action Menu Overlay
+  // Floating Right-Aligned Session Filter Dropdown Overlay
+  // =========================================================================
+  Item {
+    id: filterPopoverOverlay
+    visible: root.filterPopoverOpen && !root.inConversationView
+    anchors.fill: parent
+    z: 45
+
+    MouseArea {
+      anchors.fill: parent
+      acceptedButtons: Qt.LeftButton | Qt.RightButton
+      onClicked: root.closeFilterPopover()
+    }
+
+    Rectangle {
+      id: filterPopover
+      objectName: "sessionFilterPopover"
+      visible: filterPopoverOverlay.visible
+      width: Math.min(parent.width, Commons.Style.space(184))
+      implicitHeight: filterMenuCol.implicitHeight + Commons.Style.space(10)
+      height: implicitHeight
+      anchors.right: parent.right
+      y: root.filterMenuY
+      radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(6)
+      color: Commons.Color.popups ? Commons.Color.popups.background : Commons.Color.background
+      border.width: 1
+      border.color: Commons.Color.popups ? Commons.Color.popups.border : Commons.Util.alpha(Commons.Color.foreground, 0.2)
+
+      MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+      }
+
+      component FilterMenuSection: Column {
+        id: menuSection
+        property string heading: ""
+        property var options: []
+        property string currentValue: ""
+        signal optionSelected(string optionId)
+
+        width: parent.width
+        spacing: Commons.Style.space(2)
+
+        Text {
+          text: menuSection.heading
+          color: Commons.Color.muted
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.caption
+          font.bold: true
+          leftPadding: Commons.Style.space(8)
+          topPadding: Commons.Style.space(3)
+          bottomPadding: Commons.Style.space(2)
+        }
+
+        Repeater {
+          model: menuSection.options
+
+          Rectangle {
+            id: menuRow
+            required property var modelData
+            readonly property bool selected: menuSection.currentValue === modelData.id
+            objectName: modelData.btnName
+            width: parent.width
+            height: Commons.Style.space(24)
+            radius: Commons.Style.space(4)
+            color: menuRowMouse.pressed
+              ? Commons.Util.alpha(Commons.Color.accent, 0.24)
+              : (menuRowMouse.containsMouse
+                ? Commons.Util.alpha(Commons.Color.foreground, 0.08)
+                : (menuRow.selected
+                  ? Commons.Util.alpha(Commons.Color.accent, 0.14)
+                  : "transparent"))
+
+            Behavior on color {
+              ColorAnimation { duration: 100 }
+            }
+
+            Row {
+              anchors.fill: parent
+              anchors.leftMargin: Commons.Style.space(8)
+              anchors.rightMargin: Commons.Style.space(8)
+              spacing: Commons.Style.space(6)
+
+              Text {
+                width: Commons.Style.space(12)
+                anchors.verticalCenter: parent.verticalCenter
+                text: menuRow.selected ? "✓" : ""
+                color: Commons.Color.accent
+                font.family: root.uiFont
+                font.pixelSize: Commons.Style.font.caption
+                font.bold: true
+              }
+
+              Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: menuRow.modelData.label
+                color: menuRow.selected ? Commons.Color.accent : Commons.Color.foreground
+                font.family: root.uiFont
+                font.pixelSize: Commons.Style.font.caption
+                font.bold: menuRow.selected
+              }
+            }
+
+            MouseArea {
+              id: menuRowMouse
+              objectName: menuRow.modelData.mouseName
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: menuSection.optionSelected(menuRow.modelData.id)
+            }
+          }
+        }
+      }
+
+      Column {
+        id: filterMenuCol
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: Commons.Style.space(5)
+        spacing: Commons.Style.space(4)
+
+        FilterMenuSection {
+          heading: "SHOW"
+          currentValue: root.sessionFilter
+          options: [
+            { id: "active", label: "Active", btnName: "sessionFilterActiveBtn", mouseName: "sessionFilterActiveMouseArea" },
+            { id: "historic", label: "Historic", btnName: "sessionFilterHistoricBtn", mouseName: "sessionFilterHistoricMouseArea" },
+            { id: "all", label: "All", btnName: "sessionFilterAllBtn", mouseName: "sessionFilterAllMouseArea" }
+          ]
+          onOptionSelected: function(optionId) { root.setSessionFilter(optionId) }
+        }
+
+        Rectangle {
+          width: parent.width
+          height: 1
+          color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
+        }
+
+        FilterMenuSection {
+          heading: "GROUP"
+          currentValue: root.groupMode
+          options: [
+            { id: "priority", label: "Priority", btnName: "groupModePriorityBtn", mouseName: "groupModePriorityMouseArea" },
+            { id: "workspace", label: "By Workspace", btnName: "groupModeWorkspaceBtn", mouseName: "groupModeWorkspaceMouseArea" }
+          ]
+          onOptionSelected: function(optionId) { root.setGroupMode(optionId) }
+        }
+      }
+    }
+  }
+
+  // =========================================================================
+  // Per-Session (⋯) / Right-Click Action Menu Overlay
   // =========================================================================
   CompanionChatActionMenu {
     id: chatActionMenu

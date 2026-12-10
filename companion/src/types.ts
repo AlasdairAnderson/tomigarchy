@@ -21,7 +21,9 @@ export type SubjectCapability =
   | "approve"
   | "answer"
   | "start"
-  | "resume";
+  | "resume"
+  | "settle"
+  | "unsettle";
 
 export type PromptDeliveryMode = "steer" | "queue";
 
@@ -66,6 +68,8 @@ export interface WatchedSubject {
   readonly coverage: SubjectCoverage;
   readonly freshness: SubjectFreshness;
   readonly execution: SubjectExecution;
+  readonly settled?: boolean;
+  readonly settledAt?: string;
   readonly activityHint?: SubjectActivityHint;
   readonly currentTurnId?: string;
   readonly attention: ReadonlyArray<AttentionRequest>;
@@ -163,6 +167,8 @@ export interface SourceSubjectObservation {
   readonly coverage: SubjectCoverage;
   readonly freshness: SubjectFreshness;
   readonly execution: SubjectExecution;
+  readonly settled?: boolean;
+  readonly settledAt?: string;
   readonly activityHint?: SubjectActivityHint;
   readonly currentTurnId?: string;
   readonly attention: ReadonlyArray<AttentionRequest>;
@@ -264,6 +270,14 @@ export type SubjectCommand =
     }
   | {
       readonly type: "stop";
+      readonly subjectKey: SubjectKey;
+    }
+  | {
+      readonly type: "settle";
+      readonly subjectKey: SubjectKey;
+    }
+  | {
+      readonly type: "unsettle";
       readonly subjectKey: SubjectKey;
     }
   | {
@@ -376,6 +390,8 @@ export type CompanionCommandResult =
     }
   | { readonly type: "started"; readonly subjectKey: SubjectKey }
   | { readonly type: "resumed"; readonly subjectId: string }
+  | { readonly type: "settled"; readonly subjectId: string }
+  | { readonly type: "unsettled"; readonly subjectId: string }
   | { readonly type: "forked"; readonly subjectId: string; readonly subjectKey: SubjectKey }
   | { readonly type: "remediation_dismissed"; readonly subjectId: string; readonly requestId: string }
   | (ProviderTarget & {
@@ -588,6 +604,8 @@ export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandle
     options?: { readonly deliveryMode?: PromptDeliveryMode | undefined },
   ) => Promise<void>;
   readonly stop?: (subjectKey: SubjectKey) => Promise<void>;
+  readonly settle?: (subjectKey: SubjectKey) => Promise<void>;
+  readonly unsettle?: (subjectKey: SubjectKey) => Promise<void>;
   readonly approve?: (input: {
     readonly subjectKey: SubjectKey;
     readonly turnId: string;

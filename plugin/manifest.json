@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "author": "AlasdairAnderson",
   "license": "MIT",
-  "description": "Native desktop & bar character and activity tray for AI coding chats and watched applications.",
+  "description": "Native desktop & bar character and activity tray for AI coding sessions and watched applications.",
   "kinds": ["bar-widget"],
   "activation": "on-demand",
   "entryPoints": {

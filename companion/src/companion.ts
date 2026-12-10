@@ -143,16 +143,20 @@ const ENGINE_LIVE_CAPABILITIES: ReadonlySet<SubjectCapability> = new Set([
   "answer",
   "start",
   "resume",
+  "settle",
+  "unsettle",
 ]);
 
-function normalizeCapabilities(
-  coverage: SubjectCoverage,
-  baseCapabilities: ReadonlyArray<SubjectCapability>,
-  unreadOutcome: UnreadOutcome | undefined,
-  attention: ReadonlyArray<AttentionRequest>,
-  disconnected: boolean,
-  execution?: SubjectExecution,
-): ReadonlyArray<SubjectCapability> {
+function normalizeCapabilities(input: {
+  readonly coverage: SubjectCoverage;
+  readonly baseCapabilities: ReadonlyArray<SubjectCapability>;
+  readonly unreadOutcome: UnreadOutcome | undefined;
+  readonly attention: ReadonlyArray<AttentionRequest>;
+  readonly disconnected: boolean;
+  readonly execution?: SubjectExecution | undefined;
+  readonly settled?: boolean | undefined;
+}): ReadonlyArray<SubjectCapability> {
+  const { coverage, baseCapabilities, unreadOutcome, attention, disconnected, execution, settled } = input;
   if (coverage === "observed") {
     return unreadOutcome?.unread === true ? ["acknowledge"] : [];
   }
@@ -160,7 +164,13 @@ function normalizeCapabilities(
   for (const cap of baseCapabilities) {
     if (
       coverage === "historical" &&
-      (cap === "prompt" || cap === "stop" || cap === "approve" || cap === "answer" || cap === "start")
+      (cap === "prompt" ||
+        cap === "stop" ||
+        cap === "approve" ||
+        cap === "answer" ||
+        cap === "start" ||
+        cap === "settle" ||
+        cap === "unsettle")
     ) {
       continue;
     }
@@ -180,12 +190,46 @@ function normalizeCapabilities(
   } else {
     set.delete("stop");
   }
+  if (coverage === "managed" && !disconnected) {
+    if (execution === "running") {
+      set.delete("settle");
+      set.delete("unsettle");
+    } else if (settled === true) {
+      set.delete("settle");
+      set.add("unsettle");
+    } else {
+      set.delete("unsettle");
+      set.add("settle");
+    }
+  } else {
+    set.delete("settle");
+    set.delete("unsettle");
+  }
   if (unreadOutcome?.unread === true) {
     set.add("acknowledge");
   } else {
     set.delete("acknowledge");
   }
   return Array.from(set);
+}
+
+function normalizeSubjectCapabilities(
+  subject: WatchedSubject,
+  overrides: {
+    readonly unreadOutcome?: UnreadOutcome | undefined;
+    readonly attention?: ReadonlyArray<AttentionRequest>;
+    readonly disconnected?: boolean;
+  } = {},
+): ReadonlyArray<SubjectCapability> {
+  return normalizeCapabilities({
+    coverage: subject.coverage,
+    baseCapabilities: subject.capabilities,
+    unreadOutcome: "unreadOutcome" in overrides ? overrides.unreadOutcome : subject.unreadOutcome,
+    attention: overrides.attention ?? subject.attention,
+    disconnected: overrides.disconnected ?? subject.freshness === "stale",
+    execution: subject.execution,
+    settled: subject.settled,
+  });
 }
 
 const ACTIVITY_HINT_PRIORITY: Readonly<Record<SubjectActivityHint, number>> = {
@@ -214,7 +258,12 @@ function reduceAggregateStatus(
   let unknown = 0;
   let activityHint: SubjectActivityHint | undefined;
 
+  let activeTotal = 0;
   for (const subject of subjects) {
+    if (subject.settled === true) {
+      continue;
+    }
+    activeTotal += 1;
     if (subject.attention.some((item) => item.live)) {
       attention += 1;
     }
@@ -269,7 +318,7 @@ function reduceAggregateStatus(
     hasStaleSubjects,
     hasUnknownSubjects,
     counts: {
-      total: subjects.length,
+      total: activeTotal,
       attention,
       failed,
       unreadOutcome,
@@ -796,14 +845,18 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       sanitizeAttentionRequest(item, freshness === "current"),
     );
 
-    const capabilities = normalizeCapabilities(
-      obs.coverage,
-      obs.capabilities,
+    const isSettled = obs.coverage === "managed" && obs.settled === true;
+    const settledAt = isSettled ? obs.settledAt : undefined;
+
+    const capabilities = normalizeCapabilities({
+      coverage: obs.coverage,
+      baseCapabilities: obs.capabilities,
       unreadOutcome,
-      sanitizedAttention,
-      freshness === "stale",
+      attention: sanitizedAttention,
+      disconnected: freshness === "stale",
       execution,
-    );
+      settled: isSettled,
+    });
 
     const workspaceLabel = sanitizeOptionalLabel(obs.workspaceLabel);
 
@@ -816,6 +869,8 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       coverage: obs.coverage,
       freshness,
       execution,
+      ...(isSettled ? { settled: true } : {}),
+      ...(settledAt !== undefined ? { settledAt } : {}),
       ...(execution === "running" && activityHint !== undefined ? { activityHint } : {}),
       ...(currentTurnId !== undefined ? { currentTurnId } : {}),
       attention: sanitizedAttention,
@@ -842,14 +897,10 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         item.live ? { ...item, live: false } : item,
       );
       const nextFreshness: SubjectFreshness = prev.coverage === "historical" ? "unknown" : "stale";
-      const nextCapabilities = normalizeCapabilities(
-        prev.coverage,
-        prev.capabilities,
-        prev.unreadOutcome,
-        nextAttention,
-        true,
-        prev.execution,
-      );
+      const nextCapabilities = normalizeSubjectCapabilities(prev, {
+        attention: nextAttention,
+        disconnected: true,
+      });
       records.set(id, {
         ...record,
         subject: {
@@ -870,14 +921,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       const updatedAttention = latestRecord.subject.attention.map((req) =>
         req.requestId === requestId ? { ...req, live: false } : req,
       );
-      const updatedCapabilities = normalizeCapabilities(
-        latestRecord.subject.coverage,
-        latestRecord.subject.capabilities,
-        latestRecord.subject.unreadOutcome,
-        updatedAttention,
-        latestRecord.subject.freshness === "stale",
-        latestRecord.subject.execution,
-      );
+      const updatedCapabilities = normalizeSubjectCapabilities(latestRecord.subject, {
+        attention: updatedAttention,
+      });
       records.set(subjectId, {
         ...latestRecord,
         subject: {
@@ -1027,13 +1073,14 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     const candidates: Array<{ summary: HistoricalThreadSummary; sortTime: number }> = [];
     for (const record of records.values()) {
       const subject = record.subject;
-      if (subject.coverage !== "historical") continue;
+      if (subject.coverage !== "historical" && subject.settled !== true) continue;
       if (loweredQuery.length > 0) {
         const titleMatch = subject.title.toLowerCase().includes(loweredQuery);
         const workspaceMatch = (subject.workspaceLabel ?? "").toLowerCase().includes(loweredQuery);
         if (!titleMatch && !workspaceMatch) continue;
       }
-      const parsedTime = subject.observedAt ? Date.parse(subject.observedAt) : NaN;
+      const sortTimestamp = subject.settledAt ?? subject.observedAt;
+      const parsedTime = sortTimestamp ? Date.parse(sortTimestamp) : NaN;
       const sortTime = Number.isFinite(parsedTime) ? parsedTime : 0;
       const workspaceLabel = sanitizeOptionalLabel(subject.workspaceLabel);
       const summary: HistoricalThreadSummary = {
@@ -1044,7 +1091,8 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         providerId: subject.key.providerId,
         providerInstanceId: subject.key.providerInstanceId,
         ...(subject.observedAt !== undefined ? { observedAt: subject.observedAt } : {}),
-        canResume: subject.capabilities.includes("resume"),
+        canResume:
+          subject.capabilities.includes("resume") || subject.capabilities.includes("unsettle"),
       };
       candidates.push({ summary, sortTime });
     }
@@ -1694,14 +1742,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           ...subject.unreadOutcome,
           unread: false,
         };
-        const nextCapabilities = normalizeCapabilities(
-          subject.coverage,
-          subject.capabilities,
-          nextUnreadOutcome,
-          subject.attention,
-          subject.freshness === "stale",
-          subject.execution,
-        );
+        const nextCapabilities = normalizeSubjectCapabilities(subject, {
+          unreadOutcome: nextUnreadOutcome,
+        });
         records.set(subjectId, {
           ...record,
           subject: {
@@ -1806,7 +1849,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         };
       }
 
-      const requireManagedHandler = <K extends "prompt" | "stop" | "resume">(
+      const requireManagedHandler = <K extends "prompt" | "stop" | "resume" | "settle" | "unsettle">(
         capability: K,
         messages: { observed: string; missingCap: string; missingHandler: string },
       ) => {
@@ -1851,6 +1894,32 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         });
         await stopHandler(command.subjectKey);
         return { type: "stopped", subjectId };
+      }
+
+      if (command.type === "settle") {
+        const settleHandler = requireManagedHandler("settle", {
+          observed: "Cannot archive an externally observed subject without lifecycle ownership.",
+          missingCap: "Subject cannot currently be archived.",
+          missingHandler: "Source adapter does not support archiving threads.",
+        });
+        emitLog("info", "Routing settle to subject", {
+          subjectId,
+        });
+        await settleHandler(command.subjectKey);
+        return { type: "settled", subjectId };
+      }
+
+      if (command.type === "unsettle") {
+        const unsettleHandler = requireManagedHandler("unsettle", {
+          observed: "Cannot restore an externally observed subject without lifecycle ownership.",
+          missingCap: "Subject cannot currently be restored.",
+          missingHandler: "Source adapter does not support restoring threads.",
+        });
+        emitLog("info", "Routing unsettle to subject", {
+          subjectId,
+        });
+        await unsettleHandler(command.subjectKey);
+        return { type: "unsettled", subjectId };
       }
 
       if (command.type === "resume") {

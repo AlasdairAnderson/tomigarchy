@@ -899,6 +899,17 @@ export async function startCompanionRuntime(
     return thread;
   };
 
+  const dispatchUnsettle = async (threadId: string) => {
+    await Effect.runPromise(
+      rpcClient["orchestration.dispatchCommand"]({
+        type: "thread.unsettle",
+        commandId: CommandId.make(NodeCrypto.randomUUID()),
+        threadId: ThreadId.make(threadId),
+        reason: "user",
+      }),
+    );
+  };
+
   const unregisterHandlers = companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
     start: async (input) => {
       const { resolvedInstanceId, instanceId, effectiveProviderId } =
@@ -1000,6 +1011,9 @@ export async function startCompanionRuntime(
           : ({ type: "start_immediately" } as const);
 
       try {
+        if (thread.settledOverride === "settled") {
+          await dispatchUnsettle(subjectKey.nativeId);
+        }
         await Effect.runPromise(
           rpcClient["orchestration.dispatchCommand"]({
             type: "message.dispatch",
@@ -1036,6 +1050,36 @@ export async function startCompanionRuntime(
         throw new CompanionCommandError(
           "capability_unavailable",
           `Failed to stop thread: ${err?.message || String(err)}`,
+        );
+      }
+    },
+
+    settle: async (subjectKey) => {
+      requireManagedThread(subjectKey);
+      try {
+        await Effect.runPromise(
+          rpcClient["orchestration.dispatchCommand"]({
+            type: "thread.settle",
+            commandId: CommandId.make(NodeCrypto.randomUUID()),
+            threadId: ThreadId.make(subjectKey.nativeId),
+          }),
+        );
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Failed to archive thread: ${err?.message || String(err)}`,
+        );
+      }
+    },
+
+    unsettle: async (subjectKey) => {
+      requireManagedThread(subjectKey);
+      try {
+        await dispatchUnsettle(subjectKey.nativeId);
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Failed to restore thread: ${err?.message || String(err)}`,
         );
       }
     },
@@ -1110,8 +1154,11 @@ export async function startCompanionRuntime(
     },
 
     resume: async (input) => {
-      requireManagedThread(input.subjectKey);
+      const thread = requireManagedThread(input.subjectKey);
       try {
+        if (thread.settledOverride === "settled") {
+          await dispatchUnsettle(input.subjectKey.nativeId);
+        }
         await Effect.runPromise(
           rpcClient["orchestration.dispatchCommand"]({
             type: "message.dispatch",

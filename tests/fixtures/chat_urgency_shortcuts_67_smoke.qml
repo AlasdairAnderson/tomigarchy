@@ -225,32 +225,32 @@ ShellRoot {
       }
     }
 
-    // 1. Seed 3 chats (<=3): filter bar hidden by default, toggleable via search toggle
+    // 1. Seed 3 sessions (<=3): search/filter row stays always visible and filter popover closed by default
     widget.snapshot = makeSnapshot(false);
     var filterBar = findByObjectName(tray, "chatFilterBar");
-    if (!filterBar || filterBar.visible) {
-      fail("Filter bar must be hidden by default when <= 3 active chats exist");
+    var filterPopover = findByObjectName(tray, "sessionFilterPopover");
+    var filterPopoverMouse = findByObjectName(tray, "sessionFilterPopoverMouseArea");
+    if (!filterBar || !filterBar.visible) {
+      fail("Sessions search/filter row must be always visible");
     }
-
-    var searchToggleMouse = findByObjectName(tray, "chatSearchToggleMouseArea");
-    if (!searchToggleMouse) {
-      fail("Missing chatSearchToggleMouseArea");
+    if (!filterPopover || filterPopover.visible) {
+      fail("Filter popover must be closed by default");
+    }
+    if (!filterPopoverMouse) {
+      fail("Missing sessionFilterPopoverMouseArea");
     } else {
-      searchToggleMouse.clicked(null);
-      if (!filterBar.visible) {
-        fail("Clicking search toggle must show chatFilterBar");
+      filterPopoverMouse.clicked(null);
+      if (!filterPopover.visible) {
+        fail("Clicking filter popover trigger must open sessionFilterPopover");
       }
-      searchToggleMouse.clicked(null);
-      if (filterBar.visible) {
-        fail("Clicking search toggle again with empty query must hide chatFilterBar when <= 3 chats");
+      filterPopoverMouse.clicked(null);
+      if (filterPopover.visible) {
+        fail("Clicking filter popover trigger again must close sessionFilterPopover");
       }
     }
 
-    // 2. Seed 4 chats (>3): filter bar auto-shows & urgency ordering holds
+    // 2. Seed 4 sessions (>3): urgency ordering holds
     widget.snapshot = makeSnapshot(true);
-    if (!filterBar.visible) {
-      fail("Filter bar must show automatically when > 3 active chats are present");
-    }
 
     var activeOrdered = Helpers.getActiveChats(widget.snapshot);
     if (activeOrdered.length !== 4 ||
@@ -313,18 +313,10 @@ ShellRoot {
       searchInput.submitted("");
     }
 
-    var historyLinkMouse = findByObjectName(tray, "filterHistoryLinkMouseArea");
-    if (!historyLinkMouse) {
-      fail("Missing filterHistoryLinkMouseArea in chatFilterBar");
-    } else {
-      historyLinkMouse.clicked(null);
-      if (!tray.newThreadDrawerOpen) {
-        fail("Clicking History link in filter bar must open the historical search/resume drawer");
-      }
-      var newChatToggle = findByObjectName(tray, "newChatMouseArea");
-      if (newChatToggle) newChatToggle.clicked(null);
+    // Open filter popover and verify Historic toggle & By Workspace grouping
+    if (filterPopoverMouse && !filterPopover.visible) {
+      filterPopoverMouse.clicked(null);
     }
-
     var groupWsMouse = findByObjectName(tray, "groupModeWorkspaceMouseArea");
     var groupPriMouse = findByObjectName(tray, "groupModePriorityMouseArea");
     if (!groupWsMouse || !groupPriMouse) {
@@ -338,6 +330,9 @@ ShellRoot {
         fail("By Workspace grouping must render workspace group headers");
       }
       groupPriMouse.clicked(null);
+    }
+    if (filterPopoverMouse && filterPopover.visible) {
+      filterPopoverMouse.clicked(null);
     }
 
     // 5. Per-chat (⋯) menu & right-click in Active Chats list: lifecycle + plugin-local shortcuts + overrides
@@ -560,10 +555,10 @@ ShellRoot {
       };
     }
 
-    if (!Helpers.isActiveChat(soleUnreadSubject) || Helpers.isHistoricalChat(soleUnreadSubject)) {
+    if (!Helpers.isActiveChat(soleUnreadSubject) || Helpers.isHistoricSession(soleUnreadSubject)) {
       fail("Managed unread thread must be active and not historical");
     }
-    if (Helpers.isActiveChat(histSubject) || !Helpers.isHistoricalChat(histSubject)) {
+    if (Helpers.isActiveChat(histSubject) || !Helpers.isHistoricSession(histSubject)) {
       fail("Historical thread must be historical and not active");
     }
     widget.snapshot = makeSoleSnapshot(20, true);

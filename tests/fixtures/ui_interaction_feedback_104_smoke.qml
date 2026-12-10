@@ -247,7 +247,7 @@ ShellRoot {
       w.flushNextCli(1, { ok: false, error: "Thread is busy" })
       assertEq(w.isActionPending("subj-104", "prompt"), false, "Prompt unlocks on error")
       assertEq(w.getDraft("subj-104"), "keep this draft", "Draft is preserved on prompt error")
-      assertEq(w.getInlineError("subj-104", "prompt"), "Chat is busy", "Inline error normalizes Thread -> Chat")
+      assertEq(w.getInlineError("subj-104", "prompt"), "Session is busy", "Inline error normalizes Thread -> Session")
 
       // Retry and succeed -> draft clears, inline error clears, toast appears
       w.promptSubject("subj-104", "keep this draft")
@@ -284,7 +284,7 @@ ShellRoot {
       w.holdCliResponses = false
       w.nextCliResult = { code: 1, parsed: { ok: false, error: "Thread archive missing" } }
       w.resumeSubject("subj-104")
-      assertEq(subjActions.resumeErrorText, "Chat archive missing", "CompanionSubjectActions surfaces normalized inline resume error")
+      assertEq(subjActions.resumeErrorText, "Session archive missing", "CompanionSubjectActions surfaces normalized inline resume error")
       subjActions.destroy()
 
       // Stage 4: External launches (open-artifact, open-diff, workspace shortcuts)

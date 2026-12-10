@@ -267,7 +267,7 @@ FocusScope {
 
           Repeater {
             model: [
-              { id: "chats", icon: "\uf086", label: "Chats" },
+              { id: "chats", icon: "\uf086", label: "Sessions" },
               { id: "avatars", icon: "\uf477", label: "Avatars" },
               { id: "settings", icon: "\uf013", label: "Settings" }
             ]

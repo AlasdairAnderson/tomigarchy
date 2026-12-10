@@ -17,23 +17,13 @@ Rectangle {
   property bool _userEditedLaunchFields: false
   property bool launchingNewChat: false
   property string newChatError: ""
-  property string historicalResumeError: ""
-  property string resumingHistoricalId: ""
 
   readonly property var lastLaunchConfig: root.controller && root.controller.lastLaunchConfig
     ? root.controller.lastLaunchConfig
     : null
   readonly property string lastLaunchSummary: Helpers.formatLaunchSummary(root.lastLaunchConfig)
-  readonly property var historicalChats: root.controller && Array.isArray(root.controller.historicalSearchResults)
-    ? root.controller.historicalSearchResults
-    : []
-  readonly property bool historicalSearchLoading: Boolean(root.controller && root.controller.historicalSearchLoading)
-  readonly property string historicalSearchError: root.controller && typeof root.controller.historicalSearchError === "string"
-    ? root.controller.historicalSearchError
-    : ""
 
   signal closeDrawerRequested()
-  signal chatResumed(string subjectId)
 
   readonly property bool primaryInputFocused: Boolean(newChatPromptInput && newChatPromptInput.inputFocused)
 
@@ -62,18 +52,6 @@ Rectangle {
     root.selectedLaunchInstanceId = (cfg && cfg.providerInstanceId) ? cfg.providerInstanceId : ""
   }
 
-  function openHistoricalSearch(query) {
-    var q = typeof query === "string" ? query.trim() : ""
-    if (historicalSearchInput) {
-      historicalSearchInput.text = q
-    }
-    if (root.open) {
-      if (root.controller && typeof root.controller.searchHistoricalChats === "function") {
-        root.controller.searchHistoricalChats(q)
-      }
-    }
-  }
-
   onLastLaunchConfigChanged: syncLaunchFieldsFromLast()
 
   onNewChatModeChanged: {
@@ -86,11 +64,9 @@ Rectangle {
       root._userEditedLaunchFields = false
       root.launchingNewChat = false
       root.newChatError = ""
-      root.historicalResumeError = ""
-      root.resumingHistoricalId = ""
       syncLaunchFieldsFromLast()
       if (root.controller && typeof root.controller.loadNewChatContext === "function") {
-        root.controller.loadNewChatContext(historicalSearchInput ? historicalSearchInput.text : "")
+        root.controller.loadNewChatContext("")
       }
     }
   }
@@ -103,7 +79,7 @@ Rectangle {
     var payload
     if (root.newChatMode === "blank") {
       if (promptText === "") {
-        root.newChatError = "Enter a prompt to start a blank chat."
+        root.newChatError = "Enter a prompt to start a blank session."
         return
       }
       payload = {
@@ -136,37 +112,9 @@ Rectangle {
           if (newChatPromptInput) newChatPromptInput.clear()
           root.closeDrawerRequested()
         } else {
-          root.newChatError = errMsg || "Could not start chat."
+          root.newChatError = errMsg || "Could not start session."
         }
       })
-    }
-  }
-
-  function resumeHistoricalChat(subjectId, canResume) {
-    if (!subjectId || canResume === false || root.resumingHistoricalId !== "") return
-    root.historicalResumeError = ""
-    if (!root.controller || typeof root.controller.resumeSubject !== "function") return
-    root.resumingHistoricalId = subjectId
-    root.controller.resumeSubject(subjectId, "", function(ok, errMsg) {
-      root.resumingHistoricalId = ""
-      if (ok) {
-        root.historicalResumeError = ""
-        root.closeDrawerRequested()
-        root.chatResumed(subjectId)
-      } else {
-        root.historicalResumeError = errMsg || "Could not resume chat."
-      }
-    })
-  }
-
-  Timer {
-    id: historicalSearchDebounce
-    interval: 120
-    repeat: false
-    onTriggered: {
-      if (root.controller && typeof root.controller.searchHistoricalChats === "function") {
-        root.controller.searchHistoricalChats(historicalSearchInput ? historicalSearchInput.text : "")
-      }
     }
   }
 
@@ -346,150 +294,6 @@ Rectangle {
       color: Commons.Color.urgent
       font.family: root.uiFont
       font.pixelSize: Commons.Style.font.caption
-    }
-
-    // Divider before Historical Chat Resume Search
-    Rectangle {
-      width: parent.width
-      height: 1
-      color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
-    }
-
-    // Searchable Historical Chat Resumption
-    Column {
-      id: historicalResumeSection
-      objectName: "historicalResumeSection"
-      width: parent.width
-      spacing: Commons.Style.space(6)
-
-      Text {
-        text: "RESUME HISTORICAL CHAT"
-        color: Commons.Color.muted
-        font.family: root.uiFont
-        font.pixelSize: Commons.Style.font.caption
-        font.bold: true
-      }
-
-      CompanionTextInput {
-        id: historicalSearchInput
-        objectName: "historicalSearchInput"
-        width: parent.width
-        uiFont: root.uiFont
-        placeholder: "Search by title or workspace..."
-        onTextChanged: if (root.open) historicalSearchDebounce.restart()
-        onSubmitted: {
-          historicalSearchDebounce.stop()
-          if (root.controller && typeof root.controller.searchHistoricalChats === "function") {
-            root.controller.searchHistoricalChats(historicalSearchInput.text)
-          }
-        }
-      }
-
-      Text {
-        visible: root.historicalSearchLoading || root.historicalSearchError !== "" || root.historicalChats.length === 0
-        width: parent.width
-        wrapMode: Text.WordWrap
-        color: root.historicalSearchError !== "" ? Commons.Color.urgent : Commons.Color.muted
-        font.family: root.uiFont
-        font.pixelSize: Commons.Style.font.caption
-        text: {
-          if (root.historicalSearchLoading) return "Searching historical chats..."
-          if (root.historicalSearchError !== "") return root.historicalSearchError
-          return "No matching historical chats."
-        }
-      }
-
-      Text {
-        objectName: "historicalResumeErrorText"
-        visible: root.historicalResumeError !== ""
-        width: parent.width
-        wrapMode: Text.WordWrap
-        color: Commons.Color.urgent
-        font.family: root.uiFont
-        font.pixelSize: Commons.Style.font.caption
-        text: root.historicalResumeError
-      }
-
-      Repeater {
-        model: root.historicalChats
-
-        Rectangle {
-          id: historicalRow
-          required property var modelData
-          required property int index
-          readonly property bool resumable: historicalRow.modelData.canResume !== false
-          readonly property bool isResuming: root.resumingHistoricalId === historicalRow.modelData.id
-          objectName: "historicalResultRow_" + index
-          width: parent.width
-          implicitHeight: histRowContent.implicitHeight + Commons.Style.space(10)
-          radius: Commons.Style.space(4)
-          color: Commons.Util.alpha(Commons.Color.foreground, 0.05)
-          border.width: 1
-          border.color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
-
-          Row {
-            id: histRowContent
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.margins: Commons.Style.space(6)
-            spacing: Commons.Style.space(6)
-
-            Column {
-              width: Math.max(0, parent.width - resumeHistBtn.width - Commons.Style.space(6))
-              spacing: Commons.Style.space(2)
-
-              Text {
-                width: parent.width
-                text: historicalRow.modelData.title || historicalRow.modelData.id
-                color: Commons.Color.foreground
-                font.family: root.uiFont
-                font.pixelSize: Commons.Style.font.caption
-                font.bold: true
-                elide: Text.ElideRight
-              }
-
-              Text {
-                width: parent.width
-                text: {
-                  var parts = []
-                  if (historicalRow.modelData.workspaceLabel) parts.push(historicalRow.modelData.workspaceLabel)
-                  var badge = ProviderHelpers.formatProviderBadge(
-                    historicalRow.modelData.providerId,
-                    historicalRow.modelData.providerInstanceId
-                  )
-                  if (badge) parts.push(badge)
-                  return parts.join(" · ")
-                }
-                visible: text !== ""
-                color: Commons.Color.muted
-                font.family: root.uiFont
-                font.pixelSize: Commons.Style.font.caption
-                elide: Text.ElideRight
-              }
-            }
-
-            CompanionButton {
-              id: resumeHistBtn
-              anchors.verticalCenter: parent.verticalCenter
-              mouseAreaObjectName: "resumeHistoricalMouseArea_" + historicalRow.index
-              text: historicalRow.resumable ? "Resume" : "Unavailable"
-              busy: historicalRow.isResuming
-              busyText: "Resuming..."
-              disabled: !historicalRow.resumable || (root.resumingHistoricalId !== "" && !historicalRow.isResuming)
-              variant: "subtle"
-              active: historicalRow.resumable
-              bold: historicalRow.resumable
-              compact: true
-              buttonHeight: Commons.Style.space(22)
-              horizontalPadding: Commons.Style.space(12)
-              buttonRadius: Commons.Style.space(4)
-              uiFont: root.uiFont
-              onClicked: root.resumeHistoricalChat(historicalRow.modelData.id, historicalRow.resumable)
-            }
-          }
-        }
-      }
     }
   }
 }

@@ -2,7 +2,7 @@
 
 ## Status
 
-**Accepted** — amends and extends [ADR-0005](0005-t3code-engine-orchestration-and-omarchy-companion.md) and aligns presentation terminology alongside [ADR-0006](0006-claude-code-and-multi-account-management.md).
+**Accepted (partially superseded by [ADR-0010](0010-sessions-vocabulary-and-archive-restore-lifecycle.md))** — amends and extends [ADR-0005](0005-t3code-engine-orchestration-and-omarchy-companion.md) and aligns presentation terminology alongside [ADR-0006](0006-claude-code-and-multi-account-management.md). See [ADR-0010](0010-sessions-vocabulary-and-archive-restore-lifecycle.md) for the subsequent UI rename from **Chat** to **Session** and the addition of `settle` / `unsettle` capabilities.
 
 ## Context
 

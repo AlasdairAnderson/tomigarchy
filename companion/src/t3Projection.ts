@@ -322,11 +322,18 @@ export function mapThreadShellToObservation(input: {
     }
   }
 
+  const isSettled = thread.settledOverride === "settled";
+  const settledAt = isSettled ? toIsoTimestamp(thread.settledAt) : undefined;
+
   const capabilities: Array<Exclude<SubjectCapability, "acknowledge">> = [];
   if (coverage === "managed") {
     capabilities.push("prompt");
     if (isRunning) {
       capabilities.push("stop");
+    } else if (isSettled) {
+      capabilities.push("unsettle");
+    } else {
+      capabilities.push("settle");
     }
     if (attention.some((item) => item.live && item.kind === "approval")) {
       capabilities.push("approve");
@@ -347,6 +354,8 @@ export function mapThreadShellToObservation(input: {
     coverage,
     freshness,
     execution,
+    ...(isSettled ? { settled: true } : {}),
+    ...(settledAt !== undefined ? { settledAt } : {}),
     ...(activityHint !== undefined ? { activityHint } : {}),
     ...(currentTurnId !== undefined ? { currentTurnId } : {}),
     attention,

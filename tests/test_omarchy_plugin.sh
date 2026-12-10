@@ -560,18 +560,8 @@ if grep -q "COMPANION PLUGIN DUAL-SURFACE SMOKE PASS" "$TEST_DIR/log"; then
     cat "$TEST_DIR/cli_calls.log"
     exit 1
   fi
-  if ! grep -q "companion historical --query=payments" "$TEST_DIR/cli_calls.log"; then
-    echo "=== Missing expected historical search CLI invocation ==="
-    cat "$TEST_DIR/cli_calls.log"
-    exit 1
-  fi
-  if grep -q "companion resume env:agent-thread:codex:main:hist-offline" "$TEST_DIR/cli_calls.log"; then
-    echo "=== Non-resumable historical chat must not dispatch resume ==="
-    cat "$TEST_DIR/cli_calls.log"
-    exit 1
-  fi
-  if ! grep -Eq "^companion resume env:agent-thread:claudeAgent:claude:work:hist-billing$" "$TEST_DIR/cli_calls.log"; then
-    echo "=== Historical resume must not hijack stray New chat prompt text ==="
+  if ! grep -Eq "^companion resume env:agent-thread:codex:main:thread-historical$" "$TEST_DIR/cli_calls.log"; then
+    echo "=== Missing expected Historic session Restore CLI invocation ==="
     cat "$TEST_DIR/cli_calls.log"
     exit 1
   fi
