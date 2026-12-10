@@ -191,15 +191,15 @@ function normalizeCapabilities(input: {
     set.delete("stop");
   }
   if (coverage === "managed" && !disconnected) {
-    if (settled === true) {
+    if (execution === "running") {
+      set.delete("settle");
+      set.delete("unsettle");
+    } else if (settled === true) {
       set.delete("settle");
       set.add("unsettle");
-    } else if (execution !== "running") {
+    } else {
       set.delete("unsettle");
       set.add("settle");
-    } else {
-      set.delete("settle");
-      set.delete("unsettle");
     }
   } else {
     set.delete("settle");
@@ -211,6 +211,25 @@ function normalizeCapabilities(input: {
     set.delete("acknowledge");
   }
   return Array.from(set);
+}
+
+function normalizeSubjectCapabilities(
+  subject: WatchedSubject,
+  overrides: {
+    readonly unreadOutcome?: UnreadOutcome | undefined;
+    readonly attention?: ReadonlyArray<AttentionRequest>;
+    readonly disconnected?: boolean;
+  } = {},
+): ReadonlyArray<SubjectCapability> {
+  return normalizeCapabilities({
+    coverage: subject.coverage,
+    baseCapabilities: subject.capabilities,
+    unreadOutcome: "unreadOutcome" in overrides ? overrides.unreadOutcome : subject.unreadOutcome,
+    attention: overrides.attention ?? subject.attention,
+    disconnected: overrides.disconnected ?? subject.freshness === "stale",
+    execution: subject.execution,
+    settled: subject.settled,
+  });
 }
 
 const ACTIVITY_HINT_PRIORITY: Readonly<Record<SubjectActivityHint, number>> = {
@@ -878,14 +897,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         item.live ? { ...item, live: false } : item,
       );
       const nextFreshness: SubjectFreshness = prev.coverage === "historical" ? "unknown" : "stale";
-      const nextCapabilities = normalizeCapabilities({
-        coverage: prev.coverage,
-        baseCapabilities: prev.capabilities,
-        unreadOutcome: prev.unreadOutcome,
+      const nextCapabilities = normalizeSubjectCapabilities(prev, {
         attention: nextAttention,
         disconnected: true,
-        execution: prev.execution,
-        settled: prev.settled,
       });
       records.set(id, {
         ...record,
@@ -907,14 +921,8 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       const updatedAttention = latestRecord.subject.attention.map((req) =>
         req.requestId === requestId ? { ...req, live: false } : req,
       );
-      const updatedCapabilities = normalizeCapabilities({
-        coverage: latestRecord.subject.coverage,
-        baseCapabilities: latestRecord.subject.capabilities,
-        unreadOutcome: latestRecord.subject.unreadOutcome,
+      const updatedCapabilities = normalizeSubjectCapabilities(latestRecord.subject, {
         attention: updatedAttention,
-        disconnected: latestRecord.subject.freshness === "stale",
-        execution: latestRecord.subject.execution,
-        settled: latestRecord.subject.settled,
       });
       records.set(subjectId, {
         ...latestRecord,
@@ -1734,14 +1742,8 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           ...subject.unreadOutcome,
           unread: false,
         };
-        const nextCapabilities = normalizeCapabilities({
-          coverage: subject.coverage,
-          baseCapabilities: subject.capabilities,
+        const nextCapabilities = normalizeSubjectCapabilities(subject, {
           unreadOutcome: nextUnreadOutcome,
-          attention: subject.attention,
-          disconnected: subject.freshness === "stale",
-          execution: subject.execution,
-          settled: subject.settled,
         });
         records.set(subjectId, {
           ...record,

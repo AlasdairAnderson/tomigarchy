@@ -915,7 +915,13 @@ FocusScope {
       || Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "resume")
     readonly property var diffPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "open-diff")
     readonly property var promptPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "prompt")
+      || (!singleChatView.hasPrompt && singleChatView.hasResume
+        ? Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "resume")
+        : null)
     readonly property string composerErrorText: Helpers.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, "prompt")
+      || (!singleChatView.hasPrompt && singleChatView.hasResume
+        ? Helpers.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, "resume")
+        : "")
 
     Row {
       id: surfaceActions
@@ -1537,6 +1543,9 @@ FocusScope {
                 root.setDraft(root.effectiveSelectedChatId, text)
                 if (root.controller && typeof root.controller.clearInlineError === "function") {
                   root.controller.clearInlineError(root.effectiveSelectedChatId, "prompt")
+                  if (!singleChatView.hasPrompt && singleChatView.hasResume) {
+                    root.controller.clearInlineError(root.effectiveSelectedChatId, "resume")
+                  }
                 }
               }
             }
