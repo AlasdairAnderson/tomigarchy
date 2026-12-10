@@ -1,18 +1,18 @@
-# Tomigarchy (ADR-0005 / ADR-0007)
+# Tomigarchy (ADR-0005 / ADR-0007 / ADR-0010)
 
 A native Linux / Omarchy desktop awareness and interactive steering surface (**Tomigarchy** in UI copy; **Companion** in daemon/code modules) across agent threads running on an upstream-tracked headless T3 Code engine (`vendor/t3code`).
 
 ## Architectural Authority
 
-Follows [ADR-0005](docs/adr/0005-t3code-engine-orchestration-and-omarchy-companion.md), [ADR-0006](docs/adr/0006-claude-code-and-multi-account-management.md), [ADR-0007](docs/adr/0007-mid-turn-steering-stop-and-tomigarchy-vocabulary.md), [ADR-0008](docs/adr/0008-isolated-verification-sandbox.md), and [ADR-0009](docs/adr/0009-vendor-overlay-and-upstream-refresh.md), superseding ADR-0001, ADR-0002, and ADR-0003, and deepening ADR-0004:
+Follows [ADR-0005](docs/adr/0005-t3code-engine-orchestration-and-omarchy-companion.md), [ADR-0006](docs/adr/0006-claude-code-and-multi-account-management.md), [ADR-0007](docs/adr/0007-mid-turn-steering-stop-and-tomigarchy-vocabulary.md), [ADR-0008](docs/adr/0008-isolated-verification-sandbox.md), [ADR-0009](docs/adr/0009-vendor-overlay-and-upstream-refresh.md), and [ADR-0010](docs/adr/0010-sessions-vocabulary-and-archive-restore-lifecycle.md), superseding ADR-0001, ADR-0002, and ADR-0003, and deepening ADR-0004:
 - **T3 Code Engine (`vendor/t3code/`)**: The authoritative headless orchestrator, tracked strictly from upstream `pingdotgg/t3code` `main` `HEAD`. Owns thread creation, model execution loops, turn settlement, workspace directory normalization, and runtime request resolution. Orchestration, provider execution, and runtime logic remain 100% unmodified from upstream; only the tracked **Vendor Overlay** (workspace wiring, Tier 1 XDG isolation & identity, Tier 2 branding hygiene) is applied via `npm run sync:vendor` (ADR-0009).
-- **Companion Aggregator (`companion/`)**: A reactive headless daemon (`@tomigarchy/companion`). Connects to the T3 engine via Effect RPC / Unix socket, projects live thread states into a unified presentation `snapshot.json`, and routes UI commands (`start`, `prompt`, `stop`, `approve`, `answer`, `resume`, `auth`) back to the engine.
+- **Companion Aggregator (`companion/`)**: A reactive headless daemon (`@tomigarchy/companion`). Connects to the T3 engine via Effect RPC / Unix socket, projects live thread states into a unified presentation `snapshot.json`, and routes UI commands (`start`, `prompt`, `stop`, `approve`, `answer`, `resume`, `settle`, `unsettle`, `auth`) back to the engine.
 - **Omarchy Presentation Plugin (`plugin/`)**: Native Quickshell plugin. Renders swappable avatar animations based on aggregate priority (`attention` > `failed` > `unread_outcome` > `running` > `idle`) across dual desktop surfaces (**Docked Tomigarchy** bar widget and **Detached Tomigarchy** floating surface).
 
 ## Retired Seams
 
 - **Retire Window Focus Jumping**: Window-address tracking, foreign CLI hook multiplexing, and window-focus jumping across Hyprland are retired from the core companion model.
-- **Strict Capability Set**: Capabilities are strictly `acknowledge`, `prompt`, `stop`, `approve`, `answer`, `start`, and `resume` (`stop` is exposed on managed subjects only while `execution === "running"`).
+- **Strict Capability Set**: Capabilities are strictly `acknowledge`, `prompt`, `stop`, `approve`, `answer`, `start`, `resume`, `settle`, and `unsettle` (`stop` is exposed on managed subjects only while `execution === "running"`; `settle` is exposed on managed, non-running Active subjects; `unsettle` is exposed on settled subjects).
 - **Decoupled Request Contracts**: Permission approvals (`approve`) and user-input questions (`answer`) are cleanly decoupled, turn-bound, and schema-key mapped.
 - **No Active-Run Restart on `prompt`**: Prompting a running thread dispatches `steer` (default, `steer_active`) or `queue` (`queue_after_active`); interrupting work is explicit via `stop`.
 
@@ -46,9 +46,9 @@ The tracked, conflict-checked set of non-orchestration edits (`scripts/vendor-ov
 **Provider Instance (Account / Profile)**:
 A configured instance of an agent provider with its own identity, credentials, environment, and rate limits (e.g., `claude:work`, `claude:personal`, `codex:default`). Bound to threads at creation.
 
-**Thread** (domain & code) / **Chat** (UI / user-facing):
-A continuing conversation with one agent provider, containing successive turns and any explicitly linked child threads. Use **Thread** in domain models, daemon contracts, and tests; label threads as **chats** in user-facing UI strings (retiring `"thread"` and `"session"` in UI copy).
-_Avoid_: Task (when referring to the conversation)
+**Thread** (domain & code) / **Session** (UI / user-facing):
+A continuing conversation with one agent provider, containing successive turns and any explicitly linked child threads. Use **Thread** in domain models, daemon contracts, and tests; label threads as **sessions** in user-facing UI strings (retiring `"thread"` and `"chat"` in UI copy).
+_Avoid_: Task (when referring to the conversation), Chat (in UI copy)
 
 **Turn**:
 One attempt by an agent to respond or carry out work within a thread. A finished turn does not establish that the user's whole task is complete. When a turn is interrupted via `stop`, it settles with an `interrupted` turn outcome.
@@ -62,8 +62,8 @@ An unresolved request for user input (`answer`), permission (`approve`), or inte
 **Managed Thread**:
 A thread whose execution and runtime lifecycle are owned by the companion's authoritative T3 Code engine.
 
-**Historical Thread**:
-A known conversation for which no current execution observation has been established. Can be resumed via `resume`.
+**Historical Thread** (domain & code) / **Historic Session** (UI / user-facing):
+A session kept out of the **Active** list—either a managed thread explicitly settled via T3 Code's `thread.settle` (UI action: **Archive**) or an unobserved past conversation (`coverage: "historical"`). Clicking a Historic session opens its detail view for reading; sending a prompt or triggering **Restore** (`thread.unsettle` / `resume`) brings it back to **Active**.
 
 **Freshness**:
 The confidence that the last observation still describes current activity: `current`, `stale`, or `unknown`.
