@@ -434,7 +434,7 @@ function hasLiveAttention(subject) {
   return false;
 }
 
-function isHistoricalChat(subject) {
+function isHistoricSession(subject) {
   return Boolean(
     subject &&
     typeof subject === "object" &&
@@ -442,9 +442,15 @@ function isHistoricalChat(subject) {
   );
 }
 
+function hasCapability(subject, cap) {
+  if (!subject || typeof subject !== "object" || !cap) return false;
+  var caps = toList(subject.capabilities);
+  return caps.indexOf(cap) !== -1;
+}
+
 function isActiveChat(subject) {
   if (!subject || typeof subject !== "object") return false;
-  return !isHistoricalChat(subject);
+  return !isHistoricSession(subject);
 }
 
 var URGENCY_TIER_RANK = {
@@ -457,7 +463,7 @@ var URGENCY_TIER_RANK = {
 };
 
 function chatUrgencyTier(subject) {
-  if (isHistoricalChat(subject)) return "historic";
+  if (isHistoricSession(subject)) return "historic";
   if (hasLiveAttention(subject)) return "attention";
   if (subject && subject.unreadOutcome && subject.unreadOutcome.unread === true) {
     return subject.unreadOutcome.result === "failed" ? "failed" : "unread_outcome";
@@ -496,10 +502,8 @@ function sortHistoricSessions(subjects) {
 }
 
 function restoreActionForSubject(subject) {
-  if (!subject || typeof subject !== "object") return "";
-  var caps = toList(subject.capabilities);
-  if (caps.indexOf("unsettle") !== -1) return "unsettle";
-  if (caps.indexOf("resume") !== -1) return "resume";
+  if (hasCapability(subject, "unsettle")) return "unsettle";
+  if (hasCapability(subject, "resume")) return "resume";
   return "";
 }
 
@@ -529,7 +533,7 @@ function sortSessions(subjects) {
   var active = [];
   var historic = [];
   for (var i = 0; i < subjects.length; i++) {
-    if (isHistoricalChat(subjects[i])) {
+    if (isHistoricSession(subjects[i])) {
       historic.push(subjects[i]);
     } else {
       active.push(subjects[i]);
@@ -553,7 +557,7 @@ function getHistoricSessions(snapshot) {
   if (!snapshot || !Array.isArray(snapshot.subjects)) return [];
   var historic = [];
   for (var i = 0; i < snapshot.subjects.length; i++) {
-    if (isHistoricalChat(snapshot.subjects[i])) {
+    if (isHistoricSession(snapshot.subjects[i])) {
       historic.push(snapshot.subjects[i]);
     }
   }

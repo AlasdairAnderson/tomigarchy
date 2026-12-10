@@ -127,7 +127,7 @@ function collectSnapshotUnresolvedEntries(snapshot) {
   var orderIdx = 0;
   for (var i = 0; i < subjects.length; i++) {
     var subj = subjects[i];
-    if (!subj || !subj.id || Helpers.isHistoricalChat(subj)) continue;
+    if (!subj || !subj.id || Helpers.isHistoricSession(subj)) continue;
     var subjId = String(subj.id);
     var obsMs = parseTimestampMs(subj.observedAt);
 
@@ -312,7 +312,7 @@ function collectLiveAttentionEvents(snapshot) {
   if (!snapshot || !Array.isArray(snapshot.subjects)) return events;
   for (var i = 0; i < snapshot.subjects.length; i++) {
     var subj = snapshot.subjects[i];
-    if (!subj || !subj.id || Helpers.isHistoricalChat(subj) || !Array.isArray(subj.attention)) continue;
+    if (!subj || !subj.id || Helpers.isHistoricSession(subj) || !Array.isArray(subj.attention)) continue;
     var live = Helpers.filterLiveAttention(subj.attention);
     for (var j = 0; j < live.length; j++) {
       var attn = live[j];
@@ -347,7 +347,7 @@ function collectUnreadOutcomeEvents(snapshot) {
   if (!snapshot || !Array.isArray(snapshot.subjects)) return events;
   for (var i = 0; i < snapshot.subjects.length; i++) {
     var subj = snapshot.subjects[i];
-    if (!subj || !subj.id || Helpers.isHistoricalChat(subj) || !subj.unreadOutcome || subj.unreadOutcome.unread !== true) continue;
+    if (!subj || !subj.id || Helpers.isHistoricSession(subj) || !subj.unreadOutcome || subj.unreadOutcome.unread !== true) continue;
     var result = String(subj.unreadOutcome.result || "");
     if (result !== "failed" && result !== "completed") continue;
     var turnId = subj.unreadOutcome.turnId ? String(subj.unreadOutcome.turnId) : "";

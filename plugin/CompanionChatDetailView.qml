@@ -902,12 +902,12 @@ FocusScope {
     anchors.fill: parent
     visible: root.effectiveSelectedChatId !== ""
 
-    property bool hasStop: Boolean(root.selectedSubject && root.selectedSubject.capabilities && root.selectedSubject.capabilities.indexOf("stop") !== -1)
-    property bool hasSettle: Boolean(root.selectedSubject && root.selectedSubject.capabilities && root.selectedSubject.capabilities.indexOf("settle") !== -1)
-    property bool hasResume: Boolean(root.selectedSubject && root.selectedSubject.capabilities && root.selectedSubject.capabilities.indexOf("resume") !== -1)
+    property bool hasStop: Helpers.hasCapability(root.selectedSubject, "stop")
+    property bool hasSettle: Helpers.hasCapability(root.selectedSubject, "settle")
+    property bool hasResume: Helpers.hasCapability(root.selectedSubject, "resume")
     property bool canRestore: Helpers.canRestoreSubject(root.selectedSubject)
-    property bool isHistoric: Helpers.isHistoricalChat(root.selectedSubject)
-    property bool hasPrompt: Boolean(root.selectedSubject && root.selectedSubject.capabilities && root.selectedSubject.capabilities.indexOf("prompt") !== -1)
+    property bool isHistoric: Helpers.isHistoricSession(root.selectedSubject)
+    property bool hasPrompt: Helpers.hasCapability(root.selectedSubject, "prompt")
     property bool canCompose: hasPrompt || hasResume
     property bool isRunning: Boolean(root.selectedSubject && root.selectedSubject.execution === "running")
     readonly property var stopPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "stop")

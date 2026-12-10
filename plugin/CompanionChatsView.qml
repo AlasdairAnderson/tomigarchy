@@ -30,8 +30,8 @@ Item {
   }
 
   readonly property var subjectsList: Helpers.getSessionsByFilter(root.snapshot, root.sessionFilter)
-  readonly property var filteredSubjects: ChatHelpers.filterActiveChats(root.subjectsList, root.searchQuery)
-  readonly property var groupedSubjects: ChatHelpers.groupActiveChats(root.filteredSubjects, root.groupMode)
+  readonly property var filteredSubjects: ChatHelpers.filterSessions(root.subjectsList, root.searchQuery)
+  readonly property var groupedSubjects: ChatHelpers.groupSessions(root.filteredSubjects, root.groupMode)
   readonly property bool hasNonDefaultFilter: root.sessionFilter !== "active" || root.groupMode !== "priority"
   readonly property bool hasDiffCommand: root.controller ? Boolean(root.controller.hasDiffCommand) : false
 
@@ -391,6 +391,56 @@ Item {
         border.width: 1
         border.color: Commons.Util.alpha(Commons.Color.accent, 0.55)
 
+        component FilterSegmentSection: Column {
+          id: segSection
+          property string heading: ""
+          property var options: []
+          property string currentValue: ""
+          property int horizontalPadding: Commons.Style.space(6)
+          signal optionSelected(string optionId)
+
+          width: parent.width
+          spacing: Commons.Style.space(4)
+
+          Text {
+            text: segSection.heading
+            color: Commons.Color.muted
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.caption
+            font.bold: true
+          }
+
+          Row {
+            id: segRow
+            width: parent.width
+            spacing: Commons.Style.space(4)
+
+            Repeater {
+              model: segSection.options
+
+              CompanionButton {
+                id: segPill
+                required property var modelData
+                readonly property bool selected: segSection.currentValue === modelData.id
+                readonly property int optionCount: Math.max(1, segSection.options.length)
+                objectName: modelData.btnName
+                mouseAreaObjectName: modelData.mouseName
+                width: Math.floor((segRow.width - Commons.Style.space(4) * (optionCount - 1)) / optionCount)
+                text: modelData.label
+                variant: segPill.selected ? "accent" : "subtle"
+                active: segPill.selected
+                bold: segPill.selected
+                compact: true
+                buttonHeight: Commons.Style.space(22)
+                horizontalPadding: segSection.horizontalPadding
+                buttonRadius: Commons.Style.space(4)
+                uiFont: root.uiFont
+                onClicked: segSection.optionSelected(segPill.modelData.id)
+              }
+            }
+          }
+        }
+
         Column {
           id: filterPopoverCol
           anchors.left: parent.left
@@ -399,95 +449,26 @@ Item {
           anchors.margins: Commons.Style.space(8)
           spacing: Commons.Style.space(8)
 
-          Column {
-            width: parent.width
-            spacing: Commons.Style.space(4)
-
-            Text {
-              text: "SHOW"
-              color: Commons.Color.muted
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-              font.bold: true
-            }
-
-            Row {
-              id: showSegRow
-              width: parent.width
-              spacing: Commons.Style.space(4)
-
-              Repeater {
-                model: [
-                  { id: "active", label: "Active", btnName: "sessionFilterActiveBtn", mouseName: "sessionFilterActiveMouseArea" },
-                  { id: "historic", label: "Historic", btnName: "sessionFilterHistoricBtn", mouseName: "sessionFilterHistoricMouseArea" },
-                  { id: "all", label: "All", btnName: "sessionFilterAllBtn", mouseName: "sessionFilterAllMouseArea" }
-                ]
-
-                CompanionButton {
-                  id: showFilterPill
-                  required property var modelData
-                  readonly property bool selected: root.sessionFilter === modelData.id
-                  objectName: modelData.btnName
-                  mouseAreaObjectName: modelData.mouseName
-                  width: Math.floor((showSegRow.width - Commons.Style.space(8)) / 3)
-                  text: modelData.label
-                  variant: showFilterPill.selected ? "accent" : "subtle"
-                  active: showFilterPill.selected
-                  bold: showFilterPill.selected
-                  compact: true
-                  buttonHeight: Commons.Style.space(22)
-                  horizontalPadding: Commons.Style.space(6)
-                  buttonRadius: Commons.Style.space(4)
-                  uiFont: root.uiFont
-                  onClicked: root.setSessionFilter(showFilterPill.modelData.id)
-                }
-              }
-            }
+          FilterSegmentSection {
+            heading: "SHOW"
+            currentValue: root.sessionFilter
+            options: [
+              { id: "active", label: "Active", btnName: "sessionFilterActiveBtn", mouseName: "sessionFilterActiveMouseArea" },
+              { id: "historic", label: "Historic", btnName: "sessionFilterHistoricBtn", mouseName: "sessionFilterHistoricMouseArea" },
+              { id: "all", label: "All", btnName: "sessionFilterAllBtn", mouseName: "sessionFilterAllMouseArea" }
+            ]
+            onOptionSelected: function(optionId) { root.setSessionFilter(optionId) }
           }
 
-          Column {
-            width: parent.width
-            spacing: Commons.Style.space(4)
-
-            Text {
-              text: "GROUP"
-              color: Commons.Color.muted
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-              font.bold: true
-            }
-
-            Row {
-              id: groupSegRow
-              width: parent.width
-              spacing: Commons.Style.space(4)
-
-              Repeater {
-                model: [
-                  { id: "priority", label: "Priority", btnName: "groupModePriorityBtn", mouseName: "groupModePriorityMouseArea" },
-                  { id: "workspace", label: "Workspace", btnName: "groupModeWorkspaceBtn", mouseName: "groupModeWorkspaceMouseArea" }
-                ]
-
-                CompanionButton {
-                  id: groupModePill
-                  required property var modelData
-                  readonly property bool selected: root.groupMode === modelData.id
-                  objectName: modelData.btnName
-                  mouseAreaObjectName: modelData.mouseName
-                  width: Math.floor((groupSegRow.width - Commons.Style.space(4)) / 2)
-                  text: modelData.label
-                  variant: groupModePill.selected ? "accent" : "subtle"
-                  active: groupModePill.selected
-                  bold: groupModePill.selected
-                  compact: true
-                  buttonHeight: Commons.Style.space(22)
-                  horizontalPadding: Commons.Style.space(8)
-                  buttonRadius: Commons.Style.space(4)
-                  uiFont: root.uiFont
-                  onClicked: root.setGroupMode(groupModePill.modelData.id)
-                }
-              }
-            }
+          FilterSegmentSection {
+            heading: "GROUP"
+            currentValue: root.groupMode
+            horizontalPadding: Commons.Style.space(8)
+            options: [
+              { id: "priority", label: "Priority", btnName: "groupModePriorityBtn", mouseName: "groupModePriorityMouseArea" },
+              { id: "workspace", label: "Workspace", btnName: "groupModeWorkspaceBtn", mouseName: "groupModeWorkspaceMouseArea" }
+            ]
+            onOptionSelected: function(optionId) { root.setGroupMode(optionId) }
           }
         }
       }
@@ -569,7 +550,7 @@ Item {
           Rectangle {
             id: subjectCard
             required property var modelData
-            readonly property bool isHistoric: Helpers.isHistoricalChat(subjectCard.modelData)
+            readonly property bool isHistoric: Helpers.isHistoricSession(subjectCard.modelData)
             readonly property bool canRestore: Helpers.canRestoreSubject(subjectCard.modelData)
             readonly property bool expanded: ChatHelpers.isChatCardExpanded(subjectCard.modelData)
             readonly property string urgencyTier: Helpers.chatUrgencyTier(subjectCard.modelData)

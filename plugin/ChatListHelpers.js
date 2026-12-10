@@ -25,20 +25,13 @@ function sessionFilterLabel(filterMode) {
 }
 
 function isChatCardExpanded(subject) {
-  if (Helpers.isHistoricalChat(subject)) return false;
+  if (Helpers.isHistoricSession(subject)) return false;
   var tier = Helpers.chatUrgencyTier(subject);
   return tier === "attention" || tier === "failed" || tier === "unread_outcome";
 }
 
-function shouldShowChatFilterBar(totalActiveCount, forcedOpen, searchQuery) {
-  if (typeof totalActiveCount === "number" && totalActiveCount > 3) return true;
-  if (forcedOpen === true) return true;
-  if (typeof searchQuery === "string" && searchQuery.trim().length > 0) return true;
-  return false;
-}
-
-function filterActiveChats(chats, query) {
-  var list = Helpers.toList(chats);
+function filterSessions(sessions, query) {
+  var list = Helpers.toList(sessions);
   var q = typeof query === "string" ? query.trim().toLowerCase() : "";
   if (q === "") return list.slice();
   var out = [];
@@ -65,8 +58,8 @@ function filterActiveChats(chats, query) {
   return out;
 }
 
-function groupActiveChats(chats, groupMode) {
-  var list = Helpers.sortSessions(Helpers.toList(chats));
+function groupSessions(sessions, groupMode) {
+  var list = Helpers.sortSessions(Helpers.toList(sessions));
   if (groupMode !== "workspace") {
     return list.length > 0
       ? [{ key: "__flat__", label: "", showHeader: false, subjects: list }]

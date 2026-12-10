@@ -555,10 +555,10 @@ ShellRoot {
       };
     }
 
-    if (!Helpers.isActiveChat(soleUnreadSubject) || Helpers.isHistoricalChat(soleUnreadSubject)) {
+    if (!Helpers.isActiveChat(soleUnreadSubject) || Helpers.isHistoricSession(soleUnreadSubject)) {
       fail("Managed unread thread must be active and not historical");
     }
-    if (Helpers.isActiveChat(histSubject) || !Helpers.isHistoricalChat(histSubject)) {
+    if (Helpers.isActiveChat(histSubject) || !Helpers.isHistoricSession(histSubject)) {
       fail("Historical thread must be historical and not active");
     }
     widget.snapshot = makeSoleSnapshot(20, true);
