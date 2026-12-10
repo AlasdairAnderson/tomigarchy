@@ -1212,7 +1212,7 @@ ShellRoot {
           harness.passed = false;
         }
 
-        // Issue #126: Verify Option C filter popover (Active | Historic | All) and unified Historic restore
+        // Issue #126: Verify session filter popover (Active | Historic | All) and unified Historic restore
         var filterPopMouse = harness.findByObjectName(harness.issue56Tray, "sessionFilterPopoverMouseArea");
         if (!filterPopMouse) {
           console.error("SMOKE FAIL: missing sessionFilterPopoverMouseArea");

@@ -225,13 +225,13 @@ ShellRoot {
       }
     }
 
-    // 1. Seed 3 sessions (<=3): Option C keeps search bar always visible and filter popover closed by default
+    // 1. Seed 3 sessions (<=3): search/filter row stays always visible and filter popover closed by default
     widget.snapshot = makeSnapshot(false);
     var filterBar = findByObjectName(tray, "chatFilterBar");
     var filterPopover = findByObjectName(tray, "sessionFilterPopover");
     var filterPopoverMouse = findByObjectName(tray, "sessionFilterPopoverMouseArea");
     if (!filterBar || !filterBar.visible) {
-      fail("Option C search/filter row must be always visible");
+      fail("Sessions search/filter row must be always visible");
     }
     if (!filterPopover || filterPopover.visible) {
       fail("Filter popover must be closed by default");
