@@ -73,7 +73,7 @@ Item {
     if (!root.filterPopoverOpen && filterPopoverBtn) {
       var mapped = filterPopoverBtn.mapToItem(root, 0, filterPopoverBtn.height)
       if (mapped && typeof mapped.y === "number") {
-        root.filterMenuY = mapped.y + Commons.Style.space(4)
+        root.filterMenuY = mapped.y + Commons.Style.space(8)
       }
     }
     root.filterPopoverOpen = !root.filterPopoverOpen
