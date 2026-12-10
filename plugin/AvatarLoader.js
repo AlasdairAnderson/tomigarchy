@@ -495,7 +495,36 @@ function sortHistoricSessions(subjects) {
   return copy;
 }
 
+function restoreActionForSubject(subject) {
+  if (!subject || typeof subject !== "object") return "";
+  var caps = toList(subject.capabilities);
+  if (caps.indexOf("unsettle") !== -1) return "unsettle";
+  if (caps.indexOf("resume") !== -1) return "resume";
+  return "";
+}
+
+function canRestoreSubject(subject) {
+  return restoreActionForSubject(subject) !== "";
+}
+
 function sortActiveChats(subjects) {
+  if (!Array.isArray(subjects)) return [];
+  var tagged = [];
+  for (var i = 0; i < subjects.length; i++) {
+    tagged.push({ item: subjects[i], rank: chatPriorityRank(subjects[i]), index: i });
+  }
+  tagged.sort(function(a, b) {
+    if (a.rank !== b.rank) return a.rank - b.rank;
+    return a.index - b.index;
+  });
+  var out = [];
+  for (var j = 0; j < tagged.length; j++) {
+    out.push(tagged[j].item);
+  }
+  return out;
+}
+
+function sortSessions(subjects) {
   if (!Array.isArray(subjects)) return [];
   var active = [];
   var historic = [];
@@ -503,22 +532,10 @@ function sortActiveChats(subjects) {
     if (isHistoricalChat(subjects[i])) {
       historic.push(subjects[i]);
     } else {
-      active.push({ item: subjects[i], rank: chatPriorityRank(subjects[i]), index: i });
+      active.push(subjects[i]);
     }
   }
-  active.sort(function(a, b) {
-    if (a.rank !== b.rank) return a.rank - b.rank;
-    return a.index - b.index;
-  });
-  var out = [];
-  for (var j = 0; j < active.length; j++) {
-    out.push(active[j].item);
-  }
-  var sortedHistoric = sortHistoricSessions(historic);
-  for (var k = 0; k < sortedHistoric.length; k++) {
-    out.push(sortedHistoric[k]);
-  }
-  return out;
+  return sortActiveChats(active).concat(sortHistoricSessions(historic));
 }
 
 function getActiveChats(snapshot) {

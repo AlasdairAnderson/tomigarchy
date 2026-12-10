@@ -650,6 +650,7 @@ Panel {
   function stopSubject(subjectId) { clientStore.stopSubject(subjectId) }
   function settleSubject(subjectId, onResult) { clientStore.settleSubject(subjectId, onResult) }
   function unsettleSubject(subjectId, onResult) { clientStore.unsettleSubject(subjectId, onResult) }
+  function restoreSubject(subject, prompt, onResult) { clientStore.restoreSubject(subject, prompt, onResult) }
   function resumeSubject(subjectId, prompt, onResult) { clientStore.resumeSubject(subjectId, prompt, onResult) }
   function approveSubject(subjectId, requestId, turnId, decision, onResult) { clientStore.approveSubject(subjectId, requestId, turnId, decision, onResult) }
   function answerSubject(subjectId, requestId, turnId, answer, questionId, onResult) { clientStore.answerSubject(subjectId, requestId, turnId, answer, questionId, onResult) }

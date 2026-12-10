@@ -795,11 +795,8 @@ FocusScope {
 
   function submitRestore(subjectId) {
     if (!subjectId || !controller) return
-    var caps = root.selectedSubject ? Helpers.toList(root.selectedSubject.capabilities) : []
-    if (caps.indexOf("unsettle") !== -1 && typeof controller.unsettleSubject === "function") {
-      controller.unsettleSubject(subjectId)
-    } else if (caps.indexOf("resume") !== -1 && typeof controller.resumeSubject === "function") {
-      controller.resumeSubject(subjectId, "")
+    if (root.selectedSubject && typeof controller.restoreSubject === "function") {
+      controller.restoreSubject(root.selectedSubject)
     }
   }
 
@@ -907,9 +904,8 @@ FocusScope {
 
     property bool hasStop: Boolean(root.selectedSubject && root.selectedSubject.capabilities && root.selectedSubject.capabilities.indexOf("stop") !== -1)
     property bool hasSettle: Boolean(root.selectedSubject && root.selectedSubject.capabilities && root.selectedSubject.capabilities.indexOf("settle") !== -1)
-    property bool hasUnsettle: Boolean(root.selectedSubject && root.selectedSubject.capabilities && root.selectedSubject.capabilities.indexOf("unsettle") !== -1)
     property bool hasResume: Boolean(root.selectedSubject && root.selectedSubject.capabilities && root.selectedSubject.capabilities.indexOf("resume") !== -1)
-    property bool canRestore: hasUnsettle || hasResume
+    property bool canRestore: Helpers.canRestoreSubject(root.selectedSubject)
     property bool isHistoric: Helpers.isHistoricalChat(root.selectedSubject)
     property bool hasPrompt: Boolean(root.selectedSubject && root.selectedSubject.capabilities && root.selectedSubject.capabilities.indexOf("prompt") !== -1)
     property bool canCompose: hasPrompt || hasResume

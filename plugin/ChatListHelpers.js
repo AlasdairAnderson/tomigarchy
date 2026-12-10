@@ -66,7 +66,7 @@ function filterActiveChats(chats, query) {
 }
 
 function groupActiveChats(chats, groupMode) {
-  var list = Helpers.sortActiveChats(Helpers.toList(chats));
+  var list = Helpers.sortSessions(Helpers.toList(chats));
   if (groupMode !== "workspace") {
     return list.length > 0
       ? [{ key: "__flat__", label: "", showHeader: false, subjects: list }]
@@ -116,14 +116,12 @@ function buildChatMenuActions(subject, options) {
   );
   var canStop = Boolean(subject && caps.indexOf("stop") !== -1);
   var canSettle = Boolean(subject && caps.indexOf("settle") !== -1);
-  var canUnsettle = Boolean(subject && caps.indexOf("unsettle") !== -1);
-  var canResume = Boolean(subject && caps.indexOf("resume") !== -1);
-  var canRestore = canUnsettle || canResume;
+  var restoreAction = Helpers.restoreActionForSubject(subject);
   var hasDiff = opts.hasDiffCommand === true;
 
   var lifecycle = [
     { id: "settle", label: "Archive", visible: canSettle, destructive: false, hasSubmenu: false },
-    { id: canUnsettle ? "unsettle" : "resume", label: "Restore", visible: canRestore, destructive: false, hasSubmenu: false },
+    { id: restoreAction || "resume", label: "Restore", visible: restoreAction !== "", destructive: false, hasSubmenu: false },
     { id: "fork", label: "Fork Session to Account…", visible: canFork, destructive: false, hasSubmenu: true },
     { id: "stop", label: "Stop", visible: canStop, destructive: true, hasSubmenu: false }
   ];

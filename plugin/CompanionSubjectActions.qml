@@ -25,9 +25,9 @@ Column {
       id: resumeBtn
       objectName: "subjectActionResumeBtn"
       visible: !!(root.subject && root.subject.capabilities !== undefined && root.subject.capabilities.indexOf("resume") !== -1)
-      text: "Resume"
+      text: "Restore"
       busy: root.resumePending !== null
-      busyText: root.resumePending && root.resumePending.label ? root.resumePending.label : "Resuming..."
+      busyText: root.resumePending && root.resumePending.label ? root.resumePending.label : "Restoring..."
       variant: "subtle"
       active: true
       compact: true

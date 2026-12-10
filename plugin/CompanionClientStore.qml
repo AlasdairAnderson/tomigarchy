@@ -256,6 +256,12 @@ QtObject {
     if (ak === "stop") {
       return subj.execution !== "running"
     }
+    if (ak === "settle") {
+      return subj.settled === true
+    }
+    if (ak === "unsettle") {
+      return subj.settled !== true
+    }
     if (ak === "acknowledge") {
       return !(subj.unreadOutcome && subj.unreadOutcome.unread === true)
     }
@@ -891,6 +897,16 @@ QtObject {
         }
       }
     })
+  }
+
+  function restoreSubject(subject, prompt, onResult) {
+    if (!subject || !subject.id) return
+    var action = Helpers.restoreActionForSubject(subject)
+    if (action === "unsettle") {
+      store.unsettleSubject(subject.id, onResult)
+    } else if (action === "resume") {
+      store.resumeSubject(subject.id, prompt || "", onResult)
+    }
   }
 
   function resumeSubject(subjectId, prompt, onResult) {

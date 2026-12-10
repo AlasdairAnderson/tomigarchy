@@ -32,7 +32,6 @@ Item {
   readonly property var subjectsList: Helpers.getSessionsByFilter(root.snapshot, root.sessionFilter)
   readonly property var filteredSubjects: ChatHelpers.filterActiveChats(root.subjectsList, root.searchQuery)
   readonly property var groupedSubjects: ChatHelpers.groupActiveChats(root.filteredSubjects, root.groupMode)
-  readonly property bool searchBarVisible: true
   readonly property bool hasNonDefaultFilter: root.sessionFilter !== "active" || root.groupMode !== "priority"
   readonly property bool hasDiffCommand: root.controller ? Boolean(root.controller.hasDiffCommand) : false
 
@@ -76,21 +75,14 @@ Item {
     root.filterPopoverOpen = false
   }
 
-  function toggleSearchBar() {
-    chatSearchInput.focusInput()
-  }
-
   function setGroupMode(mode) {
     root.groupMode = (mode === "workspace") ? "workspace" : "priority"
   }
 
   function restoreHistoricSession(subj) {
-    if (!subj || !subj.id || !root.controller) return
-    var caps = Helpers.toList(subj.capabilities)
-    if (caps.indexOf("unsettle") !== -1 && typeof root.controller.unsettleSubject === "function") {
-      root.controller.unsettleSubject(subj.id)
-    } else if (caps.indexOf("resume") !== -1 && typeof root.controller.resumeSubject === "function") {
-      root.controller.resumeSubject(subj.id, "")
+    if (!subj || !root.controller) return
+    if (typeof root.controller.restoreSubject === "function") {
+      root.controller.restoreSubject(subj)
     }
   }
 
@@ -578,10 +570,7 @@ Item {
             id: subjectCard
             required property var modelData
             readonly property bool isHistoric: Helpers.isHistoricalChat(subjectCard.modelData)
-            readonly property bool canRestore: {
-              var caps = Helpers.toList(subjectCard.modelData && subjectCard.modelData.capabilities)
-              return caps.indexOf("unsettle") !== -1 || caps.indexOf("resume") !== -1
-            }
+            readonly property bool canRestore: Helpers.canRestoreSubject(subjectCard.modelData)
             readonly property bool expanded: ChatHelpers.isChatCardExpanded(subjectCard.modelData)
             readonly property string urgencyTier: Helpers.chatUrgencyTier(subjectCard.modelData)
             readonly property string providerBadgeLabel: subjectCard.modelData && subjectCard.modelData.key
