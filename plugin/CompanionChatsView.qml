@@ -67,7 +67,15 @@ Item {
     root.sessionFilter = (mode === "historic" || mode === "all") ? mode : "active"
   }
 
+  property real filterMenuY: Commons.Style.space(62)
+
   function toggleFilterPopover() {
+    if (!root.filterPopoverOpen && filterPopoverBtn) {
+      var mapped = filterPopoverBtn.mapToItem(root, 0, filterPopoverBtn.height)
+      if (mapped && typeof mapped.y === "number") {
+        root.filterMenuY = mapped.y + Commons.Style.space(4)
+      }
+    }
     root.filterPopoverOpen = !root.filterPopoverOpen
   }
 
@@ -126,7 +134,11 @@ Item {
 
   implicitHeight: root.inConversationView
     ? root.conversationHeight
-    : Math.max(listCol.implicitHeight, chatActionMenu.open ? Commons.Style.space(320) : 0)
+    : Math.max(
+        listCol.implicitHeight,
+        chatActionMenu.open ? Commons.Style.space(320) : 0,
+        root.filterPopoverOpen ? (root.filterMenuY + filterPopover.implicitHeight + Commons.Style.space(8)) : 0
+      )
 
   // =========================================================================
   // Single-Chat Conversation View (Drill-Down on Docked & Detached)
@@ -376,100 +388,6 @@ Item {
           buttonRadius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
           uiFont: root.uiFont
           onClicked: root.toggleFilterPopover()
-        }
-      }
-
-      // Anchored Filter Popover (Show: Active | Historic | All; Group: Priority | Workspace)
-      Rectangle {
-        id: filterPopover
-        objectName: "sessionFilterPopover"
-        visible: root.filterPopoverOpen
-        width: parent.width
-        implicitHeight: visible ? (filterPopoverCol.implicitHeight + Commons.Style.space(16)) : 0
-        radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(6)
-        color: Commons.Color.background
-        border.width: 1
-        border.color: Commons.Util.alpha(Commons.Color.accent, 0.55)
-
-        component FilterSegmentSection: Column {
-          id: segSection
-          property string heading: ""
-          property var options: []
-          property string currentValue: ""
-          property int horizontalPadding: Commons.Style.space(6)
-          signal optionSelected(string optionId)
-
-          width: parent.width
-          spacing: Commons.Style.space(4)
-
-          Text {
-            text: segSection.heading
-            color: Commons.Color.muted
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.caption
-            font.bold: true
-          }
-
-          Row {
-            id: segRow
-            width: parent.width
-            spacing: Commons.Style.space(4)
-
-            Repeater {
-              model: segSection.options
-
-              CompanionButton {
-                id: segPill
-                required property var modelData
-                readonly property bool selected: segSection.currentValue === modelData.id
-                readonly property int optionCount: Math.max(1, segSection.options.length)
-                objectName: modelData.btnName
-                mouseAreaObjectName: modelData.mouseName
-                width: Math.floor((segRow.width - Commons.Style.space(4) * (optionCount - 1)) / optionCount)
-                text: modelData.label
-                variant: segPill.selected ? "accent" : "subtle"
-                active: segPill.selected
-                bold: segPill.selected
-                compact: true
-                buttonHeight: Commons.Style.space(22)
-                horizontalPadding: segSection.horizontalPadding
-                buttonRadius: Commons.Style.space(4)
-                uiFont: root.uiFont
-                onClicked: segSection.optionSelected(segPill.modelData.id)
-              }
-            }
-          }
-        }
-
-        Column {
-          id: filterPopoverCol
-          anchors.left: parent.left
-          anchors.right: parent.right
-          anchors.top: parent.top
-          anchors.margins: Commons.Style.space(8)
-          spacing: Commons.Style.space(8)
-
-          FilterSegmentSection {
-            heading: "SHOW"
-            currentValue: root.sessionFilter
-            options: [
-              { id: "active", label: "Active", btnName: "sessionFilterActiveBtn", mouseName: "sessionFilterActiveMouseArea" },
-              { id: "historic", label: "Historic", btnName: "sessionFilterHistoricBtn", mouseName: "sessionFilterHistoricMouseArea" },
-              { id: "all", label: "All", btnName: "sessionFilterAllBtn", mouseName: "sessionFilterAllMouseArea" }
-            ]
-            onOptionSelected: function(optionId) { root.setSessionFilter(optionId) }
-          }
-
-          FilterSegmentSection {
-            heading: "GROUP"
-            currentValue: root.groupMode
-            horizontalPadding: Commons.Style.space(8)
-            options: [
-              { id: "priority", label: "Priority", btnName: "groupModePriorityBtn", mouseName: "groupModePriorityMouseArea" },
-              { id: "workspace", label: "Workspace", btnName: "groupModeWorkspaceBtn", mouseName: "groupModeWorkspaceMouseArea" }
-            ]
-            onOptionSelected: function(optionId) { root.setGroupMode(optionId) }
-          }
         }
       }
     }
@@ -774,7 +692,161 @@ Item {
   }
 
   // =========================================================================
-  // Per-Chat (⋯) / Right-Click Action Menu Overlay
+  // Floating Right-Aligned Session Filter Dropdown Overlay
+  // =========================================================================
+  Item {
+    id: filterPopoverOverlay
+    visible: root.filterPopoverOpen && !root.inConversationView
+    anchors.fill: parent
+    z: 45
+
+    MouseArea {
+      anchors.fill: parent
+      acceptedButtons: Qt.LeftButton | Qt.RightButton
+      onClicked: root.closeFilterPopover()
+    }
+
+    Rectangle {
+      id: filterPopover
+      objectName: "sessionFilterPopover"
+      visible: filterPopoverOverlay.visible
+      width: Math.min(parent.width, Commons.Style.space(184))
+      implicitHeight: filterMenuCol.implicitHeight + Commons.Style.space(10)
+      height: implicitHeight
+      anchors.right: parent.right
+      y: root.filterMenuY
+      radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(6)
+      color: Commons.Color.popups ? Commons.Color.popups.background : Commons.Color.background
+      border.width: 1
+      border.color: Commons.Color.popups ? Commons.Color.popups.border : Commons.Util.alpha(Commons.Color.foreground, 0.2)
+
+      MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+      }
+
+      component FilterMenuSection: Column {
+        id: menuSection
+        property string heading: ""
+        property var options: []
+        property string currentValue: ""
+        signal optionSelected(string optionId)
+
+        width: parent.width
+        spacing: Commons.Style.space(2)
+
+        Text {
+          text: menuSection.heading
+          color: Commons.Color.muted
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.caption
+          font.bold: true
+          leftPadding: Commons.Style.space(8)
+          topPadding: Commons.Style.space(3)
+          bottomPadding: Commons.Style.space(2)
+        }
+
+        Repeater {
+          model: menuSection.options
+
+          Rectangle {
+            id: menuRow
+            required property var modelData
+            readonly property bool selected: menuSection.currentValue === modelData.id
+            objectName: modelData.btnName
+            width: parent.width
+            height: Commons.Style.space(24)
+            radius: Commons.Style.space(4)
+            color: menuRowMouse.pressed
+              ? Commons.Util.alpha(Commons.Color.accent, 0.24)
+              : (menuRowMouse.containsMouse
+                ? Commons.Util.alpha(Commons.Color.foreground, 0.08)
+                : (menuRow.selected
+                  ? Commons.Util.alpha(Commons.Color.accent, 0.14)
+                  : "transparent"))
+
+            Behavior on color {
+              ColorAnimation { duration: 100 }
+            }
+
+            Row {
+              anchors.fill: parent
+              anchors.leftMargin: Commons.Style.space(8)
+              anchors.rightMargin: Commons.Style.space(8)
+              spacing: Commons.Style.space(6)
+
+              Text {
+                width: Commons.Style.space(12)
+                anchors.verticalCenter: parent.verticalCenter
+                text: menuRow.selected ? "✓" : ""
+                color: Commons.Color.accent
+                font.family: root.uiFont
+                font.pixelSize: Commons.Style.font.caption
+                font.bold: true
+              }
+
+              Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: menuRow.modelData.label
+                color: menuRow.selected ? Commons.Color.accent : Commons.Color.foreground
+                font.family: root.uiFont
+                font.pixelSize: Commons.Style.font.caption
+                font.bold: menuRow.selected
+              }
+            }
+
+            MouseArea {
+              id: menuRowMouse
+              objectName: menuRow.modelData.mouseName
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: menuSection.optionSelected(menuRow.modelData.id)
+            }
+          }
+        }
+      }
+
+      Column {
+        id: filterMenuCol
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: Commons.Style.space(5)
+        spacing: Commons.Style.space(4)
+
+        FilterMenuSection {
+          heading: "SHOW"
+          currentValue: root.sessionFilter
+          options: [
+            { id: "active", label: "Active", btnName: "sessionFilterActiveBtn", mouseName: "sessionFilterActiveMouseArea" },
+            { id: "historic", label: "Historic", btnName: "sessionFilterHistoricBtn", mouseName: "sessionFilterHistoricMouseArea" },
+            { id: "all", label: "All", btnName: "sessionFilterAllBtn", mouseName: "sessionFilterAllMouseArea" }
+          ]
+          onOptionSelected: function(optionId) { root.setSessionFilter(optionId) }
+        }
+
+        Rectangle {
+          width: parent.width
+          height: 1
+          color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
+        }
+
+        FilterMenuSection {
+          heading: "GROUP"
+          currentValue: root.groupMode
+          options: [
+            { id: "priority", label: "Priority", btnName: "groupModePriorityBtn", mouseName: "groupModePriorityMouseArea" },
+            { id: "workspace", label: "By Workspace", btnName: "groupModeWorkspaceBtn", mouseName: "groupModeWorkspaceMouseArea" }
+          ]
+          onOptionSelected: function(optionId) { root.setGroupMode(optionId) }
+        }
+      }
+    }
+  }
+
+  // =========================================================================
+  // Per-Session (⋯) / Right-Click Action Menu Overlay
   // =========================================================================
   CompanionChatActionMenu {
     id: chatActionMenu
