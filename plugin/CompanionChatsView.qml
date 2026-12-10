@@ -209,7 +209,7 @@ Item {
           visible: root.detached && root.providerIssueCount > 0
           anchors.verticalCenter: parent.verticalCenter
           count: root.providerIssueCount
-          prefix: "⚙ ⚠ "
+          prefix: "\uf013 ⚠ "
           clickable: true
           filled: false
           badgeHeight: Commons.Style.space(18)
