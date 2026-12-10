@@ -764,8 +764,7 @@ FocusScope {
   }
 
   function submitPrompt(subjectId, text, deliveryMode) {
-    var caps = root.selectedSubject ? Helpers.toList(root.selectedSubject.capabilities) : []
-    if (caps.indexOf("prompt") === -1 && caps.indexOf("resume") !== -1) {
+    if (!Helpers.hasCapability(root.selectedSubject, "prompt") && Helpers.hasCapability(root.selectedSubject, "resume")) {
       if (controller && typeof controller.resumeSubject === "function") {
         controller.resumeSubject(subjectId, text)
       }

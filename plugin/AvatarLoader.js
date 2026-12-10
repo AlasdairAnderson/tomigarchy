@@ -565,9 +565,10 @@ function getHistoricSessions(snapshot) {
 }
 
 function getSessionsByFilter(snapshot, filterMode) {
+  if (!snapshot || !Array.isArray(snapshot.subjects)) return [];
   var mode = filterMode === "historic" || filterMode === "all" ? filterMode : "active";
   if (mode === "historic") return getHistoricSessions(snapshot);
-  if (mode === "all") return getActiveChats(snapshot).concat(getHistoricSessions(snapshot));
+  if (mode === "all") return sortSessions(snapshot.subjects);
   return getActiveChats(snapshot);
 }
 
