@@ -573,6 +573,14 @@ const DAEMON_COMMAND_HANDLERS: Readonly<Record<string, DaemonCommandHandler>> = 
     const key = requireSubjectKey(req);
     return wrapDispatch(() => companion.dispatch({ type: "stop", subjectKey: key }));
   },
+  settle: (companion, req) => {
+    const key = requireSubjectKey(req);
+    return wrapDispatch(() => companion.dispatch({ type: "settle", subjectKey: key }));
+  },
+  unsettle: (companion, req) => {
+    const key = requireSubjectKey(req);
+    return wrapDispatch(() => companion.dispatch({ type: "unsettle", subjectKey: key }));
+  },
   approve: (companion, req) =>
     wrapDispatch(() => {
       const decoded = decodeApproveRequest(req);

@@ -275,6 +275,8 @@ Panel {
     function prompt(subjectId: string, text: string): void { root.promptSubject(subjectId, text) }
     function promptWithMode(subjectId: string, text: string, deliveryMode: string): void { root.promptSubject(subjectId, text, deliveryMode) }
     function stop(subjectId: string): void { root.stopSubject(subjectId) }
+    function settle(subjectId: string): void { root.settleSubject(subjectId) }
+    function unsettle(subjectId: string): void { root.unsettleSubject(subjectId) }
     function resume(subjectId: string, prompt: string): void { root.resumeSubject(subjectId, prompt) }
     function approve(subjectId: string, requestId: string, turnId: string, decision: string): void { root.approveSubject(subjectId, requestId, turnId, decision) }
     function answer(subjectId: string, requestId: string, turnId: string, text: string): void { root.answerSubject(subjectId, requestId, turnId, text) }
@@ -646,6 +648,8 @@ Panel {
   function acknowledgeSubject(subjectId) { clientStore.acknowledgeSubject(subjectId) }
   function promptSubject(subjectId, text, deliveryMode, onResult) { clientStore.promptSubject(subjectId, text, deliveryMode, onResult) }
   function stopSubject(subjectId) { clientStore.stopSubject(subjectId) }
+  function settleSubject(subjectId, onResult) { clientStore.settleSubject(subjectId, onResult) }
+  function unsettleSubject(subjectId, onResult) { clientStore.unsettleSubject(subjectId, onResult) }
   function resumeSubject(subjectId, prompt, onResult) { clientStore.resumeSubject(subjectId, prompt, onResult) }
   function approveSubject(subjectId, requestId, turnId, decision, onResult) { clientStore.approveSubject(subjectId, requestId, turnId, decision, onResult) }
   function answerSubject(subjectId, requestId, turnId, answer, questionId, onResult) { clientStore.answerSubject(subjectId, requestId, turnId, answer, questionId, onResult) }

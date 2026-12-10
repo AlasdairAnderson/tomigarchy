@@ -238,7 +238,7 @@ ShellRoot {
     if (tray.effectiveTab !== "chats" || !tray.chatsTabVisible || tray.avatarsTabVisible || tray.settingsTabVisible) {
       fail("Docked mode must default to Chats tab");
     }
-    if (!hasVisibleText(tray, "Chats") || !hasVisibleText(tray, "Avatars") || !hasVisibleText(tray, "Settings")) {
+    if (!hasVisibleText(tray, "Sessions") || !hasVisibleText(tray, "Avatars") || !hasVisibleText(tray, "Settings")) {
       fail("Docked 3-tab header must render Chats, Avatars, and Settings tabs");
     }
     if (hasVisibleText(tray, "💬") || hasVisibleText(tray, "👾") || hasVisibleText(tray, "⚙")) {
@@ -389,8 +389,8 @@ ShellRoot {
     if (!tray.inConversationView || instance1.selectedSubjectId !== "env:agent-thread:codex:main:thread-1") {
       fail("Clicking chat card in Docked mode must open Single-Chat Conversation View");
     }
-    if (!hasVisibleText(tray, "← Back to Chats")) {
-      fail("Single-Chat Conversation View must show ← Back to Chats button");
+    if (!hasVisibleText(tray, "← Back to Sessions")) {
+      fail("Single-Session Conversation View must show ← Back to Sessions button");
     }
     var backMouse = findByObjectName(tray, "backToChatsMouseArea");
     if (!backMouse) fail("missing backToChatsMouseArea");
@@ -410,8 +410,8 @@ ShellRoot {
     if (tray.effectiveTab !== "chats" || tray.avatarsTabVisible || tray.settingsTabVisible) {
       fail("Detached mode must never render Avatars or Settings tabs");
     }
-    if (!hasVisibleText(tray, "Dock to Bar") || !hasVisibleText(tray, "+ New Chat")) {
-      fail("Detached operational header must render Dock to Bar and + New Chat");
+    if (!hasVisibleText(tray, "Dock to Bar") || !hasVisibleText(tray, "+ New Session")) {
+      fail("Detached operational header must render Dock to Bar and + New Session");
     }
     var compactHdr = findByObjectName(tray, "compactHeader");
     var compactActions = findByObjectName(tray, "compactHeaderActions");
@@ -437,8 +437,8 @@ ShellRoot {
     var detachedCardMouse = findByObjectName(tray, "chatCardOpenMouseArea");
     if (!detachedCardMouse) fail("missing chatCardOpenMouseArea in Detached mode");
     else detachedCardMouse.clicked(null);
-    if (!tray.inConversationView || !hasVisibleText(tray, "← Back to Chats")) {
-      fail("Clicking chat card in Detached mode must open Single-Chat Conversation View with ← Back to Chats");
+    if (!tray.inConversationView || !hasVisibleText(tray, "← Back to Sessions")) {
+      fail("Clicking session card in Detached mode must open Single-Session Conversation View with ← Back to Sessions");
     }
     var detachedBackMouse = findByObjectName(tray, "backToChatsMouseArea");
     if (!detachedBackMouse) fail("missing backToChatsMouseArea in Detached mode");
@@ -513,8 +513,8 @@ ShellRoot {
         fail("First + New Chat click must open drawer and show Hide");
       }
       newChatMouse.clicked(null);
-      if (tray.newThreadDrawerOpen !== false || !hasVisibleText(tray, "+ New Chat")) {
-        fail("Second click must close drawer and restore + New Chat");
+      if (tray.newThreadDrawerOpen !== false || !hasVisibleText(tray, "+ New Session")) {
+        fail("Second click must close drawer and restore + New Session");
       }
       newChatMouse.clicked(null);
       if (tray.newThreadDrawerOpen !== true) {

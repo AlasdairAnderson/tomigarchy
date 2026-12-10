@@ -159,10 +159,10 @@ QtObject {
     var text = rawError !== undefined && rawError !== null ? String(rawError).trim() : ""
     if (text === "") return fallback
     return text
-      .replace(/\bThreads\b/g, "Chats")
-      .replace(/\bthreads\b/g, "chats")
-      .replace(/\bThread\b/g, "Chat")
-      .replace(/\bthread\b/g, "chat")
+      .replace(/\bThreads\b/g, "Sessions")
+      .replace(/\bthreads\b/g, "sessions")
+      .replace(/\bThread\b/g, "Session")
+      .replace(/\bthread\b/g, "session")
   }
 
   // ----------------------------------------- Overlay Toast & Inline Error API
@@ -618,7 +618,7 @@ QtObject {
           error: ""
         }
       } else {
-        var errMsg = parsed && parsed.error ? String(parsed.error) : (code !== 0 ? "Failed to load chat history" : "Unavailable")
+        var errMsg = parsed && parsed.error ? String(parsed.error) : (code !== 0 ? "Failed to load session history" : "Unavailable")
         nextMap[subjectId] = {
           entries: prevState.entries || [],
           nextCursor: prevState.nextCursor !== undefined ? prevState.nextCursor : null,
@@ -765,8 +765,8 @@ QtObject {
       tag: "fork",
       args: args,
       label: "Forking...",
-      fallbackError: "Could not fork chat",
-      successToast: "Forked chat"
+      fallbackError: "Could not fork session",
+      successToast: "Forked session"
     })
   }
 
@@ -797,7 +797,7 @@ QtObject {
       args: ["acknowledge", subjectId],
       label: "Acknowledging...",
       confirmedLabel: "Acknowledged",
-      fallbackError: "Could not acknowledge chat",
+      fallbackError: "Could not acknowledge session",
       successToast: "",
       suppressErrorToast: true,
       holdUntilSnapshot: true
@@ -814,7 +814,7 @@ QtObject {
       args.push("--steer")
     }
     var busyLabel = mode === "queue" ? "Queueing..." : (mode === "steer" ? "Steering..." : "Sending...")
-    var toastLabel = mode === "queue" ? "Queued follow-up" : (mode === "steer" ? "Steered chat" : "Sent")
+    var toastLabel = mode === "queue" ? "Queued follow-up" : (mode === "steer" ? "Steered session" : "Sent")
     store.dispatchAction({
       subjectId: subjectId,
       actionKey: "prompt",
@@ -845,9 +845,51 @@ QtObject {
       args: ["stop", subjectId],
       label: "Stopping...",
       confirmedLabel: "Stopping...",
-      fallbackError: "Could not stop chat",
-      successToast: "Stopping chat",
+      fallbackError: "Could not stop session",
+      successToast: "Stopping session",
       holdUntilSnapshot: true
+    })
+  }
+
+  function settleSubject(subjectId, onResult) {
+    if (!subjectId) return
+    var hasCallback = typeof onResult === "function"
+    store.dispatchAction({
+      subjectId: subjectId,
+      actionKey: "settle",
+      tag: "settle",
+      args: ["settle", subjectId],
+      label: "Archiving...",
+      confirmedLabel: "Archived",
+      fallbackError: "Could not archive session",
+      successToast: "Archived session",
+      holdUntilSnapshot: true,
+      onDone: function(ok, errMsg) {
+        if (hasCallback) {
+          onResult(ok, errMsg)
+        }
+      }
+    })
+  }
+
+  function unsettleSubject(subjectId, onResult) {
+    if (!subjectId) return
+    var hasCallback = typeof onResult === "function"
+    store.dispatchAction({
+      subjectId: subjectId,
+      actionKey: "unsettle",
+      tag: "unsettle",
+      args: ["unsettle", subjectId],
+      label: "Restoring...",
+      confirmedLabel: "Restored",
+      fallbackError: "Could not restore session",
+      successToast: "Restored session",
+      holdUntilSnapshot: true,
+      onDone: function(ok, errMsg) {
+        if (hasCallback) {
+          onResult(ok, errMsg)
+        }
+      }
     })
   }
 
@@ -861,12 +903,12 @@ QtObject {
       actionKey: "resume",
       tag: "resume",
       args: args,
-      label: "Resuming...",
-      confirmedLabel: "Resuming...",
+      label: "Restoring...",
+      confirmedLabel: "Restored",
       inlineErrorScope: hasCallback ? "" : "resume",
       suppressErrorToast: hasCallback,
-      fallbackError: "Could not resume chat",
-      successToast: "Resumed chat",
+      fallbackError: "Could not restore session",
+      successToast: "Restored session",
       holdUntilSnapshot: true,
       onDone: function(ok, errMsg) {
         if (ok && prompt) {
@@ -989,8 +1031,8 @@ QtObject {
       args: args,
       label: "Launching...",
       suppressErrorToast: hasCallback,
-      fallbackError: "Could not start chat",
-      successToast: "Started new chat",
+      fallbackError: "Could not start session",
+      successToast: "Started new session",
       onDone: function(ok, errMsg) {
         if (hasCallback) {
           onResult(ok, errMsg)
@@ -1028,7 +1070,7 @@ QtObject {
       if (!ok) {
         var errMsg = store.formatUiError(
           parsed && parsed.error ? parsed.error : "",
-          "Could not start Tomigarchy Builder chat"
+          "Could not start Tomigarchy Builder session"
         )
         if (typeof onResult === "function") onResult(false, errMsg)
         return

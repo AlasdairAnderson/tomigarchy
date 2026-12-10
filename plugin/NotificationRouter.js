@@ -44,7 +44,7 @@ function buildBubbleChoices(attention) {
     return [
       { id: "accept", label: "Approve", action: "approve", style: "accent" },
       { id: "decline", label: "Decline", action: "approve", style: "urgent" },
-      { id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" }
+      { id: "open_chat", label: "Open session", action: "open_chat", style: "neutral" }
     ];
   }
   if (attention.kind === "answer") {
@@ -63,11 +63,11 @@ function buildBubbleChoices(attention) {
       });
     }
     if (validChoices.length >= 2 && validChoices.length <= 3) {
-      validChoices.push({ id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" });
+      validChoices.push({ id: "open_chat", label: "Open session", action: "open_chat", style: "neutral" });
       return validChoices;
     }
     return [
-      { id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" }
+      { id: "open_chat", label: "Open session", action: "open_chat", style: "neutral" }
     ];
   }
   if (attention.kind === "remediation") {
@@ -77,11 +77,11 @@ function buildBubbleChoices(attention) {
       var parsed = Helpers.parseRemediationChoice(remChoices[r], "");
       if (parsed) bubbleChoices.push(parsed);
     }
-    bubbleChoices.push({ id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" });
+    bubbleChoices.push({ id: "open_chat", label: "Open session", action: "open_chat", style: "neutral" });
     return bubbleChoices;
   }
   return [
-    { id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" }
+    { id: "open_chat", label: "Open session", action: "open_chat", style: "neutral" }
   ];
 }
 
@@ -329,7 +329,7 @@ function collectLiveAttentionEvents(snapshot) {
         key: attentionEventKey(subj.id, attn.requestId),
         tier: "attention",
         subjectId: String(subj.id),
-        title: Helpers.normalizeOneLineSummary(subj.title, "Untitled Chat"),
+        title: Helpers.normalizeOneLineSummary(subj.title, "Untitled Session"),
         summary: summary,
         requestId: String(attn.requestId),
         turnId: attn.turnId ? String(attn.turnId) : "",
@@ -360,7 +360,7 @@ function collectUnreadOutcomeEvents(snapshot) {
       key: outcomeEventKey(subj.id, turnId, result),
       tier: result,
       subjectId: String(subj.id),
-      title: Helpers.normalizeOneLineSummary(subj.title, "Untitled Chat"),
+      title: Helpers.normalizeOneLineSummary(subj.title, "Untitled Session"),
       summary: summary,
       turnId: turnId,
       result: result,
@@ -426,7 +426,7 @@ function shouldPlayAttentionChime(soundEnabled, doNotDisturb, newAttentionCount)
 }
 
 function formatDesktopNotification(tier, event) {
-  var titleText = event && event.title ? String(event.title) : "Chat";
+  var titleText = event && event.title ? String(event.title) : "Session";
   var summaryText = event && event.summary ? String(event.summary) : "";
   if (tier === "attention") {
     var prefix = Helpers.attentionKindMeta(event && event.attentionKind).notificationPrefix;

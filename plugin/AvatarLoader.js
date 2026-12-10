@@ -435,7 +435,11 @@ function hasLiveAttention(subject) {
 }
 
 function isHistoricalChat(subject) {
-  return Boolean(subject && typeof subject === "object" && subject.coverage === "historical");
+  return Boolean(
+    subject &&
+    typeof subject === "object" &&
+    (subject.coverage === "historical" || subject.settled === true)
+  );
 }
 
 function isActiveChat(subject) {
@@ -448,10 +452,12 @@ var URGENCY_TIER_RANK = {
   failed: 1,
   unread_outcome: 2,
   running: 3,
-  idle: 4
+  idle: 4,
+  historic: 5
 };
 
 function chatUrgencyTier(subject) {
+  if (isHistoricalChat(subject)) return "historic";
   if (hasLiveAttention(subject)) return "attention";
   if (subject && subject.unreadOutcome && subject.unreadOutcome.unread === true) {
     return subject.unreadOutcome.result === "failed" ? "failed" : "unread_outcome";
@@ -465,19 +471,52 @@ function chatPriorityRank(subject) {
   return Object.prototype.hasOwnProperty.call(URGENCY_TIER_RANK, tier) ? URGENCY_TIER_RANK[tier] : 4;
 }
 
+function historicSortTimestamp(subject) {
+  if (!subject || typeof subject !== "object") return 0;
+  var raw = subject.settledAt || subject.observedAt || "";
+  if (!raw) return 0;
+  var parsed = Date.parse(raw);
+  return isFinite(parsed) ? parsed : 0;
+}
+
+function sortHistoricSessions(subjects) {
+  if (!Array.isArray(subjects) || subjects.length === 0) return [];
+  var copy = subjects.slice();
+  copy.sort(function(a, b) {
+    var ta = historicSortTimestamp(a);
+    var tb = historicSortTimestamp(b);
+    if (tb !== ta) return tb - ta;
+    var titleA = String((a && a.title) || "");
+    var titleB = String((b && b.title) || "");
+    var cmp = titleA.localeCompare(titleB);
+    if (cmp !== 0) return cmp;
+    return String((a && a.id) || "").localeCompare(String((b && b.id) || ""));
+  });
+  return copy;
+}
+
 function sortActiveChats(subjects) {
   if (!Array.isArray(subjects)) return [];
-  var tagged = [];
+  var active = [];
+  var historic = [];
   for (var i = 0; i < subjects.length; i++) {
-    tagged.push({ item: subjects[i], rank: chatPriorityRank(subjects[i]), index: i });
+    if (isHistoricalChat(subjects[i])) {
+      historic.push(subjects[i]);
+    } else {
+      active.push({ item: subjects[i], rank: chatPriorityRank(subjects[i]), index: i });
+    }
   }
-  tagged.sort(function(a, b) {
+  active.sort(function(a, b) {
     if (a.rank !== b.rank) return a.rank - b.rank;
     return a.index - b.index;
   });
   var out = [];
-  for (var j = 0; j < tagged.length; j++) {
-    out.push(tagged[j].item);
+  for (var j = 0; j < active.length; j++) {
+    out.push(active[j].item);
+  }
+  var sortedHistoric = sortHistoricSessions(historic);
+  for (var k = 0; k < sortedHistoric.length; k++) {
+    out.push(sortedHistoric[k]);
   }
   return out;
 }
@@ -491,6 +530,24 @@ function getActiveChats(snapshot) {
     }
   }
   return sortActiveChats(active);
+}
+
+function getHistoricSessions(snapshot) {
+  if (!snapshot || !Array.isArray(snapshot.subjects)) return [];
+  var historic = [];
+  for (var i = 0; i < snapshot.subjects.length; i++) {
+    if (isHistoricalChat(snapshot.subjects[i])) {
+      historic.push(snapshot.subjects[i]);
+    }
+  }
+  return sortHistoricSessions(historic);
+}
+
+function getSessionsByFilter(snapshot, filterMode) {
+  var mode = filterMode === "historic" || filterMode === "all" ? filterMode : "active";
+  if (mode === "historic") return getHistoricSessions(snapshot);
+  if (mode === "all") return getActiveChats(snapshot).concat(getHistoricSessions(snapshot));
+  return getActiveChats(snapshot);
 }
 
 function mergeHistoryEntries(existing, incoming, prependOlder, preserveDisjointOlder) {

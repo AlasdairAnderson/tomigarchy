@@ -122,7 +122,7 @@ Column {
     id: newChatItem
     objectName: "ctxItem_newChat"
     mouseObjectName: "ctxAction_newChat"
-    label: "+ New Chat"
+    label: "+ New Session"
     accentTone: true
     onTriggered: menuRoot.closeAndRun(function(c) { c.openNewChat() })
   }

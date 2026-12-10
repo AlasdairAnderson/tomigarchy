@@ -8,7 +8,8 @@ var URGENCY_TIER_LABELS = {
   failed: "Failed",
   unread_outcome: "Unread",
   running: "Running",
-  idle: "Idle"
+  idle: "Idle",
+  historic: "Historic"
 };
 
 function urgencyTierLabel(tier) {
@@ -17,7 +18,14 @@ function urgencyTierLabel(tier) {
     : "Running";
 }
 
+function sessionFilterLabel(filterMode) {
+  if (filterMode === "historic") return "Historic";
+  if (filterMode === "all") return "All";
+  return "Active";
+}
+
 function isChatCardExpanded(subject) {
+  if (Helpers.isHistoricalChat(subject)) return false;
   var tier = Helpers.chatUrgencyTier(subject);
   return tier === "attention" || tier === "failed" || tier === "unread_outcome";
 }
@@ -107,13 +115,17 @@ function buildChatMenuActions(subject, options) {
     opts.engineConnected !== false
   );
   var canStop = Boolean(subject && caps.indexOf("stop") !== -1);
+  var canSettle = Boolean(subject && caps.indexOf("settle") !== -1);
+  var canUnsettle = Boolean(subject && caps.indexOf("unsettle") !== -1);
   var canResume = Boolean(subject && caps.indexOf("resume") !== -1);
+  var canRestore = canUnsettle || canResume;
   var hasDiff = opts.hasDiffCommand === true;
 
   var lifecycle = [
-    { id: "fork", label: "Fork Chat to Account…", visible: canFork, destructive: false, hasSubmenu: true },
-    { id: "stop", label: "Stop", visible: canStop, destructive: true, hasSubmenu: false },
-    { id: "resume", label: "Resume", visible: canResume, destructive: false, hasSubmenu: false }
+    { id: "settle", label: "Archive", visible: canSettle, destructive: false, hasSubmenu: false },
+    { id: canUnsettle ? "unsettle" : "resume", label: "Restore", visible: canRestore, destructive: false, hasSubmenu: false },
+    { id: "fork", label: "Fork Session to Account…", visible: canFork, destructive: false, hasSubmenu: true },
+    { id: "stop", label: "Stop", visible: canStop, destructive: true, hasSubmenu: false }
   ];
 
   var shortcuts = [
@@ -122,7 +134,7 @@ function buildChatMenuActions(subject, options) {
     { id: "open_file_manager", label: "Open in File Manager", visible: true },
     { id: "open_diff", label: "Open Diff", visible: hasDiff },
     { id: "copy_workspace_path", label: "Copy Workspace Path", visible: true },
-    { id: "copy_chat_id", label: "Copy Chat ID", visible: true }
+    { id: "copy_chat_id", label: "Copy Session ID", visible: true }
   ];
 
   var providers = Helpers.toList(opts.providers);

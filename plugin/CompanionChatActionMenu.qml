@@ -61,12 +61,26 @@ Item {
       root.closeMenu()
       return
     }
+    if (actionId === "settle") {
+      if (root.controller && typeof root.controller.settleSubject === "function") {
+        root.controller.settleSubject(sid)
+      }
+      root.closeMenu()
+      return
+    }
+    if (actionId === "unsettle") {
+      if (root.controller && typeof root.controller.unsettleSubject === "function") {
+        root.controller.unsettleSubject(sid)
+      }
+      root.closeMenu()
+      return
+    }
     if (actionId === "resume") {
       if (root.controller && typeof root.controller.resumeSubject === "function") {
         var ctrl = root.controller
         ctrl.resumeSubject(sid, "", function(ok, errMsg) {
           if (!ok && typeof ctrl.showToast === "function") {
-            ctrl.showToast(errMsg || "Could not resume chat", "error", "auto")
+            ctrl.showToast(errMsg || "Could not restore session", "error", "auto")
           }
         })
       }
@@ -195,7 +209,7 @@ Item {
       // Section 1: Engine-Backed Lifecycle Actions
       Text {
         visible: root.hasVisibleLifecycleActions
-        text: "CHAT ACTIONS"
+        text: "SESSION ACTIONS"
         color: Commons.Color.muted
         font.family: root.uiFont
         font.pixelSize: Commons.Style.font.caption

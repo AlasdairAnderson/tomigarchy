@@ -518,6 +518,30 @@ export async function runCli(args: string[]): Promise<void> {
       break;
     }
 
+    case "settle": {
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy [companion] settle <subjectId>",
+      );
+      await executeSocketCommand(paths.socketPath, {
+        command: "settle",
+        subjectId,
+      });
+      break;
+    }
+
+    case "unsettle": {
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy [companion] unsettle <subjectId>",
+      );
+      await executeSocketCommand(paths.socketPath, {
+        command: "unsettle",
+        subjectId,
+      });
+      break;
+    }
+
     case "approve": {
       const subjectId = requireCliSubjectId(
         args[1],
