@@ -792,9 +792,9 @@ FocusScope {
     })
   }
 
-  function submitRestore(subjectId) {
-    if (!subjectId || !controller) return
-    if (root.selectedSubject && typeof controller.restoreSubject === "function") {
+  function submitRestore() {
+    if (!controller || !root.selectedSubject || !root.selectedSubject.id) return
+    if (typeof controller.restoreSubject === "function") {
       controller.restoreSubject(root.selectedSubject)
     }
   }
@@ -806,7 +806,7 @@ FocusScope {
       return true
     }
     if (singleChatView.canRestore) {
-      root.submitRestore(root.effectiveSelectedChatId)
+      root.submitRestore()
       return true
     }
     return false
@@ -1085,7 +1085,7 @@ FocusScope {
                 horizontalPadding: Commons.Style.space(10)
                 buttonRadius: Commons.Style.space(4)
                 uiFont: root.uiFont
-                onClicked: root.submitRestore(root.effectiveSelectedChatId)
+                onClicked: root.submitRestore()
               }
 
               CompanionButton {
