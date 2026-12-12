@@ -1,12 +1,22 @@
 // Pure JS helpers for Speech Bubble lifecycle, urgency routing, DND chimes, and global hotkey resolution.
 .pragma library
 .import "AvatarLoader.js" as Helpers
+.import "ProviderHelpers.js" as ProviderHelpers
+
+function hasDisabledAccount(snapshot, subject) {
+  var id = subject && subject.key && subject.key.providerInstanceId;
+  var providers = snapshot.engine && snapshot.engine.providers;
+  return !!id && Array.isArray(providers) && providers.some(function(p) {
+    return p && p.instanceId === id && !ProviderHelpers.isEnabled(p);
+  });
+}
 
 function collectLiveAttentionIds(snapshot) {
   var ids = [];
   if (!snapshot || !Array.isArray(snapshot.subjects)) return ids;
   for (var i = 0; i < snapshot.subjects.length; i++) {
     var subj = snapshot.subjects[i];
+    if (hasDisabledAccount(snapshot, subj)) continue;
     if (!subj || !Array.isArray(subj.attention)) continue;
     var live = Helpers.filterLiveAttention(subj.attention);
     for (var j = 0; j < live.length; j++) {
@@ -312,6 +322,7 @@ function collectLiveAttentionEvents(snapshot) {
   if (!snapshot || !Array.isArray(snapshot.subjects)) return events;
   for (var i = 0; i < snapshot.subjects.length; i++) {
     var subj = snapshot.subjects[i];
+    if (hasDisabledAccount(snapshot, subj)) continue;
     if (!subj || !subj.id || Helpers.isHistoricSession(subj) || !Array.isArray(subj.attention)) continue;
     var live = Helpers.filterLiveAttention(subj.attention);
     for (var j = 0; j < live.length; j++) {
@@ -347,6 +358,7 @@ function collectUnreadOutcomeEvents(snapshot) {
   if (!snapshot || !Array.isArray(snapshot.subjects)) return events;
   for (var i = 0; i < snapshot.subjects.length; i++) {
     var subj = snapshot.subjects[i];
+    if (hasDisabledAccount(snapshot, subj)) continue;
     if (!subj || !subj.id || Helpers.isHistoricSession(subj) || !subj.unreadOutcome || subj.unreadOutcome.unread !== true) continue;
     var result = String(subj.unreadOutcome.result || "");
     if (result !== "failed" && result !== "completed") continue;

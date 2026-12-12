@@ -258,6 +258,18 @@ Item {
     if (!providersContainer.visible) fail("Clicking Providers header again must expand providersListContainer");
     if (chevron.text !== "▾") fail("Re-expanded chevron should be ▾");
 
+    ctrl.activeTab = "chats";
+    ctrl.newThreadDrawerOpen = true;
+    for (var detached of [false, true]) {
+      ctrl.detached = detached;
+      if (findByObjectName(tray, "launchProviderChip_codex:off") ||
+          !findByObjectName(tray, "launchProviderChip_ready-inst"))
+        fail("New Session must show only enabled accounts on both surfaces");
+    }
+    ctrl.detached = false;
+    ctrl.newThreadDrawerOpen = false;
+    ctrl.activeTab = "settings";
+
     // 8. Healthy providers hide the Settings issue badge; unknown installed hides CLI badge
     ctrl.snapshot = {
       schemaVersion: 1,

@@ -274,6 +274,15 @@ ShellRoot {
       fail("isDoNotDisturbActive() must read false from ShellIpc notifications.isDnd");
     }
 
+    var quiet = makeSnap(2, "attention", [makeSubject("quiet", "Quiet chat", {
+      attention: [{ kind: "remediation", requestId: "stale-quota", live: true }],
+      unreadOutcome: { unread: true, turnId: "stale-failure", result: "failed" }
+    })]);
+    quiet.engine.providers = [{ instanceId: "main", enabled: false, status: "error" }];
+    w.snapshot = quiet;
+    if (w.desktopNotificationCount || w.chimeTriggerCount || w.speechBubbles.length)
+      fail("Disabled account emitted a notification, chime or bubble");
+
     w.snapshot = makeSnap(2, "attention", [
       makeSubject("s-dock-attn", "Docked Approval Chat", {
         execution: "running",

@@ -1653,6 +1653,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
 
     const [p0, p1, p2, p3, p4] = snapshot.engine.providers!;
     expect(p0).toEqual({
+      enabled: true,
       instanceId: "codex:default",
       providerId: "codex",
       label: "Codex Default",
@@ -1665,6 +1666,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     });
 
     expect(p1).toEqual({
+      enabled: true,
       instanceId: "claudeAgent",
       providerId: "claudeAgent",
       label: "Claude Code",
@@ -1676,6 +1678,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     });
 
     expect(p2).toEqual({
+      enabled: true,
       instanceId: "claude:work",
       providerId: "claudeAgent",
       label: "Claude Work Account",
@@ -2414,6 +2417,7 @@ describe("issue 65 provider contracts", () => {
     const snapshot = companion.getSnapshot();
     expect(snapshot.engine.providers).toEqual([
       {
+        enabled: true,
         instanceId: "claude:work",
         providerId: "claudeAgent",
         label: "Claude (Work)",
