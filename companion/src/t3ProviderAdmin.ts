@@ -10,7 +10,7 @@ import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 
 import { launchDesktopBrowser } from "./launchers.ts";
 import { redactSecrets, sanitizeDisplayLabel } from "./privacy.ts";
-import { inferProviderId } from "./providerIdentity.ts";
+import { inferProviderId, resolveProviderAdminTarget } from "./providerIdentity.ts";
 import {
   type CompanionAuthMethod,
   CompanionCommandError,
@@ -298,33 +298,6 @@ export function mapServerProviderToCompanionStatus(
         ? { subscriptionSharing: provider.subscriptionSharing }
         : {}),
     ...(status === "rate_limited" && rateLimitResetAt ? { rateLimitResetAt } : {}),
-  };
-}
-
-// Instance IDs are opaque; resolve their driver from engine records, never from a prefix.
-export function resolveProviderAdminTarget(
-  input: { readonly providerId?: string; readonly instanceId?: string },
-  providers: ReadonlyArray<Pick<CompanionProviderStatus, "instanceId" | "providerId">>,
-): { providerId: string; instanceId?: string } {
-  const existing = input.instanceId
-    ? providers.find((provider) => provider.instanceId === input.instanceId)
-    : undefined;
-  if (existing && input.providerId && input.providerId !== existing.providerId) {
-    throw new CompanionCommandError(
-      "identity_mismatch",
-      `Provider ${input.providerId} does not match instance ${input.instanceId}.`,
-    );
-  }
-  const providerId = input.providerId || existing?.providerId;
-  if (input.instanceId && !providerId) {
-    throw new CompanionCommandError(
-      "identity_mismatch",
-      `Unknown provider instance ${input.instanceId}; specify providerId explicitly.`,
-    );
-  }
-  return {
-    providerId: providerId || "codex",
-    ...(input.instanceId ? { instanceId: input.instanceId } : {}),
   };
 }
 

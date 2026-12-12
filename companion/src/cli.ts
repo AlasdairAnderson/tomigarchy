@@ -23,7 +23,6 @@ import {
   resolveXdgPaths,
   validateWorkspaceDirectory,
 } from "./paths.ts";
-import { startCompanionRuntime } from "./t3EngineAdapter.ts";
 import {
   APPROVAL_DECISIONS,
   COMPANION_RUNTIME_MODES,
@@ -311,6 +310,7 @@ export async function runDaemon(): Promise<void> {
   let runtime: any;
   let companion: any;
   try {
+    const { startCompanionRuntime } = await import("./t3EngineAdapter.ts");
     runtime = await startCompanionRuntime({
       companionOptions: {
         stateFile: paths.statePath,
