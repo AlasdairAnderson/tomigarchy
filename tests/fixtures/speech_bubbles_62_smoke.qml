@@ -166,7 +166,9 @@ ShellRoot {
       w.snapshot = disabled;
       if (w.speechBubbles.length || Router.collectSnapshotUnresolvedEntries(disabled).length)
         harness.fail("Disabled account must clear existing bubbles and hotkey requests");
-      w.snapshot = harness.makeSnap(13, "attention", [disabled.subjects[0]]);
+      var enabled = harness.makeSnap(13, "attention", [disabled.subjects[0]]);
+      enabled.engine.providers = [{ instanceId: "main", enabled: true, status: "ready" }];
+      w.snapshot = enabled;
       if (w.speechBubbles.length !== 1)
         harness.fail("Enabled account must restore its live attention bubble");
 
