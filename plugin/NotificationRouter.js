@@ -137,7 +137,7 @@ function collectSnapshotUnresolvedEntries(snapshot) {
   var orderIdx = 0;
   for (var i = 0; i < subjects.length; i++) {
     var subj = subjects[i];
-    if (!subj || !subj.id || Helpers.isHistoricSession(subj)) continue;
+    if (!subj || !subj.id || Helpers.isHistoricSession(subj) || hasDisabledAccount(snapshot, subj)) continue;
     var subjId = String(subj.id);
     var obsMs = parseTimestampMs(subj.observedAt);
 

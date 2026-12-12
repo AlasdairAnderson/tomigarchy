@@ -4,6 +4,7 @@ import QtQuick
 import qs.Commons as Commons
 import qs.Commons
 import qs.Ui
+import "NotificationRouter.js" as Router
 
 ShellRoot {
   id: harness
@@ -159,6 +160,15 @@ ShellRoot {
       if (remainingKeys.indexOf("attention:s-attn-persist:req-persist") === -1) {
         harness.fail("Unresolved attention bubble must persist until resolved or dismissed");
       }
+
+      var disabled = harness.makeSnap(12, "attention", w.snapshot.subjects);
+      disabled.engine.providers = [{ instanceId: "main", enabled: false, status: "disabled" }];
+      w.snapshot = disabled;
+      if (w.speechBubbles.length || Router.collectSnapshotUnresolvedEntries(disabled).length)
+        harness.fail("Disabled account must clear existing bubbles and hotkey requests");
+      w.snapshot = harness.makeSnap(13, "attention", [disabled.subjects[0]]);
+      if (w.speechBubbles.length !== 1)
+        harness.fail("Enabled account must restore its live attention bubble");
 
       // Now resolve the attention request via snapshot update -> bubble must disappear automatically
       w.snapshot = harness.makeSnap(20, "idle", [
