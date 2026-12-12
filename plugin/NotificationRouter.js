@@ -6,9 +6,7 @@
 function hasDisabledAccount(snapshot, subject) {
   var id = subject && subject.key && subject.key.providerInstanceId;
   var providers = snapshot.engine && snapshot.engine.providers;
-  return !!id && Array.isArray(providers) && providers.some(function(p) {
-    return p && p.instanceId === id && !ProviderHelpers.isEnabled(p);
-  });
+  return ProviderHelpers.isInstanceDisabled(providers, id);
 }
 
 function collectLiveAttentionIds(snapshot) {

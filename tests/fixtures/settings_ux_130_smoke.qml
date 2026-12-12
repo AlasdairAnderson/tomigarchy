@@ -92,6 +92,33 @@ Item {
     );
   }
 
+  function sessionSnapshot(original, enabled) {
+    var next = JSON.parse(JSON.stringify(original));
+    next.revision++;
+    next.engine.providers = [
+      { providerId: "codex", instanceId: "codex:work", enabled: enabled, status: enabled ? "ready" : "disabled" },
+      { providerId: "codex", instanceId: "codex:personal", enabled: true, status: "ready" },
+      { providerId: "claudeAgent", instanceId: "claude", enabled: true, status: "unconfigured" }
+    ];
+    next.subjects = ["active", "historic"].map(function(id) {
+      return {
+        id: id, title: id === "active" ? "Current project" : "Archived project",
+        key: { environmentId: "env", kind: "agent-thread", providerId: "codex", providerInstanceId: "codex:work", nativeId: id },
+        coverage: id === "active" ? "managed" : "historical", freshness: "current",
+        execution: id === "active" ? "running" : "idle", attention: [], capabilities: id === "active" ? ["stop"] : ["resume"]
+      };
+    });
+    return next;
+  }
+
+  function checkSessionIdentity(tray) {
+    for (var id of ["active", "historic"]) {
+      var badge = findByObjectName(tray, "chatCardProviderBadge_" + id);
+      if (!badge || !badge.visible || !hasVisibleText(badge, "Codex (Work)"))
+        fail("Lost Codex Work identity on " + id + " session");
+    }
+  }
+
   Component.onCompleted: {
     console.log("=== Issue #130 Settings UX Fixes Smoke Test ===");
 
@@ -266,8 +293,22 @@ Item {
           !findByObjectName(tray, "launchProviderChip_ready-inst"))
         fail("New Session must show only enabled accounts on both surfaces");
     }
-    ctrl.detached = false;
     ctrl.newThreadDrawerOpen = false;
+    findByObjectName(tray, "sessionFilterPopoverMouseArea").clicked(null);
+    findByObjectName(tray, "sessionFilterAllMouseArea").clicked(null);
+    for (var floating of [false, true]) {
+      ctrl.detached = floating;
+      ctrl.snapshot = sessionSnapshot(ctrl.snapshot, true);
+      checkSessionIdentity(tray);
+      var drawer = findByObjectName(tray, "newChatDrawer");
+      drawer.selectedLaunchInstanceId = "codex:work";
+      if (drawer.selectionDisabled) fail("Enabled selection incorrectly blocked");
+      ctrl.snapshot = sessionSnapshot(ctrl.snapshot, false);
+      checkSessionIdentity(tray);
+      if (!drawer.selectionDisabled || findByObjectName(tray, "launchProviderChip_codex:work"))
+        fail("Disabled selection must be blocked and removed");
+    }
+    ctrl.detached = false;
     ctrl.activeTab = "settings";
 
     // 8. Healthy providers hide the Settings issue badge; unknown installed hides CLI badge

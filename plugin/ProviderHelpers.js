@@ -11,6 +11,12 @@ function isEnabled(provider) {
   return !!provider && provider.enabled !== false && provider.status !== "disabled";
 }
 
+function isInstanceDisabled(providers, instanceId) {
+  return !!instanceId && Array.isArray(providers) && providers.some(function(provider) {
+    return provider && provider.instanceId === instanceId && !isEnabled(provider);
+  });
+}
+
 function providerAlertKind(provider) {
   if (!isEnabled(provider)) return "";
   var status = String(provider.status || "").toLowerCase();

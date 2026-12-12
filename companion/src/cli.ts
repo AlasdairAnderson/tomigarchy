@@ -1,6 +1,7 @@
 import * as FS from "node:fs";
 import * as Path from "node:path";
 
+import { supportsSetupMode } from "./providerIdentity.ts";
 import { parseAvatarGenerateCliArgs } from "./avatarBuilder.ts";
 import { deleteUserAvatarPack, discoverAvatarPacks } from "./avatarPack.ts";
 import {
@@ -187,7 +188,7 @@ export function parseProviderCliArgs(
       }
     }
 
-    if (positional.length !== 1 || !providerId || (setupMode && providerId !== "codex")) {
+    if (positional.length !== 1 || !providerId || (setupMode && !supportsSetupMode(providerId))) {
       return {
         ok: false,
         usage: `Usage: tomigarchy [companion] provider ${subcommand} <instanceId> --provider=DRIVER [--label=NAME] [--env=NAME=VALUE] [--binary=PATH] [--home=PATH]`,
@@ -253,7 +254,7 @@ export function parseAuthCliArgs(
   };
 
   if (subcommand === "setup") {
-    if (providerId && providerId !== "codex") {
+    if (providerId && !supportsSetupMode(providerId)) {
       return { ok: false, usage: "Only Codex supports setup mode." };
     }
     const setupArg = (positionalArgs[0] ?? "").toLowerCase();

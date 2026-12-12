@@ -138,6 +138,28 @@ describe("t3ProviderAdmin over in-memory Engine RPC seam", () => {
     });
   });
 
+  it("rejects nested and direct Claude setup mode before writing while preserving legacy settings", async () => {
+    const fake = makeFakeProviderRpc(makeBaseSnapshot());
+    const admin = createT3ProviderAdmin({
+      rpc: fake.rpc,
+      getPublishedProviders: () => undefined,
+      publishProviders: () => {},
+    });
+    const target = { providerId: "claudeAgent", instanceId: "claude-work" };
+    for (const operation of ["create", "upsert"] as const) {
+      for (const fields of [{ setupMode: "managed" }, { config: { setupMode: "managed" } }] as const) {
+        await expect(admin.mutateProviderInstance!({ operation, ...target, ...fields }))
+          .rejects.toMatchObject({ code: "capability_unavailable" });
+      }
+    }
+    expect(fake.calls.some(call => call.method === "updateSettings")).toBe(false);
+    await admin.mutateProviderInstance!({ operation: "upsert", ...target, displayName: "Renamed" });
+    expect(fake.getState().settings.providerInstances).toMatchObject({
+      "claude-work": { displayName: "Renamed", config: { setupMode: "existing" } },
+    });
+    await admin.dispose();
+  });
+
   it("unifies configureProvider with mutateProviderInstance while preserving existing config fields", async () => {
     const fake = makeFakeProviderRpc(makeBaseSnapshot());
     let published: ReadonlyArray<CompanionProviderStatus> | undefined;

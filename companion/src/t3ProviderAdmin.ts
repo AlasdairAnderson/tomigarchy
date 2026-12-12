@@ -10,7 +10,7 @@ import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 
 import { launchDesktopBrowser } from "./launchers.ts";
 import { redactSecrets, sanitizeDisplayLabel } from "./privacy.ts";
-import { inferProviderId, resolveProviderAdminTarget } from "./providerIdentity.ts";
+import { inferProviderId, resolveProviderAdminTarget, supportsSetupMode } from "./providerIdentity.ts";
 import {
   type CompanionAuthMethod,
   CompanionCommandError,
@@ -285,7 +285,7 @@ export function mapServerProviderToCompanionStatus(
     providerId,
     ...(label ? { label: sanitizeDisplayLabel(String(label)) } : {}),
     setupMode,
-    supportsSetupMode: providerId === "codex",
+    supportsSetupMode: supportsSetupMode(providerId),
     enabled,
     status,
     ...(installed !== undefined ? { installed } : {}),
@@ -511,7 +511,9 @@ export function createT3ProviderAdmin(options: {
     }
 
     const trimmedProviderId = input.providerId.trim();
-    if (input.setupMode !== undefined && trimmedProviderId !== "codex") {
+    // Check both incoming forms before merging with any stored legacy settings.
+    const mergedConfig = buildProviderConfigObject(input);
+    if (Object.hasOwn(mergedConfig, "setupMode") && !supportsSetupMode(trimmedProviderId)) {
       throw new CompanionCommandError("capability_unavailable", "Only Codex supports setup mode.");
     }
     let driver: ProviderDriverKind;
@@ -540,7 +542,6 @@ export function createT3ProviderAdmin(options: {
       }
     });
 
-    const mergedConfig = buildProviderConfigObject(input);
     const trimmedDisplayName = input.displayName?.trim();
     const trimmedAccentColor = input.accentColor?.trim();
     try {

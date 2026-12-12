@@ -1,5 +1,9 @@
 import { CompanionCommandError, type CompanionProviderStatus } from "./types.ts";
 
+export function supportsSetupMode(providerId: string): boolean {
+  return providerId === "codex";
+}
+
 /** Registry driver identity takes precedence; this is a compatibility fallback for older snapshots. */
 export function inferProviderId(instanceId?: string): string {
   if (!instanceId) return "unknown";

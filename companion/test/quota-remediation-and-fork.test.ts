@@ -307,7 +307,7 @@ describe("Issue #58: Quota degradation, remediation cards, and thread forking", 
       afterNewWindow.subjects.find((s) => s.id === formatSubjectKey(workKey))!.attention[0]?.rateLimitResetAt,
     ).toBe(nextResetAt);
 
-    // Disabling one profile clears its stale quota without changing the running chat.
+    // Disabling one profile clears its stale quota without changing the running thread.
     companion.setEngineStatus({
       providers: afterNewWindow.engine.providers!.map(p =>
         p.instanceId === "claude:work" ? { ...p, enabled: false } : p),

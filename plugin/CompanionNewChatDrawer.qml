@@ -10,9 +10,7 @@ Rectangle {
   property var controller: null
   property var providersList: []
   readonly property var enabledProviders: providersList.filter(ProviderHelpers.isEnabled)
-  readonly property bool selectionDisabled: providersList.some(function(p) {
-    return p.instanceId === root.selectedLaunchInstanceId && !ProviderHelpers.isEnabled(p)
-  })
+  readonly property bool selectionDisabled: ProviderHelpers.isInstanceDisabled(providersList, selectedLaunchInstanceId)
   property string uiFont: Commons.Style.font.family
   property bool open: false
 
