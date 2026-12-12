@@ -132,17 +132,17 @@ describe("Live headless T3 engine and external-local companion integration", () 
     );
 
     // Exercise generalized ProviderAdminCommand routing against the real headless engine
-    const configuredClaude = await runtime.companion.dispatch({
+    await expect(runtime.companion.dispatch({
       type: "configureProvider",
       providerId: "claudeAgent",
       instanceId: "claude-work",
       setupMode: "existing",
-    });
-    expect(configuredClaude).toEqual({
-      type: "provider_configured",
+    })).rejects.toMatchObject({ code: "capability_unavailable" });
+    await runtime.companion.dispatch({
+      type: "mutateProviderInstance",
+      operation: "create",
       providerId: "claudeAgent",
       instanceId: "claude-work",
-      setupMode: "existing",
     });
 
     const configuredSnap = await waitForSnapshot(runtime, (s) =>
@@ -1032,7 +1032,7 @@ rl.on("line", (line) => {
             (p) =>
               p.instanceId === "codex-disabled" &&
               p.label === "Codex Disabled" &&
-              p.status === "unconfigured",
+              p.status === "disabled",
           ),
         ),
       10_000,
@@ -1058,7 +1058,7 @@ rl.on("line", (line) => {
     const disabledProvider = disabledAfterUpsert.engine.providers!.find(
       (p) => p.instanceId === "codex-disabled",
     );
-    expect(disabledProvider?.status).toBe("unconfigured");
+    expect(disabledProvider?.status).toBe("disabled");
   }, 45_000);
 
   it("orchestrates full Claude Code thread lifecycle via live headless T3 engine: CLI/SDK probe, instance binding, acceptForSession & decline tool approvals, AskUserQuestion answering, and turn completion", async () => {

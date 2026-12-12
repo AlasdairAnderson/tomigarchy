@@ -199,11 +199,8 @@ export function mapServerProviderToCompanionStatus(
     settingsInstance?.config?.setupMode === "managed" || provider.setupMode === "managed"
       ? "managed"
       : "existing";
-  const supportsSetupMode =
-    settingsInstance?.config?.setupMode !== undefined ||
-    provider.setupMode !== undefined ||
-    providerId === "codex" ||
-    providerId === "claudeAgent";
+  const enabled = provider.enabled !== false &&
+    settingsInstance?.enabled !== false && provider.status !== "disabled";
 
   let isRateLimited = false;
   let rateLimitResetAt: string | undefined = undefined;
@@ -220,12 +217,9 @@ export function mapServerProviderToCompanionStatus(
   }
 
   let status: CompanionProviderStatusKind = "ready";
-  if (
-    provider.installed === false ||
-    provider.enabled === false ||
-    settingsInstance?.enabled === false ||
-    provider.status === "disabled"
-  ) {
+  if (!enabled) {
+    status = "disabled";
+  } else if (provider.installed === false) {
     status = "unconfigured";
   } else if (provider.status === "error") {
     status = "error";
@@ -291,12 +285,13 @@ export function mapServerProviderToCompanionStatus(
     providerId,
     ...(label ? { label: sanitizeDisplayLabel(String(label)) } : {}),
     setupMode,
-    ...(!supportsSetupMode ? { supportsSetupMode: false } : {}),
+    supportsSetupMode: providerId === "codex",
+    enabled,
     status,
     ...(installed !== undefined ? { installed } : {}),
     ...(authMethod !== undefined ? { authMethod } : {}),
     ...(accountLabel !== undefined ? { accountLabel } : {}),
-    ...(provider.message ? { message: String(provider.message) } : {}),
+    ...(enabled && provider.message ? { message: String(provider.message) } : {}),
     ...(provider.auth?.subscriptionSharing !== undefined
       ? { subscriptionSharing: provider.auth.subscriptionSharing }
       : provider.subscriptionSharing !== undefined
@@ -339,23 +334,19 @@ export function mapServerProvidersToCompanionStatuses(
   if (!config) return [];
   const instances = config.settings.providerInstances;
   const reported = config.providers;
-  if (reported.length > 0) {
-    return reported.map((provider) =>
-      mapServerProviderToCompanionStatus(provider, instances[provider.instanceId]),
-    );
-  }
-  return Object.entries(instances).map(([instanceId, instance]) =>
-    mapServerProviderToCompanionStatus(
-      {
-        instanceId,
-        driver: instance.driver,
-        displayName: instance.displayName,
-        enabled: instance.enabled !== false,
-        status: instance.enabled === false ? "unconfigured" : "ready",
-      },
-      instance,
-    ),
+  const statuses = reported.map((provider) =>
+    mapServerProviderToCompanionStatus(provider, instances[provider.instanceId]),
   );
+  const reportedIds = new Set(statuses.map((provider) => provider.instanceId));
+  for (const [instanceId, instance] of Object.entries(instances)) {
+    if (reportedIds.has(instanceId)) continue;
+    statuses.push(mapServerProviderToCompanionStatus({
+      instanceId,
+      driver: instance.driver,
+      status: "unconfigured",
+    }, instance));
+  }
+  return statuses;
 }
 
 function buildProviderConfigObject(
@@ -420,7 +411,7 @@ export function createT3ProviderAdmin(options: {
       transientMessageByInstance.size === 0
         ? baseProviders
         : baseProviders.map((provider) => {
-            if (provider.status === "ready" || provider.status === "rate_limited") {
+            if (!provider.enabled || provider.status === "ready" || provider.status === "rate_limited") {
               transientMessageByInstance.delete(provider.instanceId);
               return provider;
             }
@@ -547,6 +538,9 @@ export function createT3ProviderAdmin(options: {
     }
 
     const trimmedProviderId = input.providerId.trim();
+    if (input.setupMode !== undefined && trimmedProviderId !== "codex") {
+      throw new CompanionCommandError("capability_unavailable", "Only Codex supports setup mode.");
+    }
     let driver: ProviderDriverKind;
     try {
       driver = ProviderDriverKind.make(trimmedProviderId);

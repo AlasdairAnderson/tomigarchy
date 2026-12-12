@@ -150,7 +150,8 @@ Item {
       engine: {
         mode: "managed-headless",
         connected: true,
-        providers: unsorted
+        providers: unsorted.concat([{ instanceId: "codex:off", providerId: "codex", enabled: false,
+          label: "Quiet account", status: "error", message: "stale failure" }])
       },
       aggregate: {
         priority: "idle",
@@ -213,6 +214,14 @@ Item {
     if (!providersContainer || !providersContainer.visible) {
       fail("providersListContainer must be visible by default");
     }
+    var more = findByObjectName(tray, "moreProvidersToggle");
+    if (!more || !more.visible || more.text.indexOf("More providers (1)") < 0 ||
+        findByObjectName(tray, "disabledProvider_codex:off") || tray.providerIssuesTooltip.indexOf("stale failure") >= 0)
+      fail("Disabled account should start collapsed and quiet");
+    more.clicked();
+    var quiet = findByObjectName(tray, "disabledProvider_codex:off");
+    if (!quiet || !quiet.visible || quiet.text !== "Quiet account" || findByObjectName(tray, "providerSignInBtn_codex:off"))
+      fail("Expanded section should show only the account name");
     var cards = [];
     findAllCardsInOrder(providersContainer, cards);
     if (cards.length !== expectedOrder.length) {

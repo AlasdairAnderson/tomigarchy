@@ -134,6 +134,16 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
       model: "claude-sonnet-5-5",
     });
 
+    const providers = companion.getSnapshot().engine.providers!;
+    companion.setEngineStatus({
+      providers: providers.map(p => p.instanceId === "claude:work" ? { ...p, enabled: false } : p),
+    });
+    await expect(companion.dispatch({
+      type: "start", mode: "same-as-last", prompt: "Do not send",
+    })).rejects.toMatchObject({ code: "capability_unavailable" });
+    expect(startedCalls).toHaveLength(1);
+    companion.setEngineStatus({ providers });
+
     // snapshot.json must NOT contain raw lastLaunch cwd
     const diskSnapshot = FS.readFileSync(snapshotFile, "utf8");
     expect(diskSnapshot).not.toContain(projectA);

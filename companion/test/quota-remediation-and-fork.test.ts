@@ -307,6 +307,18 @@ describe("Issue #58: Quota degradation, remediation cards, and thread forking", 
       afterNewWindow.subjects.find((s) => s.id === formatSubjectKey(workKey))!.attention[0]?.rateLimitResetAt,
     ).toBe(nextResetAt);
 
+    // Disabling one profile clears its stale quota without changing the running chat.
+    companion.setEngineStatus({
+      providers: afterNewWindow.engine.providers!.map(p =>
+        p.instanceId === "claude:work" ? { ...p, enabled: false } : p),
+    });
+    const quiet = companion.getSnapshot();
+    expect(quiet.engine.providers?.find(p => p.instanceId === "claude:work")).toMatchObject({
+      enabled: false, status: "disabled",
+    });
+    expect(quiet.aggregate.priority).toBe("running");
+    expect(quiet.subjects.find(s => s.id === formatSubjectKey(workKey))!.attention).toHaveLength(0);
+
     // Provider recovery removes the remediation card automatically
     companion.setEngineStatus({
       providers: [

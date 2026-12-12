@@ -118,6 +118,26 @@ describe("t3ProviderAdmin over in-memory Engine RPC seam", () => {
     vi.useRealTimers();
   });
 
+  it("keeps a disabled profile quiet even with stale errors and quota", () => {
+    const stale = {
+      driver: "codex", instanceId: "codex:work", installed: false, status: "error",
+      auth: { status: "unauthenticated" }, message: "stale error",
+      rateLimitResetAt: "2099-01-01T00:00:00Z",
+    };
+    for (const profile of [
+      mapServerProviderToCompanionStatus(stale, { enabled: false }),
+      mapServerProviderToCompanionStatus({ ...stale, enabled: false }),
+      mapServerProviderToCompanionStatus({ ...stale, status: "disabled" }),
+    ]) {
+      expect(profile).toMatchObject({ enabled: false, status: "disabled" });
+      expect(profile.message).toBeUndefined();
+      expect(profile.rateLimitResetAt).toBeUndefined();
+    }
+    expect(mapServerProviderToCompanionStatus(stale)).toMatchObject({
+      enabled: true, status: "unconfigured", supportsSetupMode: true,
+    });
+  });
+
   it("unifies configureProvider with mutateProviderInstance while preserving existing config fields", async () => {
     const fake = makeFakeProviderRpc(makeBaseSnapshot());
     let published: ReadonlyArray<CompanionProviderStatus> | undefined;
@@ -133,6 +153,11 @@ describe("t3ProviderAdmin over in-memory Engine RPC seam", () => {
 
     await admin.refreshProviderStatus();
     expect(published?.map((p) => p.instanceId)).toEqual(["codex", "claude-work"]);
+
+    expect(published?.find(p => p.instanceId === "claude-work")?.supportsSetupMode).toBe(false);
+    await expect(admin.configureProvider!({
+      providerId: "claudeAgent", instanceId: "claude-work", setupMode: "managed",
+    })).rejects.toMatchObject({ code: "capability_unavailable" });
 
     const res = await admin.configureProvider!({
       providerId: "codex",
@@ -476,7 +501,7 @@ describe("t3ProviderAdmin over in-memory Engine RPC seam", () => {
     });
 
     await admin.refreshProviderStatus();
-    expect(publishedHistory[publishedHistory.length - 1]?.[0]?.status).toBe("unconfigured");
+    expect(publishedHistory[publishedHistory.length - 1]?.[0]?.status).toBe("disabled");
 
     const startRes = await admin.authStart!({
       providerId: "antigravity",

@@ -7,8 +7,12 @@ function capitalizeWord(word) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+function isEnabled(provider) {
+  return !!provider && provider.enabled !== false && provider.status !== "disabled";
+}
+
 function providerAlertKind(provider) {
-  if (!provider || typeof provider !== "object") return "";
+  if (!isEnabled(provider)) return "";
   var status = String(provider.status || "").toLowerCase();
   if (status === "rate_limited") return "rate_limited";
   if (status === "unauthenticated") return "unauthenticated";
@@ -98,6 +102,7 @@ function formatProviderIssueLine(provider, nowMs) {
   if (!provider || typeof provider !== "object") return "";
   var label = formatProviderDisplayLabel(provider);
   var kind = providerAlertKind(provider);
+  if (!kind) return "";
   var statusText = "Error";
   if (kind === "rate_limited") {
     statusText = "Rate limited";

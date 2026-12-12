@@ -1186,10 +1186,13 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         ...(diagnostic !== undefined ? { diagnostic } : {}),
         ...(status.providers !== undefined
           ? {
-              providers: status.providers.map((p) => ({
-                ...p,
-                instanceId: p.instanceId ?? p.providerId,
-              })),
+              providers: status.providers.map((p) => {
+                const enabled = p.enabled !== false && p.status !== "disabled";
+                const identity = { instanceId: p.instanceId ?? p.providerId, enabled };
+                if (enabled) return { ...p, ...identity };
+                const { message, rateLimitResetAt, ...quiet } = p;
+                return { ...quiet, ...identity, status: "disabled" as const };
+              }),
             }
           : engineStatus.providers !== undefined
             ? { providers: engineStatus.providers }
@@ -1391,7 +1394,8 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       const resolveStartTarget = (
         startCmd: Extract<SubjectCommand, { readonly type: "start" }>,
       ): { readonly providerId: string; readonly providerInstanceId?: string } => {
-        const providers = engineStatus.providers ?? [];
+        const allProviders = engineStatus.providers ?? [];
+        const providers = allProviders.filter((p) => p.enabled !== false);
         const requestedProviderId =
           typeof startCmd.providerId === "string" ? startCmd.providerId.trim() : "";
         const requestedInstanceId =
@@ -1404,6 +1408,14 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
             "identity_mismatch",
             "providerInstanceId cannot be empty.",
           );
+        }
+
+        if (allProviders.some((p) => p.enabled === false && p.instanceId === requestedInstanceId) ||
+            (!requestedInstanceId && allProviders.length > 0 && providers.length === 0) ||
+            (!requestedInstanceId && requestedProviderId &&
+              allProviders.some((p) => p.providerId === requestedProviderId) &&
+              !providers.some((p) => p.providerId === requestedProviderId))) {
+          throw new CompanionCommandError("capability_unavailable", "Choose an enabled provider.");
         }
 
         if (requestedInstanceId) {
@@ -1954,6 +1966,10 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
             "ownership_rejected",
             "Cannot fork an externally observed subject without lifecycle ownership.",
           );
+        }
+        const targetId = command.providerInstanceId?.trim() || command.providerId?.trim() || subject.key.providerInstanceId;
+        if (engineStatus.providers?.some((p) => p.instanceId === targetId && p.enabled === false)) {
+          throw new CompanionCommandError("capability_unavailable", "Choose an enabled provider.");
         }
         const forkHandler = handlersBySource.get(sourceId)?.fork;
         if (!forkHandler) {

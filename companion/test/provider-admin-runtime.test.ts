@@ -38,7 +38,7 @@ it("preserves account profiles and resolves instance administration through the 
 
   // Inert binaries and disabled profiles prevent any live account or LLM operation.
   const originalProfile = {
-    driver: "claudeAgent",
+    driver: "codex",
     displayName: "Work Profile",
     accentColor: "blue",
     enabled: false,
@@ -95,7 +95,7 @@ it("preserves account profiles and resolves instance administration through the 
       && (value.engine.providers ?? []).some((provider) => provider.instanceId === "opaque-work-profile"));
     expect(initial.engine.providers).toEqual(expect.arrayContaining([
       expect.objectContaining({ instanceId: "codex", providerId: "codex" }),
-      expect.objectContaining({ instanceId: "opaque-work-profile", providerId: "claudeAgent",
+      expect.objectContaining({ instanceId: "opaque-work-profile", providerId: "codex", enabled: false, status: "disabled",
         label: "Work Profile", setupMode: "existing" }),
       expect.objectContaining({ instanceId: "personal-profile", providerId: "claudeAgent",
         label: "Personal Profile", setupMode: "existing" }),
@@ -114,7 +114,7 @@ it("preserves account profiles and resolves instance administration through the 
     const projected = await eventually(snapshot, (value) => (value.engine.providers ?? [])
       .some((provider) => provider.instanceId === "opaque-work-profile" && provider.setupMode === "managed"));
     expect(projected.engine.providers).toEqual(expect.arrayContaining([
-      expect.objectContaining({ instanceId: "opaque-work-profile", providerId: "claudeAgent",
+      expect.objectContaining({ instanceId: "opaque-work-profile", providerId: "codex", enabled: false, status: "disabled",
         label: "Work Profile", setupMode: "managed" }),
     ]));
     expect(JSON.stringify(projected)).not.toContain("work/api-key");
@@ -136,7 +136,8 @@ it("preserves account profiles and resolves instance administration through the 
     const beforeRejected = await NodeFS.readFile(settingsPath, "utf8");
     for (const target of [
       { instanceId: "unknown-profile" },
-      { instanceId: "opaque-work-profile", providerId: "codex" },
+      { instanceId: "opaque-work-profile", providerId: "claudeAgent" },
+      { instanceId: "personal-profile" },
     ]) {
       const rejected = await sendSocketCommand(socketPath, {
         command: "configureProvider", ...target, setupMode: "existing",
@@ -149,10 +150,8 @@ it("preserves account profiles and resolves instance administration through the 
       command: "configureProvider", instanceId: "new-profile", providerId: "claudeAgent",
       setupMode: "existing", binaryPath: "/bin/false",
     });
-    expect(created.ok).toBe(true);
-    expect((await readProfiles())["new-profile"]).toMatchObject({
-      driver: "claudeAgent", config: { setupMode: "existing", binaryPath: "/bin/false" },
-    });
+    expect(created.ok).toBe(false);
+    expect((await readProfiles())["new-profile"]).toBeUndefined();
     const legacy = await sendSocketCommand(socketPath, { command: "configureProvider", setupMode: "existing" });
     expect(legacy.ok).toBe(true);
     expect((await readProfiles()).codex.driver).toBe("codex");

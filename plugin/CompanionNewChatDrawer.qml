@@ -9,6 +9,10 @@ Rectangle {
 
   property var controller: null
   property var providersList: []
+  readonly property var enabledProviders: providersList.filter(ProviderHelpers.isEnabled)
+  readonly property bool selectionDisabled: providersList.some(function(p) {
+    return p.instanceId === root.selectedLaunchInstanceId && !ProviderHelpers.isEnabled(p)
+  })
   property string uiFont: Commons.Style.font.family
   property bool open: false
 
@@ -87,6 +91,10 @@ Rectangle {
         prompt: promptText
       }
     } else {
+      if (root.selectionDisabled) {
+        root.newChatError = "Choose an enabled provider."
+        return
+      }
       var ws = workspaceInput ? workspaceInput.text.trim() : ""
       if (ws === "" && !root.lastLaunchConfig) {
         root.newChatError = "Enter a workspace directory or switch to Blank."
@@ -200,12 +208,12 @@ Rectangle {
 
       // Optional inline provider instance pills
       Flow {
-        visible: root.providersList.length > 0
+        visible: root.enabledProviders.length > 0
         width: parent.width
         spacing: Commons.Style.space(4)
 
         Repeater {
-          model: root.providersList
+          model: root.enabledProviders
 
           SelectablePill {
             required property var modelData
