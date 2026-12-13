@@ -987,6 +987,20 @@ rl.on("line", (line) => {
     expect(explicitStart.subjectKey.providerId).toBe("codex");
     expect(explicitStart.subjectKey.providerInstanceId).toBe("codex-personal");
 
+    // The sandbox can make built-in Codex ready. Leave Personal as the only healthy fallback.
+    await runtime2.companion.dispatch({
+      type: "mutateProviderInstance",
+      operation: "upsert",
+      providerId: "codex",
+      instanceId: "codex",
+      enabled: false,
+    });
+    await waitForSnapshot(
+      runtime2,
+      (s) => Boolean(s.engine.providers?.some((p) => p.instanceId === "codex" && p.status === "disabled")),
+      10_000,
+    );
+
     // 5. Removing default instance clears preferred default and falls back to first healthy instance (codex-personal)
     await runtime2.companion.dispatch({
       type: "mutateProviderInstance",
@@ -1428,7 +1442,6 @@ rl.on("line", (line) => {
       providerId: "claudeAgent",
       instanceId: "claude-work",
       displayName: "Claude Work",
-      setupMode: "existing",
       binaryPath: mockClaudePath,
       homePath: claudeWorkHome,
       environment: [{ name: "ANTHROPIC_API_KEY", value: secretApiKey, sensitive: true }],
