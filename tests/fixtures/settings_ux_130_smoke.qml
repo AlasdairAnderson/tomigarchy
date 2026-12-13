@@ -108,6 +108,12 @@ Item {
         execution: id === "active" ? "running" : "idle", attention: [], capabilities: id === "active" ? ["stop"] : ["resume"]
       };
     });
+    next.subjects[0].attention = [{ kind: "approval", requestId: "work-request", live: true, prompt: "Continue?" }];
+    next.subjects.push({
+      id: "failed", title: "Previous project", key: Object.assign({}, next.subjects[0].key, { nativeId: "failed" }),
+      coverage: "managed", freshness: "current", execution: "idle", attention: [], capabilities: [],
+      unreadOutcome: { unread: true, result: "failed", turnId: "work-failure" }
+    });
     return next;
   }
 
@@ -300,11 +306,18 @@ Item {
       ctrl.detached = floating;
       ctrl.snapshot = sessionSnapshot(ctrl.snapshot, true);
       checkSessionIdentity(tray);
+      if (!hasVisibleText(findByObjectName(tray, "chatCard_active"), "Needs Attention") ||
+          !hasVisibleText(findByObjectName(tray, "chatCard_failed"), "Failed"))
+        fail("Enabled profile must retain session warnings");
       var drawer = findByObjectName(tray, "newChatDrawer");
       drawer.selectedLaunchInstanceId = "codex:work";
       if (drawer.selectionDisabled) fail("Enabled selection incorrectly blocked");
       ctrl.snapshot = sessionSnapshot(ctrl.snapshot, false);
       checkSessionIdentity(tray);
+      if (!hasVisibleText(findByObjectName(tray, "chatCard_active"), "Running") ||
+          !hasVisibleText(findByObjectName(tray, "chatCard_failed"), "Idle") ||
+          findByObjectName(tray, "chatCardAttentionSection_active").visible)
+        fail("Disabled profile still warns on session cards, detached=" + floating);
       if (!drawer.selectionDisabled || findByObjectName(tray, "launchProviderChip_codex:work"))
         fail("Disabled selection must be blocked and removed");
     }

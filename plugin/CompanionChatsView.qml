@@ -31,7 +31,7 @@ Item {
 
   readonly property var subjectsList: Helpers.getSessionsByFilter(root.snapshot, root.sessionFilter)
   readonly property var filteredSubjects: ChatHelpers.filterSessions(root.subjectsList, root.searchQuery)
-  readonly property var groupedSubjects: ChatHelpers.groupSessions(root.filteredSubjects, root.groupMode)
+  readonly property var groupedSubjects: ChatHelpers.groupSessions(root.filteredSubjects, root.groupMode, root.providersList)
   readonly property bool hasNonDefaultFilter: root.sessionFilter !== "active" || root.groupMode !== "priority"
   readonly property bool hasDiffCommand: root.controller ? Boolean(root.controller.hasDiffCommand) : false
 

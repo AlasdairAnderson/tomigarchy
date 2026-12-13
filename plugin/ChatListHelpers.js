@@ -58,8 +58,14 @@ function filterSessions(sessions, query) {
   return out;
 }
 
-function groupSessions(sessions, groupMode) {
-  var list = Helpers.sortSessions(Helpers.toList(sessions));
+function groupSessions(sessions, groupMode, providers) {
+  // Mute card warnings before sorting. The detail view keeps the original thread.
+  var cards = Helpers.toList(sessions).map(function(subject) {
+    var id = subject && subject.key && subject.key.providerInstanceId;
+    if (!ProviderHelpers.isInstanceDisabled(providers, id)) return subject;
+    return Object.assign({}, subject, { attention: [], unreadOutcome: null });
+  });
+  var list = Helpers.sortSessions(cards);
   if (groupMode !== "workspace") {
     return list.length > 0
       ? [{ key: "__flat__", label: "", showHeader: false, subjects: list }]
