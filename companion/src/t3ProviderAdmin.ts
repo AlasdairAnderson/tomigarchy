@@ -10,7 +10,7 @@ import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 
 import { launchDesktopBrowser } from "./launchers.ts";
 import { redactSecrets, sanitizeDisplayLabel } from "./privacy.ts";
-import { inferProviderId, resolveProviderAdminTarget, supportsSetupMode } from "./providerIdentity.ts";
+import { inferProviderId, isProviderEnabled, resolveProviderAdminTarget, supportsSetupMode } from "./providerIdentity.ts";
 import {
   type CompanionAuthMethod,
   CompanionCommandError,
@@ -199,8 +199,7 @@ export function mapServerProviderToCompanionStatus(
     settingsInstance?.config?.setupMode === "managed" || provider.setupMode === "managed"
       ? "managed"
       : "existing";
-  const enabled = provider.enabled !== false &&
-    settingsInstance?.enabled !== false && provider.status !== "disabled";
+  const enabled = settingsInstance?.enabled !== false && isProviderEnabled(provider);
 
   let isRateLimited = false;
   let rateLimitResetAt: string | undefined = undefined;

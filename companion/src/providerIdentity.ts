@@ -1,5 +1,9 @@
 import { CompanionCommandError, type CompanionProviderStatus } from "./types.ts";
 
+export function isProviderEnabled(provider: { readonly enabled?: boolean; readonly status?: string }): boolean {
+  return provider.enabled !== false && provider.status !== "disabled";
+}
+
 export function supportsSetupMode(providerId: string): boolean {
   return providerId === "codex";
 }

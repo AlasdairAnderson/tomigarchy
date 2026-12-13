@@ -3,19 +3,21 @@
 .import "AvatarLoader.js" as Helpers
 .import "ProviderHelpers.js" as ProviderHelpers
 
-function hasDisabledAccount(snapshot, subject) {
-  var id = subject && subject.key && subject.key.providerInstanceId;
+function notificationSubjects(snapshot) {
+  if (!snapshot || !Array.isArray(snapshot.subjects)) return [];
   var providers = snapshot.engine && snapshot.engine.providers;
-  return ProviderHelpers.isInstanceDisabled(providers, id);
+  return snapshot.subjects.filter(function(subject) {
+    var id = subject && subject.key && subject.key.providerInstanceId;
+    return subject && !Helpers.isHistoricSession(subject) && !ProviderHelpers.isInstanceDisabled(providers, id);
+  });
 }
 
 function collectLiveAttentionIds(snapshot) {
   var ids = [];
-  if (!snapshot || !Array.isArray(snapshot.subjects)) return ids;
-  for (var i = 0; i < snapshot.subjects.length; i++) {
-    var subj = snapshot.subjects[i];
-    if (hasDisabledAccount(snapshot, subj)) continue;
-    if (!subj || !Array.isArray(subj.attention)) continue;
+  var subjects = notificationSubjects(snapshot);
+  for (var i = 0; i < subjects.length; i++) {
+    var subj = subjects[i];
+    if (!Array.isArray(subj.attention)) continue;
     var live = Helpers.filterLiveAttention(subj.attention);
     for (var j = 0; j < live.length; j++) {
       if (live[j].requestId) {
@@ -131,11 +133,11 @@ function outcomeEventKey(subjectId, turnId, result) {
 function collectSnapshotUnresolvedEntries(snapshot) {
   var entries = [];
   var seenKeys = {};
-  var subjects = snapshot && Array.isArray(snapshot.subjects) ? snapshot.subjects : [];
+  var subjects = notificationSubjects(snapshot);
   var orderIdx = 0;
   for (var i = 0; i < subjects.length; i++) {
     var subj = subjects[i];
-    if (!subj || !subj.id || Helpers.isHistoricSession(subj) || hasDisabledAccount(snapshot, subj)) continue;
+    if (!subj.id) continue;
     var subjId = String(subj.id);
     var obsMs = parseTimestampMs(subj.observedAt);
 
@@ -317,11 +319,10 @@ function resolveGlobalHotkeyAction(ctx) {
 
 function collectLiveAttentionEvents(snapshot) {
   var events = [];
-  if (!snapshot || !Array.isArray(snapshot.subjects)) return events;
-  for (var i = 0; i < snapshot.subjects.length; i++) {
-    var subj = snapshot.subjects[i];
-    if (hasDisabledAccount(snapshot, subj)) continue;
-    if (!subj || !subj.id || Helpers.isHistoricSession(subj) || !Array.isArray(subj.attention)) continue;
+  var subjects = notificationSubjects(snapshot);
+  for (var i = 0; i < subjects.length; i++) {
+    var subj = subjects[i];
+    if (!subj.id || !Array.isArray(subj.attention)) continue;
     var live = Helpers.filterLiveAttention(subj.attention);
     for (var j = 0; j < live.length; j++) {
       var attn = live[j];
@@ -353,11 +354,10 @@ function collectLiveAttentionEvents(snapshot) {
 
 function collectUnreadOutcomeEvents(snapshot) {
   var events = [];
-  if (!snapshot || !Array.isArray(snapshot.subjects)) return events;
-  for (var i = 0; i < snapshot.subjects.length; i++) {
-    var subj = snapshot.subjects[i];
-    if (hasDisabledAccount(snapshot, subj)) continue;
-    if (!subj || !subj.id || Helpers.isHistoricSession(subj) || !subj.unreadOutcome || subj.unreadOutcome.unread !== true) continue;
+  var subjects = notificationSubjects(snapshot);
+  for (var i = 0; i < subjects.length; i++) {
+    var subj = subjects[i];
+    if (!subj.id || !subj.unreadOutcome || subj.unreadOutcome.unread !== true) continue;
     var result = String(subj.unreadOutcome.result || "");
     if (result !== "failed" && result !== "completed") continue;
     var turnId = subj.unreadOutcome.turnId ? String(subj.unreadOutcome.turnId) : "";

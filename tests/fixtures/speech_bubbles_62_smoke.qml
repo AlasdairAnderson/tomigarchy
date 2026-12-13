@@ -286,7 +286,7 @@ ShellRoot {
       fail("isDoNotDisturbActive() must read false from ShellIpc notifications.isDnd");
     }
 
-    var quiet = makeSnap(2, "attention", [makeSubject("quiet", "Quiet chat", {
+    var quiet = makeSnap(2, "attention", [makeSubject("quiet", "Quiet session", {
       attention: [{ kind: "remediation", requestId: "stale-quota", live: true }],
       unreadOutcome: { unread: true, turnId: "stale-failure", result: "failed" }
     })]);

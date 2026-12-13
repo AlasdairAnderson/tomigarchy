@@ -16,7 +16,7 @@ import {
   resolveHomeDir,
   resolveXdgBaseDir,
 } from "./paths.ts";
-import { inferProviderId } from "./providerIdentity.ts";
+import { inferProviderId, isProviderEnabled } from "./providerIdentity.ts";
 import {
   redactSecrets,
   sanitizeDisplayLabel,
@@ -247,8 +247,11 @@ function normalizeActivityHint(raw: unknown): SubjectActivityHint | undefined {
 
 function reduceAggregateStatus(
   subjects: ReadonlyArray<WatchedSubject>,
-  engineConnected: boolean,
+  engine: CompanionEngineStatus,
 ): CompanionAggregateStatus {
+  const disabledIds = new Set(
+    engine.providers?.filter(p => !isProviderEnabled(p)).map(p => p.instanceId),
+  );
   let attention = 0;
   let failed = 0;
   let unreadOutcome = 0;
@@ -264,10 +267,12 @@ function reduceAggregateStatus(
       continue;
     }
     activeTotal += 1;
-    if (subject.attention.some((item) => item.live)) {
+    // Keep session activity and history intact while muting account alerts.
+    const alertsEnabled = !disabledIds.has(subject.key.providerInstanceId);
+    if (alertsEnabled && subject.attention.some((item) => item.live)) {
       attention += 1;
     }
-    if (subject.unreadOutcome?.unread === true) {
+    if (alertsEnabled && subject.unreadOutcome?.unread === true) {
       unreadOutcome += 1;
       if (subject.unreadOutcome.result === "failed") {
         failed += 1;
@@ -303,7 +308,7 @@ function reduceAggregateStatus(
     priority = "running";
   }
 
-  const hasStaleSubjects = stale > 0 || !engineConnected;
+  const hasStaleSubjects = stale > 0 || !engine.connected;
   const hasUnknownSubjects = unknown > 0;
   const freshness: SubjectFreshness = hasStaleSubjects
     ? "stale"
@@ -695,7 +700,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       revision: nextRevision,
       generatedAt: now().toISOString(),
       engine: engineStatus,
-      aggregate: reduceAggregateStatus(subjects, engineStatus.connected),
+      aggregate: reduceAggregateStatus(subjects, engineStatus),
       subjects,
       ...(companionSettings.defaultProviderInstanceId !== undefined
         ? { settings: { defaultProviderInstanceId: companionSettings.defaultProviderInstanceId } }
@@ -1187,7 +1192,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         ...(status.providers !== undefined
           ? {
               providers: status.providers.map((p) => {
-                const enabled = p.enabled !== false && p.status !== "disabled";
+                const enabled = isProviderEnabled(p);
                 const identity = { instanceId: p.instanceId ?? p.providerId, enabled };
                 if (enabled) return { ...p, ...identity };
                 const { message, rateLimitResetAt, ...quiet } = p;

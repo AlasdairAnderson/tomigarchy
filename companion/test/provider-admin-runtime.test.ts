@@ -93,10 +93,13 @@ it("preserves account profiles and resolves instance administration through the 
   try {
     const initial = await eventually(snapshot, (value) => value.engine.connected
       && (value.engine.providers ?? []).some((provider) => provider.instanceId === "opaque-work-profile"));
+    const disabledWork = {
+      instanceId: "opaque-work-profile", providerId: "codex", enabled: false,
+      status: "disabled", label: "Work Profile",
+    };
     expect(initial.engine.providers).toEqual(expect.arrayContaining([
       expect.objectContaining({ instanceId: "codex", providerId: "codex" }),
-      expect.objectContaining({ instanceId: "opaque-work-profile", providerId: "codex", enabled: false, status: "disabled",
-        label: "Work Profile", setupMode: "existing" }),
+      expect.objectContaining({ ...disabledWork, setupMode: "existing" }),
       expect.objectContaining({ instanceId: "personal-profile", providerId: "claudeAgent",
         label: "Personal Profile", setupMode: "existing" }),
     ]));
@@ -114,8 +117,7 @@ it("preserves account profiles and resolves instance administration through the 
     const projected = await eventually(snapshot, (value) => (value.engine.providers ?? [])
       .some((provider) => provider.instanceId === "opaque-work-profile" && provider.setupMode === "managed"));
     expect(projected.engine.providers).toEqual(expect.arrayContaining([
-      expect.objectContaining({ instanceId: "opaque-work-profile", providerId: "codex", enabled: false, status: "disabled",
-        label: "Work Profile", setupMode: "managed" }),
+      expect.objectContaining({ ...disabledWork, setupMode: "managed" }),
     ]));
     expect(JSON.stringify(projected)).not.toContain("work/api-key");
     expect(JSON.stringify(projected)).not.toContain("work-isolation");
