@@ -50,6 +50,12 @@ A configured instance of an agent provider with its own identity, credentials, e
 A continuing conversation with one agent provider, containing successive turns and any explicitly linked child threads. Use **Thread** in domain models, daemon contracts, and tests; label threads as **sessions** in user-facing UI strings (retiring `"thread"` and `"chat"` in UI copy).
 _Avoid_: Task (when referring to the conversation), Chat (in UI copy)
 
+**Workspace**:
+A folder saved in Tomigarchy for starting sessions. Its display name and icon can change independently of the directory. Removing it from the list leaves its files and sessions intact.
+
+**Scratch session**:
+A session started without choosing a project. It has its own working folder, which can become a project in place.
+
 **Turn**:
 One attempt by an agent to respond or carry out work within a thread. A finished turn does not establish that the user's whole task is complete. When a turn is interrupted via `stop`, it settles with an `interrupted` turn outcome.
 
