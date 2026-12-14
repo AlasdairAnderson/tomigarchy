@@ -94,11 +94,16 @@ Rectangle {
         return
       }
       var ws = workspaceInput ? workspaceInput.text.trim() : ""
+      if (!ws && root.lastLaunchConfig) ws = root.lastLaunchConfig.cwd || ""
+      if (workspaces.busy || workspaces.error) {
+        root.newChatError = workspaces.error || "Loading workspaces…"
+        return
+      }
       if (workspaces.entries.some(entry => entry.path === ws && !entry.available)) {
         root.newChatError = "Workspace unavailable. Change folder in Settings."
         return
       }
-      if (ws === "" && !root.lastLaunchConfig) {
+      if (ws === "") {
         root.newChatError = "Enter a workspace directory or switch to Blank."
         return
       }

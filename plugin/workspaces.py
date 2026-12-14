@@ -63,8 +63,11 @@ def main(action, data):
     with (config / "workspaces.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         entries = json.loads(registry.read_text()) if registry.exists() else []
+        if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+            raise ValueError("Invalid workspace registry.")
+        before = [entry.copy() for entry in entries]
         selected = update(action, data, entries)
-        if action in ("add", "save", "remove"):
+        if entries != before:
             with tempfile.NamedTemporaryFile(mode="w", dir=config, delete=False) as tmp:
                 json.dump(entries, tmp)
             os.replace(tmp.name, registry)
