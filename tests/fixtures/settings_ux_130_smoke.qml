@@ -118,9 +118,9 @@ Item {
   }
 
   function checkForkTargets(menu, workEnabled, detached) {
-    var work = findByObjectName(menu, "chatMenuForkTarget_codex:work");
-    var personal = findByObjectName(menu, "chatMenuForkTarget_codex:personal");
-    if (!menu.visible || !menu.forkSubmenuOpen || !personal || Boolean(work) !== workEnabled)
+    var work = hasVisibleText(menu, "Codex (Work)");
+    var personal = hasVisibleText(menu, "Codex (Personal)");
+    if (!menu.visible || !menu.forkSubmenuOpen || !personal || work !== workEnabled)
       fail("Open Fork menu must track account changes, Work enabled=" + workEnabled + ", detached=" + detached);
   }
 
