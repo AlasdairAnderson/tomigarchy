@@ -54,7 +54,7 @@ import {
 } from "./companion.ts";
 import {
   resolveAndValidateWorkspaceDirectory,
-  resolveDefaultScratchWorkspaceDir,
+  resolveXdgPaths,
   resolveHomeDir,
   resolveXdgBaseDir,
 } from "./paths.ts";
@@ -244,8 +244,8 @@ export async function startCompanionRuntime(
   if (engineCfg.mode === "external-local") {
     origin = normalizeHttpOrigin(engineCfg.endpoint);
     const originHash = NodeCrypto.createHash("sha256").update(origin).digest("hex").slice(0, 16);
-    scratchWorkspaceDir = resolveDefaultScratchWorkspaceDir();
-    const stateDir = NodePath.dirname(scratchWorkspaceDir);
+    const { stateDir, scratchWorkspaceDir: defaultRoot } = resolveXdgPaths();
+    scratchWorkspaceDir = defaultRoot;
     stateFile = NodePath.join(stateDir, `companion-${originHash}.json`);
     if (!options.companionOptions?.stateFile && !options.companionOptions?.settingsFile) {
       const configHome = resolveXdgBaseDir(
@@ -331,7 +331,7 @@ export async function startCompanionRuntime(
     };
 
     stateFile = NodePath.join(serverConfig.stateDir, "companion.json");
-    scratchWorkspaceDir = resolveDefaultScratchWorkspaceDir({ stateDir: serverConfig.stateDir });
+    scratchWorkspaceDir = NodePath.join(serverConfig.baseDir, "scratch");
     settingsFile = NodePath.join(NodePath.dirname(serverConfig.settingsPath), "companion-settings.json");
     await NodeFS.rm(serverConfig.serverRuntimeStatePath, { force: true });
 
@@ -425,6 +425,9 @@ export async function startCompanionRuntime(
     throw error;
   }
 
+  const scratchProjects = new Set<string>();
+  const isScratch = (id: string) => scratchProjects.has(id) ||
+    projectsById.get(id)?.workspaceRoot === scratchWorkspaceDir;
   const projectsById = new Map<string, OrchestrationProjectShell>();
   const projectIdByWorkspaceRoot = new Map<string, ProjectId>();
   const threadsById = new Map<string, OrchestrationV2ThreadShell>();
@@ -471,7 +474,11 @@ export async function startCompanionRuntime(
 
   const providerAdmin = createT3ProviderAdmin({
     rpc: {
-      getServerConfig: () => Effect.runPromise(rpcClient["server.getConfig"]({})),
+      getServerConfig: async () => {
+        const config = await Effect.runPromise(rpcClient["server.getConfig"]({}));
+        scratchWorkspaceDir = config.scratchWorkspaceRoot ?? scratchWorkspaceDir;
+        return config;
+      },
       updateSettings: (input) =>
         Effect.runPromise(rpcClient["server.updateSettings"](input as any)),
       refreshProviders: (input) =>
@@ -506,6 +513,7 @@ export async function startCompanionRuntime(
       environmentId,
       thread,
       projectsById,
+      isScratch: isScratch(thread.projectId),
       threadsById,
       questionsByRequestId,
       approvalDetailsByRequestId,
@@ -768,6 +776,9 @@ export async function startCompanionRuntime(
     rpcClient["subscribeServerConfig"]({}).pipe(
       Stream.runForEach((event) => Effect.sync(() => {
         if (disposed) return;
+        if (event.type === "snapshot" && event.config.scratchWorkspaceRoot) {
+          scratchWorkspaceDir = event.config.scratchWorkspaceRoot;
+        }
         providerAdmin.applyServerConfigEvent(event as any);
       })),
       Effect.catchCause(() => Effect.sync(() => {
@@ -778,7 +789,6 @@ export async function startCompanionRuntime(
 
   const ensureProjectForCwd = async (
     cwd: string,
-    projectOptions?: { readonly title?: string },
   ): Promise<{ readonly projectId: ProjectId; readonly title: string }> => {
     const dirCheck = resolveAndValidateWorkspaceDirectory(cwd);
     if (!dirCheck.ok) {
@@ -792,7 +802,7 @@ export async function startCompanionRuntime(
       }
     }
     const defaultTitle = sanitizeDisplayLabel(
-      projectOptions?.title ?? (NodePath.basename(normalizedCwd) || "workspace"),
+      NodePath.basename(normalizedCwd) || "workspace",
       "workspace",
     );
     const cachedId = projectIdByWorkspaceRoot.get(normalizedCwd);
@@ -924,10 +934,11 @@ export async function startCompanionRuntime(
         );
       }
       const isBlankMode = input.mode === "blank";
-      const { projectId, title: projectTitle } = await ensureProjectForCwd(
-        input.cwd,
-        isBlankMode ? { title: "Scratch" } : undefined,
-      );
+      const project: { projectId: ProjectId; title?: string } = isBlankMode
+        ? await Effect.runPromise(rpcClient["projects.ensureScratch"]({}))
+        : await ensureProjectForCwd(input.cwd ?? "");
+      const { projectId } = project;
+      if (isBlankMode) scratchProjects.add(projectId);
       const threadId = ThreadId.make(NodeCrypto.randomUUID());
       const fallbackTitle = isBlankMode ? "Blank chat" : "New chat";
       const explicitTitle =
@@ -941,6 +952,25 @@ export async function startCompanionRuntime(
         ...(input.model !== undefined ? { requestedModel: input.model } : {}),
       });
       const runtimeMode: RuntimeMode = input.runtimeMode ?? "approval-required";
+      const control = providerAdmin.providerModelsByInstanceId.get(resolvedInstanceId)
+        ?.find((entry) => entry.slug === model)?.thinking;
+      // Some providers return no catalog until their first turn.
+      const fallback = effectiveProviderId === "codex"
+        ? { id: "reasoningEffort", levels: ["none", "minimal", "low", "medium", "high", "xhigh"] }
+        : effectiveProviderId === "claudeAgent"
+          ? { id: "effort", levels: ["low", "medium", "high", "xhigh", "max"] }
+          : undefined;
+      const thinking = control ?? fallback;
+      if (input.thinking && !thinking?.levels.includes(input.thinking)) {
+        throw new CompanionCommandError("capability_unavailable", "Unsupported thinking level for this model.");
+      }
+      const modelSelection = {
+        instanceId,
+        model,
+        ...(input.thinking && thinking
+          ? { options: [{ id: thinking.id, value: input.thinking }] }
+          : {}),
+      };
 
       if (input.prompt.trim().length > 0) {
         await Effect.runPromise(
@@ -950,10 +980,7 @@ export async function startCompanionRuntime(
             threadId,
             projectId,
             title,
-            modelSelection: {
-              instanceId,
-              model,
-            },
+            modelSelection,
             runtimeMode,
             interactionMode: "default",
             workspaceStrategy: { type: "root" },
@@ -974,10 +1001,7 @@ export async function startCompanionRuntime(
             threadId,
             projectId,
             title,
-            modelSelection: {
-              instanceId,
-              model,
-            },
+            modelSelection,
             runtimeMode,
             interactionMode: "default",
             branch: null,
@@ -997,7 +1021,7 @@ export async function startCompanionRuntime(
           nativeId: threadId,
         },
         model,
-        projectTitle,
+        ...(project.title ? { projectTitle: project.title } : {}),
       };
     },
 
@@ -1237,7 +1261,7 @@ export async function startCompanionRuntime(
         return (await response.json()) as T;
       };
 
-      const workspaceDir = resolveThreadWorkspaceDir(thread, projectsById);
+      const workspaceDir = resolveThreadWorkspaceDir(thread, projectsById, isScratch(thread.projectId));
 
       if (input.cursor) {
         const payload = await fetchHistoryJson<{
@@ -1293,7 +1317,7 @@ export async function startCompanionRuntime(
     getDetail: async (input) => {
       const thread = requireManagedThread(input.subjectKey);
       const subjectId = formatSubjectKey(input.subjectKey);
-      const workspaceDir = resolveThreadWorkspaceDir(thread, projectsById);
+      const workspaceDir = resolveThreadWorkspaceDir(thread, projectsById, isScratch(thread.projectId));
       const threadId = ThreadId.make(thread.id);
 
       let projection: any;
@@ -1396,7 +1420,10 @@ export async function startCompanionRuntime(
 
     resolveWorkspaceDir: async (subjectKey) => {
       const thread = requireManagedThread(subjectKey);
-      return resolveThreadWorkspaceDir(thread, projectsById);
+      const scratch = isScratch(thread.projectId);
+      const dir = resolveThreadWorkspaceDir(thread, projectsById, scratch);
+      if (scratch && dir && (await NodeFS.lstat(dir)).isSymbolicLink()) return undefined;
+      return dir;
     },
 
     fork: async (input) => {

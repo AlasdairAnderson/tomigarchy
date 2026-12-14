@@ -86,6 +86,7 @@ function decodeStartRequest(req: Record<string, unknown>): {
   providerInstanceId?: string;
   runtimeMode?: CompanionRuntimeMode;
   model?: string;
+  thinking?: string;
 } {
   let mode: StartThreadMode | undefined;
   if (req.mode !== undefined && req.mode !== null && req.mode !== "") {
@@ -127,6 +128,7 @@ function decodeStartRequest(req: Record<string, unknown>): {
     ...(providerInstanceId ? { providerInstanceId } : {}),
     ...(runtimeMode ? { runtimeMode } : {}),
     ...(model ? { model } : {}),
+    ...(req.thinking !== undefined ? { thinking: readTrimmedString(req.thinking) } : {}),
   };
 }
 

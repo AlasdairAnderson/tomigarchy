@@ -410,6 +410,7 @@ export async function runCli(args: string[]): Promise<void> {
       let providerInstanceId: string | undefined;
       let runtimeMode: CompanionRuntimeMode | undefined;
       let model: string | undefined;
+      let thinking: string | undefined;
 
       for (let i = 1; i < args.length; i++) {
         const arg = args[i];
@@ -449,6 +450,8 @@ export async function runCli(args: string[]): Promise<void> {
             process.exit(1);
           }
           runtimeMode = val;
+        } else if (arg.startsWith("--thinking=")) {
+          thinking = arg.slice("--thinking=".length).trim();
         } else if (arg.startsWith("--model=")) {
           const val = arg.slice("--model=".length).trim();
           if (val) model = val;
@@ -474,6 +477,7 @@ export async function runCli(args: string[]): Promise<void> {
         ...(providerInstanceId ? { providerInstanceId } : {}),
         ...(runtimeMode ? { runtimeMode } : {}),
         ...(model ? { model } : {}),
+        ...(thinking !== undefined ? { thinking } : {}),
       });
       break;
     }
@@ -873,7 +877,7 @@ export async function runCli(args: string[]): Promise<void> {
 Commands:
   serve, daemon                           Run the Tomigarchy daemon in the foreground
   acknowledge <subjectId>                 Acknowledge an unread outcome for a watched chat
-  start [--same-as-last|--blank|--workspace=DIR] [--prompt=TEXT] [--provider=ID] [--instance=ID] [--runtime-mode=MODE] [--model=MODEL] Start a new managed chat
+  start [--same-as-last|--blank|--workspace=DIR] [--prompt=TEXT] [--provider=ID] [--instance=ID] [--runtime-mode=MODE] [--model=MODEL] [--thinking=LEVEL] Start a new managed chat
   prompt <subjectId> <message>            Send a prompt, steer, or queued follow-up to a managed chat
   stop <subjectId>                        Stop an active run on a running chat
   approve <subjectId> <reqId> <turnId>    Submit an approval decision (accept|acceptForSession|decline|cancel)

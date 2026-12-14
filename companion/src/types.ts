@@ -77,6 +77,8 @@ export interface WatchedSubject {
   readonly capabilities: ReadonlyArray<SubjectCapability>;
   readonly title: string;
   readonly workspaceLabel?: string;
+  readonly isScratch?: boolean;
+  readonly workspaceDir?: string;
   readonly observedAt?: string;
 }
 
@@ -138,11 +140,12 @@ export interface CompanionEngineStatus {
 }
 
 export interface LastLaunchConfig {
-  readonly cwd: string;
+  readonly cwd?: string;
   readonly projectTitle?: string;
   readonly providerId: string;
   readonly providerInstanceId?: string;
   readonly model?: string;
+  readonly thinking?: string;
   readonly runtimeMode?: CompanionRuntimeMode;
   readonly updatedAt: string;
 }
@@ -181,6 +184,8 @@ export interface SourceSubjectObservation {
   readonly capabilities: ReadonlyArray<Exclude<SubjectCapability, "acknowledge">>;
   readonly title: string;
   readonly workspaceLabel?: string;
+  readonly isScratch?: boolean;
+  readonly workspaceDir?: string;
   readonly observedAt?: string;
 }
 
@@ -250,6 +255,7 @@ export interface StartThreadInput {
   readonly title?: string;
   readonly runtimeMode?: CompanionRuntimeMode;
   readonly model?: string;
+  readonly thinking?: string;
 }
 
 export interface ForkThreadInput {
@@ -569,6 +575,8 @@ export interface HistoricalThreadSummary {
   readonly key: SubjectKey;
   readonly title: string;
   readonly workspaceLabel?: string;
+  readonly isScratch?: boolean;
+  readonly workspaceDir?: string;
   readonly providerId: string;
   readonly providerInstanceId: string;
   readonly observedAt?: string;
@@ -623,7 +631,7 @@ export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandle
     readonly answers?: Readonly<Record<string, unknown>>;
   }) => Promise<void>;
   readonly start?: (
-    input: StartThreadInput & { readonly cwd: string; readonly providerId: string },
+    input: StartThreadInput & { readonly providerId: string },
   ) => Promise<SubjectKey | StartThreadHandlerResult>;
   readonly resume?: (input: {
     readonly subjectKey: SubjectKey;

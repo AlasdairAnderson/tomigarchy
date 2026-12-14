@@ -29,6 +29,7 @@ export const SUPPORTED_START_PROVIDERS: ReadonlySet<string> = new Set(
 
 export interface ProviderModelDescriptor {
   readonly slug: string;
+  readonly thinking?: { readonly id: string; readonly levels: readonly string[] };
   readonly isDefault?: boolean;
 }
 
@@ -428,16 +429,17 @@ export function createT3ProviderAdmin(options: {
       const instanceKey = String(provider.instanceId);
       providerIdByInstanceId.set(instanceKey, provider.driver);
       knownEngineDrivers.add(provider.driver);
-      const rawModels = (
-        provider as {
-          readonly models?: ReadonlyArray<{ readonly slug?: unknown; readonly isDefault?: unknown }>;
-        }
-      ).models;
-      if (Array.isArray(rawModels)) {
+      if (provider.models?.length) {
         const models: ProviderModelDescriptor[] = [];
-        for (const m of rawModels) {
+        for (const m of provider.models) {
           if (typeof m?.slug === "string" && m.slug.trim().length > 0) {
+            const control = m.capabilities?.optionDescriptors?.find(
+              (option) => (option.type === "select" && option.role === "reasoning") || option.id === "reasoningEffort" || option.id === "effort",
+            );
             models.push({
+              ...(control?.type === "select"
+                ? { thinking: { id: control.id, levels: control.options.map((choice) => choice.id) } }
+                : {}),
               slug: m.slug.trim(),
               ...(m.isDefault === true ? { isDefault: true } : {}),
             });

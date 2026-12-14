@@ -146,6 +146,7 @@ export function findLastItem<T>(items: ReadonlyArray<T>, predicate: (item: T) =>
 }
 
 export function mapThreadShellToObservation(input: {
+  readonly isScratch?: boolean;
   readonly environmentId: string;
   readonly thread: OrchestrationV2ThreadShell;
   readonly projectsById: ReadonlyMap<string, OrchestrationProjectShell>;
@@ -346,7 +347,8 @@ export function mapThreadShellToObservation(input: {
   }
 
   const project = projectsById.get(thread.projectId);
-  const workspaceLabel = project?.title;
+  const workspaceLabel = input.isScratch ? "No project" : project?.title;
+  const workspaceDir = input.isScratch ? resolveThreadWorkspaceDir(thread, projectsById, true) : undefined;
 
   return {
     key,
@@ -362,6 +364,8 @@ export function mapThreadShellToObservation(input: {
     ...(turnOutcome !== undefined ? { turnOutcome } : {}),
     capabilities,
     title: thread.title,
+    ...(input.isScratch ? { isScratch: true } : {}),
+    ...(workspaceDir ? { workspaceDir } : {}),
     ...(workspaceLabel !== undefined ? { workspaceLabel } : {}),
     observedAt: DateTime.isDateTime(thread.updatedAt)
       ? DateTime.formatIso(thread.updatedAt)
@@ -380,8 +384,13 @@ function toIsoTimestamp(value: unknown): string | undefined {
 export function resolveThreadWorkspaceDir(
   thread: OrchestrationV2ThreadShell,
   projectsById: ReadonlyMap<string, OrchestrationProjectShell>,
+  isScratch = false,
 ): string | undefined {
-  const candidate = thread.worktreePath ?? projectsById.get(thread.projectId)?.workspaceRoot;
+  const root = projectsById.get(thread.projectId)?.workspaceRoot;
+  if (isScratch && (!root || !thread.worktreePath || NodePath.dirname(thread.worktreePath) !== root)) {
+    return undefined;
+  }
+  const candidate = thread.worktreePath ?? root;
   if (typeof candidate !== "string" || candidate.trim().length === 0) {
     return undefined;
   }
