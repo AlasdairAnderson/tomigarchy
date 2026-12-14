@@ -61,8 +61,7 @@ function filterSessions(sessions, query) {
 function groupSessions(sessions, groupMode, providers) {
   // Mute card warnings before sorting. The detail view keeps the original thread.
   var cards = Helpers.toList(sessions).map(function(subject) {
-    var id = subject && subject.key && subject.key.providerInstanceId;
-    if (!ProviderHelpers.isInstanceDisabled(providers, id)) return subject;
+    if (!ProviderHelpers.isSubjectProviderDisabled(providers, subject)) return subject;
     return Object.assign({}, subject, { attention: [], unreadOutcome: null });
   });
   var list = Helpers.sortSessions(cards);

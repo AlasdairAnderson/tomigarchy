@@ -117,6 +117,13 @@ Item {
     return next;
   }
 
+  function checkForkTargets(menu, workEnabled, detached) {
+    var work = findByObjectName(menu, "chatMenuForkTarget_codex:work");
+    var personal = findByObjectName(menu, "chatMenuForkTarget_codex:personal");
+    if (!menu.visible || !menu.forkSubmenuOpen || !personal || Boolean(work) !== workEnabled)
+      fail("Open Fork menu must track account changes, Work enabled=" + workEnabled + ", detached=" + detached);
+  }
+
   function checkSessionIdentity(tray) {
     for (var id of ["active", "historic"]) {
       var badge = findByObjectName(tray, "chatCardProviderBadge_" + id);
@@ -312,7 +319,12 @@ Item {
       var drawer = findByObjectName(tray, "newChatDrawer");
       drawer.selectedLaunchInstanceId = "codex:work";
       if (drawer.selectionDisabled) fail("Enabled selection incorrectly blocked");
+      var menu = findByObjectName(tray, "chatsListActionMenu");
+      menu.openForSubject(ctrl.snapshot.subjects[0], 0);
+      menu.triggerLifecycle("fork");
+      checkForkTargets(menu, true, floating);
       ctrl.snapshot = sessionSnapshot(ctrl.snapshot, false);
+      checkForkTargets(menu, false, floating);
       checkSessionIdentity(tray);
       if (!hasVisibleText(findByObjectName(tray, "chatCard_active"), "Running") ||
           !hasVisibleText(findByObjectName(tray, "chatCard_failed"), "Idle") ||
@@ -320,6 +332,9 @@ Item {
         fail("Disabled profile still warns on session cards, detached=" + floating);
       if (!drawer.selectionDisabled || findByObjectName(tray, "launchProviderChip_codex:work"))
         fail("Disabled selection must be blocked and removed");
+      ctrl.snapshot = sessionSnapshot(ctrl.snapshot, true);
+      checkForkTargets(menu, true, floating);
+      menu.closeMenu();
     }
     ctrl.detached = false;
     ctrl.activeTab = "settings";

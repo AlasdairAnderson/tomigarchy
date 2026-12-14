@@ -1382,6 +1382,12 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         };
       }
 
+      const rejectDisabledInstance = (instanceId: string) => {
+        if (engineStatus.providers?.some((p) => p.instanceId === instanceId && !isProviderEnabled(p))) {
+          throw new CompanionCommandError("capability_unavailable", "Choose an enabled provider.");
+        }
+      };
+
       const selectPreferredOrHealthyInstance = (
         candidates: ReadonlyArray<{ readonly instanceId: string; readonly providerId: string; readonly status: string }>,
         defaultId: string | undefined,
@@ -1400,7 +1406,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         startCmd: Extract<SubjectCommand, { readonly type: "start" }>,
       ): { readonly providerId: string; readonly providerInstanceId?: string } => {
         const allProviders = engineStatus.providers ?? [];
-        const providers = allProviders.filter((p) => p.enabled !== false);
+        const providers = allProviders.filter(isProviderEnabled);
         const requestedProviderId =
           typeof startCmd.providerId === "string" ? startCmd.providerId.trim() : "";
         const requestedInstanceId =
@@ -1415,9 +1421,10 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           );
         }
 
-        if (allProviders.some((p) => p.enabled === false && p.instanceId === requestedInstanceId) ||
-            (!requestedInstanceId && allProviders.length > 0 && providers.length === 0) ||
-            (!requestedInstanceId && requestedProviderId &&
+        if (requestedInstanceId) {
+          rejectDisabledInstance(requestedInstanceId);
+        } else if ((allProviders.length > 0 && providers.length === 0) ||
+            (requestedProviderId &&
               allProviders.some((p) => p.providerId === requestedProviderId) &&
               !providers.some((p) => p.providerId === requestedProviderId))) {
           throw new CompanionCommandError("capability_unavailable", "Choose an enabled provider.");
@@ -1973,9 +1980,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           );
         }
         const targetId = command.providerInstanceId?.trim() || command.providerId?.trim() || subject.key.providerInstanceId;
-        if (engineStatus.providers?.some((p) => p.instanceId === targetId && p.enabled === false)) {
-          throw new CompanionCommandError("capability_unavailable", "Choose an enabled provider.");
-        }
+        rejectDisabledInstance(targetId);
         const forkHandler = handlersBySource.get(sourceId)?.fork;
         if (!forkHandler) {
           throw new CompanionCommandError(

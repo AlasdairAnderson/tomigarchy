@@ -17,6 +17,10 @@ function isInstanceDisabled(providers, instanceId) {
   });
 }
 
+function isSubjectProviderDisabled(providers, subject) {
+  return isInstanceDisabled(providers, subject && subject.key && subject.key.providerInstanceId);
+}
+
 function providerAlertKind(provider) {
   if (!isEnabled(provider)) return "";
   var status = String(provider.status || "").toLowerCase();

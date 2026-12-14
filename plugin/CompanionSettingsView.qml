@@ -15,7 +15,7 @@ Item {
   readonly property var providersList: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers
     ? root.snapshot.engine.providers
     : []
-  readonly property var sortedProvidersList: ProviderHelpers.sortProviders(root.providersList.filter(ProviderHelpers.isEnabled))
+  readonly property var sortedEnabledProviders: ProviderHelpers.sortProviders(root.providersList.filter(ProviderHelpers.isEnabled))
   readonly property var disabledProviders: root.providersList.filter(function(p) { return !ProviderHelpers.isEnabled(p) })
   property bool moreProvidersExpanded: false
   readonly property string defaultProviderInstanceId: root.snapshot && root.snapshot.settings && typeof root.snapshot.settings.defaultProviderInstanceId === "string"
@@ -92,7 +92,7 @@ Item {
             Text {
               id: providersCountText
               anchors.centerIn: parent
-              text: String(root.sortedProvidersList.length)
+              text: String(root.sortedEnabledProviders.length)
               color: Commons.Color.muted
               font.family: root.uiFont
               font.pixelSize: Commons.Style.font.caption
@@ -118,7 +118,7 @@ Item {
         spacing: Commons.Style.space(6)
 
         Text {
-          visible: root.sortedProvidersList.length === 0
+          visible: root.sortedEnabledProviders.length === 0
           text: root.disabledProviders.length ? "No enabled accounts." : "No provider instances reported by Tomigarchy Daemon."
           color: Commons.Color.muted
           font.family: root.uiFont
@@ -128,7 +128,7 @@ Item {
         Repeater {
           id: providersRepeater
           objectName: "providersRepeater"
-          model: root.sortedProvidersList
+          model: root.sortedEnabledProviders
 
           Rectangle {
             id: provCard

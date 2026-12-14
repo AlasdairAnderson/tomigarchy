@@ -7,8 +7,7 @@ function notificationSubjects(snapshot) {
   if (!snapshot || !Array.isArray(snapshot.subjects)) return [];
   var providers = snapshot.engine && snapshot.engine.providers;
   return snapshot.subjects.filter(function(subject) {
-    var id = subject && subject.key && subject.key.providerInstanceId;
-    return subject && !Helpers.isHistoricSession(subject) && !ProviderHelpers.isInstanceDisabled(providers, id);
+    return subject && !Helpers.isHistoricSession(subject) && !ProviderHelpers.isSubjectProviderDisabled(providers, subject);
   });
 }
 
