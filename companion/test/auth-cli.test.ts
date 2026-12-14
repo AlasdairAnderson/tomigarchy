@@ -32,8 +32,8 @@ it("routes auth CLI arguments to socket payloads without losing provider or inst
   try {
     const cases = [
       { args: ["status"], payload: { command: "status" } },
-      { args: ["setup", "managed", "--instance-id=work-profile", "--provider-id=claudeAgent"],
-        payload: { command: "configureProvider", setupMode: "managed", instanceId: "work-profile", providerId: "claudeAgent" } },
+      { args: ["setup", "managed", "--instance-id=work-profile", "--provider-id=codex"],
+        payload: { command: "configureProvider", setupMode: "managed", instanceId: "work-profile", providerId: "codex" } },
       { args: ["setup", "cli"], payload: { command: "configureProvider", setupMode: "existing" } },
       { args: ["login", "--instance-id=personal-profile"], payload: { command: "authStart", instanceId: "personal-profile" } },
       { args: ["logout", "--provider-id=claudeAgent", "--instance-id=work-profile"],
@@ -46,6 +46,8 @@ it("routes auth CLI arguments to socket payloads without losing provider or inst
       expect(received.at(-1)).toEqual(testCase.payload);
     }
     await expect(run(process.execPath, [executable, "companion", "auth", "unknown"], options))
+      .rejects.toMatchObject({ code: 1 });
+    await expect(run(process.execPath, [executable, "companion", "auth", "setup", "managed", "--provider=claudeAgent"], options))
       .rejects.toMatchObject({ code: 1 });
     expect(received).toHaveLength(cases.length);
   } finally {

@@ -58,8 +58,13 @@ function filterSessions(sessions, query) {
   return out;
 }
 
-function groupSessions(sessions, groupMode) {
-  var list = Helpers.sortSessions(Helpers.toList(sessions));
+function groupSessions(sessions, groupMode, providers) {
+  // Mute card warnings before sorting. The detail view keeps the original thread.
+  var cards = Helpers.toList(sessions).map(function(subject) {
+    if (!ProviderHelpers.isSubjectProviderDisabled(providers, subject)) return subject;
+    return Object.assign({}, subject, { attention: [], unreadOutcome: null });
+  });
+  var list = Helpers.sortSessions(cards);
   if (groupMode !== "workspace") {
     return list.length > 0
       ? [{ key: "__flat__", label: "", showHeader: false, subjects: list }]
@@ -101,7 +106,10 @@ function groupSessions(sessions, groupMode) {
 function buildChatMenuActions(subject, options) {
   var opts = options && typeof options === "object" ? options : {};
   var caps = subject ? Helpers.toList(subject.capabilities) : [];
+  var reported = Helpers.toList(opts.providers);
+  var providers = reported.filter(ProviderHelpers.isEnabled);
   var canFork = Boolean(
+    (reported.length === 0 || providers.length > 0) &&
     subject &&
     subject.coverage !== "observed" &&
     subject.freshness !== "stale" &&
@@ -128,14 +136,12 @@ function buildChatMenuActions(subject, options) {
     { id: "copy_chat_id", label: "Copy Session ID", visible: true }
   ];
 
-  var providers = Helpers.toList(opts.providers);
   var currentInstanceId = subject && subject.key && subject.key.providerInstanceId
     ? String(subject.key.providerInstanceId)
     : "";
   var forkTargets = [];
   for (var i = 0; i < providers.length; i++) {
     var p = providers[i];
-    if (!p || typeof p !== "object") continue;
     var iid = String(p.instanceId || p.providerId || "").trim();
     if (!iid) continue;
     var pid = String(p.providerId || "").trim();

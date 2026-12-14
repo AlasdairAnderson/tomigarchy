@@ -4,6 +4,7 @@ import QtQuick
 import qs.Commons as Commons
 import qs.Commons
 import qs.Ui
+import "NotificationRouter.js" as Router
 
 ShellRoot {
   id: harness
@@ -160,6 +161,17 @@ ShellRoot {
         harness.fail("Unresolved attention bubble must persist until resolved or dismissed");
       }
 
+      var disabled = harness.makeSnap(12, "attention", w.snapshot.subjects);
+      disabled.engine.providers = [{ instanceId: "main", enabled: false, status: "disabled" }];
+      w.snapshot = disabled;
+      if (w.speechBubbles.length || Router.collectSnapshotUnresolvedEntries(disabled).length)
+        harness.fail("Disabled account must clear existing bubbles and hotkey requests");
+      var enabled = harness.makeSnap(13, "attention", [disabled.subjects[0]]);
+      enabled.engine.providers = [{ instanceId: "main", enabled: true, status: "ready" }];
+      w.snapshot = enabled;
+      if (w.speechBubbles.length !== 1)
+        harness.fail("Enabled account must restore its live attention bubble");
+
       // Now resolve the attention request via snapshot update -> bubble must disappear automatically
       w.snapshot = harness.makeSnap(20, "idle", [
         harness.makeSubject("s-attn-persist", "Persistent Attention", { attention: [] })
@@ -273,6 +285,15 @@ ShellRoot {
     if (w.isDoNotDisturbActive() !== false) {
       fail("isDoNotDisturbActive() must read false from ShellIpc notifications.isDnd");
     }
+
+    var quiet = makeSnap(2, "attention", [makeSubject("quiet", "Quiet session", {
+      attention: [{ kind: "remediation", requestId: "stale-quota", live: true }],
+      unreadOutcome: { unread: true, turnId: "stale-failure", result: "failed" }
+    })]);
+    quiet.engine.providers = [{ instanceId: "main", enabled: false, status: "error" }];
+    w.snapshot = quiet;
+    if (w.desktopNotificationCount || w.chimeTriggerCount || w.speechBubbles.length)
+      fail("Disabled account emitted a notification, chime or bubble");
 
     w.snapshot = makeSnap(2, "attention", [
       makeSubject("s-dock-attn", "Docked Approval Chat", {

@@ -15,7 +15,9 @@ Item {
   readonly property var providersList: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers
     ? root.snapshot.engine.providers
     : []
-  readonly property var sortedProvidersList: ProviderHelpers.sortProviders(root.providersList)
+  readonly property var sortedEnabledProviders: ProviderHelpers.sortProviders(root.providersList.filter(ProviderHelpers.isEnabled))
+  readonly property var disabledProviders: root.providersList.filter(function(p) { return !ProviderHelpers.isEnabled(p) })
+  property bool moreProvidersExpanded: false
   readonly property string defaultProviderInstanceId: root.snapshot && root.snapshot.settings && typeof root.snapshot.settings.defaultProviderInstanceId === "string"
     ? root.snapshot.settings.defaultProviderInstanceId
     : ""
@@ -90,7 +92,7 @@ Item {
             Text {
               id: providersCountText
               anchors.centerIn: parent
-              text: String(root.sortedProvidersList.length)
+              text: String(root.sortedEnabledProviders.length)
               color: Commons.Color.muted
               font.family: root.uiFont
               font.pixelSize: Commons.Style.font.caption
@@ -116,8 +118,8 @@ Item {
         spacing: Commons.Style.space(6)
 
         Text {
-          visible: root.sortedProvidersList.length === 0
-          text: "No provider instances reported by Tomigarchy Daemon."
+          visible: root.sortedEnabledProviders.length === 0
+          text: root.disabledProviders.length ? "No enabled accounts." : "No provider instances reported by Tomigarchy Daemon."
           color: Commons.Color.muted
           font.family: root.uiFont
           font.pixelSize: Commons.Style.font.body
@@ -126,7 +128,7 @@ Item {
         Repeater {
           id: providersRepeater
           objectName: "providersRepeater"
-          model: root.sortedProvidersList
+          model: root.sortedEnabledProviders
 
           Rectangle {
             id: provCard
@@ -137,8 +139,6 @@ Item {
             readonly property bool isReady: !provCard.isAlert && modelData.status === "ready"
             readonly property bool isInstalled: ProviderHelpers.isProviderInstalled(modelData)
             readonly property bool isDefault: root.defaultProviderInstanceId !== "" && modelData.instanceId === root.defaultProviderInstanceId
-            readonly property bool supportsSetupMode: modelData.supportsSetupMode !== false
-            readonly property string setupModeLabel: modelData.setupMode === "managed" ? "Managed Auth" : "Existing CLI"
             readonly property string authMethodLabel: ProviderHelpers.formatAuthMethodLabel(modelData.authMethod)
             readonly property bool canSignIn: modelData.status !== "ready" && modelData.status !== "rate_limited"
             readonly property bool canSignOut: modelData.status === "ready" || modelData.status === "rate_limited"
@@ -172,7 +172,7 @@ Item {
                 objectName: "providerTitle_" + modelData.instanceId
                 width: Math.max(0, providerHeader.width - providerStatus.width - providerHeader.spacing)
                 elide: Text.ElideRight
-                text: (modelData.label || ProviderHelpers.formatProviderBadge(modelData.providerId || "Provider", modelData.instanceId || "")) + (provCard.supportsSetupMode ? (" (" + provCard.setupModeLabel + ")") : "")
+                text: modelData.label || ProviderHelpers.formatProviderBadge(modelData.providerId || "Provider", modelData.instanceId || "")
                 color: Commons.Color.foreground
                 font.family: root.uiFont
                 font.pixelSize: Commons.Style.font.body
@@ -348,28 +348,6 @@ Item {
               }
 
               CompanionButton {
-                objectName: "providerSetupModeBtn_" + providerActionsRow.targetInstanceId
-                visible: provCard.supportsSetupMode
-                text: modelData.setupMode === "managed" ? "Use Existing CLI" : "Use Managed Auth"
-                variant: "subtle"
-                bold: false
-                compact: true
-                buttonHeight: Commons.Style.space(22)
-                horizontalPadding: Commons.Style.space(12)
-                buttonRadius: Commons.Style.space(4)
-                uiFont: root.uiFont
-                onClicked: {
-                  if (root.controller && typeof root.controller.configureProvider === "function") {
-                    root.controller.configureProvider(
-                      modelData.setupMode === "managed" ? "existing" : "managed",
-                      providerActionsRow.targetInstanceId,
-                      providerActionsRow.targetProviderId
-                    )
-                  }
-                }
-              }
-
-              CompanionButton {
                 objectName: "providerSignOutBtn_" + providerActionsRow.targetInstanceId
                 visible: provCard.canSignOut
                 text: "Sign Out"
@@ -389,6 +367,30 @@ Item {
           }
         }
       }
+
+        CompanionButton {
+          objectName: "moreProvidersToggle"
+          visible: root.disabledProviders.length > 0
+          text: (root.moreProvidersExpanded ? "▾ " : "▸ ") + "More providers (" + root.disabledProviders.length + ")"
+          variant: "subtle"
+          uiFont: root.uiFont
+          onClicked: root.moreProvidersExpanded = !root.moreProvidersExpanded
+        }
+
+        Repeater {
+          model: root.moreProvidersExpanded ? root.disabledProviders : []
+          Text {
+            required property var modelData
+            objectName: "disabledProvider_" + modelData.instanceId
+            width: parent.width
+            text: modelData.label || ProviderHelpers.formatProviderBadge(modelData.providerId, modelData.instanceId)
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            color: Commons.Color.muted
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.body
+          }
+        }
       }
     }
 

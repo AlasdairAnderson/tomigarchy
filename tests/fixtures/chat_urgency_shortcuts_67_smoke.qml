@@ -170,6 +170,7 @@ ShellRoot {
         mode: "managed-headless",
         connected: true,
         providers: [
+          { providerId: "codex", instanceId: "codex:off", enabled: false, status: "ready" },
           { providerId: "codex", instanceId: "codex:main", label: "Codex (Main)", setupMode: "existing", status: "ready" },
           { providerId: "claudeAgent", instanceId: "claude:work", label: "Claude (Work)", setupMode: "managed", status: "ready" },
           { providerId: "claudeAgent", instanceId: "claude:personal", label: "Claude (Personal)", setupMode: "managed", status: "ready" }
@@ -381,6 +382,7 @@ ShellRoot {
         fail("Missing fork menu action");
       } else {
         forkMouse.clicked(null);
+        if (findByObjectName(listMenu, "chatMenuForkTargetMouse_codex:off")) fail("Disabled Fork target");
         var forkTargetMouse = findByObjectName(listMenu, "chatMenuForkTargetMouse_claude:work");
         if (!forkTargetMouse) {
           fail("Clicking Fork Chat to Account must reveal claude:work target");

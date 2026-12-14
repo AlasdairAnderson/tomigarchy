@@ -408,8 +408,8 @@ ShellRoot {
     if (!workProvCard || !personalProvCard || !codexProvCard || !codexApiCard || !antigravityCard) {
       fail("Settings view must render status cards for all configured provider instances");
     } else {
-      if (!hasVisibleText(workProvCard, "RATE LIMITED") || !hasVisibleText(workProvCard, "Managed Auth") || !hasVisibleText(workProvCard, "Auth: OAuth")) {
-        fail("claude:work provider card missing RATE LIMITED, Managed Auth, or Auth: OAuth");
+      if (!hasVisibleText(workProvCard, "RATE LIMITED") || hasVisibleText(workProvCard, "Managed Auth") || !hasVisibleText(workProvCard, "Auth: OAuth")) {
+        fail("claude:work provider card has incorrect rate limit or auth labels");
       }
       var workSignOut = findByObjectName(workProvCard, "providerSignOutBtn_claude:work");
       var workSignIn = findByObjectName(workProvCard, "providerSignInBtn_claude:work");
@@ -432,8 +432,8 @@ ShellRoot {
       if (!personalSignOut || !personalSignOut.visible || (personalSignIn && personalSignIn.visible)) {
         fail("ready provider must show Sign Out and hide Sign In");
       }
-      if (!hasVisibleText(codexProvCard, "UNAUTHENTICATED") || !hasVisibleText(codexProvCard, "Existing CLI") || !hasVisibleText(codexProvCard, "Auth: CLI")) {
-        fail("codex:personal provider card missing UNAUTHENTICATED, Existing CLI, or Auth: CLI");
+      if (!hasVisibleText(codexProvCard, "UNAUTHENTICATED") || hasVisibleText(codexProvCard, "Existing CLI") || !hasVisibleText(codexProvCard, "Auth: CLI")) {
+        fail("codex:personal provider card has incorrect sign-in or auth labels");
       }
       var codexSignIn = findByObjectName(codexProvCard, "providerSignInBtn_codex:personal");
       var codexSignOut = findByObjectName(codexProvCard, "providerSignOutBtn_codex:personal");

@@ -10,7 +10,7 @@ import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 
 import { launchDesktopBrowser } from "./launchers.ts";
 import { redactSecrets, sanitizeDisplayLabel } from "./privacy.ts";
-import { inferProviderId } from "./providerIdentity.ts";
+import { inferProviderId, isProviderEnabled, resolveProviderAdminTarget, supportsSetupMode } from "./providerIdentity.ts";
 import {
   type CompanionAuthMethod,
   CompanionCommandError,
@@ -199,11 +199,7 @@ export function mapServerProviderToCompanionStatus(
     settingsInstance?.config?.setupMode === "managed" || provider.setupMode === "managed"
       ? "managed"
       : "existing";
-  const supportsSetupMode =
-    settingsInstance?.config?.setupMode !== undefined ||
-    provider.setupMode !== undefined ||
-    providerId === "codex" ||
-    providerId === "claudeAgent";
+  const enabled = settingsInstance?.enabled !== false && isProviderEnabled(provider);
 
   let isRateLimited = false;
   let rateLimitResetAt: string | undefined = undefined;
@@ -220,12 +216,9 @@ export function mapServerProviderToCompanionStatus(
   }
 
   let status: CompanionProviderStatusKind = "ready";
-  if (
-    provider.installed === false ||
-    provider.enabled === false ||
-    settingsInstance?.enabled === false ||
-    provider.status === "disabled"
-  ) {
+  if (!enabled) {
+    status = "disabled";
+  } else if (provider.installed === false) {
     status = "unconfigured";
   } else if (provider.status === "error") {
     status = "error";
@@ -291,12 +284,13 @@ export function mapServerProviderToCompanionStatus(
     providerId,
     ...(label ? { label: sanitizeDisplayLabel(String(label)) } : {}),
     setupMode,
-    ...(!supportsSetupMode ? { supportsSetupMode: false } : {}),
+    supportsSetupMode: supportsSetupMode(providerId),
+    enabled,
     status,
     ...(installed !== undefined ? { installed } : {}),
     ...(authMethod !== undefined ? { authMethod } : {}),
     ...(accountLabel !== undefined ? { accountLabel } : {}),
-    ...(provider.message ? { message: String(provider.message) } : {}),
+    ...(enabled && provider.message ? { message: String(provider.message) } : {}),
     ...(provider.auth?.subscriptionSharing !== undefined
       ? { subscriptionSharing: provider.auth.subscriptionSharing }
       : provider.subscriptionSharing !== undefined
@@ -306,56 +300,25 @@ export function mapServerProviderToCompanionStatus(
   };
 }
 
-// Instance IDs are opaque; resolve their driver from engine records, never from a prefix.
-export function resolveProviderAdminTarget(
-  input: { readonly providerId?: string; readonly instanceId?: string },
-  providers: ReadonlyArray<Pick<CompanionProviderStatus, "instanceId" | "providerId">>,
-): { providerId: string; instanceId?: string } {
-  const existing = input.instanceId
-    ? providers.find((provider) => provider.instanceId === input.instanceId)
-    : undefined;
-  if (existing && input.providerId && input.providerId !== existing.providerId) {
-    throw new CompanionCommandError(
-      "identity_mismatch",
-      `Provider ${input.providerId} does not match instance ${input.instanceId}.`,
-    );
-  }
-  const providerId = input.providerId || existing?.providerId;
-  if (input.instanceId && !providerId) {
-    throw new CompanionCommandError(
-      "identity_mismatch",
-      `Unknown provider instance ${input.instanceId}; specify providerId explicitly.`,
-    );
-  }
-  return {
-    providerId: providerId || "codex",
-    ...(input.instanceId ? { instanceId: input.instanceId } : {}),
-  };
-}
-
 export function mapServerProvidersToCompanionStatuses(
   config: ProviderConfigSnapshot | undefined,
 ): ReadonlyArray<CompanionProviderStatus> {
   if (!config) return [];
   const instances = config.settings.providerInstances;
   const reported = config.providers;
-  if (reported.length > 0) {
-    return reported.map((provider) =>
-      mapServerProviderToCompanionStatus(provider, instances[provider.instanceId]),
-    );
-  }
-  return Object.entries(instances).map(([instanceId, instance]) =>
-    mapServerProviderToCompanionStatus(
-      {
-        instanceId,
-        driver: instance.driver,
-        displayName: instance.displayName,
-        enabled: instance.enabled !== false,
-        status: instance.enabled === false ? "unconfigured" : "ready",
-      },
-      instance,
-    ),
+  const statuses = reported.map((provider) =>
+    mapServerProviderToCompanionStatus(provider, instances[provider.instanceId]),
   );
+  const reportedIds = new Set(statuses.map((provider) => provider.instanceId));
+  for (const [instanceId, instance] of Object.entries(instances)) {
+    if (reportedIds.has(instanceId)) continue;
+    statuses.push(mapServerProviderToCompanionStatus({
+      instanceId,
+      driver: instance.driver,
+      status: "unconfigured",
+    }, instance));
+  }
+  return statuses;
 }
 
 function buildProviderConfigObject(
@@ -420,7 +383,7 @@ export function createT3ProviderAdmin(options: {
       transientMessageByInstance.size === 0
         ? baseProviders
         : baseProviders.map((provider) => {
-            if (provider.status === "ready" || provider.status === "rate_limited") {
+            if (!provider.enabled || provider.status === "ready" || provider.status === "rate_limited") {
               transientMessageByInstance.delete(provider.instanceId);
               return provider;
             }
@@ -547,6 +510,11 @@ export function createT3ProviderAdmin(options: {
     }
 
     const trimmedProviderId = input.providerId.trim();
+    // Check both incoming forms before merging with any stored legacy settings.
+    const mergedConfig = buildProviderConfigObject(input);
+    if (Object.hasOwn(mergedConfig, "setupMode") && !supportsSetupMode(trimmedProviderId)) {
+      throw new CompanionCommandError("capability_unavailable", "Only Codex supports setup mode.");
+    }
     let driver: ProviderDriverKind;
     try {
       driver = ProviderDriverKind.make(trimmedProviderId);
@@ -573,7 +541,6 @@ export function createT3ProviderAdmin(options: {
       }
     });
 
-    const mergedConfig = buildProviderConfigObject(input);
     const trimmedDisplayName = input.displayName?.trim();
     const trimmedAccentColor = input.accentColor?.trim();
     try {

@@ -105,6 +105,7 @@ export type CompanionEngineMode = "managed-headless" | "external-local" | "custo
 export type CompanionProviderSetupMode = "existing" | "managed";
 export type CompanionProviderStatusKind =
   | "ready"
+  | "disabled"
   | "unconfigured"
   | "unauthenticated"
   | "rate_limited"
@@ -116,6 +117,7 @@ export interface CompanionProviderStatus {
   readonly providerId: string;
   readonly label?: string;
   readonly setupMode: CompanionProviderSetupMode;
+  readonly enabled?: boolean;
   readonly supportsSetupMode?: boolean;
   readonly status: CompanionProviderStatusKind;
   readonly installed?: boolean;

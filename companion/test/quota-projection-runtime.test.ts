@@ -88,8 +88,9 @@ it("publishes quota stream transitions and clears elapsed windows without anothe
       const current = runtime.companion.getSnapshot();
       if (ready(current)) { clearTimeout(timeout); unsubscribe(); resolve(current); }
     });
-    const snapshot = await waitFor((value) => value.engine.providers?.length === 5);
+    const snapshot = await waitFor((value) => value.engine.providers?.some(p => p.instanceId === "limited") === true);
     expect(snapshot.engine.providers).toEqual(expect.arrayContaining([
+      expect.objectContaining({ instanceId: "codex", enabled: false, status: "disabled" }),
       expect.objectContaining({ instanceId: "limited", status: "rate_limited", rateLimitResetAt: futureReset }),
       expect.objectContaining({ instanceId: "available", status: "ready" }),
       expect.objectContaining({ instanceId: "expired", status: "ready" }),

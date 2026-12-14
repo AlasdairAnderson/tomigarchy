@@ -23,7 +23,7 @@ import {
   resolveAndValidateWorkspaceDirectory,
   resolveXdgPaths,
 } from "./paths.ts";
-import { resolveProviderAdminTarget } from "./t3ProviderAdmin.ts";
+import { resolveProviderAdminTarget } from "./providerIdentity.ts";
 import {
   type ApprovalDecision,
   type Companion,

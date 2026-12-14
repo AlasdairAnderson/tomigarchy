@@ -1653,6 +1653,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
 
     const [p0, p1, p2, p3, p4] = snapshot.engine.providers!;
     expect(p0).toEqual({
+      enabled: true,
       instanceId: "codex:default",
       providerId: "codex",
       label: "Codex Default",
@@ -1665,6 +1666,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     });
 
     expect(p1).toEqual({
+      enabled: true,
       instanceId: "claudeAgent",
       providerId: "claudeAgent",
       label: "Claude Code",
@@ -1676,6 +1678,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     });
 
     expect(p2).toEqual({
+      enabled: true,
       instanceId: "claude:work",
       providerId: "claudeAgent",
       label: "Claude Work Account",
@@ -1858,7 +1861,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
     });
     expect(apiKeyProvider.authMethod).toBe("api_key");
 
-    // Provider uninstalled or disabled maps to unconfigured and preserves installed flag
+    // Distinguish disabled profiles from missing installations
     const uninstalledProvider = mapServerProviderToCompanionStatus({
       instanceId: "codex:test",
       driver: "codex",
@@ -1877,7 +1880,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       },
       { enabled: false },
     );
-    expect(disabledSettingsProvider.status).toBe("unconfigured");
+    expect(disabledSettingsProvider.status).toBe("disabled");
     expect(disabledSettingsProvider.installed).toBe(true);
 
     const disabledProvider = mapServerProviderToCompanionStatus({
@@ -1887,7 +1890,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       enabled: false,
       status: "ready",
     });
-    expect(disabledProvider.status).toBe("unconfigured");
+    expect(disabledProvider.status).toBe("disabled");
 
     const disabledStateProvider = mapServerProviderToCompanionStatus({
       instanceId: "claude-disabled-state",
@@ -1895,7 +1898,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       installed: true,
       status: "disabled",
     });
-    expect(disabledStateProvider.status).toBe("unconfigured");
+    expect(disabledStateProvider.status).toBe("disabled");
 
     // Provider error takes precedence over unauthenticated auth status
     const errorProvider = mapServerProviderToCompanionStatus({
@@ -1983,26 +1986,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
 
   it("parses CLI auth arguments regardless of flag order", () => {
 
-    expect(
-      parseAuthCliArgs("setup", ["--provider=claudeAgent", "--instance=claude-work", "managed"]),
-    ).toEqual({
-      ok: true,
-      payload: {
-        command: "configureProvider",
-        providerId: "claudeAgent",
-        instanceId: "claude-work",
-        setupMode: "managed",
-      },
-    });
-
-    expect(parseAuthCliArgs("setup", ["--provider=claudeAgent", "--managed"])).toEqual({
-      ok: true,
-      payload: {
-        command: "configureProvider",
-        providerId: "claudeAgent",
-        setupMode: "managed",
-      },
-    });
+    expect(parseAuthCliArgs("setup", ["--provider=claudeAgent", "managed"]).ok).toBe(false);
 
     expect(parseAuthCliArgs("setup", ["--instance=codex-alt", "chatgpt"])).toEqual({
       ok: true,
@@ -2013,11 +1997,11 @@ describe("Codex threads, steering, attention requests, and provider configuratio
       },
     });
 
-    expect(parseAuthCliArgs("setup", ["--provider=claudeAgent", "cli"])).toEqual({
+    expect(parseAuthCliArgs("setup", ["--provider=codex", "cli"])).toEqual({
       ok: true,
       payload: {
         command: "configureProvider",
-        providerId: "claudeAgent",
+        providerId: "codex",
         setupMode: "existing",
       },
     });
@@ -2433,6 +2417,7 @@ describe("issue 65 provider contracts", () => {
     const snapshot = companion.getSnapshot();
     expect(snapshot.engine.providers).toEqual([
       {
+        enabled: true,
         instanceId: "claude:work",
         providerId: "claudeAgent",
         label: "Claude (Work)",

@@ -90,6 +90,46 @@ describe("Issue #58: Quota degradation, remediation cards, and thread forking", 
     nativeId: "thread-personal-1",
   };
 
+  it("mutes disabled profile alerts without losing running threads or another profile’s failure", async () => {
+    const companion = createCompanion();
+    activeDisposers.push(() => companion.dispose());
+    const setProfiles = (work: boolean, personal: boolean) => companion.setEngineStatus({
+      connected: true,
+      providers: [workKey, healthyKey].map((key) => ({
+        instanceId: key.providerInstanceId, providerId: key.providerId,
+        setupMode: "existing", status: "ready", enabled: key === workKey ? work : personal,
+      })),
+    });
+    setProfiles(true, true);
+    companion.ingestSourceSnapshot({
+      sourceId: T3_ENGINE_SOURCE_ID, epoch: 1, sequence: 1,
+      subjects: [
+        {
+          key: workKey, title: "Running", coverage: "managed", freshness: "current",
+          execution: "running", capabilities: ["stop"],
+          attention: [{ kind: "approval", requestId: "approval", live: true }],
+        },
+        ...[idleWorkKey, healthyKey].map((key) => ({
+          key, title: "Failed", coverage: "managed", freshness: "current", execution: "idle",
+          capabilities: [], attention: [], turnOutcome: { turnId: key.nativeId, result: "failed" },
+        } as const)),
+      ],
+    });
+    const initial = companion.getSnapshot();
+    expect(initial.aggregate.counts).toMatchObject({ attention: 1, failed: 2, unreadOutcome: 2 });
+    setProfiles(false, true);
+    expect(companion.getSnapshot().aggregate).toMatchObject({
+      priority: "failed", counts: { attention: 0, failed: 1, unreadOutcome: 1 },
+    });
+    setProfiles(false, false);
+    expect(companion.getSnapshot().aggregate).toMatchObject({
+      priority: "running", counts: { total: 3, running: 1, attention: 0, failed: 0, unreadOutcome: 0 },
+    });
+    expect(companion.getSnapshot().subjects).toEqual(initial.subjects);
+    setProfiles(true, true);
+    expect(companion.getSnapshot().aggregate).toEqual(initial.aggregate);
+  });
+
   it("projects actionable remediation cards onto active/failed threads when their bound provider is rate-limited, supports waiting, and clears on recovery", async () => {
     const companion = createCompanion();
     activeDisposers.push(() => companion.dispose());
@@ -306,6 +346,18 @@ describe("Issue #58: Quota degradation, remediation cards, and thread forking", 
     expect(
       afterNewWindow.subjects.find((s) => s.id === formatSubjectKey(workKey))!.attention[0]?.rateLimitResetAt,
     ).toBe(nextResetAt);
+
+    // Disabling one profile clears its stale quota without changing the running thread.
+    companion.setEngineStatus({
+      providers: afterNewWindow.engine.providers!.map(p =>
+        p.instanceId === "claude:work" ? { ...p, enabled: false } : p),
+    });
+    const quiet = companion.getSnapshot();
+    expect(quiet.engine.providers?.find(p => p.instanceId === "claude:work")).toMatchObject({
+      enabled: false, status: "disabled",
+    });
+    expect(quiet.aggregate.priority).toBe("running");
+    expect(quiet.subjects.find(s => s.id === formatSubjectKey(workKey))!.attention).toHaveLength(0);
 
     // Provider recovery removes the remediation card automatically
     companion.setEngineStatus({

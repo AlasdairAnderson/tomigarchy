@@ -1,6 +1,7 @@
 import * as FS from "node:fs";
 import * as Path from "node:path";
 
+import { supportsSetupMode } from "./providerIdentity.ts";
 import { parseAvatarGenerateCliArgs } from "./avatarBuilder.ts";
 import { deleteUserAvatarPack, discoverAvatarPacks } from "./avatarPack.ts";
 import {
@@ -23,7 +24,6 @@ import {
   resolveXdgPaths,
   validateWorkspaceDirectory,
 } from "./paths.ts";
-import { startCompanionRuntime } from "./t3EngineAdapter.ts";
 import {
   APPROVAL_DECISIONS,
   COMPANION_RUNTIME_MODES,
@@ -188,7 +188,7 @@ export function parseProviderCliArgs(
       }
     }
 
-    if (positional.length !== 1 || !providerId) {
+    if (positional.length !== 1 || !providerId || (setupMode && !supportsSetupMode(providerId))) {
       return {
         ok: false,
         usage: `Usage: tomigarchy [companion] provider ${subcommand} <instanceId> --provider=DRIVER [--label=NAME] [--env=NAME=VALUE] [--binary=PATH] [--home=PATH]`,
@@ -254,6 +254,9 @@ export function parseAuthCliArgs(
   };
 
   if (subcommand === "setup") {
+    if (providerId && !supportsSetupMode(providerId)) {
+      return { ok: false, usage: "Only Codex supports setup mode." };
+    }
     const setupArg = (positionalArgs[0] ?? "").toLowerCase();
     const setupMode: CompanionProviderSetupMode =
       setupArg === "chatgpt" || setupArg === "managed" || setupArg === "--managed"
@@ -308,6 +311,7 @@ export async function runDaemon(): Promise<void> {
   let runtime: any;
   let companion: any;
   try {
+    const { startCompanionRuntime } = await import("./t3EngineAdapter.ts");
     runtime = await startCompanionRuntime({
       companionOptions: {
         stateFile: paths.statePath,
@@ -888,7 +892,7 @@ Commands:
   open-artifact <subjectId> <relPath>     Open a real workspace artifact via the desktop default opener
   open-diff <subjectId>                   Launch the configured external diff command in the thread workspace
   auth status                             Show provider and authentication status
-  auth setup <cli|chatgpt|--managed|--existing> [--provider=ID] [--instance=ID] Configure provider auth mode
+  auth setup <cli|chatgpt|--managed|--existing> [--provider=codex] [--instance=ID] Configure Codex auth mode
   auth login [--provider=ID] [--instance=ID]  Start provider OAuth sign-in flow
   auth cancel [--provider=ID] [--instance=ID] Cancel an in-progress provider auth flow
   auth logout [--provider=ID] [--instance=ID] Log out a provider instance
