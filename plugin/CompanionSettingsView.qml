@@ -30,6 +30,8 @@ Item {
     width: parent.width
     spacing: Commons.Style.space(12)
 
+    WorkspaceSettings { width: parent.width }
+
     // ---------------------------------- Provider Instance Administration (Collapsible & Sorted)
     Column {
       id: providersSection

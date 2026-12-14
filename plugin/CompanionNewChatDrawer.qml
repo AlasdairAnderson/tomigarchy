@@ -94,6 +94,10 @@ Rectangle {
         return
       }
       var ws = workspaceInput ? workspaceInput.text.trim() : ""
+      if (workspaces.entries.some(entry => entry.path === ws && !entry.available)) {
+        root.newChatError = "Workspace unavailable. Change folder in Settings."
+        return
+      }
       if (ws === "" && !root.lastLaunchConfig) {
         root.newChatError = "Enter a workspace directory or switch to Blank."
         return
@@ -189,6 +193,38 @@ Rectangle {
         font.family: root.uiFont
         font.pixelSize: Commons.Style.font.caption
         elide: Text.ElideRight
+      }
+
+      WorkspaceRegistry {
+        id: workspaces
+        onSelected: entry => {
+          workspaceInput.text = entry.path
+          root._userEditedLaunchFields = true
+          root.newChatError = ""
+        }
+        onErrorChanged: if (error) root.newChatError = error
+      }
+
+      Flow {
+        width: parent.width
+        spacing: Commons.Style.space(4)
+        CompanionButton {
+          text: "Add Workspace"
+          enabled: !workspaces.busy
+          onClicked: workspaces.choose(false)
+        }
+        Repeater {
+          model: workspaces.entries
+          CompanionButton {
+            required property var modelData
+            text: modelData.name + (modelData.available ? "" : " · Unavailable")
+            width: Math.min(implicitWidth, parent.width)
+            elideMode: Text.ElideRight
+            enabled: modelData.available
+            active: workspaceInput.text === modelData.path
+            onClicked: workspaces.selected(modelData)
+          }
+        }
       }
 
       CompanionTextInput {
