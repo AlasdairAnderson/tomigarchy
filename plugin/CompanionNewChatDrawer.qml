@@ -95,7 +95,7 @@ Rectangle {
       }
       var ws = workspaceInput ? workspaceInput.text.trim() : ""
       if (!ws && root.lastLaunchConfig) ws = root.lastLaunchConfig.cwd || ""
-      if (workspaces.busy || workspaces.error) {
+      if (workspaces.busy || !workspaces.loaded) {
         root.newChatError = workspaces.error || "Loading workspaces…"
         return
       }

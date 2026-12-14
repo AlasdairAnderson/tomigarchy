@@ -6,6 +6,7 @@ import Quickshell.Io
 Item {
   id: root
   property var entries: []
+  property bool loaded: false
   property string error: ""
   readonly property bool busy: worker.running
   property string operation: ""
@@ -17,6 +18,7 @@ Item {
     if (busy) return
     error = ""
     operation = action
+    if (action === "list") loaded = false
     worker.command = ["python3", decodeURIComponent(String(Qt.resolvedUrl("workspaces.py")).replace(/^file:\/\//, "")),
                       action, JSON.stringify(data || {})]
     worker.running = true
@@ -55,6 +57,7 @@ Item {
         return
       }
       root.entries = result.entries
+      root.loaded = true
       if (root.operation === "add") root.selected(result.selected)
       if (root.operation === "preview") root.previewed(result.selected)
       if (root.operation === "save" || root.operation === "remove") root.saved()
