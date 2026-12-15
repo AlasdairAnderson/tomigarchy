@@ -1173,9 +1173,14 @@ ShellRoot {
           console.error("SMOKE FAIL: missing newChatModeBlankMouseArea");
           harness.passed = false;
         } else {
+          var choices = harness.findByObjectName(harness.issue56Tray, "newChatWorkspaceChoices");
+          if (!choices || !choices.visible) {
+            console.error("SMOKE FAIL: Same as last must offer workspace choices");
+            harness.passed = false;
+          }
           blankModeMouse.clicked(null);
-          if (wsInputBlank && wsInputBlank.visible) {
-            console.error("SMOKE FAIL: Blank mode must hide workspaceInput");
+          if ((wsInputBlank && wsInputBlank.visible) || (choices && choices.visible)) {
+            console.error("SMOKE FAIL: Blank mode must hide workspace input and choices");
             harness.passed = false;
           }
           var blankHint = harness.findByObjectName(harness.issue56Tray, "blankModeHintText");
