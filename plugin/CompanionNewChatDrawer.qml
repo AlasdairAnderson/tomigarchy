@@ -195,6 +195,7 @@ Rectangle {
       }
 
       WorkspaceRegistry {
+        visible: workspaceInput.visible
         id: workspaces
         onSelected: entry => {
           workspaceInput.text = entry.path
@@ -205,6 +206,8 @@ Rectangle {
       }
 
       Flow {
+        objectName: "newChatWorkspaceChoices"
+        visible: workspaceInput.visible
         width: parent.width
         spacing: Commons.Style.space(4)
         CompanionButton {
