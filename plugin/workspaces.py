@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import unicodedata
 import uuid
 
 
@@ -33,7 +34,9 @@ def update(action, data, entries):
             entries.remove(entry)
             return None
     folder = Path(data["path"])
-    if str(folder) != str(folder).strip():
+    # Match ECMAScript trim() in QML and the CLI, including the byte order mark.
+    last = str(folder)[-1]
+    if last in "\t\n\v\f\r\ufeff" or unicodedata.category(last).startswith("Z"):
         raise ValueError("Choose a folder whose path does not end in whitespace.")
     if not folder.is_absolute() or not folder.is_dir():
         raise ValueError("Choose an existing local folder.")

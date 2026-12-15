@@ -54,7 +54,9 @@ class WorkspaceTests(unittest.TestCase):
         self.assertTrue((self.home / "moved/favicon.png").exists())
 
     def test_add_rejects_path_that_launch_would_trim(self):
-        sibling = self.home / (self.project.name + " ")
-        sibling.mkdir()
-        self.assertIn("error", self.run_command("add", path=str(sibling)))
+        for suffix in (" ", "\ufeff"):
+            with self.subTest(suffix=suffix):
+                sibling = self.home / (self.project.name + suffix)
+                sibling.mkdir()
+                self.assertIn("error", self.run_command("add", path=str(sibling)))
         self.assertEqual(self.run_command()["entries"], [])

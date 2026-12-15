@@ -38,15 +38,18 @@ Item {
     id: settings
     visible: false
     onErrorChanged: if (error) test.fail(error)
-    onSelected: drawer.open = true
+    onSelected: entry => {
+      drawer.controller.lastLaunchConfig = {cwd: entry.path}
+      drawer.open = true
+    }
     onSaved: {
       drawer.visible = true
-      test.phase = "launch"
+      test.phase = test.phase === "prefill" ? "checkPrefill" : "launch"
     }
   }
 
   Process {
-    command: ["mkdir", "-p", test.home + "/original", test.home + "/replacement"]
+    command: ["mkdir", "-p", test.home + "/original", test.home + "/intermediate", test.home + "/replacement"]
     running: true
     onExited: settings.request("add", {path: test.home + "/original"})
   }
@@ -67,16 +70,25 @@ Item {
     repeat: true
     onTriggered: {
       var choices = test.find(drawer, "newChatWorkspaceChoices")
-      var choice = Array.from(choices.children).find(item => item.text === "original" || item.text === "updated")
+      var choice = Array.from(choices.children).find(item => item.modelData && item.modelData.id)
       var launch = test.find(drawer, "newChatLaunchButton")
       if (test.phase === "select" && choice && choice.text === "original") {
+        drawer.visible = false
+        test.phase = "prefill"
+        settings.request("save", Object.assign({}, settings.entries[0], {path: test.home + "/intermediate", name: "intermediate"}))
+      } else if (test.phase === "checkPrefill" && choice && choice.text === "intermediate") {
+        drawer.controller.lastLaunchConfig = {cwd: test.home + "/original", model: "new-model"}
         var input = test.find(drawer, "newChatWorkspaceInput")
+        if (input.text !== test.home + "/intermediate") return test.fail("Same as last retained a stale folder")
         var prompt = test.find(drawer, "newChatPromptInput")
-        input.text = test.home + "/original "
-        prompt.text = "keep this draft"
-        launch.clicked()
-        if (test.launches.length || !drawer.newChatError.includes("whitespace") || prompt.text !== "keep this draft")
-          return test.fail("Accepted a trimmed path or lost the draft")
+        for (var suffix of [" ", "\ufeff"]) {
+          input.text = test.home + "/original" + suffix
+          input.textEdited()
+          prompt.text = "keep this draft"
+          launch.clicked()
+          if (test.launches.length || !drawer.newChatError.includes("whitespace") || prompt.text !== "keep this draft")
+            return test.fail("Accepted a trimmed path or lost the draft")
+        }
         prompt.clear()
         choice.clicked()
         drawer.visible = false

@@ -25,6 +25,7 @@ Rectangle {
   readonly property var lastLaunchConfig: root.controller && root.controller.lastLaunchConfig
     ? root.controller.lastLaunchConfig
     : null
+  readonly property string lastWorkspacePath: root.lastLaunchConfig?.cwd || ""
   readonly property string lastLaunchSummary: Helpers.formatLaunchSummary(root.lastLaunchConfig)
 
   signal closeDrawerRequested()
@@ -44,12 +45,29 @@ Rectangle {
   border.width: 1
   border.color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
 
+  // Either the saved list or the last launch can arrive first.
+  function syncWorkspaceSelection() {
+    if (root.selectedWorkspaceId) {
+      var selected = workspaces.entries.find(entry => entry.id === root.selectedWorkspaceId)
+      if (selected) workspaceInput.text = selected.path
+    } else {
+      var match = workspaces.entries.find(entry => entry.path === workspaceInput.text)
+      if (match) root.selectedWorkspaceId = match.id
+    }
+  }
+
+  function prefillWorkspace() {
+    if (!workspaceInput || root._userEditedLaunchFields) return
+    workspaceInput.text = root.lastWorkspacePath
+    root.selectedWorkspaceId = ""
+    root.syncWorkspaceSelection()
+  }
+
+  onLastWorkspacePathChanged: prefillWorkspace()
+
   function syncLaunchFieldsFromLast() {
     if (root._userEditedLaunchFields) return
     var cfg = root.lastLaunchConfig
-    if (workspaceInput) {
-      workspaceInput.text = (cfg && cfg.cwd) ? cfg.cwd : ""
-    }
     if (modelInput) {
       modelInput.text = (cfg && cfg.model) ? cfg.model : ""
     }
@@ -66,8 +84,8 @@ Rectangle {
   onOpenChanged: {
     if (root.open) {
       root.newChatMode = "same-as-last"
-      root.selectedWorkspaceId = ""
       root._userEditedLaunchFields = false
+      root.prefillWorkspace()
       root.launchingNewChat = false
       root.newChatError = ""
       syncLaunchFieldsFromLast()
@@ -101,7 +119,7 @@ Rectangle {
 
     var ws = blank ? "" : workspaceInput.text
     if (!blank) {
-      if (!ws && root.lastLaunchConfig) ws = root.lastLaunchConfig.cwd || ""
+      if (!ws) ws = root.lastWorkspacePath
       if (workspaces.busy || !workspaces.loaded) {
         root.newChatError = workspaces.error || "Loading workspaces…"
         return
@@ -221,10 +239,7 @@ Rectangle {
           root.newChatError = ""
         }
         onVisibleChanged: if (!visible) root.pendingLaunch = null
-        onEntriesChanged: {
-          var current = entries.find(entry => entry.id === root.selectedWorkspaceId)
-          if (current) workspaceInput.text = current.path
-        }
+        onEntriesChanged: root.syncWorkspaceSelection()
         onLoadedChanged: {
           var pending = root.pendingLaunch
           if (!loaded || !pending) return
