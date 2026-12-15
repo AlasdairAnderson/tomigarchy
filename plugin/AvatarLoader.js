@@ -925,7 +925,7 @@ function normalizeLastLaunchConfig(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   var cwd = typeof raw.cwd === "string" ? raw.cwd.trim() : "";
   var providerId = typeof raw.providerId === "string" ? raw.providerId.trim() : "";
-  if (!cwd || !providerId) return null;
+  if (!providerId) return null;
   var projectTitle = typeof raw.projectTitle === "string" ? raw.projectTitle.trim() : "";
   var providerInstanceId = typeof raw.providerInstanceId === "string" ? raw.providerInstanceId.trim() : "";
   var model = typeof raw.model === "string" ? raw.model.trim() : "";
@@ -934,6 +934,7 @@ function normalizeLastLaunchConfig(raw) {
     projectTitle: projectTitle,
     providerId: providerId,
     providerInstanceId: providerInstanceId,
+    thinking: typeof raw.thinking === "string" ? raw.thinking.trim() : "",
     model: model
   };
 }

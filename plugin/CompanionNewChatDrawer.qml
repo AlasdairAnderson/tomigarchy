@@ -51,6 +51,7 @@ Rectangle {
     if (modelInput) {
       modelInput.text = (cfg && cfg.model) ? cfg.model : ""
     }
+    if (thinkingInput) thinkingInput.text = (cfg && cfg.thinking) ? cfg.thinking : ""
     root.selectedLaunchInstanceId = (cfg && cfg.providerInstanceId) ? cfg.providerInstanceId : ""
   }
 
@@ -78,35 +79,27 @@ Rectangle {
     var promptText = newChatPromptInput ? newChatPromptInput.text.trim() : ""
     root.newChatError = ""
 
-    var payload
-    if (root.newChatMode === "blank") {
-      if (promptText === "") {
-        root.newChatError = "Enter a prompt to start a blank session."
-        return
-      }
-      payload = {
-        mode: "blank",
-        prompt: promptText
-      }
-    } else {
-      if (root.selectionDisabled) {
-        root.newChatError = "Choose an enabled provider."
-        return
-      }
-      var ws = workspaceInput ? workspaceInput.text.trim() : ""
-      if (ws === "" && !root.lastLaunchConfig) {
-        root.newChatError = "Enter a workspace directory or switch to Blank."
-        return
-      }
-      var mod = modelInput ? modelInput.text.trim() : ""
-      var inst = root.selectedLaunchInstanceId ? root.selectedLaunchInstanceId.trim() : ""
-      payload = {
-        mode: "same-as-last",
-        workspace: ws,
-        providerInstanceId: inst,
-        model: mod,
-        prompt: promptText
-      }
+    var blank = root.newChatMode === "blank"
+    if (blank && promptText === "") {
+      root.newChatError = "Enter a prompt to start a blank session."
+      return
+    }
+    if (root.selectionDisabled) {
+      root.newChatError = "Choose an enabled provider."
+      return
+    }
+    var ws = blank ? "" : workspaceInput.text.trim()
+    if (!blank && !ws && !(root.lastLaunchConfig && root.lastLaunchConfig.cwd)) {
+      root.newChatError = "Enter a workspace directory or switch to Blank."
+      return
+    }
+    var payload = {
+      mode: root.newChatMode,
+      workspace: ws,
+      providerInstanceId: root.selectedLaunchInstanceId.trim(),
+      model: modelInput.text.trim(),
+      thinking: thinkingInput.text.trim(),
+      prompt: promptText
     }
 
     if (root.controller && typeof root.controller.startNewChat === "function") {
@@ -172,14 +165,13 @@ Rectangle {
       }
     }
 
-    // Same as last mode summary + inline adjustments
+    // Both modes share account, model and thinking controls.
     Column {
-      id: sameAsLastSection
-      visible: root.newChatMode === "same-as-last"
       width: parent.width
       spacing: Commons.Style.space(6)
 
       Text {
+        visible: root.newChatMode === "same-as-last"
         objectName: "lastLaunchSummaryText"
         width: parent.width
         text: root.lastLaunchSummary !== ""
@@ -192,6 +184,7 @@ Rectangle {
       }
 
       CompanionTextInput {
+        visible: root.newChatMode === "same-as-last"
         id: workspaceInput
         objectName: "newChatWorkspaceInput"
         width: parent.width
@@ -224,6 +217,7 @@ Rectangle {
             onClicked: {
               var prevInst = root.selectedLaunchInstanceId
               root._userEditedLaunchFields = true
+              if (prevInst !== instId) thinkingInput.text = ""
               root.selectedLaunchInstanceId = instId
               if (prevInst !== instId && root.lastLaunchConfig && modelInput && modelInput.text === root.lastLaunchConfig.model) {
                 modelInput.text = ""
@@ -242,16 +236,25 @@ Rectangle {
         onTextEdited: root._userEditedLaunchFields = true
         onSubmitted: root.submitNewChat()
       }
+
+      CompanionTextInput {
+        id: thinkingInput
+        objectName: "newChatThinkingInput"
+        width: parent.width
+        uiFont: root.uiFont
+        placeholder: "Thinking level (optional)"
+        onTextEdited: root._userEditedLaunchFields = true
+        onSubmitted: root.submitNewChat()
+      }
     }
 
-    // Blank mode helper copy (uses default provider + isolated Tomigarchy scratch workspace)
     Text {
       id: blankModeHint
       objectName: "blankModeHintText"
       visible: root.newChatMode === "blank"
       width: parent.width
       wrapMode: Text.WordWrap
-      text: "Starts with the default provider in an isolated Tomigarchy scratch workspace."
+      text: "Each blank session gets its own folder."
       color: Commons.Color.muted
       font.family: root.uiFont
       font.pixelSize: Commons.Style.font.caption

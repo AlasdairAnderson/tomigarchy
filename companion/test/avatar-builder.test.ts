@@ -262,7 +262,7 @@ describe("Tomigarchy Avatar Builder, presets, studio workspace provisioning, and
   it("handles daemon socket avatarGenerate command, provisions studio, and starts a managed builder thread", async () => {
     const companion = createCompanion();
     companion.setEngineStatus({ connected: true });
-    const startCalls: Array<StartThreadInput & { cwd: string; providerId: string }> = [];
+    const startCalls: Array<StartThreadInput & { providerId: string }> = [];
     let threadSeq = 0;
 
     companion.registerSourceHandlers("t3-engine", {

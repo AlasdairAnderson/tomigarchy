@@ -621,7 +621,7 @@ describe("Companion WatchedSubject normalization and priority reduction", () => 
       environmentId?: string;
       providerId: string;
       providerInstanceId?: string;
-      cwd: string;
+      cwd?: string;
       prompt: string;
       title?: string;
     }> = [];

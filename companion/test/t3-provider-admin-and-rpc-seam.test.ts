@@ -1,3 +1,5 @@
+import { createModelCapabilities } from "@t3tools/shared/model";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -116,6 +118,40 @@ function makeBaseSnapshot(overrides?: Partial<ProviderConfigSnapshot>): Provider
 describe("t3ProviderAdmin over in-memory Engine RPC seam", () => {
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("preserves Pi's advertised thinking option and rejects unavailable levels", async () => {
+    const base = makeBaseSnapshot();
+    const provider = {
+      ...base.providers[0]!,
+      instanceId: ProviderInstanceId.make("pi-work"),
+      driver: ProviderDriverKind.make("pi"),
+      models: [{
+        name: "Test", slug: "test", isCustom: false,
+        capabilities: createModelCapabilities({
+          optionDescriptors: [{
+            id: "thinking", type: "select", label: "Thinking",
+            options: [{ id: "high", label: "High" }],
+          }],
+        }),
+      }],
+    };
+    const admin = createT3ProviderAdmin({
+      rpc: makeFakeProviderRpc({ ...base, providers: [provider] }).rpc,
+      getPublishedProviders: () => undefined,
+      publishProviders: () => {},
+    });
+    try {
+      const selection = { model: "test", thinking: "high" };
+      await expect(admin.resolveLaunchModel("pi", "pi-work", selection)).resolves.toEqual({
+        model: "test", options: [{ id: "thinking", value: "high" }],
+      });
+      await expect(admin.resolveLaunchModel("pi", "pi-work", { ...selection, thinking: "low" }))
+        .rejects.toThrow(/Unsupported/);
+      await expect(admin.resolveLaunchModel("pi", "unknown", selection)).rejects.toThrow(/unavailable/);
+    } finally {
+      admin.dispose();
+    }
   });
 
   it("keeps a disabled profile quiet even with stale errors and quota", () => {

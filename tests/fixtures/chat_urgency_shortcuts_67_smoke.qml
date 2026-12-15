@@ -17,6 +17,7 @@ ShellRoot {
       property var dispatchedCommands: []
       property var spawnedShortcuts: []
       property var workspaceQueries: []
+      property bool workspaceUnavailable: false
       function dispatchCli(args) {
         dispatchedCommands = dispatchedCommands.concat([args]);
       }
@@ -29,6 +30,10 @@ ShellRoot {
       function runCliJson(tag, args, onDone) {
         if (tag === "workspace" && args && args.length >= 2) {
           workspaceQueries = workspaceQueries.concat([args[1]]);
+          if (workspaceUnavailable) {
+            onDone(1, { ok: false, error: "Workspace unavailable" });
+            return;
+          }
           var resolvedDir = args[1].indexOf("unread-1") !== -1 ? "/tmp/ws-docs" : "/tmp/ws-backend";
           onDone(0, { ok: true, subjectId: args[1], workspaceDir: resolvedDir });
           return;
@@ -473,6 +478,15 @@ ShellRoot {
     if (!sawTerminalOverride) fail("Expected plugin-local open_terminal shortcut with custom override");
     if (!sawLocalOpenDiff) fail("Expected plugin-local open_diff shortcut with custom override");
     if (!sawCopyWs) fail("Expected plugin-local copy_workspace_path shortcut invocation");
+
+    var scratch = { id: "scratch-thread", isScratch: true };
+    widget.executeWorkspaceShortcut(scratch, "open_terminal");
+    var previousSpawns = widget.spawnedShortcuts.length;
+    widget.workspaceUnavailable = true;
+    widget.executeWorkspaceShortcut(scratch, "open_editor");
+    if (widget.spawnedShortcuts.length !== previousSpawns)
+      fail("A failed workspace recheck must not reuse the previous folder");
+    widget.workspaceUnavailable = false;
 
     // Verify default Omarchy/XDG fallback script construction & path-qualified TUI editor override (SPEC-C2)
     var defaultTermCmd = Launcher.buildWorkspaceShortcutCommand("open_terminal", { workspaceDir: "/tmp/ws" });
