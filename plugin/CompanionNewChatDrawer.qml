@@ -165,9 +165,8 @@ Rectangle {
       }
     }
 
-    // Same as last mode summary + inline adjustments
+    // Both modes share account, model and thinking controls.
     Column {
-      id: sameAsLastSection
       width: parent.width
       spacing: Commons.Style.space(6)
 

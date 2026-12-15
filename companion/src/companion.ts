@@ -67,6 +67,7 @@ import {
   type ThreadHistoryPage,
   type ThreadInspectionDetail,
   type UnreadOutcome,
+  type ThreadWorkspace,
   type WatchedSubject,
   type PromptDeliveryMode,
 } from "./types.ts";
@@ -472,6 +473,19 @@ export function sanitizeInspectionDetail(
   };
 }
 
+function readLaunchIdentifier(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? redactSecrets(value.trim()) : undefined;
+}
+
+function sanitizeThreadWorkspace(source: ThreadWorkspace): ThreadWorkspace {
+  const workspaceLabel = sanitizeOptionalLabel(source.workspaceLabel);
+  return {
+    ...(source.isScratch ? { isScratch: true } : {}),
+    ...(source.workspaceDir ? { workspaceDir: redactSecrets(source.workspaceDir) } : {}),
+    ...(workspaceLabel ? { workspaceLabel } : {}),
+  };
+}
+
 export function createCompanion(options: CompanionOptions = {}): Companion {
   const now = options.now ?? (() => new Date());
   const records = new Map<string, StoredSubjectRecord>();
@@ -496,6 +510,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     ? Path.resolve(options.scratchWorkspaceDir.trim())
     : resolveDefaultScratchWorkspaceDir();
 
+  const getScratchWorkspaceDir = () =>
+    handlersBySource.get("t3-engine")?.getScratchWorkspaceDir?.() ?? scratchWorkspaceDir;
+
   const normalizeLastLaunchConfig = (raw: unknown): LastLaunchConfig | undefined => {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
     const candidate = raw as Record<string, unknown>;
@@ -505,14 +522,10 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     const projectTitle = sanitizeOptionalLabel(
       typeof candidate.projectTitle === "string" ? candidate.projectTitle : undefined,
     );
-    const providerInstanceId =
-      typeof candidate.providerInstanceId === "string" && candidate.providerInstanceId.trim().length > 0
-        ? sanitizeOptionalLabel(candidate.providerInstanceId)
-        : undefined;
-    const model =
-      typeof candidate.model === "string" && candidate.model.trim().length > 0
-        ? sanitizeOptionalLabel(candidate.model)
-        : undefined;
+    // Identifiers are sent back to the engine. Display truncation changes their meaning.
+    const providerInstanceId = readLaunchIdentifier(candidate.providerInstanceId);
+    const model = readLaunchIdentifier(candidate.model);
+    const thinking = readLaunchIdentifier(candidate.thinking);
     const runtimeMode =
       typeof candidate.runtimeMode === "string" && isCompanionRuntimeMode(candidate.runtimeMode)
         ? candidate.runtimeMode
@@ -523,7 +536,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         : now().toISOString();
     return {
       ...(cwd ? { cwd } : {}),
-      ...(typeof candidate.thinking === "string" && candidate.thinking ? { thinking: redactSecrets(candidate.thinking) } : {}),
+      ...(thinking ? { thinking } : {}),
       ...(projectTitle !== undefined ? { projectTitle } : {}),
       providerId,
       ...(providerInstanceId !== undefined ? { providerInstanceId } : {}),
@@ -848,8 +861,6 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       settled: isSettled,
     });
 
-    const workspaceLabel = sanitizeOptionalLabel(obs.workspaceLabel);
-
     const subject: WatchedSubject = {
       schemaVersion: 1,
       id,
@@ -867,9 +878,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       ...(unreadOutcome !== undefined ? { unreadOutcome } : {}),
       capabilities,
       title: sanitizeDisplayLabel(obs.title, "Untitled"),
-      ...(obs.isScratch ? { isScratch: true } : {}),
-      ...(obs.workspaceDir ? { workspaceDir: redactSecrets(obs.workspaceDir) } : {}),
-      ...(workspaceLabel !== undefined ? { workspaceLabel } : {}),
+      ...sanitizeThreadWorkspace(obs),
       ...(obs.observedAt !== undefined ? { observedAt: obs.observedAt } : {}),
     };
 
@@ -1074,14 +1083,11 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       const sortTimestamp = subject.settledAt ?? subject.observedAt;
       const parsedTime = sortTimestamp ? Date.parse(sortTimestamp) : NaN;
       const sortTime = Number.isFinite(parsedTime) ? parsedTime : 0;
-      const workspaceLabel = sanitizeOptionalLabel(subject.workspaceLabel);
       const summary: HistoricalThreadSummary = {
         id: subject.id,
         key: subject.key,
         title: sanitizeDisplayLabel(subject.title, "Untitled"),
-        ...(subject.isScratch ? { isScratch: true } : {}),
-        ...(subject.workspaceDir ? { workspaceDir: redactSecrets(subject.workspaceDir) } : {}),
-        ...(workspaceLabel !== undefined ? { workspaceLabel } : {}),
+        ...sanitizeThreadWorkspace(subject),
         providerId: subject.key.providerId,
         providerInstanceId: subject.key.providerInstanceId,
         ...(subject.observedAt !== undefined ? { observedAt: subject.observedAt } : {}),
@@ -1118,9 +1124,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       return lastLaunchConfig;
     },
 
-    getScratchWorkspaceDir() {
-      return scratchWorkspaceDir;
-    },
+    getScratchWorkspaceDir,
 
     searchHistoricalThreads(input) {
       return searchHistoricalThreadsImpl(input);
@@ -1138,7 +1142,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         ...(companionSettings.defaultProviderInstanceId !== undefined
           ? { defaultProviderInstanceId: companionSettings.defaultProviderInstanceId }
           : {}),
-        scratchWorkspaceDir: redactSecrets(scratchWorkspaceDir),
+        scratchWorkspaceDir: redactSecrets(getScratchWorkspaceDir()),
         historicalThreads: historical.threads,
       };
     },
@@ -1544,8 +1548,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           lastLaunch !== undefined &&
           resolvedTarget.providerId === lastLaunch.providerId &&
           (lastLaunch.providerInstanceId === undefined ||
-            resolvedTarget.providerInstanceId === undefined ||
-            resolvedTarget.providerInstanceId === lastLaunch.providerInstanceId);
+            (resolvedTarget.providerInstanceId ?? resolvedTarget.providerId) === lastLaunch.providerInstanceId);
 
         if (!effectiveModel && sameProviderAsLast && lastLaunch?.model) {
           effectiveModel = lastLaunch.model;
@@ -1590,23 +1593,18 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         // Scratch changes the selection, but never becomes the next real workspace.
         const cwd = effectiveCwd ?? lastLaunchConfig?.cwd;
         const workspaceRuntimeMode = effectiveCwd ? effectiveRuntimeMode : lastLaunchConfig?.runtimeMode;
-        const projectTitle = effectiveCwd
-          ? sanitizeOptionalLabel(returnedProjectTitle ?? (Path.basename(effectiveCwd) || "workspace"))
-          : lastLaunchConfig?.projectTitle;
-        const sanitizedModel = sanitizeOptionalLabel(returnedModel ?? effectiveModel);
-        const sanitizedInstanceId = sanitizeOptionalLabel(resolvedTarget.providerInstanceId);
-        lastLaunchConfig = {
-          ...(cwd ? { cwd: redactSecrets(cwd) } : {}),
-          ...(resolvedCommand.thinking ? { thinking: redactSecrets(resolvedCommand.thinking) } : {}),
-          ...(projectTitle !== undefined ? { projectTitle } : {}),
+        lastLaunchConfig = normalizeLastLaunchConfig({
+          cwd,
+          projectTitle: effectiveCwd
+            ? returnedProjectTitle ?? (Path.basename(effectiveCwd) || "workspace")
+            : lastLaunchConfig?.projectTitle,
           providerId: subjectKey.providerId || resolvedTarget.providerId,
-          ...(sanitizedInstanceId !== undefined
-            ? { providerInstanceId: sanitizedInstanceId }
-            : {}),
-          ...(sanitizedModel !== undefined ? { model: sanitizedModel } : {}),
-          ...(workspaceRuntimeMode !== undefined ? { runtimeMode: workspaceRuntimeMode } : {}),
+          providerInstanceId: subjectKey.providerInstanceId,
+          model: returnedModel ?? effectiveModel,
+          thinking: resolvedCommand.thinking,
+          runtimeMode: workspaceRuntimeMode,
           updatedAt: now().toISOString(),
-        };
+        });
         persistSettings();
         persist();
 

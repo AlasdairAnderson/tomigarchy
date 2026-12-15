@@ -18,7 +18,29 @@ import {
   type HistoricalThreadsResult,
   type NewThreadContext,
   type SubjectKey,
+  type SubjectSourceCommandHandlers,
 } from "../src/index.ts";
+
+type StartHandler = NonNullable<SubjectSourceCommandHandlers["start"]>;
+type StartCall = Parameters<StartHandler>[0];
+
+function recordStarts(calls: StartCall[]): StartHandler {
+  return async (input) => {
+    calls.push(input);
+    return {
+      subjectKey: {
+        environmentId: "env-local",
+        kind: "agent-thread",
+        providerId: input.providerId,
+        providerInstanceId: input.providerInstanceId ?? input.providerId,
+        nativeId: `thread-${calls.length}`,
+      },
+      model:
+        input.model ?? (input.providerId === "claudeAgent" ? "claude-opus-5-5" : "gpt-5.3-codex"),
+      ...(input.cwd ? { projectTitle: Path.basename(input.cwd) } : {}),
+    };
+  };
+}
 
 const tempDirs: string[] = [];
 const activeDisposers: Array<() => Promise<void>> = [];
@@ -79,7 +101,7 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
     const snapshotFile = Path.join(dir, "state", "snapshot.json");
     const settingsFile = Path.join(dir, "config", "companion-settings.json");
 
-    const startedCalls: Array<any> = [];
+    const startedCalls: StartCall[] = [];
     const companion = createCompanion({ stateFile, snapshotFile, settingsFile });
     activeDisposers.push(() => companion.dispose());
 
@@ -91,21 +113,7 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
       ],
     });
     companion.registerSourceHandlers("t3-engine", {
-      start: async (input) => {
-        startedCalls.push(input);
-        return {
-          subjectKey: {
-            environmentId: "env-local",
-            kind: "agent-thread",
-            providerId: input.providerId,
-            providerInstanceId: input.providerInstanceId ?? input.providerId,
-            nativeId: `thread-${startedCalls.length}`,
-          },
-          model:
-            input.model ?? (input.providerId === "claudeAgent" ? "claude-opus-5-5" : "gpt-5.3-codex"),
-          projectTitle: Path.basename(input.cwd ?? ""),
-        };
-      },
+      start: recordStarts(startedCalls),
     });
 
     // 1. Initial Same-as-last without any prior launch or cwd fails cleanly
@@ -177,7 +185,7 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
       providerId: "codex",
       providerInstanceId: "codex:default",
     });
-    expect(startedCalls[2].model).toBeUndefined();
+    expect(startedCalls[2]!.model).toBeUndefined();
     expect(companion.getLastLaunchConfig()).toMatchObject({
       cwd: projectB,
       projectTitle: "project-beta",
@@ -191,7 +199,7 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
       stateFile: Path.join(dir, "state-cross", "companion.json"),
     });
     activeDisposers.push(() => singleProviderCompanion.dispose());
-    const crossCalls: Array<any> = [];
+    const crossCalls: StartCall[] = [];
     singleProviderCompanion.setEngineStatus({
       connected: true,
       providers: [
@@ -199,21 +207,7 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
       ],
     });
     singleProviderCompanion.registerSourceHandlers("t3-engine", {
-      start: async (input) => {
-        crossCalls.push(input);
-        return {
-          subjectKey: {
-            environmentId: "env-local",
-            kind: "agent-thread",
-            providerId: input.providerId,
-            providerInstanceId: input.providerInstanceId ?? input.providerId,
-            nativeId: `cross-${crossCalls.length}`,
-          },
-          model:
-            input.model ?? (input.providerId === "claudeAgent" ? "claude-opus-5-5" : "gpt-5.3-codex"),
-          projectTitle: Path.basename(input.cwd ?? ""),
-        };
-      },
+      start: recordStarts(crossCalls),
     });
     // First start on codex (no codex provider in providers list -> providerInstanceId omitted)
     await singleProviderCompanion.dispatch({
@@ -223,7 +217,18 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
       model: "gpt-5.3-codex",
       prompt: "Codex run",
     });
-    expect(singleProviderCompanion.getLastLaunchConfig()?.providerInstanceId).toBeUndefined();
+    expect(crossCalls[0]?.providerInstanceId).toBeUndefined();
+    expect(singleProviderCompanion.getLastLaunchConfig()?.providerInstanceId).toBe("codex");
+    singleProviderCompanion.setEngineStatus({
+      connected: true,
+      providers: [
+        { instanceId: "codex:other", providerId: "codex", setupMode: "managed", status: "ready" },
+        { instanceId: "codex", providerId: "codex", setupMode: "existing", status: "ready" },
+        { instanceId: "claude:work", providerId: "claudeAgent", setupMode: "managed", status: "ready" },
+      ],
+    });
+    await singleProviderCompanion.dispatch({ type: "start", mode: "blank", prompt: "Repeat" });
+    expect(crossCalls[1]).toMatchObject({ providerInstanceId: "codex", model: "gpt-5.3-codex" });
     // Same-as-last overriding providerInstanceId to claude:work must clear mismatched codex model & record claude default
     await singleProviderCompanion.dispatch({
       type: "start",
@@ -231,11 +236,11 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
       providerInstanceId: "claude:work",
       prompt: "Claude run",
     });
-    expect(crossCalls[1]).toMatchObject({
+    expect(crossCalls[2]).toMatchObject({
       providerId: "claudeAgent",
       providerInstanceId: "claude:work",
     });
-    expect(crossCalls[1].model).toBeUndefined();
+    expect(crossCalls[2]!.model).toBeUndefined();
     expect(singleProviderCompanion.getLastLaunchConfig()).toMatchObject({
       providerId: "claudeAgent",
       providerInstanceId: "claude:work",
@@ -256,14 +261,18 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
       "super-secret-model-token-123",
     );
 
-    // Restore clean model before persistence check
+    // Model identifiers must survive display limits, repeat launches and reload.
+    const longModel = "local/" + "a".repeat(128) + "/model";
     await companion.dispatch({
       type: "start",
-      cwd: projectB,
+      mode: "blank",
       providerInstanceId: "codex:default",
-      model: "gpt-5.3-codex",
+      model: longModel,
       prompt: "Clean model",
     });
+
+    await companion.dispatch({ type: "start", mode: "blank", prompt: "Repeat" });
+    expect(startedCalls.at(-1)!.model).toBe(longModel);
 
     // 7. Persists across restart via settingsFile even when defaultProviderInstanceId is cleared
     await companion.dispatch({
@@ -283,7 +292,7 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
       projectTitle: "project-beta",
       providerId: "codex",
       providerInstanceId: "codex:default",
-      model: "gpt-5.3-codex",
+      model: longModel,
     });
   });
 
@@ -294,7 +303,7 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
     const stateFile = Path.join(dir, "state", "tomigarchy", "companion.json");
     const scratchDir = Path.join(dir, "state", "tomigarchy", "scratch");
 
-    const startedCalls: Array<any> = [];
+    const startedCalls: StartCall[] = [];
     const companion = createCompanion({
       stateFile,
       scratchWorkspaceDir: scratchDir,
@@ -313,20 +322,7 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
       providerInstanceId: "codex:default",
     });
     companion.registerSourceHandlers("t3-engine", {
-      start: async (input) => {
-        startedCalls.push(input);
-        return {
-          subjectKey: {
-            environmentId: "env-local",
-            kind: "agent-thread",
-            providerId: input.providerId,
-            providerInstanceId: input.providerInstanceId ?? input.providerId,
-            nativeId: `thread-blank-${startedCalls.length}`,
-          },
-          model:
-            input.model ?? (input.providerId === "claudeAgent" ? "claude-opus-5-5" : "gpt-5.3-codex"),
-        };
-      },
+      start: recordStarts(startedCalls),
     });
 
     // Establish lastLaunch on claude:work + realProject
@@ -346,8 +342,8 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
       model: "gpt-5.3-codex", thinking: "high", prompt: "Quick scratch question",
     });
     expect(FS.existsSync(scratchDir)).toBe(false);
-    expect(startedCalls[1].cwd).toBeUndefined();
-    expect(startedCalls[1].runtimeMode).toBeUndefined();
+    expect(startedCalls[1]!.cwd).toBeUndefined();
+    expect(startedCalls[1]!.runtimeMode).toBeUndefined();
     expect(startedCalls[1]).toMatchObject({
       mode: "blank", providerId: "codex", providerInstanceId: "codex:default",
       model: "gpt-5.3-codex", thinking: "high",
@@ -399,7 +395,7 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
     await NodeFS.mkdir(projectDir, { recursive: true });
 
     const companion = createCompanion({ snapshotFile, scratchWorkspaceDir: scratchDir });
-    const startedInputs: Array<any> = [];
+    const startedInputs: StartCall[] = [];
     const resumedCalls: Array<any> = [];
 
     companion.setEngineStatus({
@@ -409,20 +405,7 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
       ],
     });
     companion.registerSourceHandlers("t3-engine", {
-      start: async (input) => {
-        startedInputs.push(input);
-        return {
-          subjectKey: {
-            environmentId: "env-local",
-            kind: "agent-thread",
-            providerId: input.providerId,
-            providerInstanceId: input.providerInstanceId ?? input.providerId,
-            nativeId: `started-${startedInputs.length}`,
-          },
-          model: input.model ?? "gpt-5.3-codex",
-          projectTitle: Path.basename(input.cwd ?? ""),
-        };
-      },
+      start: recordStarts(startedInputs),
       resume: async (input) => {
         resumedCalls.push(input);
       },
@@ -734,7 +717,7 @@ rl.on("line", (line) => {
     expect(lastAfterFirst?.providerId).toBe("codex");
     expect(lastAfterFirst?.model).toBeTruthy();
 
-    // The engine owns the data root and each session folder.
+    // The engine owns the data root and each thread folder.
     const expectedScratchDir = runtime.companion.getScratchWorkspaceDir();
     expect(expectedScratchDir).toBe(Path.join(homeDir, ".local", "share", "tomigarchy", "scratch"));
     expect(expectedScratchDir).not.toBe(homeDir);
@@ -831,8 +814,9 @@ rl.on("line", (line) => {
     await NodeFS.writeFile(Path.join(firstDir, "marker"), "private");
     expect(FS.existsSync(Path.join(secondDir, "marker"))).toBe(false);
     expect(observedCwds).toEqual([projectDir, firstDir, secondDir, projectDir]);
-    const turns = (await NodeFS.readFile(cwdLogFile + ".turns", "utf8")).trim().split("\n")
-      .map((line) => JSON.parse(line));
+    const readTurns = () => FS.readFileSync(cwdLogFile + ".turns", "utf8")
+      .trim().split("\n").map((line) => JSON.parse(line));
+    const turns = readTurns();
     expect(turns.slice(1)).toEqual([
       [firstDir, "gpt-5.3-codex", "low"],
       [secondDir, "gpt-5.4", "high"],
@@ -851,9 +835,8 @@ rl.on("line", (line) => {
     });
     await waitForSnapshot(runtime, (s) => s.subjects.some((subj) =>
       subj.key.nativeId === blank1.subjectKey.nativeId && subj.execution === "idle" &&
-      FS.readFileSync(cwdLogFile + ".turns", "utf8").trim().split("\n").length === 5));
-    const resumed = (await NodeFS.readFile(cwdLogFile + ".turns", "utf8")).trim().split("\n").at(-1)!;
-    expect(JSON.parse(resumed)[0]).toBe(firstDir);
+      readTurns().length === 5));
+    expect(readTurns().at(-1)[0]).toBe(firstDir);
     expect(await NodeFS.readFile(Path.join(firstDir, "marker"), "utf8")).toBe("private");
 
     // Force the engine's ensureScratch call to fail with a non-directory root.
@@ -864,6 +847,6 @@ rl.on("line", (line) => {
     })).rejects.toThrow();
     expect(runtime.companion.getLastLaunchConfig()).toEqual(defaults);
     await expect(folder(blank1.subjectKey)).rejects.toThrow();
-    expect((await NodeFS.readFile(cwdLogFile + ".turns", "utf8")).trim().split("\n")).toHaveLength(5);
+    expect(readTurns()).toHaveLength(5);
   }, 45_000);
 });

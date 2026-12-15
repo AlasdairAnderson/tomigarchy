@@ -59,7 +59,13 @@ export interface UnreadOutcome {
   readonly unread: boolean;
 }
 
-export interface WatchedSubject {
+export interface ThreadWorkspace {
+  readonly workspaceLabel?: string;
+  readonly isScratch?: boolean;
+  readonly workspaceDir?: string;
+}
+
+export interface WatchedSubject extends ThreadWorkspace {
   readonly schemaVersion: 1;
   readonly id: string;
   readonly key: SubjectKey;
@@ -76,9 +82,6 @@ export interface WatchedSubject {
   readonly unreadOutcome?: UnreadOutcome;
   readonly capabilities: ReadonlyArray<SubjectCapability>;
   readonly title: string;
-  readonly workspaceLabel?: string;
-  readonly isScratch?: boolean;
-  readonly workspaceDir?: string;
   readonly observedAt?: string;
 }
 
@@ -139,13 +142,16 @@ export interface CompanionEngineStatus {
   readonly providers?: ReadonlyArray<CompanionProviderStatus>;
 }
 
-export interface LastLaunchConfig {
-  readonly cwd?: string;
-  readonly projectTitle?: string;
-  readonly providerId: string;
+export interface LaunchSelection {
   readonly providerInstanceId?: string;
   readonly model?: string;
   readonly thinking?: string;
+}
+
+export interface LastLaunchConfig extends LaunchSelection {
+  readonly cwd?: string;
+  readonly projectTitle?: string;
+  readonly providerId: string;
   readonly runtimeMode?: CompanionRuntimeMode;
   readonly updatedAt: string;
 }
@@ -166,7 +172,7 @@ export interface CompanionSnapshot {
   readonly settings?: CompanionSettings;
 }
 
-export interface SourceSubjectObservation {
+export interface SourceSubjectObservation extends ThreadWorkspace {
   readonly key: SubjectKey;
   readonly parent?: SubjectKey;
   readonly coverage: SubjectCoverage;
@@ -183,9 +189,6 @@ export interface SourceSubjectObservation {
   };
   readonly capabilities: ReadonlyArray<Exclude<SubjectCapability, "acknowledge">>;
   readonly title: string;
-  readonly workspaceLabel?: string;
-  readonly isScratch?: boolean;
-  readonly workspaceDir?: string;
   readonly observedAt?: string;
 }
 
@@ -245,17 +248,14 @@ export function isStartThreadMode(value: string): value is StartThreadMode {
   return (START_THREAD_MODES as ReadonlyArray<string>).includes(value);
 }
 
-export interface StartThreadInput {
+export interface StartThreadInput extends LaunchSelection {
   readonly environmentId?: string;
   readonly mode?: StartThreadMode;
   readonly providerId?: string;
-  readonly providerInstanceId?: string;
   readonly cwd?: string;
   readonly prompt: string;
   readonly title?: string;
   readonly runtimeMode?: CompanionRuntimeMode;
-  readonly model?: string;
-  readonly thinking?: string;
 }
 
 export interface ForkThreadInput {
@@ -570,13 +570,10 @@ export interface GetThreadHistoryInput {
   readonly cursor?: string;
 }
 
-export interface HistoricalThreadSummary {
+export interface HistoricalThreadSummary extends ThreadWorkspace {
   readonly id: string;
   readonly key: SubjectKey;
   readonly title: string;
-  readonly workspaceLabel?: string;
-  readonly isScratch?: boolean;
-  readonly workspaceDir?: string;
   readonly providerId: string;
   readonly providerInstanceId: string;
   readonly observedAt?: string;
@@ -608,6 +605,7 @@ export interface StartThreadHandlerResult {
 }
 
 export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandlers {
+  readonly getScratchWorkspaceDir?: () => string;
   readonly prompt?: (
     subjectKey: SubjectKey,
     text: string,

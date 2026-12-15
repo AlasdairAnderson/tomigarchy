@@ -15,7 +15,6 @@ Item {
   property bool hasDiffCommand: false
   property var queryWorkspaceDir: null
   property var spawnHook: null
-  property var workspaceDirBySubjectId: ({})
 
   signal launchSucceeded(string message)
   signal launchFailed(string message)
@@ -98,10 +97,7 @@ Item {
       return
     }
     var sid = String(subject.id)
-    if (root.workspaceDirBySubjectId && typeof root.workspaceDirBySubjectId[sid] === "string" && root.workspaceDirBySubjectId[sid] !== "") {
-      callback(root.workspaceDirBySubjectId[sid])
-      return
-    }
+    // The folder can disappear or become a link between actions.
     if (typeof root.queryWorkspaceDir !== "function") {
       if (typeof onError === "function") onError("Workspace lookup unavailable")
       return
@@ -109,9 +105,6 @@ Item {
     root.queryWorkspaceDir(sid, function(wsDir, errMsg) {
       var trimmed = typeof wsDir === "string" ? wsDir.trim() : ""
       if (trimmed !== "") {
-        var nextMap = Object.assign({}, root.workspaceDirBySubjectId)
-        nextMap[sid] = trimmed
-        root.workspaceDirBySubjectId = nextMap
         callback(trimmed)
       } else if (typeof onError === "function") {
         onError(errMsg || "Workspace directory unavailable")

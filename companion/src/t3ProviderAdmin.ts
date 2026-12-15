@@ -6,6 +6,7 @@ import {
   ProviderInstanceEnvironmentVariableName,
   ProviderInstanceId,
 } from "@t3tools/contracts";
+import { isReasoningSelect } from "@t3tools/client-runtime/model-traits";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 
 import { launchDesktopBrowser } from "./launchers.ts";
@@ -17,6 +18,7 @@ import {
   type CompanionProviderSetupMode,
   type CompanionProviderStatus,
   type CompanionProviderStatusKind,
+  type LaunchSelection,
   type MutateProviderInstanceInput,
   type ProviderAdminCommandHandlers,
   type ProviderInstanceLaunchConfig,
@@ -31,6 +33,22 @@ export interface ProviderModelDescriptor {
   readonly slug: string;
   readonly thinking?: { readonly id: string; readonly levels: readonly string[] };
   readonly isDefault?: boolean;
+}
+
+function resolveThinkingOption(
+  catalog: readonly ProviderModelDescriptor[] | undefined,
+  model: string,
+  level: string | undefined,
+) {
+  if (!level) return undefined;
+  if (!catalog?.length) {
+    throw new CompanionCommandError("capability_unavailable", "Model options unavailable. Try again after the provider connects.");
+  }
+  const thinking = catalog.find((entry) => entry.slug === model)?.thinking;
+  if (!thinking?.levels.includes(level)) {
+    throw new CompanionCommandError("capability_unavailable", "Unsupported thinking level for this model.");
+  }
+  return { id: thinking.id, value: level };
 }
 
 export type ProviderConfigSnapshot = Pick<EngineServerConfig, "providers" | "settings">;
@@ -117,6 +135,11 @@ export interface T3ProviderAdmin extends Required<ProviderAdminCommandHandlers> 
     readonly instanceId: ProviderInstanceId;
     readonly effectiveProviderId: string;
   };
+  resolveLaunchModel(
+    providerId: string,
+    instanceId: string,
+    selection: Pick<LaunchSelection, "model" | "thinking">,
+  ): Promise<{ model: string; options?: { id: string; value: string }[] }>;
   resolveModel(input: {
     readonly providerId: string;
     readonly instanceId?: string;
@@ -433,11 +456,9 @@ export function createT3ProviderAdmin(options: {
         const models: ProviderModelDescriptor[] = [];
         for (const m of provider.models) {
           if (typeof m?.slug === "string" && m.slug.trim().length > 0) {
-            const control = m.capabilities?.optionDescriptors?.find(
-              (option) => (option.type === "select" && option.role === "reasoning") || option.id === "reasoningEffort" || option.id === "effort",
-            );
+            const control = m.capabilities?.optionDescriptors?.find(isReasoningSelect);
             models.push({
-              ...(control?.type === "select"
+              ...(control
                 ? { thinking: { id: control.id, levels: control.options.map((choice) => choice.id) } }
                 : {}),
               slug: m.slug.trim(),
@@ -977,6 +998,19 @@ export function createT3ProviderAdmin(options: {
     },
     refreshProviderStatus,
     resolveValidatedProviderTarget,
+    async resolveLaunchModel(providerId, instanceId, selection) {
+      if (selection.thinking && !providerModelsByInstanceId.has(instanceId)) {
+        await refreshProviderStatus();
+      }
+      const model = resolveDefaultModelForProvider({
+        providerId,
+        instanceId,
+        providerModelsByInstanceId,
+        ...(selection.model ? { requestedModel: selection.model } : {}),
+      });
+      const option = resolveThinkingOption(providerModelsByInstanceId.get(instanceId), model, selection.thinking);
+      return option ? { model, options: [option] } : { model };
+    },
     resolveModel: (input) =>
       resolveDefaultModelForProvider({
         ...input,

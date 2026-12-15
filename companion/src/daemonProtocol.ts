@@ -38,6 +38,7 @@ import {
   type MutateProviderInstanceInput,
   type PromptDeliveryMode,
   type ProviderInstanceEnvironmentEntry,
+  type StartThreadInput,
   type StartThreadMode,
   type SubjectKey,
 } from "./types.ts";
@@ -77,17 +78,7 @@ export function resolveStartWorkspaceCwd(
   return { ok: true, cwd: dirCheck.path };
 }
 
-function decodeStartRequest(req: Record<string, unknown>): {
-  mode?: StartThreadMode;
-  cwd?: string;
-  prompt: string;
-  title?: string;
-  providerId?: string;
-  providerInstanceId?: string;
-  runtimeMode?: CompanionRuntimeMode;
-  model?: string;
-  thinking?: string;
-} {
+function decodeStartRequest(req: Record<string, unknown>): Omit<StartThreadInput, "environmentId"> {
   let mode: StartThreadMode | undefined;
   if (req.mode !== undefined && req.mode !== null && req.mode !== "") {
     const rawMode = readTrimmedString(req.mode);

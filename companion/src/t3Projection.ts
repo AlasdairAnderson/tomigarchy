@@ -381,13 +381,18 @@ function toIsoTimestamp(value: unknown): string | undefined {
   return undefined;
 }
 
+export function isScratchChild(root: string | undefined, folder: string | null): folder is string {
+  return Boolean(root && folder && NodePath.isAbsolute(folder) &&
+    NodePath.dirname(NodePath.resolve(folder)) === NodePath.resolve(root));
+}
+
 export function resolveThreadWorkspaceDir(
   thread: OrchestrationV2ThreadShell,
   projectsById: ReadonlyMap<string, OrchestrationProjectShell>,
   isScratch = false,
 ): string | undefined {
   const root = projectsById.get(thread.projectId)?.workspaceRoot;
-  if (isScratch && (!root || !thread.worktreePath || NodePath.dirname(thread.worktreePath) !== root)) {
+  if (isScratch && !isScratchChild(root, thread.worktreePath)) {
     return undefined;
   }
   const candidate = thread.worktreePath ?? root;
