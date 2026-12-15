@@ -26,9 +26,6 @@ Rectangle {
   readonly property var lastLaunchConfig: root.controller && root.controller.lastLaunchConfig
     ? root.controller.lastLaunchConfig
     : null
-  readonly property string lastWorkspacePath: root.lastLaunchConfig?.cwd || ""
-  readonly property string lastWorkspaceId: root.lastLaunchConfig?.workspaceId
-    || (root.legacyWorkspace?.path === root.lastWorkspacePath ? root.legacyWorkspace.id : "")
   readonly property string lastLaunchSummary: Helpers.formatLaunchSummary(root.lastLaunchConfig)
 
   signal closeDrawerRequested()
@@ -48,15 +45,20 @@ Rectangle {
   border.width: 1
   border.color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
 
-  // Remember the last launch separately from edits to this draft. The old
-  // path no longer identifies the workspace after a folder change.
+  // Read the config directly. Its change signal can precede dependent bindings.
+  function lastWorkspaceId() {
+    var cfg = root.lastLaunchConfig
+    if (!cfg || !cfg.cwd) return ""
+    if (cfg.workspaceId) return cfg.workspaceId
+    // Older launches only recorded a path. Keep the first matching ID across edits.
+    if (root.legacyWorkspace?.path !== cfg.cwd)
+      root.legacyWorkspace = workspaces.entries.find(entry => entry.path === cfg.cwd) || null
+    return root.legacyWorkspace?.id || ""
+  }
+
   function syncWorkspaceSelection() {
-    if (!root.lastWorkspaceId && root.lastWorkspacePath) {
-      var last = workspaces.entries.find(entry => entry.path === root.lastWorkspacePath)
-      if (last) root.legacyWorkspace = {path: last.path, id: last.id}
-    }
-    if (!root.selectedWorkspaceId && workspaceInput.text === root.lastWorkspacePath)
-      root.selectedWorkspaceId = root.lastWorkspaceId
+    if (!root.selectedWorkspaceId && workspaceInput.text === root.lastLaunchConfig?.cwd)
+      root.selectedWorkspaceId = root.lastWorkspaceId()
     var current = workspaces.entries.find(entry => entry.id === root.selectedWorkspaceId)
     if (current) workspaceInput.text = current.path
   }
@@ -70,8 +72,8 @@ Rectangle {
 
   function prefillWorkspace() {
     if (!workspaceInput) return
-    workspaceInput.text = root.lastWorkspacePath
-    root.selectedWorkspaceId = root.lastWorkspaceId
+    workspaceInput.text = root.lastLaunchConfig?.cwd || ""
+    root.selectedWorkspaceId = root.lastWorkspaceId()
     root.syncWorkspaceSelection()
   }
 
@@ -129,12 +131,12 @@ Rectangle {
 
     var ws = blank ? "" : workspaceInput.text
     if (!blank) {
-      if (!ws) ws = root.lastWorkspacePath
+      if (!ws) ws = root.lastLaunchConfig?.cwd || ""
       if (workspaces.busy || !workspaces.loaded) {
         root.newChatError = workspaces.error || "Loading workspaces…"
         return
       }
-      var workspaceId = root.selectedWorkspaceId || (!workspaceInput.text && root.lastWorkspaceId)
+      var workspaceId = root.selectedWorkspaceId || (!workspaceInput.text && root.lastWorkspaceId())
           || workspaces.entries.find(entry => entry.path === ws)?.id
       if (workspaceId) {
         // Read again even if the drawer stayed open while the folder moved.

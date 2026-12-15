@@ -296,6 +296,16 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
       providerInstanceId: "codex:default",
       model: longModel,
     });
+
+    restored.setEngineStatus({ connected: true, providers });
+    restored.registerSourceHandlers("t3-engine", { start: recordStarts(startedCalls) });
+    const registry = Path.join(Path.dirname(settingsFile), "workspaces.json");
+    await NodeFS.writeFile(registry, JSON.stringify([{ id: "saved-beta", path: projectA }]));
+    await restored.dispatch({ type: "start", mode: "same-as-last", prompt: "After move" });
+    expect(startedCalls.at(-1)?.cwd).toBe(projectA);
+    await NodeFS.writeFile(registry, "[]");
+    await expect(restored.dispatch({ type: "start", mode: "same-as-last", prompt: "Removed" }))
+      .rejects.toMatchObject({ code: "capability_unavailable" });
   });
 
   it("leaves legacy folders untouched and remembers Scratch choices independently of workspace", async () => {

@@ -11,6 +11,7 @@ import {
   sanitizeThreadArtifacts,
 } from "./launchers.ts";
 import {
+  isValidDirectory,
   resolveDefaultScratchWorkspaceDir,
   resolveHomeDir,
   resolveXdgBaseDir,
@@ -471,6 +472,22 @@ export function sanitizeInspectionDetail(
     ...(diff !== undefined ? { diff } : {}),
     artifacts,
   };
+}
+
+function savedWorkspacePath(settingsFile: string | undefined, id: string): string {
+  if (settingsFile) {
+    try {
+      const file = Path.join(Path.dirname(settingsFile), "workspaces.json");
+      const entries: unknown = JSON.parse(FS.readFileSync(file, "utf8"));
+      const path = Array.isArray(entries) && entries.find(entry => entry?.id === id)?.path;
+      if (typeof path === "string" && path === path.trim() && Path.isAbsolute(path) && isValidDirectory(path)) {
+        return path;
+      }
+    } catch {
+      // A missing or unreadable registry must never redirect to the old directory.
+    }
+  }
+  throw new CompanionCommandError("capability_unavailable", "Workspace unavailable. Check Settings.");
 }
 
 function readLaunchIdentifier(value: unknown): string | undefined {
@@ -1501,7 +1518,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         }
         if (startMode !== "custom") {
           if (startMode === "same-as-last") {
-            effectiveCwd = command.cwd?.trim() || lastLaunch?.cwd;
+            effectiveCwd = command.cwd?.trim() || (lastLaunch?.workspaceId
+              ? savedWorkspacePath(options.settingsFile, lastLaunch.workspaceId)
+              : lastLaunch?.cwd);
             if (!effectiveCwd) {
               throw new CompanionCommandError(
                 "capability_unavailable",
