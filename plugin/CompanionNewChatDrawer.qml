@@ -15,6 +15,8 @@ Rectangle {
   property bool open: false
 
   property string newChatMode: "same-as-last"
+  property string selectedWorkspaceId: ""
+  property string pendingWorkspaceId: ""
   property string selectedLaunchInstanceId: ""
   property bool _userEditedLaunchFields: false
   property bool launchingNewChat: false
@@ -64,6 +66,7 @@ Rectangle {
   onOpenChanged: {
     if (root.open) {
       root.newChatMode = "same-as-last"
+      root.selectedWorkspaceId = ""
       root._userEditedLaunchFields = false
       root.launchingNewChat = false
       root.newChatError = ""
@@ -88,15 +91,18 @@ Rectangle {
       root.newChatError = "Choose an enabled provider."
       return
     }
-    var ws = blank ? "" : workspaceInput.text.trim()
+    var ws = blank ? "" : workspaceInput.text
     if (!blank) {
       if (!ws && root.lastLaunchConfig) ws = root.lastLaunchConfig.cwd || ""
       if (workspaces.busy || !workspaces.loaded) {
         root.newChatError = workspaces.error || "Loading workspaces…"
         return
       }
-      if (workspaces.entries.some(entry => entry.path === ws && !entry.available)) {
-        root.newChatError = "Workspace unavailable. Change folder in Settings."
+      var saved = workspaces.entries.find(entry => entry.path === ws)
+      if (root.selectedWorkspaceId || saved) {
+        // Read again even if the drawer stayed open while the folder moved.
+        root.pendingWorkspaceId = root.selectedWorkspaceId || saved.id
+        workspaces.request("list")
         return
       }
       if (ws === "") {
@@ -104,6 +110,16 @@ Rectangle {
         return
       }
     }
+    root.launch(ws)
+  }
+
+  function launch(ws) {
+    // Downstream CLI parsing trims paths. Never redirect to a different sibling.
+    if (ws !== ws.trim()) {
+      root.newChatError = "Workspace paths cannot start or end with whitespace."
+      return
+    }
+    var promptText = newChatPromptInput.text.trim()
     var payload = {
       mode: root.newChatMode,
       workspace: ws,
@@ -198,11 +214,33 @@ Rectangle {
         visible: workspaceInput.visible
         id: workspaces
         onSelected: entry => {
+          root.pendingWorkspaceId = ""
+          root.selectedWorkspaceId = entry.id
           workspaceInput.text = entry.path
           root._userEditedLaunchFields = true
           root.newChatError = ""
         }
-        onErrorChanged: if (error) root.newChatError = error
+        onVisibleChanged: if (!visible) root.pendingWorkspaceId = ""
+        onEntriesChanged: {
+          var current = entries.find(entry => entry.id === root.selectedWorkspaceId)
+          if (current) workspaceInput.text = current.path
+        }
+        onLoadedChanged: {
+          if (!loaded || !root.pendingWorkspaceId) return
+          var current = entries.find(entry => entry.id === root.pendingWorkspaceId)
+          root.pendingWorkspaceId = ""
+          if (!current || !current.available) {
+            root.newChatError = "Workspace unavailable. Change folder in Settings."
+            return
+          }
+          root.launch(current.path)
+        }
+        onErrorChanged: {
+          if (error) {
+            root.pendingWorkspaceId = ""
+            root.newChatError = error
+          }
+        }
       }
 
       Flow {
@@ -237,6 +275,8 @@ Rectangle {
         uiFont: root.uiFont
         placeholder: "Workspace directory (e.g. ~/projects/my-app)"
         onTextEdited: {
+          root.pendingWorkspaceId = ""
+          root.selectedWorkspaceId = ""
           root._userEditedLaunchFields = true
           root.newChatError = ""
         }

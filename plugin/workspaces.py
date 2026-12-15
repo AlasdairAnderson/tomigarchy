@@ -33,6 +33,8 @@ def update(action, data, entries):
             entries.remove(entry)
             return None
     folder = Path(data["path"])
+    if str(folder) != str(folder).strip():
+        raise ValueError("Choose a folder whose path does not end in whitespace.")
     if not folder.is_absolute() or not folder.is_dir():
         raise ValueError("Choose an existing local folder.")
     existing = next((e for e in entries if e["path"] == str(folder)), None)
