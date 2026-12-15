@@ -1,10 +1,13 @@
 import QtQuick
 import QtQuick.Dialogs
+import QtCore
 import Quickshell.Io
 
 // Each surface reads the same registry when shown. Only accepted dialogs dispatch work.
 Item {
   id: root
+  readonly property url homeFolder: StandardPaths.writableLocation(StandardPaths.HomeLocation)
+  readonly property bool pickerOpen: picker.visible
   property var entries: []
   property bool loaded: false
   property string error: ""
@@ -34,6 +37,7 @@ Item {
 
   FolderDialog {
     id: picker
+    currentFolder: root.homeFolder
     property bool replaceFolder: false
     title: replaceFolder ? "Change folder" : "Add Workspace"
     onAccepted: {

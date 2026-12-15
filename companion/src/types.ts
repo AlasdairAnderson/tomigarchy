@@ -149,6 +149,7 @@ export interface LaunchSelection {
 }
 
 export interface LastLaunchConfig extends LaunchSelection {
+  readonly workspaceId?: string;
   readonly cwd?: string;
   readonly projectTitle?: string;
   readonly providerId: string;
@@ -249,6 +250,7 @@ export function isStartThreadMode(value: string): value is StartThreadMode {
 }
 
 export interface StartThreadInput extends LaunchSelection {
+  readonly workspaceId?: string;
   readonly environmentId?: string;
   readonly mode?: StartThreadMode;
   readonly providerId?: string;

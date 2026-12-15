@@ -5,6 +5,7 @@ import "ProviderHelpers.js" as ProviderHelpers
 
 Rectangle {
   id: root
+  readonly property bool pickerOpen: workspaces.pickerOpen
   objectName: "newChatDrawer"
 
   property var controller: null
@@ -15,10 +16,21 @@ Rectangle {
   property bool open: false
 
   property string newChatMode: "same-as-last"
+  property var legacyWorkspace: null
+  property string selectedWorkspaceId: ""
+  property var pendingLaunch: null
   property string selectedLaunchInstanceId: ""
   property bool _userEditedLaunchFields: false
   property bool launchingNewChat: false
-  property string newChatError: ""
+  property string launchError: ""
+  property string unavailableWorkspaceId: ""
+  readonly property string newChatError: launchError || (unavailableWorkspaceId
+    ? "Workspace unavailable. Change folder in Settings." : "")
+
+  function clearLaunchError() {
+    launchError = ""
+    unavailableWorkspaceId = ""
+  }
 
   readonly property var lastLaunchConfig: root.controller && root.controller.lastLaunchConfig
     ? root.controller.lastLaunchConfig
@@ -42,12 +54,46 @@ Rectangle {
   border.width: 1
   border.color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
 
+  // Read the config directly. Its change signal can precede dependent bindings.
+  function lastWorkspaceId() {
+    var cfg = root.lastLaunchConfig
+    if (!cfg || !cfg.cwd) return ""
+    if (cfg.workspaceId) return cfg.workspaceId
+    // Older launches only recorded a path. Keep the first matching ID across edits.
+    if (root.legacyWorkspace?.path !== cfg.cwd)
+      root.legacyWorkspace = workspaces.entries.find(entry => entry.path === cfg.cwd) || null
+    return root.legacyWorkspace?.id || ""
+  }
+
+  function syncWorkspaceSelection() {
+    if (!root.selectedWorkspaceId && workspaceInput.text === root.lastLaunchConfig?.cwd)
+      root.selectedWorkspaceId = root.lastWorkspaceId()
+    var current = workspaces.entries.find(entry => entry.id === root.selectedWorkspaceId)
+    if (current) {
+      workspaceInput.text = current.path
+      if (current.available && current.id === root.unavailableWorkspaceId)
+        root.unavailableWorkspaceId = ""
+    }
+  }
+
+  function workspaceEdited(id) {
+    root.pendingLaunch = null
+    root.selectedWorkspaceId = id
+    root._userEditedLaunchFields = true
+    root.clearLaunchError()
+  }
+
+  function prefillWorkspace() {
+    if (!workspaceInput) return
+    workspaceInput.text = root.lastLaunchConfig?.cwd || ""
+    root.selectedWorkspaceId = root.lastWorkspaceId()
+    root.syncWorkspaceSelection()
+  }
+
   function syncLaunchFieldsFromLast() {
     if (root._userEditedLaunchFields) return
+    root.prefillWorkspace()
     var cfg = root.lastLaunchConfig
-    if (workspaceInput) {
-      workspaceInput.text = (cfg && cfg.cwd) ? cfg.cwd : ""
-    }
     if (modelInput) {
       modelInput.text = (cfg && cfg.model) ? cfg.model : ""
     }
@@ -58,7 +104,7 @@ Rectangle {
   onLastLaunchConfigChanged: syncLaunchFieldsFromLast()
 
   onNewChatModeChanged: {
-    root.newChatError = ""
+    root.clearLaunchError()
   }
 
   onOpenChanged: {
@@ -66,7 +112,7 @@ Rectangle {
       root.newChatMode = "same-as-last"
       root._userEditedLaunchFields = false
       root.launchingNewChat = false
-      root.newChatError = ""
+      root.clearLaunchError()
       syncLaunchFieldsFromLast()
       if (root.controller && typeof root.controller.loadNewChatContext === "function") {
         root.controller.loadNewChatContext("")
@@ -77,52 +123,66 @@ Rectangle {
   function submitNewChat() {
     if (root.launchingNewChat) return
     var promptText = newChatPromptInput ? newChatPromptInput.text.trim() : ""
-    root.newChatError = ""
+    root.clearLaunchError()
 
     var blank = root.newChatMode === "blank"
     if (blank && promptText === "") {
-      root.newChatError = "Enter a prompt to start a blank session."
+      root.launchError = "Enter a prompt to start a blank session."
       return
     }
     if (root.selectionDisabled) {
-      root.newChatError = "Choose an enabled provider."
+      root.launchError = "Choose an enabled provider."
       return
-    }
-    var ws = blank ? "" : workspaceInput.text.trim()
-    if (!blank) {
-      if (!ws && root.lastLaunchConfig) ws = root.lastLaunchConfig.cwd || ""
-      if (workspaces.busy || !workspaces.loaded) {
-        root.newChatError = workspaces.error || "Loading workspaces…"
-        return
-      }
-      if (workspaces.entries.some(entry => entry.path === ws && !entry.available)) {
-        root.newChatError = "Workspace unavailable. Change folder in Settings."
-        return
-      }
-      if (ws === "") {
-        root.newChatError = "Enter a workspace directory or switch to Blank."
-        return
-      }
     }
     var payload = {
       mode: root.newChatMode,
-      workspace: ws,
       providerInstanceId: root.selectedLaunchInstanceId.trim(),
       model: modelInput.text.trim(),
       thinking: thinkingInput.text.trim(),
       prompt: promptText
     }
 
+    var ws = blank ? "" : workspaceInput.text
+    if (!blank) {
+      if (!ws) ws = root.lastLaunchConfig?.cwd || ""
+      if (workspaces.busy || !workspaces.loaded) {
+        root.launchError = workspaces.error || "Loading workspaces…"
+        return
+      }
+      var workspaceId = root.selectedWorkspaceId || (!workspaceInput.text && root.lastWorkspaceId())
+          || workspaces.entries.find(entry => entry.path === ws)?.id
+      if (workspaceId) {
+        // Read again even if the drawer stayed open while the folder moved.
+        root.pendingLaunch = {id: workspaceId, payload: payload}
+        workspaces.request("list")
+        return
+      }
+      if (ws === "") {
+        root.launchError = "Enter a workspace directory or switch to Blank."
+        return
+      }
+    }
+    root.launch(payload, ws)
+  }
+
+  function launch(payload, ws) {
+    // Downstream CLI parsing trims paths. Never redirect to a different sibling.
+    if (ws !== ws.trim()) {
+      root.launchError = "Workspace paths cannot start or end with whitespace."
+      return
+    }
+    payload.workspace = ws
     if (root.controller && typeof root.controller.startNewChat === "function") {
       root.launchingNewChat = true
       root.controller.startNewChat(payload, function(ok, errMsg) {
         root.launchingNewChat = false
         if (ok) {
-          root.newChatError = ""
-          if (newChatPromptInput) newChatPromptInput.clear()
+          root.clearLaunchError()
+          if (newChatPromptInput.text.trim() !== payload.prompt) return
+          newChatPromptInput.clear()
           root.closeDrawerRequested()
         } else {
-          root.newChatError = errMsg || "Could not start session."
+          root.launchError = errMsg || "Could not start session."
         }
       })
     }
@@ -198,11 +258,29 @@ Rectangle {
         visible: workspaceInput.visible
         id: workspaces
         onSelected: entry => {
+          root.workspaceEdited(entry.id)
           workspaceInput.text = entry.path
-          root._userEditedLaunchFields = true
-          root.newChatError = ""
         }
-        onErrorChanged: if (error) root.newChatError = error
+        onVisibleChanged: if (!visible) root.pendingLaunch = null
+        onEntriesChanged: root.syncWorkspaceSelection()
+        onLoadedChanged: {
+          var pending = root.pendingLaunch
+          if (!loaded || !pending) return
+          var current = entries.find(entry => entry.id === pending.id)
+          root.pendingLaunch = null
+          if (!current || !current.available) {
+            root.unavailableWorkspaceId = pending.id
+            return
+          }
+          pending.payload.workspaceId = current.id
+          root.launch(pending.payload, current.path)
+        }
+        onErrorChanged: {
+          if (error) {
+            root.pendingLaunch = null
+            root.launchError = error
+          }
+        }
       }
 
       Flow {
@@ -236,10 +314,7 @@ Rectangle {
         width: parent.width
         uiFont: root.uiFont
         placeholder: "Workspace directory (e.g. ~/projects/my-app)"
-        onTextEdited: {
-          root._userEditedLaunchFields = true
-          root.newChatError = ""
-        }
+        onTextEdited: root.workspaceEdited("")
         onSubmitted: root.submitNewChat()
       }
 
@@ -317,7 +392,10 @@ Rectangle {
         width: parent.width - launchBtn.width - Commons.Style.space(6)
         uiFont: root.uiFont
         placeholder: root.newChatMode === "blank" ? "Ask anything (required)..." : "Prompt (optional)"
-        onTextEdited: root.newChatError = ""
+        onTextEdited: {
+          root.pendingLaunch = null
+          root.clearLaunchError()
+        }
         onSubmitted: root.submitNewChat()
       }
 

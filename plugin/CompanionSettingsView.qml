@@ -5,12 +5,14 @@ import "ProviderHelpers.js" as ProviderHelpers
 
 Item {
   id: root
+  readonly property bool pickerOpen: workspaces.pickerOpen
 
   property var controller: null
   property var snapshot: null
   property int providerIssueCount: 0
   property string uiFont: Commons.Style.font.family
-  property bool providersExpanded: true
+  property bool providersExpanded: providerIssueCount > 0
+  property bool notificationsExpanded: false
 
   readonly property var providersList: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers
     ? root.snapshot.engine.providers
@@ -28,13 +30,12 @@ Item {
   Column {
     id: settingsCol
     width: parent.width
-    spacing: Commons.Style.space(12)
-
-    WorkspaceSettings { width: parent.width }
+    spacing: Commons.Style.space(8)
 
     // ---------------------------------- Provider Instance Administration (Collapsible & Sorted)
     Column {
       id: providersSection
+      visible: !workspaces.editing
       objectName: "providersSection"
       width: parent.width
       spacing: Commons.Style.space(6)
@@ -44,7 +45,7 @@ Item {
         objectName: "providersSectionToggle"
         mouseAreaObjectName: "providersSectionToggleMouseArea"
         width: parent.width
-        height: Commons.Style.space(26)
+        height: Commons.Style.space(24)
         radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
         color: providersSectionToggle.pressed
           ? Commons.Util.alpha(Commons.Color.foreground, 0.12)
@@ -67,23 +68,22 @@ Item {
             id: providersChevron
             objectName: "providersSectionChevron"
             text: root.providersExpanded ? "▾" : "▸"
-            color: Commons.Color.muted
+            color: Commons.Util.alpha(Commons.Color.foreground, .76)
             font.family: root.uiFont
             font.pixelSize: Commons.Style.font.caption
-            font.bold: true
             anchors.verticalCenter: parent.verticalCenter
           }
 
           Text {
             text: "PROVIDERS"
-            color: Commons.Color.muted
+            color: Commons.Util.alpha(Commons.Color.foreground, .76)
             font.family: root.uiFont
             font.pixelSize: Commons.Style.font.caption
-            font.bold: true
             anchors.verticalCenter: parent.verticalCenter
           }
 
           Rectangle {
+            visible: root.providersExpanded
             objectName: "providersCountPill"
             height: Commons.Style.space(16)
             width: providersCountText.implicitWidth + Commons.Style.space(8)
@@ -396,25 +396,30 @@ Item {
       }
     }
 
-    Rectangle {
+    WorkspaceSettings {
+      id: workspaces
       width: parent.width
-      height: 1
-      color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
     }
 
-    // ---------------------------------- Opt-in Attention Sound Chime
-    Column {
+    CompanionInteractiveSurface {
+      visible: !workspaces.editing
       width: parent.width
-      spacing: Commons.Style.space(6)
-
+      height: 26
+      objectName: "notificationsToggle"
+      color: Commons.Color.background
+      onClicked: root.notificationsExpanded = !root.notificationsExpanded
       Text {
-        text: "NOTIFICATIONS & AUDIO"
-        color: Commons.Color.muted
+        anchors.verticalCenter: parent.verticalCenter
+        text: (root.notificationsExpanded ? "▾  " : "▸  ") + "NOTIFICATIONS"
         font.family: root.uiFont
         font.pixelSize: Commons.Style.font.caption
-        font.bold: true
+        color: Commons.Util.alpha(Commons.Color.foreground, .76)
       }
+    }
 
+    Column {
+      visible: !workspaces.editing && root.notificationsExpanded
+      width: parent.width
       Rectangle {
         id: soundToggleRow
         objectName: "soundToggleRow"
@@ -525,6 +530,7 @@ Item {
     }
 
     Rectangle {
+      visible: !workspaces.editing
       width: parent.width
       height: 1
       color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
@@ -532,6 +538,7 @@ Item {
 
     // ---------------------------------- External Developer Tool Command Overrides
     Column {
+      visible: !workspaces.editing
       width: parent.width
       spacing: Commons.Style.space(6)
 

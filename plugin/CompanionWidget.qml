@@ -3,6 +3,7 @@ import QtQuick.Controls
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
+import Quickshell.Wayland
 import qs.Ui
 import qs.Commons as Commons
 import qs.Commons
@@ -782,6 +783,9 @@ Panel {
   // ---------------------------------------------------- Activity Tray Popup
   KeyboardPanel {
     id: panel
+    yielding: !!loadedContent?.trayContentRef?.pickerOpen
+    // A tiled native chooser may overlap the card itself.
+    WlrLayershell.layer: yielding ? WlrLayer.Bottom : WlrLayer.Overlay
     anchorItem: button
     owner: root
     bar: root.bar
