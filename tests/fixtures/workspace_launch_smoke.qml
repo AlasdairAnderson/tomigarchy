@@ -84,7 +84,16 @@ Item {
         settings.request("save", Object.assign({}, settings.entries[0], {path: test.home + "/replacement", name: "updated"}))
       } else if (test.phase === "launch" && choice && choice.text === "updated") {
         launch.clicked()
-        test.phase = "checkPath"
+        var draft = test.find(drawer, "newChatPromptInput")
+        draft.text = "new edit"
+        draft.textEdited()
+        test.phase = "verifyEdit"
+      } else if (test.phase === "verifyEdit") {
+        if (test.launches.length || test.find(drawer, "newChatPromptInput").text !== "new edit") return test.fail("edited prompt was dispatched or lost")
+        if (Array.from(choices.children).some(item => item.text === "Add Workspace" && item.enabled)) {
+          launch.clicked()
+          test.phase = "checkPath"
+        }
       } else if (test.phase === "checkPath" && test.launches.length) {
         if (test.launches[0] !== test.home + "/replacement") return test.fail("Launched stale path " + test.launches[0])
         test.phase = "moving"
