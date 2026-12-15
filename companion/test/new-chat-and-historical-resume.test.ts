@@ -335,6 +335,7 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
       cwd: realProject,
       providerInstanceId: "claude:work",
       model: "claude-opus-5-5",
+      runtimeMode: "full-access",
       prompt: "Real work",
     });
 
@@ -346,6 +347,7 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
     });
     expect(FS.existsSync(scratchDir)).toBe(false);
     expect(startedCalls[1].cwd).toBeUndefined();
+    expect(startedCalls[1].runtimeMode).toBeUndefined();
     expect(startedCalls[1]).toMatchObject({
       mode: "blank", providerId: "codex", providerInstanceId: "codex:default",
       model: "gpt-5.3-codex", thinking: "high",
@@ -553,10 +555,11 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
     const blankResp = await sendSocketCommand(socketPath, {
       command: "start",
       mode: "blank",
+      thinking: "high",
       prompt: "Scratch task",
     });
     expect(blankResp.ok).toBe(true);
-    expect(startedInputs[1]).toMatchObject({ mode: "blank", prompt: "Scratch task" });
+    expect(startedInputs[1]).toMatchObject({ mode: "blank", thinking: "high", prompt: "Scratch task" });
 
     // Start Same-as-last over socket without cwd
     const sameResp = await sendSocketCommand(socketPath, {
@@ -637,7 +640,18 @@ rl.on("line", (line) => {
     return;
   }
   if (method === "account/read") { write({ id, result: { account: { type: "apiKey" }, requiresOpenaiAuth: false } }); return; }
-  if (method === "skills/list" || method === "model/list") { write({ id, result: { data: [] } }); return; }
+  if (method === "model/list") {
+    const data = ["gpt-5.3-codex", "gpt-5.4"].map((model) => ({
+      id: model, model, displayName: model, description: model, hidden: false,
+      isDefault: model === "gpt-5.4", defaultReasoningEffort: "medium",
+      supportedReasoningEfforts: ["low", "medium", "high"].map(reasoningEffort => ({
+        reasoningEffort, description: reasoningEffort,
+      })),
+    }));
+    write({ id, result: { data } });
+    return;
+  }
+  if (method === "skills/list") { write({ id, result: { data: [] } }); return; }
   if (method === "thread/start" || method === "thread/resume") {
     threadCounter += 1;
     const tid = params.threadId || "mock-codex-thread-" + threadCounter;
@@ -746,11 +760,17 @@ rl.on("line", (line) => {
     expect(FS.existsSync(expectedScratchDir)).toBe(true);
 
     // 3. Start a second Blank chat with whitespace-only title & secret in prompt -> reuses Scratch and redacts derived title
+    const workHome = Path.join(homeDir, "work-codex");
+    await NodeFS.mkdir(workHome);
+    await runtime.companion.dispatch({
+      type: "mutateProviderInstance", operation: "create", providerId: "codex",
+      instanceId: "codex-work", setupMode: "existing", binaryPath: mockCodexPath, homePath: workHome,
+    });
     const blank2 = await runtime.companion.dispatch({
       type: "start",
       mode: "blank",
       title: "   ",
-      providerInstanceId: first.subjectKey.providerInstanceId,
+      providerInstanceId: "codex-work",
       model: "gpt-5.4",
       thinking: "high",
       prompt: "Quick scratch note Bearer blank-secret-token-42",
@@ -767,12 +787,13 @@ rl.on("line", (line) => {
     const blank2Subject = snapAfterBlank2.subjects.find(
       (subj) => subj.key.nativeId === blank2.subjectKey.nativeId,
     );
+    expect(blank2Subject?.key.providerInstanceId).toBe("codex-work");
     expect(blank2Subject?.title).not.toContain("blank-secret-token-42");
     expect(blank2Subject?.title).toContain("[REDACTED]");
 
     const saved = runtime.companion.getLastLaunchConfig();
     expect(saved).toMatchObject({
-      cwd: projectDir, providerInstanceId: first.subjectKey.providerInstanceId,
+      cwd: projectDir, providerInstanceId: "codex-work",
       model: "gpt-5.4", thinking: "high",
     });
     await expect(runtime.companion.dispatch({

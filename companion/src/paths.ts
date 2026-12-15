@@ -66,11 +66,7 @@ export function resolveXdgBaseDir(envValue: string | undefined, fallback: string
 }
 
 export function resolveDefaultScratchWorkspaceDir(): string {
-  const dataHome = resolveXdgBaseDir(
-    process.env.XDG_DATA_HOME,
-    Path.join(resolveHomeDir(), ".local", "share"),
-  );
-  return Path.join(dataHome, "tomigarchy", "scratch");
+  return resolveXdgPaths().scratchWorkspaceDir;
 }
 
 export function resolveXdgPaths(): {

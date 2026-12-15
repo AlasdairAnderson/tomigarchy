@@ -877,7 +877,7 @@ export async function runCli(args: string[]): Promise<void> {
 Commands:
   serve, daemon                           Run the Tomigarchy daemon in the foreground
   acknowledge <subjectId>                 Acknowledge an unread outcome for a watched chat
-  start [--same-as-last|--blank|--workspace=DIR] [--prompt=TEXT] [--provider=ID] [--instance=ID] [--runtime-mode=MODE] [--model=MODEL] [--thinking=LEVEL] Start a new managed chat
+  start [--same-as-last|--blank|--workspace=DIR] [--prompt=TEXT] [--provider=ID] [--instance=ID] [--runtime-mode=MODE] [--model=MODEL] [--thinking=LEVEL] Start a new managed session
   prompt <subjectId> <message>            Send a prompt, steer, or queued follow-up to a managed chat
   stop <subjectId>                        Stop an active run on a running chat
   approve <subjectId> <reqId> <turnId>    Submit an approval decision (accept|acceptForSession|decline|cancel)

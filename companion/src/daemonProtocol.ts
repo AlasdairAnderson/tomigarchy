@@ -546,20 +546,7 @@ const DAEMON_COMMAND_HANDLERS: Readonly<Record<string, DaemonCommandHandler>> = 
   },
   start: (companion, req) =>
     wrapDispatch(() => {
-      const decoded = decodeStartRequest(req);
-      return companion.dispatch({
-        type: "start",
-        ...(decoded.mode !== undefined ? { mode: decoded.mode } : {}),
-        ...(decoded.providerId !== undefined ? { providerId: decoded.providerId } : {}),
-        ...(decoded.providerInstanceId !== undefined
-          ? { providerInstanceId: decoded.providerInstanceId }
-          : {}),
-        ...(decoded.cwd !== undefined ? { cwd: decoded.cwd } : {}),
-        prompt: decoded.prompt,
-        ...(decoded.title !== undefined ? { title: decoded.title } : {}),
-        ...(decoded.runtimeMode !== undefined ? { runtimeMode: decoded.runtimeMode } : {}),
-        ...(decoded.model !== undefined ? { model: decoded.model } : {}),
-      });
+      return companion.dispatch({ type: "start", ...decodeStartRequest(req) });
     }),
   prompt: (companion, req) =>
     wrapDispatch(() => {

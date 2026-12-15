@@ -952,15 +952,16 @@ export async function startCompanionRuntime(
         ...(input.model !== undefined ? { requestedModel: input.model } : {}),
       });
       const runtimeMode: RuntimeMode = input.runtimeMode ?? "approval-required";
-      const control = providerAdmin.providerModelsByInstanceId.get(resolvedInstanceId)
-        ?.find((entry) => entry.slug === model)?.thinking;
+      const catalog = providerAdmin.providerModelsByInstanceId.get(resolvedInstanceId);
       // Some providers return no catalog until their first turn.
       const fallback = effectiveProviderId === "codex"
         ? { id: "reasoningEffort", levels: ["none", "minimal", "low", "medium", "high", "xhigh"] }
         : effectiveProviderId === "claudeAgent"
           ? { id: "effort", levels: ["low", "medium", "high", "xhigh", "max"] }
           : undefined;
-      const thinking = control ?? fallback;
+      const thinking = catalog?.length
+        ? catalog.find((entry) => entry.slug === model)?.thinking
+        : fallback;
       if (input.thinking && !thinking?.levels.includes(input.thinking)) {
         throw new CompanionCommandError("capability_unavailable", "Unsupported thinking level for this model.");
       }

@@ -1517,7 +1517,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
             }
           }
 
-          if (effectiveRuntimeMode === undefined && lastLaunch?.runtimeMode) {
+          if (startMode === "same-as-last" && effectiveRuntimeMode === undefined && lastLaunch?.runtimeMode) {
             effectiveRuntimeMode = lastLaunch.runtimeMode;
           }
         } else {
@@ -1588,10 +1588,11 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           "subjectKey" in startResult ? startResult.projectTitle : undefined;
 
         // Scratch changes the selection, but never becomes the next real workspace.
-        const cwd = effectiveCwd ?? lastLaunch?.cwd;
+        const cwd = effectiveCwd ?? lastLaunchConfig?.cwd;
+        const workspaceRuntimeMode = effectiveCwd ? effectiveRuntimeMode : lastLaunchConfig?.runtimeMode;
         const projectTitle = effectiveCwd
           ? sanitizeOptionalLabel(returnedProjectTitle ?? (Path.basename(effectiveCwd) || "workspace"))
-          : lastLaunch?.projectTitle;
+          : lastLaunchConfig?.projectTitle;
         const sanitizedModel = sanitizeOptionalLabel(returnedModel ?? effectiveModel);
         const sanitizedInstanceId = sanitizeOptionalLabel(resolvedTarget.providerInstanceId);
         lastLaunchConfig = {
@@ -1603,7 +1604,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
             ? { providerInstanceId: sanitizedInstanceId }
             : {}),
           ...(sanitizedModel !== undefined ? { model: sanitizedModel } : {}),
-          ...(effectiveRuntimeMode !== undefined ? { runtimeMode: effectiveRuntimeMode } : {}),
+          ...(workspaceRuntimeMode !== undefined ? { runtimeMode: workspaceRuntimeMode } : {}),
           updatedAt: now().toISOString(),
         };
         persistSettings();
