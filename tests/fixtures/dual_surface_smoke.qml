@@ -1054,72 +1054,65 @@ ShellRoot {
         return;
       }
       if (harness.issue56Phase === 61) {
-        // Wait for new-thread-context to populate lastLaunchConfig and historicalSearchResults
-        if ((!w.lastLaunchConfig || !w.historicalSearchResults || w.historicalSearchResults.length < 4) && harness.issue56Retries++ < 25) {
+        // Wait for new-thread-context to populate lastLaunchConfig and WorkspaceRegistry checkPath to finish
+        var nsViewWait = harness.findByObjectName(harness.issue56Tray, "newSessionView");
+        if ((!w.lastLaunchConfig || !w.historicalSearchResults || w.historicalSearchResults.length < 4 || (nsViewWait && nsViewWait.workspaceCheckPending)) && harness.issue56Retries++ < 25) {
           issue56Timer.restart();
           return;
         }
-        if (!w.lastLaunchConfig || w.lastLaunchConfig.cwd !== "/tmp/projects/tomigarchy" || w.lastLaunchConfig.model !== "claude-opus-5-5") {
+        var expectedWs = Quickshell.env("TEST_WORKSPACE_DIR") || "/tmp/projects/tomigarchy";
+        if (!w.lastLaunchConfig || w.lastLaunchConfig.cwd !== expectedWs || w.lastLaunchConfig.model !== "claude-opus-5-5") {
           console.error("SMOKE FAIL: new-thread-context did not populate lastLaunchConfig");
           harness.passed = false;
         }
-        var summaryNode = harness.findByObjectName(harness.issue56Tray, "lastLaunchSummaryText");
-        if (!summaryNode || summaryNode.text.indexOf("tomigarchy") === -1 || summaryNode.text.indexOf("Claude (Work)") === -1 || summaryNode.text.indexOf("claude-opus-5-5") === -1) {
-          console.error("SMOKE FAIL: Same as last summary must display last project, provider, and model; got: " + (summaryNode ? summaryNode.text : "<missing>"));
+        // Issue #128: Same as last, Blank, and redundant last-launch summary must be removed
+        if (harness.findByObjectName(harness.issue56Tray, "lastLaunchSummaryText") !== null ||
+            harness.findByObjectName(harness.issue56Tray, "newChatModeSameAsLast") !== null ||
+            harness.findByObjectName(harness.issue56Tray, "newChatModeBlank") !== null) {
+          console.error("SMOKE FAIL: Issue #128 must remove Same as last, Blank, and lastLaunchSummaryText");
           harness.passed = false;
         }
-        var wsInput = harness.findByObjectName(harness.issue56Tray, "newChatWorkspaceInput");
-        var modelInputNode = harness.findByObjectName(harness.issue56Tray, "newChatModelInput");
+        var nsView = harness.findByObjectName(harness.issue56Tray, "newSessionView");
+        var wsLabel = harness.findByObjectName(harness.issue56Tray, "newSessionWorkspaceLabel");
+        var modelLabel = harness.findByObjectName(harness.issue56Tray, "newSessionModelLabel");
         var promptInputNode = harness.findByObjectName(harness.issue56Tray, "newChatPromptInput");
         var launchMouse = harness.findByObjectName(harness.issue56Tray, "newChatLaunchMouseArea");
-        if (!wsInput || !wsInput.visible || wsInput.text !== "/tmp/projects/tomigarchy") {
-          console.error("SMOKE FAIL: Same as last must prefill workspaceInput; got: " + (wsInput ? wsInput.text : "<missing>"));
+        if (!nsView || !nsView.visible || !harness.issue56Tray.inNewSessionView) {
+          console.error("SMOKE FAIL: + New Session must open New Session page");
           harness.passed = false;
         }
-        if (!modelInputNode || !modelInputNode.visible || modelInputNode.text !== "claude-opus-5-5") {
-          console.error("SMOKE FAIL: Same as last must prefill modelInput; got: " + (modelInputNode ? modelInputNode.text : "<missing>"));
+        if (!wsLabel || wsLabel.text !== "tomigarchy") {
+          console.error("SMOKE FAIL: New Session must prefill last real workspace; got: " + (wsLabel ? wsLabel.text : "<missing>"));
           harness.passed = false;
         }
-        // Verify stale edits clear cleanly when lastLaunchConfig is null / omitted AND Same-as-last rejects empty workspace when no lastLaunch
-        wsInput.text = "/stale/path";
-        modelInputNode.text = "stale-model";
-        w.lastLaunchConfig = null;
-        if (wsInput.text !== "" || modelInputNode.text !== "") {
-          console.error("SMOKE FAIL: clearing lastLaunchConfig must clear stale workspace/model fields");
+        if (!modelLabel || modelLabel.text.indexOf("claude-opus-5-5") === -1) {
+          console.error("SMOKE FAIL: New Session must prefill last successful model; got: " + (modelLabel ? modelLabel.text : "<missing>"));
           harness.passed = false;
         }
-        if (promptInputNode && launchMouse) {
-          promptInputNode.text = "Keep my unsent prompt";
-          launchMouse.clicked(null);
-          var missingWsErr = harness.findByObjectName(harness.issue56Tray, "newChatErrorText");
-          if (!harness.issue56Tray.newThreadDrawerOpen || !missingWsErr || !missingWsErr.visible || promptInputNode.text !== "Keep my unsent prompt") {
-            console.error("SMOKE FAIL: Same as last without prior launch or workspace must keep drawer open, keep prompt, and show error");
-            harness.passed = false;
-          }
-        }
-        w.lastLaunchConfig = {
-          cwd: "/tmp/projects/tomigarchy",
-          projectTitle: "tomigarchy",
-          providerId: "claudeAgent",
-          providerInstanceId: "claude:work",
-          model: "claude-opus-5-5"
-        };
-        // Check vocabulary inside New session drawer (ADR-0010: Session/Historic, no thread/pet)
+        // Check vocabulary inside New Session page (ADR-0010: Session/Historic, no thread/pet)
         var drawerTexts = [];
         harness.collectTextNodes(harness.issue56Tray, drawerTexts);
         var drawerJoined = drawerTexts.map(function(t) { return t.text; }).join("\n").toLowerCase();
         if (drawerJoined.indexOf("thread") !== -1 || drawerJoined.indexOf("pet") !== -1) {
-          console.error("SMOKE FAIL: retired vocabulary found in New session drawer: " + drawerJoined);
+          console.error("SMOKE FAIL: retired vocabulary found in New Session page: " + drawerJoined);
           harness.passed = false;
         }
         if (harness.findByObjectName(harness.issue56Tray, "historicalSearchInput") !== null) {
-          console.error("SMOKE FAIL: Issue #126 removed historicalSearchInput from New Session drawer");
+          console.error("SMOKE FAIL: Issue #126 removed historicalSearchInput from New Session");
           harness.passed = false;
         }
-        // Trigger a failed start (bad inline workspace) -> must keep drawer open, preserve prompt, and show daemon error
-        wsInput.text = "/nonexistent/bad-ws";
-        promptInputNode.text = "Preserve prompt on error";
-        launchMouse.clicked(null);
+        // Whitespace-only prompt must keep Launch disabled and not submit
+        if (promptInputNode && launchMouse) {
+          promptInputNode.text = "   ";
+          if (nsView && nsView.canLaunch) {
+            console.error("SMOKE FAIL: whitespace-only prompt must keep Launch disabled");
+            harness.passed = false;
+          }
+          launchMouse.clicked(null);
+        }
+        // Trigger a failed start (mock daemon error) -> must keep New Session open, preserve prompt, and show daemon error
+        if (promptInputNode) promptInputNode.text = "Preserve prompt on error";
+        if (nsView) nsView.submitNewSession();
         harness.issue56Phase = 62;
         harness.issue56Retries = 0;
         issue56Timer.interval = 80;
@@ -1133,17 +1126,15 @@ ShellRoot {
           issue56Timer.restart();
           return;
         }
-        if (!launchErrNode || !launchErrNode.visible || !harness.issue56Tray.newThreadDrawerOpen || !promptAfterFail || promptAfterFail.text !== "Preserve prompt on error") {
-          console.error("SMOKE FAIL: failed start must keep drawer open, preserve prompt, and display daemon error");
+        if (!launchErrNode || !launchErrNode.visible || !harness.issue56Tray.inNewSessionView || !promptAfterFail || promptAfterFail.text !== "Preserve prompt on error") {
+          console.error("SMOKE FAIL: failed start must keep New Session open, preserve prompt, and display daemon error");
           harness.passed = false;
         } else if (launchErrNode.text.toLowerCase().indexOf("thread") !== -1) {
           console.error("SMOKE FAIL: UI error text leaked domain vocabulary 'thread': " + launchErrNode.text);
           harness.passed = false;
         }
-        // Fix workspace and launch Same-as-last cleanly -> waits for ok:true then closes drawer
-        var wsInputOk = harness.findByObjectName(harness.issue56Tray, "newChatWorkspaceInput");
+        // Retry with valid prompt cleanly -> waits for ok:true then leaves New Session page
         var launchMouseOk = harness.findByObjectName(harness.issue56Tray, "newChatLaunchMouseArea");
-        if (wsInputOk) wsInputOk.text = "/tmp/projects/tomigarchy";
         if (promptAfterFail) promptAfterFail.text = "Continue work";
         if (launchMouseOk) launchMouseOk.clicked(null);
         harness.issue56Phase = 63;
@@ -1153,60 +1144,42 @@ ShellRoot {
         return;
       }
       if (harness.issue56Phase === 63) {
-        if (harness.issue56Tray.newThreadDrawerOpen && harness.issue56Retries++ < 25) {
+        if (harness.issue56Tray.inNewSessionView && harness.issue56Retries++ < 25) {
           issue56Timer.restart();
           return;
         }
-        if (harness.issue56Tray.newThreadDrawerOpen) {
-          console.error("SMOKE FAIL: successful Same-as-last start must close New chat drawer");
+        if (harness.issue56Tray.inNewSessionView) {
+          console.error("SMOKE FAIL: successful workspace start must leave New Session page");
           harness.passed = false;
         }
 
-        // Reopen New chat drawer, switch to Blank mode, verify empty prompt stays open with error, then launch Blank chat
+        // Reopen New Session, switch to No project (Scratch), set thinking=high, and launch
         var reopenMouse = harness.findByObjectName(harness.issue56Tray, "newChatMouseArea");
         if (reopenMouse) reopenMouse.clicked(null);
-        var blankModeMouse = harness.findByObjectName(harness.issue56Tray, "newChatModeBlankMouseArea");
-        var wsInputBlank = harness.findByObjectName(harness.issue56Tray, "newChatWorkspaceInput");
-        var promptInputBlank = harness.findByObjectName(harness.issue56Tray, "newChatPromptInput");
-        var launchMouseBlank = harness.findByObjectName(harness.issue56Tray, "newChatLaunchMouseArea");
-        if (!blankModeMouse) {
-          console.error("SMOKE FAIL: missing newChatModeBlankMouseArea");
+        var wsBtnMouse = harness.findByObjectName(harness.issue56Tray, "newSessionWorkspaceMouseArea");
+        if (wsBtnMouse) wsBtnMouse.clicked(null);
+        var noProjectMouse = harness.findByObjectName(harness.issue56Tray, "newSessionNoProjectMouseArea");
+        if (!noProjectMouse) {
+          console.error("SMOKE FAIL: missing newSessionNoProjectMouseArea");
           harness.passed = false;
         } else {
-          var choices = harness.findByObjectName(harness.issue56Tray, "newChatWorkspaceChoices");
-          if (!choices || !choices.visible) {
-            console.error("SMOKE FAIL: Same as last must offer workspace choices");
-            harness.passed = false;
-          }
-          blankModeMouse.clicked(null);
-          if ((wsInputBlank && wsInputBlank.visible) || (choices && choices.visible)) {
-            console.error("SMOKE FAIL: Blank mode must hide workspace input and choices");
-            harness.passed = false;
-          }
-          var blankHint = harness.findByObjectName(harness.issue56Tray, "blankModeHintText");
-          if (!blankHint || !blankHint.visible) {
-            console.error("SMOKE FAIL: Blank mode must show scratch workspace hint");
-            harness.passed = false;
-          }
-          // Empty Blank prompt must NOT close drawer or launch
-          if (promptInputBlank && launchMouseBlank) {
-            promptInputBlank.text = "   ";
-            launchMouseBlank.clicked(null);
-            var errText = harness.findByObjectName(harness.issue56Tray, "newChatErrorText");
-            if (!harness.issue56Tray.newThreadDrawerOpen || !errText || !errText.visible) {
-              console.error("SMOKE FAIL: Blank mode with empty prompt must keep drawer open and show inline error");
-              harness.passed = false;
-            }
-            var thinking = harness.findByObjectName(harness.issue56Tray, "newChatThinkingInput");
-            if (!thinking || !thinking.visible) {
-              console.error("SMOKE FAIL: Blank mode must allow a thinking level");
-              harness.passed = false;
-            } else {
-              thinking.text = "high";
-            }
-            promptInputBlank.text = "Quick blank question";
-            launchMouseBlank.clicked(null);
-          }
+          noProjectMouse.clicked(null);
+        }
+        var modelBtnMouse = harness.findByObjectName(harness.issue56Tray, "newSessionModelMouseArea");
+        if (modelBtnMouse) modelBtnMouse.clicked(null);
+        var thinking = harness.findByObjectName(harness.issue56Tray, "newChatThinkingInput");
+        var promptInputBlank = harness.findByObjectName(harness.issue56Tray, "newChatPromptInput");
+        var launchMouseBlank = harness.findByObjectName(harness.issue56Tray, "newChatLaunchMouseArea");
+        if (!thinking || !thinking.visible) {
+          console.error("SMOKE FAIL: Model menu must allow a thinking level");
+          harness.passed = false;
+        } else {
+          thinking.text = "high";
+          thinking.textEdited();
+        }
+        if (promptInputBlank && launchMouseBlank) {
+          promptInputBlank.text = "Quick blank question";
+          launchMouseBlank.clicked(null);
         }
         harness.issue56Phase = 64;
         harness.issue56Retries = 0;
@@ -1215,12 +1188,12 @@ ShellRoot {
         return;
       }
       if (harness.issue56Phase === 64) {
-        if (harness.issue56Tray.newThreadDrawerOpen && harness.issue56Retries++ < 25) {
+        if (harness.issue56Tray.inNewSessionView && harness.issue56Retries++ < 25) {
           issue56Timer.restart();
           return;
         }
-        if (harness.issue56Tray.newThreadDrawerOpen) {
-          console.error("SMOKE FAIL: successful Blank start must close New chat drawer");
+        if (harness.issue56Tray.inNewSessionView) {
+          console.error("SMOKE FAIL: successful No project start must leave New Session page");
           harness.passed = false;
         }
 

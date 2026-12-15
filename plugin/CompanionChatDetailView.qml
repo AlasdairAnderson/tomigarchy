@@ -11,8 +11,12 @@ FocusScope {
   property var controller: null
   property var subject: null
   property string subjectId: ""
+  property bool draftMode: false
+  property var providersList: []
   property bool detached: false
   property string uiFont: Commons.Style.font.family
+  readonly property bool newSessionInputFocused: newSessionView.primaryInputFocused
+  function focusNewSessionInput() { return newSessionView.focusPrimaryInput() }
   readonly property string monoFont: Commons.Style.font && Commons.Style.font.mono ? Commons.Style.font.mono : "monospace"
   readonly property var snapshot: controller ? controller.snapshot : null
   readonly property bool hasDiffCommand: controller ? Boolean(controller.hasDiffCommand) : false
@@ -849,6 +853,7 @@ FocusScope {
   }
 
   function handleCardKey(key, modifiers) {
+    if (root.draftMode) return false
     if (!root.activeFocus) return false
     var typing = root.anyTextInputFocused
     var hasAlt = (modifiers & Qt.AltModifier) !== 0
@@ -895,11 +900,25 @@ FocusScope {
     }
   }
 
+  // ========================================================= NEW SESSION DRAFT VIEW
+  CompanionNewSessionView {
+    id: newSessionView
+    anchors.fill: parent
+    visible: root.draftMode && root.effectiveSelectedChatId === ""
+    open: visible
+    controller: root.controller
+    providersList: root.providersList
+    detached: root.detached
+    uiFont: root.uiFont
+    onBackRequested: root.backRequested()
+    onCloseRequested: root.closeRequested()
+  }
+
   // ========================================================= SINGLE-CHAT VIEW
   Item {
     id: singleChatView
     anchors.fill: parent
-    visible: root.effectiveSelectedChatId !== ""
+    visible: !root.draftMode && root.effectiveSelectedChatId !== ""
 
     property bool hasStop: Helpers.hasCapability(root.selectedSubject, "stop")
     property bool hasSettle: Helpers.hasCapability(root.selectedSubject, "settle")

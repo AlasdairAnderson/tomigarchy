@@ -227,8 +227,8 @@ ShellRoot {
       // Stage 1: Quiet on local navigation
       w.selectTab("settings")
       w.selectTab("chats")
-      w.setNewThreadDrawerOpen(true)
-      w.setNewThreadDrawerOpen(false)
+      w.openNewSession()
+      w.closeNewSession()
       assertEq(w.activeToast, null, "Local navigation must not emit toasts")
 
       // Stage 2: Composer pending-lock, duplicate suppression, draft preservation on error, clear on ok

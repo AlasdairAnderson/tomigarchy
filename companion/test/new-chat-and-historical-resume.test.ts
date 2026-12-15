@@ -849,4 +849,67 @@ rl.on("line", (line) => {
     await expect(folder(blank1.subjectKey)).rejects.toThrow();
     expect(readTurns()).toHaveLength(5);
   }, 45_000);
+
+  it("clears inherited lastLaunch model and thinking when blank launch explicitly passes empty strings while preserving CLI defaults when omitted", async () => {
+    const dir = await makeTempDir("tomigarchy-reset-model-");
+    const projectA = Path.join(dir, "project-alpha");
+    await NodeFS.mkdir(projectA, { recursive: true });
+
+    const stateFile = Path.join(dir, "state", "companion.json");
+    const snapshotFile = Path.join(dir, "state", "snapshot.json");
+    const settingsFile = Path.join(dir, "config", "companion-settings.json");
+
+    const startedCalls: StartCall[] = [];
+    const companion = createCompanion({ stateFile, snapshotFile, settingsFile });
+    activeDisposers.push(() => companion.dispose());
+
+    companion.setEngineStatus({
+      connected: true,
+      providers: [
+        { instanceId: "codex:default", providerId: "codex", setupMode: "existing", status: "ready" },
+      ],
+    });
+    companion.registerSourceHandlers("t3-engine", {
+      start: recordStarts(startedCalls),
+    });
+
+    // 1. Real project launch sets lastLaunch model & thinking
+    await companion.dispatch({
+      type: "start",
+      mode: "custom",
+      cwd: projectA,
+      providerInstanceId: "codex:default",
+      model: "gpt-5.4",
+      thinking: "high",
+      prompt: "First run",
+    });
+    expect(companion.getLastLaunchConfig()).toMatchObject({
+      cwd: projectA,
+      model: "gpt-5.4",
+      thinking: "high",
+    });
+
+    // 2. CLI-compatible blank launch omitting model/thinking inherits lastLaunch model & thinking
+    await companion.dispatch({
+      type: "start",
+      mode: "blank",
+      prompt: "CLI blank run",
+    });
+    expect(startedCalls[1]?.model).toBe("gpt-5.4");
+    expect(startedCalls[1]?.thinking).toBe("high");
+
+    // 3. UI Reset blank launch passing explicit empty model & thinking uses provider defaults without re-injecting lastLaunch
+    await companion.dispatch({
+      type: "start",
+      mode: "blank",
+      providerInstanceId: "codex:default",
+      model: "",
+      thinking: "",
+      prompt: "Reset blank run",
+    });
+    expect(startedCalls[2]?.model).toBeUndefined();
+    expect(startedCalls[2]?.thinking).toBe("");
+    // Saved real workspace cwd is preserved even after Reset Scratch launch
+    expect(companion.getLastLaunchConfig()?.cwd).toBe(projectA);
+  });
 });

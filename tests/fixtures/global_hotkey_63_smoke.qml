@@ -603,7 +603,7 @@ ShellRoot {
     }
 
     if (s === 9) {
-      assertEq(petWin.trayContentRef.newThreadDrawerOpen, true, "New chat drawer must be preselected/open");
+      assertEq(petWin.trayContentRef.inNewSessionView, true, "New session page must be preselected/open");
       assertEq(petWin.trayContentRef.newChatInputFocused, true, "New chat prompt input must be focused (detached)");
 
       // Rule 3 toggle: pressing hotkey again while already in active-chat menu with New chat open toggles closed
@@ -664,7 +664,7 @@ ShellRoot {
       // Wait one tick for lazy KeyboardPanel content to apply pending focus
       var tray = w.activeTrayContent();
       if (tray) {
-        assertEq(tray.newThreadDrawerOpen, true, "Docked New chat drawer must be open");
+        assertEq(tray.inNewSessionView, true, "Docked New session page must be open");
         assertEq(tray.newChatInputFocused, true, "New chat prompt input must be focused (docked)");
         assertEq(invokeHotkey(), "close_card", "Docked New chat menu toggles closed on second hotkey press");
         assertEq(w.opened, false, "Docked panel closes on toggle");

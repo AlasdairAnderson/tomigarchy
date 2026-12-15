@@ -1550,7 +1550,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           (lastLaunch.providerInstanceId === undefined ||
             (resolvedTarget.providerInstanceId ?? resolvedTarget.providerId) === lastLaunch.providerInstanceId);
 
-        if (!effectiveModel && sameProviderAsLast && lastLaunch?.model) {
+        if (command.model === undefined && sameProviderAsLast && lastLaunch?.model) {
           effectiveModel = lastLaunch.model;
         }
 

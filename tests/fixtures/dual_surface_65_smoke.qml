@@ -502,27 +502,29 @@ ShellRoot {
     if (instance1.detached !== false) fail("instance.detached should be false after second toggleDetached()");
 
     // --- Test 7: + New Chat Drawer Toggle Round-Trip (No QML Binding Break) ---
-    console.log("Cycle 1: Testing + New Chat drawer toggle round-trips...");
+    console.log("Cycle 1: Testing + New Session page open/back round-trips...");
     var newChatMouse = findByObjectName(tray, "newChatMouseArea");
     if (!newChatMouse) {
       fail("missing newChatMouseArea");
     } else {
-      if (tray.newThreadDrawerOpen !== false) fail("newThreadDrawerOpen must start false");
+      if (tray.inNewSessionView !== false) fail("inNewSessionView must start false");
       newChatMouse.clicked(null);
-      if (tray.newThreadDrawerOpen !== true || !hasVisibleText(tray, "Hide")) {
-        fail("First + New Chat click must open drawer and show Hide");
+      if (tray.inNewSessionView !== true || !hasVisibleText(tray, "New Session")) {
+        fail("First + New Session click must open New Session page");
+      }
+      var backMouse = findByObjectName(tray, "newSessionBackMouseArea");
+      if (!backMouse) fail("missing newSessionBackMouseArea");
+      backMouse.clicked(null);
+      if (tray.inNewSessionView !== false || !hasVisibleText(tray, "+ New Session")) {
+        fail("Back button must close New Session page and restore + New Session");
       }
       newChatMouse.clicked(null);
-      if (tray.newThreadDrawerOpen !== false || !hasVisibleText(tray, "+ New Session")) {
-        fail("Second click must close drawer and restore + New Session");
+      if (tray.inNewSessionView !== true) {
+        fail("Second + New Session click must reopen New Session page cleanly");
       }
-      newChatMouse.clicked(null);
-      if (tray.newThreadDrawerOpen !== true) {
-        fail("Third click must reopen drawer without broken QML binding");
-      }
-      newChatMouse.clicked(null);
-      if (tray.newThreadDrawerOpen !== false) {
-        fail("Fourth click must close drawer again");
+      backMouse.clicked(null);
+      if (tray.inNewSessionView !== false) {
+        fail("Second Back click must return to Sessions list");
       }
     }
 

@@ -52,3 +52,14 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.run_command("remove", id=entry["id"])["entries"], [])
         self.assertEqual(sentinel.read_text(), "original")
         self.assertTrue((self.home / "moved/favicon.png").exists())
+
+    def test_check_path_reports_availability_without_mutating_registry(self):
+        existing = self.run_command("list", checkPath=str(self.project))
+        self.assertEqual(existing["checkPath"], str(self.project))
+        self.assertTrue(existing["checkPathAvailable"])
+        self.assertEqual(existing["entries"], [])
+        missing_path = str(self.home / "does-not-exist") + "/"
+        missing = self.run_command("list", checkPath=missing_path)
+        self.assertEqual(missing["checkPath"], missing_path)
+        self.assertFalse(missing["checkPathAvailable"])
+        self.assertEqual(missing["entries"], [])

@@ -8,6 +8,10 @@ Item {
   property var entries: []
   property bool loaded: false
   property string error: ""
+  property string checkPath: ""
+  property string checkedPath: ""
+  property var checkedPathAvailable: null
+  property bool _pendingList: false
   readonly property bool busy: worker.running
   property string operation: ""
   signal selected(var entry)
@@ -15,12 +19,22 @@ Item {
   signal saved()
 
   function request(action, data) {
-    if (busy) return
+    if (busy) {
+      if (action === "list") _pendingList = true
+      return
+    }
     error = ""
     operation = action
-    if (action === "list") loaded = false
+    var payload = data || {}
+    if (action === "list") {
+      loaded = false
+      _pendingList = false
+      if (checkPath && !payload.checkPath) {
+        payload = Object.assign({}, payload, { checkPath: checkPath })
+      }
+    }
     worker.command = ["python3", decodeURIComponent(String(Qt.resolvedUrl("workspaces.py")).replace(/^file:\/\//, "")),
-                      action, JSON.stringify(data || {})]
+                      action, JSON.stringify(payload)]
     worker.running = true
   }
 
@@ -31,6 +45,7 @@ Item {
 
   Component.onCompleted: if (visible) request("list")
   onVisibleChanged: if (visible) request("list")
+  onCheckPathChanged: if (visible && checkPath && checkedPath !== checkPath) request("list")
 
   FolderDialog {
     id: picker
@@ -58,9 +73,17 @@ Item {
       }
       root.entries = result.entries
       root.loaded = true
+      if (typeof result.checkPath === "string") {
+        root.checkedPath = result.checkPath
+        root.checkedPathAvailable = Boolean(result.checkPathAvailable)
+      }
       if (root.operation === "add") root.selected(result.selected)
       if (root.operation === "preview") root.previewed(result.selected)
       if (root.operation === "save" || root.operation === "remove") root.saved()
+      if (root._pendingList) {
+        root._pendingList = false
+        Qt.callLater(function() { root.request("list") })
+      }
     }
   }
 }

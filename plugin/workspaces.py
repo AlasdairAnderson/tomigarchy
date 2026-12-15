@@ -71,8 +71,15 @@ def main(action, data):
             with tempfile.NamedTemporaryFile(mode="w", dir=config, delete=False) as tmp:
                 json.dump(entries, tmp)
             os.replace(tmp.name, registry)
-    return dict(entries=[describe(e) for e in entries],
-                selected=describe(selected) if selected else None)
+    result = dict(entries=[describe(e) for e in entries],
+                  selected=describe(selected) if selected else None)
+    check_path = data.get("checkPath") if isinstance(data, dict) else None
+    if isinstance(check_path, str) and check_path.strip():
+        raw_path = check_path.strip()
+        candidate = Path(raw_path)
+        result["checkPath"] = raw_path
+        result["checkPathAvailable"] = candidate.is_absolute() and candidate.is_dir()
+    return result
 
 
 if __name__ == "__main__":

@@ -954,3 +954,28 @@ function formatLaunchSummary(lastLaunch) {
   if (cfg.model) parts.push(cfg.model);
   return parts.join(" · ");
 }
+
+function normalizeNewSessionDraft(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  return {
+    prompt: typeof raw.prompt === "string" ? raw.prompt : "",
+    workspacePath: typeof raw.workspacePath === "string" ? raw.workspacePath.trim() : "",
+    workspaceName: typeof raw.workspaceName === "string" ? raw.workspaceName.trim() : "",
+    providerInstanceId: typeof raw.providerInstanceId === "string" ? raw.providerInstanceId.trim() : "",
+    model: typeof raw.model === "string" ? raw.model.trim() : "",
+    thinking: typeof raw.thinking === "string" ? raw.thinking.trim() : ""
+  };
+}
+
+function subjectIdFromStartResult(parsed) {
+  if (!parsed || typeof parsed !== "object") return "";
+  var res = parsed.result && typeof parsed.result === "object" ? parsed.result : parsed;
+  if (typeof res.subjectId === "string" && res.subjectId.trim() !== "") {
+    return res.subjectId.trim();
+  }
+  var k = res.subjectKey && typeof res.subjectKey === "object" ? res.subjectKey : null;
+  if (k && k.environmentId && k.kind && k.providerId && k.providerInstanceId && k.nativeId) {
+    return k.environmentId + ":" + k.kind + ":" + k.providerId + ":" + k.providerInstanceId + ":" + k.nativeId;
+  }
+  return "";
+}
