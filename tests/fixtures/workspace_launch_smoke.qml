@@ -43,7 +43,8 @@ Item {
       drawer.open = true
     }
     onSaved: {
-      drawer.visible = true
+      if (test.phase === "prefill") drawer.open = true
+      else drawer.visible = true
       test.phase = test.phase === "prefill" ? "checkPrefill" : "launch"
     }
   }
@@ -70,16 +71,23 @@ Item {
     repeat: true
     onTriggered: {
       var choices = test.find(drawer, "newChatWorkspaceChoices")
-      var choice = Array.from(choices.children).find(item => item.modelData && item.modelData.id)
+      var buttons = Array.from(choices.children)
+      var choice = buttons.find(item => item.modelData && item.modelData.id)
+      var ready = buttons.some(item => item.text === "Add Workspace" && item.enabled)
       var launch = test.find(drawer, "newChatLaunchButton")
+      var input = test.find(drawer, "newChatWorkspaceInput")
       if (test.phase === "select" && choice && choice.text === "original") {
-        drawer.visible = false
+        drawer.open = false
         test.phase = "prefill"
         settings.request("save", Object.assign({}, settings.entries[0], {path: test.home + "/intermediate", name: "intermediate"}))
       } else if (test.phase === "checkPrefill" && choice && choice.text === "intermediate") {
         drawer.controller.lastLaunchConfig = {cwd: test.home + "/original", model: "new-model"}
-        var input = test.find(drawer, "newChatWorkspaceInput")
         if (input.text !== test.home + "/intermediate") return test.fail("Same as last retained a stale folder")
+        drawer.open = false
+        drawer.open = true
+        test.phase = "reopened"
+      } else if (test.phase === "reopened" && choice && choice.text === "intermediate" && ready) {
+        if (input.text !== test.home + "/intermediate") return test.fail("Reopening restored the old folder")
         var prompt = test.find(drawer, "newChatPromptInput")
         for (var suffix of [" ", "\ufeff"]) {
           input.text = test.home + "/original" + suffix
@@ -102,7 +110,7 @@ Item {
         test.phase = "verifyEdit"
       } else if (test.phase === "verifyEdit") {
         if (test.launches.length || test.find(drawer, "newChatPromptInput").text !== "new edit") return test.fail("edited prompt was dispatched or lost")
-        if (Array.from(choices.children).some(item => item.text === "Add Workspace" && item.enabled)) {
+        if (ready) {
           launch.clicked()
           test.phase = "checkPath"
         }

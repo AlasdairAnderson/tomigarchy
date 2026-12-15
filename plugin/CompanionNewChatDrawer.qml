@@ -15,6 +15,7 @@ Rectangle {
   property bool open: false
 
   property string newChatMode: "same-as-last"
+  property string lastWorkspaceId: ""
   property string selectedWorkspaceId: ""
   property var pendingLaunch: null
   property string selectedLaunchInstanceId: ""
@@ -45,25 +46,30 @@ Rectangle {
   border.width: 1
   border.color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
 
-  // Either the saved list or the last launch can arrive first.
+  // Remember the last launch separately from edits to this draft. The old
+  // path no longer identifies the workspace after a folder change.
   function syncWorkspaceSelection() {
-    if (root.selectedWorkspaceId) {
-      var selected = workspaces.entries.find(entry => entry.id === root.selectedWorkspaceId)
-      if (selected) workspaceInput.text = selected.path
-    } else {
-      var match = workspaces.entries.find(entry => entry.path === workspaceInput.text)
-      if (match) root.selectedWorkspaceId = match.id
+    if (!root.lastWorkspaceId && root.lastWorkspacePath) {
+      var last = workspaces.entries.find(entry => entry.path === root.lastWorkspacePath)
+      if (last) root.lastWorkspaceId = last.id
     }
+    if (!root.selectedWorkspaceId && workspaceInput.text === root.lastWorkspacePath)
+      root.selectedWorkspaceId = root.lastWorkspaceId
+    var current = workspaces.entries.find(entry => entry.id === root.selectedWorkspaceId)
+    if (current) workspaceInput.text = current.path
   }
 
   function prefillWorkspace() {
     if (!workspaceInput || root._userEditedLaunchFields) return
     workspaceInput.text = root.lastWorkspacePath
-    root.selectedWorkspaceId = ""
+    root.selectedWorkspaceId = root.lastWorkspaceId
     root.syncWorkspaceSelection()
   }
 
-  onLastWorkspacePathChanged: prefillWorkspace()
+  onLastWorkspacePathChanged: {
+    root.lastWorkspaceId = ""
+    root.prefillWorkspace()
+  }
 
   function syncLaunchFieldsFromLast() {
     if (root._userEditedLaunchFields) return
@@ -124,10 +130,11 @@ Rectangle {
         root.newChatError = workspaces.error || "Loading workspaces…"
         return
       }
-      var saved = workspaces.entries.find(entry => entry.path === ws)
-      if (root.selectedWorkspaceId || saved) {
+      var workspaceId = root.selectedWorkspaceId || (!workspaceInput.text && root.lastWorkspaceId)
+          || workspaces.entries.find(entry => entry.path === ws)?.id
+      if (workspaceId) {
         // Read again even if the drawer stayed open while the folder moved.
-        root.pendingLaunch = {id: root.selectedWorkspaceId || saved.id, payload: payload}
+        root.pendingLaunch = {id: workspaceId, payload: payload}
         workspaces.request("list")
         return
       }
