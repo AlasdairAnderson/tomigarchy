@@ -114,7 +114,7 @@ function decodeStartRequest(req: Record<string, unknown>): Omit<StartThreadInput
   return {
     ...(mode !== undefined ? { mode } : {}),
     ...(resolvedCwd !== undefined ? { cwd: resolvedCwd } : {}),
-    ...(resolvedCwd && workspaceId ? { workspaceId } : {}),
+    ...(workspaceId && mode !== "blank" ? { workspaceId } : {}),
     prompt: String(req.prompt || ""),
     ...(req.title ? { title: String(req.title) } : {}),
     ...(providerId ? { providerId } : {}),
