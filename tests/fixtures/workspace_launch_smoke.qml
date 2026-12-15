@@ -88,6 +88,9 @@ Item {
         test.phase = "reopened"
       } else if (test.phase === "reopened" && choice && choice.text === "intermediate" && ready) {
         if (input.text !== test.home + "/intermediate") return test.fail("Reopening restored the old folder")
+        // A fresh drawer can receive an old cwd that never appeared in its list.
+        drawer.controller.lastLaunchConfig = {cwd: test.home + "/before-restart", workspaceId: settings.entries[0].id}
+        if (input.text !== test.home + "/intermediate") return test.fail("Lost persisted workspace identity")
         var prompt = test.find(drawer, "newChatPromptInput")
         for (var suffix of [" ", "\ufeff"]) {
           input.text = test.home + "/original" + suffix

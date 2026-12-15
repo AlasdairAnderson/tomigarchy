@@ -93,6 +93,7 @@ function decodeStartRequest(req: Record<string, unknown>): Omit<StartThreadInput
     throw new Error(cwdCheck.error);
   }
   const resolvedCwd = cwdCheck.cwd;
+  const workspaceId = readTrimmedString(req.workspaceId);
 
   const providerId = readTrimmedString(req.providerId);
   if (req.providerInstanceId !== undefined && req.providerInstanceId !== null) {
@@ -113,6 +114,7 @@ function decodeStartRequest(req: Record<string, unknown>): Omit<StartThreadInput
   return {
     ...(mode !== undefined ? { mode } : {}),
     ...(resolvedCwd !== undefined ? { cwd: resolvedCwd } : {}),
+    ...(resolvedCwd && workspaceId ? { workspaceId } : {}),
     prompt: String(req.prompt || ""),
     ...(req.title ? { title: String(req.title) } : {}),
     ...(providerId ? { providerId } : {}),

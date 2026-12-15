@@ -251,6 +251,7 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
     await companion.dispatch({
       type: "start",
       cwd: projectB,
+      workspaceId: "saved-beta",
       providerInstanceId: "codex:default",
       model: "custom-model Bearer super-secret-model-token-123",
       prompt: "Secret model check",
@@ -289,6 +290,7 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
     activeDisposers.push(() => restored.dispose());
     expect(restored.getLastLaunchConfig()).toMatchObject({
       cwd: projectB,
+      workspaceId: "saved-beta",
       projectTitle: "project-beta",
       providerId: "codex",
       providerInstanceId: "codex:default",

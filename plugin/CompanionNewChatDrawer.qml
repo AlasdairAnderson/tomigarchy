@@ -15,7 +15,7 @@ Rectangle {
   property bool open: false
 
   property string newChatMode: "same-as-last"
-  property string lastWorkspaceId: ""
+  property var legacyWorkspace: null
   property string selectedWorkspaceId: ""
   property var pendingLaunch: null
   property string selectedLaunchInstanceId: ""
@@ -27,6 +27,8 @@ Rectangle {
     ? root.controller.lastLaunchConfig
     : null
   readonly property string lastWorkspacePath: root.lastLaunchConfig?.cwd || ""
+  readonly property string lastWorkspaceId: root.lastLaunchConfig?.workspaceId
+    || (root.legacyWorkspace?.path === root.lastWorkspacePath ? root.legacyWorkspace.id : "")
   readonly property string lastLaunchSummary: Helpers.formatLaunchSummary(root.lastLaunchConfig)
 
   signal closeDrawerRequested()
@@ -51,7 +53,7 @@ Rectangle {
   function syncWorkspaceSelection() {
     if (!root.lastWorkspaceId && root.lastWorkspacePath) {
       var last = workspaces.entries.find(entry => entry.path === root.lastWorkspacePath)
-      if (last) root.lastWorkspaceId = last.id
+      if (last) root.legacyWorkspace = {path: last.path, id: last.id}
     }
     if (!root.selectedWorkspaceId && workspaceInput.text === root.lastWorkspacePath)
       root.selectedWorkspaceId = root.lastWorkspaceId
@@ -59,20 +61,23 @@ Rectangle {
     if (current) workspaceInput.text = current.path
   }
 
+  function workspaceEdited(id) {
+    root.pendingLaunch = null
+    root.selectedWorkspaceId = id
+    root._userEditedLaunchFields = true
+    root.newChatError = ""
+  }
+
   function prefillWorkspace() {
-    if (!workspaceInput || root._userEditedLaunchFields) return
+    if (!workspaceInput) return
     workspaceInput.text = root.lastWorkspacePath
     root.selectedWorkspaceId = root.lastWorkspaceId
     root.syncWorkspaceSelection()
   }
 
-  onLastWorkspacePathChanged: {
-    root.lastWorkspaceId = ""
-    root.prefillWorkspace()
-  }
-
   function syncLaunchFieldsFromLast() {
     if (root._userEditedLaunchFields) return
+    root.prefillWorkspace()
     var cfg = root.lastLaunchConfig
     if (modelInput) {
       modelInput.text = (cfg && cfg.model) ? cfg.model : ""
@@ -91,7 +96,6 @@ Rectangle {
     if (root.open) {
       root.newChatMode = "same-as-last"
       root._userEditedLaunchFields = false
-      root.prefillWorkspace()
       root.launchingNewChat = false
       root.newChatError = ""
       syncLaunchFieldsFromLast()
@@ -239,11 +243,8 @@ Rectangle {
         visible: workspaceInput.visible
         id: workspaces
         onSelected: entry => {
-          root.pendingLaunch = null
-          root.selectedWorkspaceId = entry.id
+          root.workspaceEdited(entry.id)
           workspaceInput.text = entry.path
-          root._userEditedLaunchFields = true
-          root.newChatError = ""
         }
         onVisibleChanged: if (!visible) root.pendingLaunch = null
         onEntriesChanged: root.syncWorkspaceSelection()
@@ -256,6 +257,7 @@ Rectangle {
             root.newChatError = "Workspace unavailable. Change folder in Settings."
             return
           }
+          pending.payload.workspaceId = current.id
           root.launch(pending.payload, current.path)
         }
         onErrorChanged: {
@@ -297,12 +299,7 @@ Rectangle {
         width: parent.width
         uiFont: root.uiFont
         placeholder: "Workspace directory (e.g. ~/projects/my-app)"
-        onTextEdited: {
-          root.pendingLaunch = null
-          root.selectedWorkspaceId = ""
-          root._userEditedLaunchFields = true
-          root.newChatError = ""
-        }
+        onTextEdited: root.workspaceEdited("")
         onSubmitted: root.submitNewChat()
       }
 

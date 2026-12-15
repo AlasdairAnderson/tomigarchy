@@ -524,6 +524,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     );
     // Identifiers are sent back to the engine. Display truncation changes their meaning.
     const providerInstanceId = readLaunchIdentifier(candidate.providerInstanceId);
+    const workspaceId = readLaunchIdentifier(candidate.workspaceId);
     const model = readLaunchIdentifier(candidate.model);
     const thinking = readLaunchIdentifier(candidate.thinking);
     const runtimeMode =
@@ -536,6 +537,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         : now().toISOString();
     return {
       ...(cwd ? { cwd } : {}),
+      ...(cwd && workspaceId ? { workspaceId } : {}),
       ...(thinking ? { thinking } : {}),
       ...(projectTitle !== undefined ? { projectTitle } : {}),
       providerId,
@@ -1557,6 +1559,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         const {
           providerInstanceId: _omittedInstanceId,
           cwd: _omittedCwd,
+          workspaceId: _omittedWorkspaceId,
           model: _omittedModel,
           runtimeMode: _omittedRuntimeMode,
           mode: _omittedMode,
@@ -1595,6 +1598,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         const workspaceRuntimeMode = effectiveCwd ? effectiveRuntimeMode : lastLaunchConfig?.runtimeMode;
         lastLaunchConfig = normalizeLastLaunchConfig({
           cwd,
+          workspaceId: command.cwd?.trim() && effectiveCwd ? command.workspaceId : lastLaunchConfig?.workspaceId,
           projectTitle: effectiveCwd
             ? returnedProjectTitle ?? (Path.basename(effectiveCwd) || "workspace")
             : lastLaunchConfig?.projectTitle,

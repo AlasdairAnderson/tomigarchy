@@ -931,6 +931,7 @@ function normalizeLastLaunchConfig(raw) {
   var model = typeof raw.model === "string" ? raw.model.trim() : "";
   return {
     cwd: cwd,
+    workspaceId: typeof raw.workspaceId === "string" ? raw.workspaceId : "",
     projectTitle: projectTitle,
     providerId: providerId,
     providerInstanceId: providerInstanceId,
