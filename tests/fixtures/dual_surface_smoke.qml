@@ -1192,6 +1192,13 @@ ShellRoot {
               console.error("SMOKE FAIL: Blank mode with empty prompt must keep drawer open and show inline error");
               harness.passed = false;
             }
+            var thinking = harness.findByObjectName(harness.issue56Tray, "newChatThinkingInput");
+            if (!thinking || !thinking.visible) {
+              console.error("SMOKE FAIL: Blank mode must allow a thinking level");
+              harness.passed = false;
+            } else {
+              thinking.text = "high";
+            }
             promptInputBlank.text = "Quick blank question";
             launchMouseBlank.clicked(null);
           }

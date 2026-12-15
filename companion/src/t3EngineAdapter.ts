@@ -16,6 +16,7 @@ import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
   type OrchestrationProjectShell,
+  type OrchestrationV2Command,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
   ProjectId,
@@ -54,7 +55,7 @@ import {
 } from "./companion.ts";
 import {
   resolveAndValidateWorkspaceDirectory,
-  resolveDefaultScratchWorkspaceDir,
+  resolveXdgPaths,
   resolveHomeDir,
   resolveXdgBaseDir,
 } from "./paths.ts";
@@ -65,15 +66,14 @@ import {
   type PendingApprovalDetails,
   extractThreadInspectionDetail,
   findLastItem,
+  isScratchChild,
   mapThreadShellToObservation,
   mapTurnItemsToHistoryEntries,
   resolveCheckpointDiffQuery,
   resolveThreadWorkspaceDir,
   unwrapTurnItem,
 } from "./t3Projection.ts";
-import {
-  createT3ProviderAdmin,
-} from "./t3ProviderAdmin.ts";
+import { createT3ProviderAdmin } from "./t3ProviderAdmin.ts";
 import {
   type Companion,
   CompanionCommandError,
@@ -228,6 +228,15 @@ async function mintWebSocketTicket(origin: string, bearerToken: string): Promise
   return payload.ticket;
 }
 
+async function requireScratchFolder(root: string, folder: string | null) {
+  if (isScratchChild(root, folder)) {
+    // A link to the shared root or another thread is not a private directory.
+    const entry = await NodeFS.lstat(folder).catch(() => undefined);
+    if (entry?.isDirectory()) return;
+  }
+  throw new CompanionCommandError("capability_unavailable", "Scratch session folder is unavailable.");
+}
+
 export async function startCompanionRuntime(
   options: StartCompanionRuntimeOptions = {},
 ): Promise<CompanionRuntime> {
@@ -244,8 +253,8 @@ export async function startCompanionRuntime(
   if (engineCfg.mode === "external-local") {
     origin = normalizeHttpOrigin(engineCfg.endpoint);
     const originHash = NodeCrypto.createHash("sha256").update(origin).digest("hex").slice(0, 16);
-    scratchWorkspaceDir = resolveDefaultScratchWorkspaceDir();
-    const stateDir = NodePath.dirname(scratchWorkspaceDir);
+    const { stateDir, scratchWorkspaceDir: defaultRoot } = resolveXdgPaths();
+    scratchWorkspaceDir = defaultRoot;
     stateFile = NodePath.join(stateDir, `companion-${originHash}.json`);
     if (!options.companionOptions?.stateFile && !options.companionOptions?.settingsFile) {
       const configHome = resolveXdgBaseDir(
@@ -331,7 +340,7 @@ export async function startCompanionRuntime(
     };
 
     stateFile = NodePath.join(serverConfig.stateDir, "companion.json");
-    scratchWorkspaceDir = resolveDefaultScratchWorkspaceDir({ stateDir: serverConfig.stateDir });
+    scratchWorkspaceDir = NodePath.join(serverConfig.baseDir, "scratch");
     settingsFile = NodePath.join(NodePath.dirname(serverConfig.settingsPath), "companion-settings.json");
     await NodeFS.rm(serverConfig.serverRuntimeStatePath, { force: true });
 
@@ -425,7 +434,24 @@ export async function startCompanionRuntime(
     throw error;
   }
 
+  // A linked data root may be registered under either the link or its target.
+  // Wait for the engine to choose before allowing any workspace actions.
+  const localRoot = mode === "managed-headless"
+    ? await NodeFS.realpath(scratchWorkspaceDir).catch((error: NodeJS.ErrnoException) =>
+        error.code === "ENOENT" ? scratchWorkspaceDir : undefined)
+    : undefined;
+  let rootKnown = localRoot === scratchWorkspaceDir;
   const projectsById = new Map<string, OrchestrationProjectShell>();
+  const scratchProjects = new Set<string>();
+  const isScratch = (id: string) => scratchProjects.has(id) ||
+    (rootKnown && projectsById.get(id)?.workspaceRoot === scratchWorkspaceDir);
+  const requireRoot = () => {
+    if (!rootKnown) {
+      throw new CompanionCommandError("capability_unavailable", "Waiting for the engine workspace configuration.");
+    }
+  };
+  const workspaceForThread = (thread: OrchestrationV2ThreadShell) =>
+    rootKnown ? resolveThreadWorkspaceDir(thread, projectsById, isScratch(thread.projectId)) : undefined;
   const projectIdByWorkspaceRoot = new Map<string, ProjectId>();
   const threadsById = new Map<string, OrchestrationV2ThreadShell>();
   const questionsByRequestId = new Map<string, ReadonlyArray<any>>();
@@ -471,7 +497,11 @@ export async function startCompanionRuntime(
 
   const providerAdmin = createT3ProviderAdmin({
     rpc: {
-      getServerConfig: () => Effect.runPromise(rpcClient["server.getConfig"]({})),
+      getServerConfig: async () => {
+        const config = await Effect.runPromise(rpcClient["server.getConfig"]({}));
+        updateScratchRoot(config.scratchWorkspaceRoot);
+        return config;
+      },
       updateSettings: (input) =>
         Effect.runPromise(rpcClient["server.updateSettings"](input as any)),
       refreshProviders: (input) =>
@@ -506,11 +536,43 @@ export async function startCompanionRuntime(
       environmentId,
       thread,
       projectsById,
+      isScratch: isScratch(thread.projectId),
       threadsById,
       questionsByRequestId,
       approvalDetailsByRequestId,
       providerIdByInstanceId: providerAdmin.providerIdByInstanceId,
     });
+
+  const publishThread = (thread: OrchestrationV2ThreadShell) => {
+    const subject = mapThread(thread);
+    if (!subject) return;
+    adapterSequence += 1;
+    companion.ingestSourceEvent({
+      sourceId: T3_ENGINE_SOURCE_ID,
+      epoch,
+      sequence: adapterSequence,
+      eventId: `engine-seq-${lastEngineSequence}-${adapterSequence}`,
+      kind: "subject.upsert",
+      subject,
+    });
+  };
+
+  const isVisibleThread = (thread: OrchestrationV2ThreadShell) =>
+    isListedThreadLineage(thread.lineage) || thread.lineage.relationshipToParent === "subagent";
+
+  function updateScratchRoot(root: string | undefined) {
+    if (!root) return;
+    if (rootKnown && root === scratchWorkspaceDir) return;
+    rootKnown = true;
+    const previous = scratchWorkspaceDir;
+    scratchWorkspaceDir = root;
+    // A late config snapshot can identify idle threads after the shell snapshot.
+    for (const thread of threadsById.values()) {
+      const workspace = projectsById.get(thread.projectId)?.workspaceRoot;
+      if (workspace !== previous && workspace !== root) continue;
+      if (isVisibleThread(thread)) publishThread(thread);
+    }
+  }
 
   const resolvePendingRuntimeRequestDetails = async (
     threadId: string,
@@ -565,20 +627,7 @@ export async function startCompanionRuntime(
           }
         }
 
-        if (updated) {
-          adapterSequence += 1;
-          const mapped = mapThread(thread);
-          if (mapped) {
-            companion.ingestSourceEvent({
-              sourceId: T3_ENGINE_SOURCE_ID,
-              epoch,
-              sequence: adapterSequence,
-              eventId: `request-details-${requestId}-${Date.now()}`,
-              kind: "subject.upsert",
-              subject: mapped,
-            });
-          }
-        }
+        if (updated) publishThread(thread);
       } catch {
         /* non-fatal fallback */
       } finally {
@@ -625,12 +674,7 @@ export async function startCompanionRuntime(
 
       const observations: SourceSubjectObservation[] = [];
       for (const thread of threadsById.values()) {
-        if (
-          !isListedThreadLineage(thread.lineage) &&
-          thread.lineage.relationshipToParent !== "subagent"
-        ) {
-          continue;
-        }
+        if (!isVisibleThread(thread)) continue;
         if (thread.pendingRuntimeRequest !== null) {
           resolvePendingRuntimeRequestDetails(
             thread.id,
@@ -733,18 +777,7 @@ export async function startCompanionRuntime(
           item.thread.pendingRuntimeRequest.kind,
         );
       }
-      const mapped = mapThread(item.thread);
-      if (!mapped) return;
-
-      adapterSequence += 1;
-      companion.ingestSourceEvent({
-        sourceId: T3_ENGINE_SOURCE_ID,
-        epoch,
-        sequence: adapterSequence,
-        eventId: `engine-seq-${item.sequence}-${adapterSequence}`,
-        kind: "subject.upsert",
-        subject: mapped,
-      });
+      publishThread(item.thread);
     }
   };
 
@@ -768,6 +801,9 @@ export async function startCompanionRuntime(
     rpcClient["subscribeServerConfig"]({}).pipe(
       Stream.runForEach((event) => Effect.sync(() => {
         if (disposed) return;
+        if (event.type === "snapshot" && event.config.scratchWorkspaceRoot) {
+          updateScratchRoot(event.config.scratchWorkspaceRoot);
+        }
         providerAdmin.applyServerConfigEvent(event as any);
       })),
       Effect.catchCause(() => Effect.sync(() => {
@@ -778,13 +814,20 @@ export async function startCompanionRuntime(
 
   const ensureProjectForCwd = async (
     cwd: string,
-    projectOptions?: { readonly title?: string },
   ): Promise<{ readonly projectId: ProjectId; readonly title: string }> => {
     const dirCheck = resolveAndValidateWorkspaceDirectory(cwd);
     if (!dirCheck.ok) {
       throw new CompanionCommandError("capability_unavailable", dirCheck.error);
     }
     const normalizedCwd = dirCheck.path;
+    const realCwd = await NodeFS.realpath(normalizedCwd);
+    const realRoot = await NodeFS.realpath(scratchWorkspaceDir).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (realCwd === realRoot || normalizedCwd === scratchWorkspaceDir) {
+      throw new CompanionCommandError("capability_unavailable", "Choose Blank to start a Scratch session.");
+    }
     for (const existing of projectsById.values()) {
       if (NodePath.resolve(existing.workspaceRoot) === normalizedCwd) {
         projectIdByWorkspaceRoot.set(normalizedCwd, existing.id);
@@ -792,7 +835,7 @@ export async function startCompanionRuntime(
       }
     }
     const defaultTitle = sanitizeDisplayLabel(
-      projectOptions?.title ?? (NodePath.basename(normalizedCwd) || "workspace"),
+      NodePath.basename(normalizedCwd) || "workspace",
       "workspace",
     );
     const cachedId = projectIdByWorkspaceRoot.get(normalizedCwd);
@@ -910,8 +953,34 @@ export async function startCompanionRuntime(
     );
   };
 
+  type DispatchMode = Extract<OrchestrationV2Command, { type: "message.dispatch" }>["dispatchMode"];
+  const userMessage = (text: string) => ({
+    messageId: MessageId.make(NodeCrypto.randomUUID()),
+    text,
+    attachments: [],
+  });
+  const dispatchMessage = (threadId: ThreadId, text: string, dispatchMode: DispatchMode) =>
+    Effect.runPromise(rpcClient["orchestration.dispatchCommand"]({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "server",
+      commandId: CommandId.make(NodeCrypto.randomUUID()),
+      threadId,
+      ...userMessage(text),
+      dispatchMode,
+    }));
+
+  const checkThreadFolder = async (thread: OrchestrationV2ThreadShell) => {
+    requireRoot();
+    if (isScratch(thread.projectId)) {
+      await requireScratchFolder(scratchWorkspaceDir, thread.worktreePath);
+    }
+  };
+
   const unregisterHandlers = companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
+    getScratchWorkspaceDir: () => rootKnown ? scratchWorkspaceDir : "",
     start: async (input) => {
+      requireRoot();
       const { resolvedInstanceId, instanceId, effectiveProviderId } =
         providerAdmin.resolveValidatedProviderTarget({
           providerId: input.providerId,
@@ -923,47 +992,53 @@ export async function startCompanionRuntime(
           `Unsupported provider "${effectiveProviderId}" for starting threads.`,
         );
       }
+      const selection = await providerAdmin.resolveLaunchModel(effectiveProviderId, resolvedInstanceId, input);
+      const modelSelection = { instanceId, ...selection };
       const isBlankMode = input.mode === "blank";
-      const { projectId, title: projectTitle } = await ensureProjectForCwd(
-        input.cwd,
-        isBlankMode ? { title: "Scratch" } : undefined,
-      );
+      const project: { projectId: ProjectId; title?: string } = isBlankMode
+        ? await Effect.runPromise(rpcClient["projects.ensureScratch"]({}))
+        : await ensureProjectForCwd(input.cwd ?? "");
+      const { projectId } = project;
+      if (isBlankMode) scratchProjects.add(projectId);
       const threadId = ThreadId.make(NodeCrypto.randomUUID());
-      const fallbackTitle = isBlankMode ? "Blank chat" : "New chat";
+      const fallbackTitle = isBlankMode ? "Blank session" : "New session";
       const explicitTitle =
         typeof input.title === "string" && input.title.trim().length > 0 ? input.title : undefined;
       const rawTitle =
         explicitTitle ?? (isBlankMode && input.prompt.trim().length > 0 ? input.prompt : undefined);
       const title = sanitizeDisplayLabel(rawTitle, fallbackTitle);
-      const model = providerAdmin.resolveModel({
-        providerId: effectiveProviderId,
-        instanceId: resolvedInstanceId,
-        ...(input.model !== undefined ? { requestedModel: input.model } : {}),
-      });
       const runtimeMode: RuntimeMode = input.runtimeMode ?? "approval-required";
 
       if (input.prompt.trim().length > 0) {
-        await Effect.runPromise(
+        const launch = await Effect.runPromise(
           rpcClient["orchestration.launchThread"]({
             commandId: CommandId.make(NodeCrypto.randomUUID()),
             creationSource: "server",
             threadId,
             projectId,
             title,
-            modelSelection: {
-              instanceId,
-              model,
-            },
+            modelSelection,
             runtimeMode,
             interactionMode: "default",
             workspaceStrategy: { type: "root" },
-            initialMessage: {
-              messageId: MessageId.make(NodeCrypto.randomUUID()),
-              text: input.prompt,
-              attachments: [],
-            },
+            // Scratch allocation can return a root-only thread. Never send a prompt until checked.
+            ...(isBlankMode ? {} : { initialMessage: userMessage(input.prompt) }),
           }),
         );
+        if (isBlankMode) {
+          try {
+            await requireScratchFolder(scratchWorkspaceDir, launch.projection.thread.worktreePath);
+            await dispatchMessage(launch.threadId, input.prompt, { type: "start_immediately" });
+          } catch (error) {
+            await Effect.runPromise(rpcClient["orchestration.dispatchCommand"]({
+              type: "thread.delete",
+              commandId: CommandId.make(NodeCrypto.randomUUID()),
+              threadId: launch.threadId,
+              onlyIfUnused: true,
+            })).catch(() => undefined);
+            throw error;
+          }
+        }
       } else {
         await Effect.runPromise(
           rpcClient["orchestration.dispatchCommand"]({
@@ -974,10 +1049,7 @@ export async function startCompanionRuntime(
             threadId,
             projectId,
             title,
-            modelSelection: {
-              instanceId,
-              model,
-            },
+            modelSelection,
             runtimeMode,
             interactionMode: "default",
             branch: null,
@@ -996,13 +1068,14 @@ export async function startCompanionRuntime(
           providerInstanceId: resolvedInstanceId,
           nativeId: threadId,
         },
-        model,
-        projectTitle,
+        model: selection.model,
+        ...(project.title ? { projectTitle: project.title } : {}),
       };
     },
 
     prompt: async (subjectKey, text, options) => {
       const thread = requireManagedThread(subjectKey);
+      await checkThreadFolder(thread);
       const dispatchMode =
         thread.activeRunId != null
           ? options?.deliveryMode === "queue"
@@ -1014,19 +1087,7 @@ export async function startCompanionRuntime(
         if (thread.settledOverride === "settled") {
           await dispatchUnsettle(subjectKey.nativeId);
         }
-        await Effect.runPromise(
-          rpcClient["orchestration.dispatchCommand"]({
-            type: "message.dispatch",
-            createdBy: "user",
-            creationSource: "server",
-            commandId: CommandId.make(NodeCrypto.randomUUID()),
-            threadId: ThreadId.make(subjectKey.nativeId),
-            messageId: MessageId.make(NodeCrypto.randomUUID()),
-            text,
-            attachments: [],
-            dispatchMode,
-          }),
-        );
+        await dispatchMessage(thread.id, text, dispatchMode);
       } catch (err: any) {
         throw new CompanionCommandError(
           "capability_unavailable",
@@ -1155,23 +1216,12 @@ export async function startCompanionRuntime(
 
     resume: async (input) => {
       const thread = requireManagedThread(input.subjectKey);
+      await checkThreadFolder(thread);
       try {
         if (thread.settledOverride === "settled") {
           await dispatchUnsettle(input.subjectKey.nativeId);
         }
-        await Effect.runPromise(
-          rpcClient["orchestration.dispatchCommand"]({
-            type: "message.dispatch",
-            createdBy: "user",
-            creationSource: "server",
-            commandId: CommandId.make(NodeCrypto.randomUUID()),
-            threadId: ThreadId.make(input.subjectKey.nativeId),
-            messageId: MessageId.make(NodeCrypto.randomUUID()),
-            text: input.prompt ?? "Continue",
-            attachments: [],
-            dispatchMode: { type: "start_immediately" },
-          }),
-        );
+        await dispatchMessage(thread.id, input.prompt ?? "Continue", { type: "start_immediately" });
       } catch (err: any) {
         throw new CompanionCommandError(
           "capability_unavailable",
@@ -1237,7 +1287,7 @@ export async function startCompanionRuntime(
         return (await response.json()) as T;
       };
 
-      const workspaceDir = resolveThreadWorkspaceDir(thread, projectsById);
+      const workspaceDir = workspaceForThread(thread);
 
       if (input.cursor) {
         const payload = await fetchHistoryJson<{
@@ -1293,7 +1343,7 @@ export async function startCompanionRuntime(
     getDetail: async (input) => {
       const thread = requireManagedThread(input.subjectKey);
       const subjectId = formatSubjectKey(input.subjectKey);
-      const workspaceDir = resolveThreadWorkspaceDir(thread, projectsById);
+      const workspaceDir = workspaceForThread(thread);
       const threadId = ThreadId.make(thread.id);
 
       let projection: any;
@@ -1396,11 +1446,13 @@ export async function startCompanionRuntime(
 
     resolveWorkspaceDir: async (subjectKey) => {
       const thread = requireManagedThread(subjectKey);
-      return resolveThreadWorkspaceDir(thread, projectsById);
+      await checkThreadFolder(thread);
+      return workspaceForThread(thread);
     },
 
     fork: async (input) => {
       const sourceThread = requireManagedThread(input.subjectKey);
+      await checkThreadFolder(sourceThread);
       const requestedInstance = input.providerInstanceId?.trim() || "";
       const requestedProvider = input.providerId?.trim() || "";
       let targetProviderId = input.subjectKey.providerId;

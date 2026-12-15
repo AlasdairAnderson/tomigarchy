@@ -38,6 +38,7 @@ import {
   type MutateProviderInstanceInput,
   type PromptDeliveryMode,
   type ProviderInstanceEnvironmentEntry,
+  type StartThreadInput,
   type StartThreadMode,
   type SubjectKey,
 } from "./types.ts";
@@ -77,16 +78,7 @@ export function resolveStartWorkspaceCwd(
   return { ok: true, cwd: dirCheck.path };
 }
 
-function decodeStartRequest(req: Record<string, unknown>): {
-  mode?: StartThreadMode;
-  cwd?: string;
-  prompt: string;
-  title?: string;
-  providerId?: string;
-  providerInstanceId?: string;
-  runtimeMode?: CompanionRuntimeMode;
-  model?: string;
-} {
+function decodeStartRequest(req: Record<string, unknown>): Omit<StartThreadInput, "environmentId"> {
   let mode: StartThreadMode | undefined;
   if (req.mode !== undefined && req.mode !== null && req.mode !== "") {
     const rawMode = readTrimmedString(req.mode);
@@ -127,6 +119,7 @@ function decodeStartRequest(req: Record<string, unknown>): {
     ...(providerInstanceId ? { providerInstanceId } : {}),
     ...(runtimeMode ? { runtimeMode } : {}),
     ...(model ? { model } : {}),
+    ...(req.thinking !== undefined ? { thinking: readTrimmedString(req.thinking) } : {}),
   };
 }
 
@@ -544,20 +537,7 @@ const DAEMON_COMMAND_HANDLERS: Readonly<Record<string, DaemonCommandHandler>> = 
   },
   start: (companion, req) =>
     wrapDispatch(() => {
-      const decoded = decodeStartRequest(req);
-      return companion.dispatch({
-        type: "start",
-        ...(decoded.mode !== undefined ? { mode: decoded.mode } : {}),
-        ...(decoded.providerId !== undefined ? { providerId: decoded.providerId } : {}),
-        ...(decoded.providerInstanceId !== undefined
-          ? { providerInstanceId: decoded.providerInstanceId }
-          : {}),
-        ...(decoded.cwd !== undefined ? { cwd: decoded.cwd } : {}),
-        prompt: decoded.prompt,
-        ...(decoded.title !== undefined ? { title: decoded.title } : {}),
-        ...(decoded.runtimeMode !== undefined ? { runtimeMode: decoded.runtimeMode } : {}),
-        ...(decoded.model !== undefined ? { model: decoded.model } : {}),
-      });
+      return companion.dispatch({ type: "start", ...decodeStartRequest(req) });
     }),
   prompt: (companion, req) =>
     wrapDispatch(() => {

@@ -15,7 +15,6 @@ export {
   sanitizeThreadArtifacts,
 } from "./launchers.ts";
 export {
-  ensureScratchWorkspaceDir,
   isValidDirectory,
   resolveAndValidateWorkspaceDirectory,
   resolveDefaultScratchWorkspaceDir,

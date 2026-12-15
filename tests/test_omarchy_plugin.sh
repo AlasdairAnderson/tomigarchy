@@ -545,7 +545,7 @@ if grep -q "COMPANION PLUGIN DUAL-SURFACE SMOKE PASS" "$TEST_DIR/log"; then
     cat "$TEST_DIR/cli_calls.log"
     exit 1
   fi
-  if ! grep -q "companion start --blank --prompt=Quick blank question" "$TEST_DIR/cli_calls.log"; then
+  if ! grep -q "companion start --blank --prompt=Quick blank question --instance=claude:work --model=claude-opus-5-5 --thinking=high" "$TEST_DIR/cli_calls.log"; then
     echo "=== Missing expected Blank start CLI invocation ==="
     cat "$TEST_DIR/cli_calls.log"
     exit 1

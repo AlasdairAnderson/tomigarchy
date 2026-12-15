@@ -1020,24 +1020,16 @@ QtObject {
 
     if (mode === "blank") {
       args.push("--blank")
-      if (prompt !== "") {
-        args.push("--prompt=" + prompt)
-      }
     } else {
-      if (mode === "same-as-last") {
-        args.push("--same-as-last")
-      }
+      if (mode === "same-as-last") args.push("--same-as-last")
       var workspace = opts.workspace ? String(opts.workspace).trim() : ""
-      var providerId = opts.providerId ? String(opts.providerId).trim() : ""
-      var providerInstanceId = opts.providerInstanceId ? String(opts.providerInstanceId).trim() : ""
-      var model = opts.model ? String(opts.model).trim() : ""
-
       if (workspace !== "") args.push("--workspace=" + workspace)
-      if (providerId !== "") args.push("--provider=" + providerId)
-      if (providerInstanceId !== "") args.push("--instance=" + providerInstanceId)
-      if (model !== "") args.push("--model=" + model)
-      if (prompt !== "") args.push("--prompt=" + prompt)
     }
+    if (prompt !== "") args.push("--prompt=" + prompt)
+    if (opts.providerId) args.push("--provider=" + String(opts.providerId).trim())
+    if (opts.providerInstanceId) args.push("--instance=" + String(opts.providerInstanceId).trim())
+    if (opts.model) args.push("--model=" + String(opts.model).trim())
+    if (typeof opts.thinking === "string") args.push("--thinking=" + opts.thinking.trim())
 
     var hasCallback = typeof onResult === "function"
     store.dispatchAction({
