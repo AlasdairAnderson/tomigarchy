@@ -73,7 +73,10 @@ Item {
       '  property bool soundEnabled: false\n' +
       '  property string activeTab: "chats"\n' +
       '  property string selectedSubjectId: ""\n' +
-      '  property bool newThreadDrawerOpen: false\n' +
+      '  property bool newSessionOpen: false\n' +
+      '  property var newSessionDraft: null\n' +
+      '  readonly property bool hasNewSessionDraft: newSessionDraft !== null\n' +
+      '  property string defaultProviderInstanceId: ""\n' +
       '  property string companionActivityHint: ""\n' +
       '  property string pendingFocusIntent: ""\n' +
       '  property string pendingFocusRequestId: ""\n' +
@@ -84,7 +87,10 @@ Item {
       '  function openSettingsTab() { detached = false; activeTab = "settings" }\n' +
       '  function selectSubject(id) { selectedSubjectId = id }\n' +
       '  function clearSelectedSubject() { selectedSubjectId = "" }\n' +
-      '  function setNewThreadDrawerOpen(open) { newThreadDrawerOpen = !!open }\n' +
+      '  function openNewSession() { newSessionOpen = true }\n' +
+      '  function closeNewSession() { newSessionOpen = false }\n' +
+      '  function saveNewSessionDraft(d) { newSessionDraft = d }\n' +
+      '  function discardNewSessionDraft() { newSessionDraft = null }\n' +
       '  function clearPendingFocus() { pendingFocusIntent = ""; pendingFocusRequestId = "" }\n' +
       '}',
       testRoot,
@@ -299,14 +305,17 @@ Item {
     if (chevron.text !== "▾") fail("Re-expanded chevron should be ▾");
 
     ctrl.activeTab = "chats";
-    ctrl.newThreadDrawerOpen = true;
+    ctrl.newSessionOpen = true;
+    var modelMouse = findByObjectName(tray, "newSessionModelMouseArea");
+    if (!modelMouse) fail("missing newSessionModelMouseArea");
+    modelMouse.clicked(null);
     for (var detached of [false, true]) {
       ctrl.detached = detached;
       if (findByObjectName(tray, "launchProviderChip_codex:off") ||
           !findByObjectName(tray, "launchProviderChip_ready-inst"))
         fail("New Session must show only enabled accounts on both surfaces");
     }
-    ctrl.newThreadDrawerOpen = false;
+    ctrl.newSessionOpen = false;
     findByObjectName(tray, "sessionFilterPopoverMouseArea").clicked(null);
     findByObjectName(tray, "sessionFilterAllMouseArea").clicked(null);
     for (var floating of [false, true]) {
@@ -316,9 +325,9 @@ Item {
       if (!hasVisibleText(findByObjectName(tray, "chatCard_active"), "Needs Attention") ||
           !hasVisibleText(findByObjectName(tray, "chatCard_failed"), "Failed"))
         fail("Enabled profile must retain session warnings");
-      var drawer = findByObjectName(tray, "newChatDrawer");
-      drawer.selectedLaunchInstanceId = "codex:work";
-      if (drawer.selectionDisabled) fail("Enabled selection incorrectly blocked");
+      var newSession = findByObjectName(tray, "newSessionView");
+      newSession.selectedInstanceId = "codex:work";
+      if (newSession.selectionDisabled) fail("Enabled selection incorrectly blocked");
       var menu = findByObjectName(tray, "chatsListActionMenu");
       menu.openForSubject(ctrl.snapshot.subjects[0], 0);
       menu.triggerLifecycle("fork");
@@ -330,7 +339,7 @@ Item {
           !hasVisibleText(findByObjectName(tray, "chatCard_failed"), "Idle") ||
           findByObjectName(tray, "chatCardAttentionSection_active").visible)
         fail("Disabled profile still warns on session cards, detached=" + floating);
-      if (!drawer.selectionDisabled || findByObjectName(tray, "launchProviderChip_codex:work"))
+      if (!newSession.selectionDisabled || findByObjectName(tray, "launchProviderChip_codex:work"))
         fail("Disabled selection must be blocked and removed");
       ctrl.snapshot = sessionSnapshot(ctrl.snapshot, true);
       checkForkTargets(menu, true, floating);

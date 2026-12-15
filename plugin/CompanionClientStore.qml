@@ -19,7 +19,19 @@ QtObject {
   property string activeTab: "chats"
   property string selectedChatId: ""
   readonly property string selectedSubjectId: store.selectedChatId
-  property bool newThreadDrawerOpen: false
+  property bool newSessionOpen: false
+  property var newSessionDraft: null
+  readonly property bool hasNewSessionDraft: store.newSessionDraft !== null
+  property bool newSessionDraftTouchedLocally: false
+  property string defaultProviderInstanceId: ""
+  readonly property string effectiveDefaultProviderInstanceId: {
+    var explicit = store.defaultProviderInstanceId.trim()
+    if (explicit !== "") return explicit
+    if (store.snapshot && store.snapshot.settings && typeof store.snapshot.settings.defaultProviderInstanceId === "string") {
+      return store.snapshot.settings.defaultProviderInstanceId.trim()
+    }
+    return ""
+  }
 
   // Strictly in-memory chat drafts, paginated history, inspection details, and New chat / historical state
   property var draftsBySubjectId: ({})
@@ -92,6 +104,9 @@ QtObject {
       var conf = Helpers.safeJsonParse(text(), {})
       var parsed = (conf && typeof conf === "object" && !Array.isArray(conf)) ? conf : ({})
       store.userSettings = parsed
+      if (!store.newSessionDraftTouchedLocally) {
+        store.newSessionDraft = Helpers.normalizeNewSessionDraft(parsed.newSessionDraft)
+      }
       store.settingsLoaded(parsed)
     }
   }
@@ -455,13 +470,23 @@ QtObject {
 
   function performSaveSettings() {
     settingsSaveDebounceTimer.stop()
-    if (!store.settingsPath || typeof store.buildSettingsUpdatesFn !== "function") {
+    if (!store.settingsPath) {
+      store._settingsSavedSeq = store._settingsSaveSeq
+      return
+    }
+    if (typeof store.buildSettingsUpdatesFn !== "function" && !store.newSessionDraftTouchedLocally) {
       store._settingsSavedSeq = store._settingsSaveSeq
       return
     }
     store._settingsSaveSeq += 1
     var saveSeq = store._settingsSaveSeq
-    var updates = store.buildSettingsUpdatesFn()
+    var updates = typeof store.buildSettingsUpdatesFn === "function"
+      ? store.buildSettingsUpdatesFn()
+      : ({})
+    if (store.newSessionDraftTouchedLocally) {
+      updates = Helpers.cloneObj(updates)
+      updates.newSessionDraft = store.newSessionDraft
+    }
     var merged = Helpers.mergeSettingsPayload(store.userSettings, updates, store.retiredSettingsKeys)
     store.userSettings = merged
     var updatesPayload = JSON.stringify(updates)
@@ -491,8 +516,34 @@ QtObject {
     store.autoAcknowledgeIfViewingSelectedChat()
   }
 
-  function setNewThreadDrawerOpen(open) {
-    store.newThreadDrawerOpen = !!open
+  function openNewSession() {
+    store.selectedChatId = ""
+    store.activeTab = "chats"
+    store.newSessionOpen = true
+    store.loadNewChatContext("")
+  }
+
+  function closeNewSession() {
+    store.newSessionOpen = false
+    if (store.newSessionDraftTouchedLocally && settingsSaveDebounceTimer.running) {
+      store.performSaveSettings()
+    }
+  }
+
+  function saveNewSessionDraft(draftObj, immediate) {
+    store.newSessionDraft = Helpers.normalizeNewSessionDraft(draftObj)
+    store.newSessionDraftTouchedLocally = true
+    if (immediate === true) {
+      store.performSaveSettings()
+    } else {
+      store.saveSettings()
+    }
+  }
+
+  function discardNewSessionDraft() {
+    store.newSessionDraft = null
+    store.newSessionDraftTouchedLocally = true
+    store.performSaveSettings()
   }
 
   function getDraft(subjectId) {
@@ -541,6 +592,9 @@ QtObject {
 
   function openChat(subjectId) {
     var id = subjectId ? String(subjectId) : ""
+    if (id !== "") {
+      store.newSessionOpen = false
+    }
     store.selectedChatId = id
     store.reloadSettings()
     if (id !== "") {
@@ -559,6 +613,9 @@ QtObject {
 
   function goBackToMenu() {
     store.selectedChatId = ""
+    if (store.newSessionOpen) {
+      store.closeNewSession()
+    }
   }
 
   function clearSelectedSubject() {
@@ -1029,11 +1086,11 @@ QtObject {
     if (prompt !== "") args.push("--prompt=" + prompt)
     if (opts.providerId) args.push("--provider=" + String(opts.providerId).trim())
     if (opts.providerInstanceId) args.push("--instance=" + String(opts.providerInstanceId).trim())
-    if (opts.model) args.push("--model=" + String(opts.model).trim())
+    if (typeof opts.model === "string") args.push("--model=" + opts.model.trim())
     if (typeof opts.thinking === "string") args.push("--thinking=" + opts.thinking.trim())
 
     var hasCallback = typeof onResult === "function"
-    store.dispatchAction({
+    var dispatched = store.dispatchAction({
       subjectId: "global",
       actionKey: "start",
       tag: "start",
@@ -1042,12 +1099,23 @@ QtObject {
       suppressErrorToast: hasCallback,
       fallbackError: "Could not start session",
       successToast: "Started new session",
-      onDone: function(ok, errMsg) {
+      onDone: function(ok, errMsg, parsed) {
+        var startedSubjectId = ""
+        if (ok) {
+          store.discardNewSessionDraft()
+          startedSubjectId = Helpers.subjectIdFromStartResult(parsed)
+          if (startedSubjectId !== "") {
+            store.selectSubject(startedSubjectId)
+          } else {
+            store.newSessionOpen = false
+          }
+        }
         if (hasCallback) {
-          onResult(ok, errMsg)
+          onResult(ok, errMsg, startedSubjectId)
         }
       }
     })
+    return dispatched
   }
 
   function generateAvatarPack(options, onResult) {
@@ -1134,6 +1202,9 @@ QtObject {
       function(parsed) {
         if (!parsed.context) return false
         store.lastLaunchConfig = Helpers.normalizeLastLaunchConfig(parsed.context.lastLaunch)
+        store.defaultProviderInstanceId = typeof parsed.context.defaultProviderInstanceId === "string"
+          ? parsed.context.defaultProviderInstanceId.trim()
+          : ""
         store.scratchWorkspaceDir = typeof parsed.context.scratchWorkspaceDir === "string"
           ? parsed.context.scratchWorkspaceDir
           : ""

@@ -456,8 +456,7 @@ export async function runCli(args: string[]): Promise<void> {
         } else if (arg.startsWith("--thinking=")) {
           thinking = arg.slice("--thinking=".length).trim();
         } else if (arg.startsWith("--model=")) {
-          const val = arg.slice("--model=".length).trim();
-          if (val) model = val;
+          model = arg.slice("--model=".length).trim();
         } else if (!prompt) {
           prompt = arg;
         }
@@ -480,7 +479,7 @@ export async function runCli(args: string[]): Promise<void> {
         ...(providerId ? { providerId } : {}),
         ...(providerInstanceId ? { providerInstanceId } : {}),
         ...(runtimeMode ? { runtimeMode } : {}),
-        ...(model ? { model } : {}),
+        ...(model !== undefined ? { model } : {}),
         ...(thinking !== undefined ? { thinking } : {}),
       });
       break;

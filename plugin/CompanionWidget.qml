@@ -110,8 +110,7 @@ Panel {
       root.openSurfaceOverlay()
     }
     onOpenNewChatRequested: {
-      root.goBackToMenu()
-      root.activeTab = "chats"
+      root.openNewSession()
       root.openSurfaceOverlay()
     }
     onCloseOverlayRequested: root.closeSurfaceOverlay()
@@ -122,7 +121,11 @@ Panel {
   property alias activeTab: clientStore.activeTab
   readonly property string selectedSubjectId: clientStore.selectedSubjectId
   property alias selectedChatId: clientStore.selectedChatId
-  property alias newThreadDrawerOpen: clientStore.newThreadDrawerOpen
+  property alias newSessionOpen: clientStore.newSessionOpen
+  property alias newSessionDraft: clientStore.newSessionDraft
+  readonly property bool hasNewSessionDraft: clientStore.hasNewSessionDraft
+  property alias defaultProviderInstanceId: clientStore.defaultProviderInstanceId
+  readonly property string effectiveDefaultProviderInstanceId: clientStore.effectiveDefaultProviderInstanceId
   property alias draftsBySubjectId: clientStore.draftsBySubjectId
   property alias historyBySubjectId: clientStore.historyBySubjectId
   property alias detailsByKey: clientStore.detailsByKey
@@ -386,8 +389,7 @@ Panel {
 
   function isInNewChatMenu() {
     if (root.activeTab !== "chats" || root.selectedChatId !== "") return false
-    var tray = root.activeTrayContent()
-    return Boolean(tray && tray.newThreadDrawerOpen)
+    return Boolean(root.newSessionOpen)
   }
 
   function clearPendingFocus() { notificationRouter.clearPendingFocus() }
@@ -497,7 +499,10 @@ Panel {
   function selectTab(tabName) { clientStore.selectTab(tabName) }
   function selectSubject(subjectId) { clientStore.selectSubject(subjectId) }
   function clearSelectedSubject() { clientStore.clearSelectedSubject() }
-  function setNewThreadDrawerOpen(open) { clientStore.setNewThreadDrawerOpen(open) }
+  function openNewSession() { clientStore.openNewSession() }
+  function closeNewSession() { clientStore.closeNewSession() }
+  function saveNewSessionDraft(draftObj, immediate) { clientStore.saveNewSessionDraft(draftObj, immediate) }
+  function discardNewSessionDraft() { clientStore.discardNewSessionDraft() }
   function saveSettings() { clientStore.saveSettings() }
   function performSaveSettings() { clientStore.performSaveSettings() }
 
@@ -516,9 +521,8 @@ Panel {
       Commons.IpcRegistry.call("tomigarchy.companion", "openNewChat", [])
       return
     }
-    root.activeTab = "chats"
-    root.clearSelectedSubject()
-    root.newThreadDrawerOpen = true
+    root.openNewSession()
+    root.requestCardFocus("new_chat", "")
     root.openSurfaceOverlay()
   }
 
@@ -656,7 +660,7 @@ Panel {
   function approveSubject(subjectId, requestId, turnId, decision, onResult) { clientStore.approveSubject(subjectId, requestId, turnId, decision, onResult) }
   function answerSubject(subjectId, requestId, turnId, answer, questionId, onResult) { clientStore.answerSubject(subjectId, requestId, turnId, answer, questionId, onResult) }
   function startThread(workspace, prompt) { clientStore.startThread(workspace, prompt) }
-  function startNewChat(options, onResult) { clientStore.startNewChat(options, onResult) }
+  function startNewChat(options, onResult) { return clientStore.startNewChat(options, onResult) }
   function generateAvatarPack(options, onResult) { clientStore.generateAvatarPack(options, onResult) }
   function loadNewChatContext(query) { clientStore.loadNewChatContext(query) }
   function searchHistoricalChats(query) { clientStore.searchHistoricalChats(query) }

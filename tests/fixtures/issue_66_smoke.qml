@@ -140,14 +140,14 @@ ShellRoot {
         fail("secondary CompanionWidget must not be primary notification owner");
       }
       pw.overlayOpen = false;
-      w.setNewThreadDrawerOpen(false);
+      w.closeNewSession();
       secondary.barButtonRef.triggerPress(Qt.RightButton);
       if (!secondary.contextMenuOpen) {
         fail("Right-clicking secondary bar button must open its Quick Context Menu");
       }
       clickAction(secondary.dockedQuickMenuRef, "ctxAction_newChat");
-      if (secondary.contextMenuOpen || !pw.overlayOpen || !w.newThreadDrawerOpen) {
-        fail("Secondary-monitor + New Chat while detached must open primary detached HUD directly to New Chat composer");
+      if (secondary.contextMenuOpen || !pw.overlayOpen || !w.newSessionOpen) {
+        fail("Secondary-monitor + New Session while detached must open primary detached HUD directly to New Session page");
       }
       secondary.destroy();
     }
@@ -179,10 +179,10 @@ ShellRoot {
     // 3. Re-open detached context menu and test + New Chat
     pw.handlePetClick(Qt.RightButton);
     if (!pw.contextMenuOpen) fail("Right-click must reopen detached Quick Context Menu");
-    w.setNewThreadDrawerOpen(false);
+    w.closeNewSession();
     clickAction(dMenu, "ctxAction_newChat");
-    if (pw.contextMenuOpen || !pw.overlayOpen || !w.newThreadDrawerOpen) {
-      fail("Clicking + New Chat in detached context menu must open detached HUD directly to New Chat composer");
+    if (pw.contextMenuOpen || !pw.overlayOpen || !w.newSessionOpen) {
+      fail("Clicking + New Session in detached context menu must open detached HUD directly to New Session page");
     }
 
     // 4. Test 4-quadrant smart anchoring across all 4 corners + center for BOTH HUD card and Quick Context Menu
@@ -320,7 +320,7 @@ ShellRoot {
 
     // + New Chat from Docked context menu
     clickAction(menu, "ctxAction_newChat");
-    if (w.contextMenuOpen || !w.opened || w.activeTab !== "chats" || !w.newThreadDrawerOpen) {
+    if (w.contextMenuOpen || !w.opened || w.activeTab !== "chats" || !w.newSessionOpen) {
       fail("Clicking + New Chat in docked context menu must open HUD to New Chat composer");
     }
 

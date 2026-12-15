@@ -110,7 +110,6 @@ function decodeStartRequest(req: Record<string, unknown>): Omit<StartThreadInput
     }
     runtimeMode = rawRuntimeMode;
   }
-  const model = readTrimmedString(req.model);
   return {
     ...(mode !== undefined ? { mode } : {}),
     ...(resolvedCwd !== undefined ? { cwd: resolvedCwd } : {}),
@@ -120,7 +119,7 @@ function decodeStartRequest(req: Record<string, unknown>): Omit<StartThreadInput
     ...(providerId ? { providerId } : {}),
     ...(providerInstanceId ? { providerInstanceId } : {}),
     ...(runtimeMode ? { runtimeMode } : {}),
-    ...(model ? { model } : {}),
+    ...(req.model !== undefined ? { model: readTrimmedString(req.model) } : {}),
     ...(req.thinking !== undefined ? { thinking: readTrimmedString(req.thinking) } : {}),
   };
 }

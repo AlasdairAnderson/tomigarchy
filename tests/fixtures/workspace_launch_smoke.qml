@@ -10,27 +10,40 @@ Item {
   property string providerError: ""
 
   function find(item, name) {
+    if (!item) return null
     if (item.objectName === name) return item
-    for (var child of item.children) {
-      var match = find(child, name)
-      if (match) return match
+    if (item.children) {
+      for (var child of item.children) {
+        var match = find(child, name)
+        if (match) return match
+      }
+    }
+    if (item.contentItem && item.contentItem !== item) {
+      var contentMatch = find(item.contentItem, name)
+      if (contentMatch) return contentMatch
     }
     return null
   }
 
   function fail(message) {
     console.error("SMOKE FAIL: " + message)
-    Qt.quit()
+    Qt.exit(1)
   }
 
-  CompanionNewChatDrawer {
-    id: drawer
+  CompanionNewSessionView {
+    id: view
     width: 360
+    height: 520
     controller: QtObject {
       property var lastLaunchConfig: null
+      property var newSessionDraft: null
+      function saveNewSessionDraft(d) { newSessionDraft = d }
+      function discardNewSessionDraft() { newSessionDraft = null }
       function startNewChat(payload, done) {
         test.launches.push(payload.workspace)
+        if (!test.providerError) newSessionDraft = null
         done(!test.providerError, test.providerError)
+        return true
       }
     }
   }
@@ -40,17 +53,17 @@ Item {
     visible: false
     onErrorChanged: if (error) test.fail(error)
     onSelected: entry => {
-      drawer.controller.lastLaunchConfig = {cwd: entry.path}
-      drawer.open = true
+      view.controller.lastLaunchConfig = {cwd: entry.path, workspaceId: entry.id}
+      view.open = true
     }
     onSaved: {
       if (test.phase === "repair") {
         test.phase = "recovered"
-        drawer.visible = true
+        view.open = true
         return
       }
-      if (test.phase === "prefill") drawer.open = true
-      else drawer.visible = true
+      if (test.phase === "prefill") view.open = true
+      else view.open = true
       test.phase = test.phase === "prefill" ? "checkPrefill" : "launch"
     }
   }
@@ -65,8 +78,8 @@ Item {
     id: move
     command: ["mv", test.home + "/replacement", test.home + "/moved"]
     onExited: {
-      test.find(drawer, "newChatPromptInput").text = "keep this draft"
-      test.find(drawer, "newChatPromptInput").triggerSubmit()
+      test.find(view, "newChatPromptInput").text = "keep this draft"
+      view.submitNewSession()
       test.phase = "checkEnter"
     }
   }
@@ -76,51 +89,37 @@ Item {
     running: true
     repeat: true
     onTriggered: {
-      var choices = test.find(drawer, "newChatWorkspaceChoices")
-      var buttons = Array.from(choices.children)
-      var choice = buttons.find(item => item.modelData && item.modelData.id)
-      var ready = buttons.some(item => item.text === "Add Workspace" && item.enabled)
-      var launch = test.find(drawer, "newChatLaunchButton")
-      var input = test.find(drawer, "newChatWorkspaceInput")
-      if (test.phase === "select" && choice && choice.text === "original") {
-        drawer.open = false
+      var wsLabel = test.find(view, "newSessionWorkspaceLabel")
+      var launchMouse = test.find(view, "newChatLaunchMouseArea")
+      var prompt = test.find(view, "newChatPromptInput")
+      if (test.phase === "select" && !view.workspaceCheckPending && wsLabel && wsLabel.text === "original") {
+        view.open = false
         test.phase = "prefill"
         settings.request("save", Object.assign({}, settings.entries[0], {path: test.home + "/intermediate", name: "intermediate"}))
-      } else if (test.phase === "checkPrefill" && choice && choice.text === "intermediate") {
-        drawer.controller.lastLaunchConfig = {cwd: test.home + "/original", model: "new-model"}
-        if (input.text !== test.home + "/intermediate") return test.fail("Same as last retained a stale folder")
-        drawer.open = false
-        drawer.open = true
+      } else if (test.phase === "checkPrefill" && !view.workspaceCheckPending && wsLabel && wsLabel.text === "intermediate") {
+        view.controller.lastLaunchConfig = {cwd: test.home + "/original", workspaceId: settings.entries[0].id, model: "new-model"}
+        if (view.workspacePath !== test.home + "/intermediate") return test.fail("Prefill retained a stale folder: " + view.workspacePath)
+        view.open = false
+        view.open = true
         test.phase = "reopened"
-      } else if (test.phase === "reopened" && choice && choice.text === "intermediate" && ready) {
-        if (input.text !== test.home + "/intermediate") return test.fail("Reopening restored the old folder")
-        // A fresh drawer can receive an old cwd that never appeared in its list.
-        drawer.controller.lastLaunchConfig = {cwd: test.home + "/before-restart", workspaceId: settings.entries[0].id}
-        if (input.text !== test.home + "/intermediate") return test.fail("Lost persisted workspace identity")
-        var prompt = test.find(drawer, "newChatPromptInput")
-        for (var suffix of [" ", "\ufeff"]) {
-          input.text = test.home + "/original" + suffix
-          input.textEdited()
-          prompt.text = "keep this draft"
-          launch.clicked()
-          if (test.launches.length || !drawer.newChatError.includes("whitespace") || prompt.text !== "keep this draft")
-            return test.fail("Accepted a trimmed path or lost the draft")
-        }
-        prompt.clear()
-        choice.clicked()
-        drawer.visible = false
+      } else if (test.phase === "reopened" && !view.workspaceCheckPending && wsLabel && wsLabel.text === "intermediate") {
+        if (view.workspacePath !== test.home + "/intermediate") return test.fail("Reopening restored the old folder")
+        // A fresh view can receive an old cwd that never appeared in its list.
+        view.controller.lastLaunchConfig = {cwd: test.home + "/before-restart", workspaceId: settings.entries[0].id}
+        if (view.workspacePath !== test.home + "/intermediate") return test.fail("Lost persisted workspace identity")
+        view.selectWorkspace(settings.entries[0].path, settings.entries[0].name, settings.entries[0].id)
+        view.open = false
         test.phase = "saving"
         settings.request("save", Object.assign({}, settings.entries[0], {path: test.home + "/replacement", name: "updated"}))
-      } else if (test.phase === "launch" && choice && choice.text === "updated") {
-        launch.clicked()
-        var draft = test.find(drawer, "newChatPromptInput")
-        draft.text = "new edit"
-        draft.textEdited()
+      } else if (test.phase === "launch" && !view.workspaceCheckPending && wsLabel && wsLabel.text === "updated") {
+        prompt.text = "initial prompt"
+        launchMouse.clicked(null)
+        prompt.text = "new edit"
         test.phase = "verifyEdit"
       } else if (test.phase === "verifyEdit") {
-        if (test.launches.length || test.find(drawer, "newChatPromptInput").text !== "new edit") return test.fail("edited prompt was dispatched or lost")
-        if (ready) {
-          launch.clicked()
+        if (test.launches.length || prompt.text !== "new edit") return test.fail("edited prompt was dispatched or lost")
+        if (!view.workspaceCheckPending && view.canLaunch) {
+          launchMouse.clicked(null)
           test.phase = "checkPath"
         }
       } else if (test.phase === "checkPath" && test.launches.length) {
@@ -128,37 +127,37 @@ Item {
         test.phase = "moving"
         move.running = true
       } else if (test.phase === "checkEnter" || test.phase === "checkButton") {
-        if (test.launches.length !== 1) return test.fail("Submitted missing folder")
-        if (!drawer.newChatError) return
-        if (!drawer.newChatError.includes("unavailable")) return test.fail(drawer.newChatError)
-        if (test.find(drawer, "newChatPromptInput").text !== "keep this draft") return test.fail("Lost draft")
+        if (test.launches.length !== 1) return test.fail("Submitted missing folder (launches=" + JSON.stringify(test.launches) + ", wsMissing=" + view.workspaceMissing + ", wsPath=" + view.workspacePath + ")")
+        if (!view.blockingReason) return
+        if (!view.blockingReason.includes("missing")) return test.fail("Unexpected blocking reason: " + view.blockingReason)
+        if (prompt.text !== "keep this draft") return test.fail("Lost draft")
         if (test.phase === "checkEnter") {
           test.phase = "checkButton"
-          launch.clicked()
+          launchMouse.clicked(null)
           return
         }
-        test.providerError = drawer.newChatError
-        drawer.visible = false
+        test.providerError = view.blockingReason
+        view.open = false
         test.phase = "repair"
         settings.request("save", Object.assign({}, settings.entries[0], {path: test.home + "/moved"}))
-      } else if (test.phase === "recovered" && input.text === test.home + "/moved" && ready) {
-        if (drawer.newChatError || test.find(drawer, "newChatPromptInput").text !== "keep this draft")
+      } else if (test.phase === "recovered" && !view.workspaceCheckPending && view.workspacePath === test.home + "/moved") {
+        if (view.blockingReason || view.launchError || prompt.text !== "keep this draft")
           return test.fail("Repaired workspace retained an error or lost the prompt")
-        launch.clicked()
+        launchMouse.clicked(null)
         test.phase = "retry"
       } else if (test.phase === "retry" && test.launches.length === 2) {
         if (test.launches[1] !== test.home + "/moved") return test.fail("Retry used old path")
         // A provider can return the same text as the earlier local warning.
-        drawer.syncWorkspaceSelection()
-        if (drawer.newChatError !== test.providerError) return test.fail("Refresh cleared a provider error")
+        view.syncWorkspaceSelection()
+        if (view.launchError !== test.providerError) return test.fail("Refresh cleared a provider error")
         test.providerError = ""
         test.phase = "finalRetry"
-        launch.clicked()
+        launchMouse.clicked(null)
       } else if (test.phase === "finalRetry" && test.launches.length === 3) {
-        if (drawer.newChatError || test.launches[2] !== test.home + "/moved")
+        if (view.launchError || test.launches[2] !== test.home + "/moved")
           return test.fail("Retry did not clear the provider error and launch in the repaired folder")
         console.log("COMPANION PLUGIN DUAL-SURFACE SMOKE PASS (workspace launch)")
-        Qt.quit()
+        Qt.exit(0)
       }
     }
   }

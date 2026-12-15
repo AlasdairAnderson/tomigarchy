@@ -8,14 +8,15 @@ import "ProviderHelpers.js" as ProviderHelpers
 
 Item {
   id: root
-  readonly property bool pickerOpen: newThreadDrawer.pickerOpen
+  readonly property bool pickerOpen: detailView.pickerOpen
 
   property var controller: null
   property var snapshot: null
   property bool detached: false
   property string uiFont: Commons.Style.font.family
   property string selectedSubjectId: ""
-  readonly property bool newThreadDrawerOpen: Boolean(root.controller && root.controller.newThreadDrawerOpen)
+  readonly property bool inNewSessionView: Boolean(root.controller && root.controller.newSessionOpen)
+  readonly property bool hasNewSessionDraft: Boolean(root.controller && root.controller.hasNewSessionDraft)
   property real conversationHeight: Commons.Style.space(500)
 
   // Issue #67 / #126: Search, filter & grouping state
@@ -24,9 +25,21 @@ Item {
   property string searchQuery: ""
   property string groupMode: "priority" // "priority" | "workspace"
 
-  function setNewThreadDrawerOpen(open) {
-    if (root.controller && typeof root.controller.setNewThreadDrawerOpen === "function") {
-      root.controller.setNewThreadDrawerOpen(!!open)
+  function openNewSession() {
+    if (root.controller && typeof root.controller.openNewSession === "function") {
+      root.controller.openNewSession()
+    }
+  }
+
+  function closeNewSession() {
+    if (root.controller && typeof root.controller.closeNewSession === "function") {
+      root.controller.closeNewSession()
+    }
+  }
+
+  function discardNewSessionDraft() {
+    if (root.controller && typeof root.controller.discardNewSessionDraft === "function") {
+      root.controller.discardNewSessionDraft()
     }
   }
 
@@ -39,6 +52,7 @@ Item {
   readonly property var selectedSubject: Helpers.findSubjectById(root.subjectsList, root.selectedSubjectId)
     || Helpers.findSubjectById(root.snapshot && Array.isArray(root.snapshot.subjects) ? root.snapshot.subjects : [], root.selectedSubjectId)
   readonly property bool inConversationView: root.selectedSubjectId !== ""
+  readonly property bool inDetailOrDraftView: root.inConversationView || root.inNewSessionView
   readonly property var providersList: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers
     ? root.snapshot.engine.providers
     : []
@@ -47,7 +61,7 @@ Item {
   readonly property bool engineConnected: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
   readonly property bool chatMenuOpen: chatActionMenu.open
   readonly property string detailLastFocusedControl: detailView.lastFocusedControl
-  readonly property bool newChatInputFocused: newThreadDrawer.primaryInputFocused
+  readonly property bool newChatInputFocused: detailView.newSessionInputFocused
 
   function focusActiveChatResponse(preferredRequestId) {
     if (!root.inConversationView) return ""
@@ -55,8 +69,9 @@ Item {
   }
 
   function openAndFocusNewChat() {
-    root.setNewThreadDrawerOpen(true)
-    return newThreadDrawer.focusPrimaryInput()
+    root.filterPopoverOpen = false
+    root.openNewSession()
+    return detailView.focusNewSessionInput()
   }
 
   signal openSettingsRequested()
@@ -113,7 +128,7 @@ Item {
   }
 
   function handleListKey(key, modifiers) {
-    if (root.inConversationView) return false
+    if (root.inDetailOrDraftView) return false
     if (key === Qt.Key_Escape && chatActionMenu.open) {
       chatActionMenu.closeMenu()
       return true
@@ -122,7 +137,7 @@ Item {
       root.filterPopoverOpen = false
       return true
     }
-    if (root.newThreadDrawerOpen || chatSearchInput.inputActiveFocus) {
+    if (chatSearchInput.inputActiveFocus) {
       return false
     }
     var hasCtrlOrAlt = (modifiers & (Qt.ControlModifier | Qt.AltModifier)) !== 0
@@ -133,7 +148,7 @@ Item {
     return false
   }
 
-  implicitHeight: root.inConversationView
+  implicitHeight: root.inDetailOrDraftView
     ? root.conversationHeight
     : Math.max(
         listCol.implicitHeight,
@@ -142,19 +157,27 @@ Item {
       )
 
   // =========================================================================
-  // Single-Chat Conversation View (Drill-Down on Docked & Detached)
+  // Session Detail & New Session Draft View (Docked & Detached)
   // =========================================================================
   CompanionChatDetailView {
     id: detailView
-    visible: root.inConversationView
+    visible: root.inDetailOrDraftView
     width: parent.width
     height: root.conversationHeight
     controller: root.controller
     subject: root.selectedSubject
     subjectId: root.selectedSubjectId
+    draftMode: root.inNewSessionView && !root.inConversationView
+    providersList: root.providersList
     detached: root.detached
     uiFont: root.uiFont
-    onBackRequested: root.clearSelectedSubjectRequested()
+    onBackRequested: {
+      if (root.inNewSessionView && !root.inConversationView) {
+        root.closeNewSession()
+      } else {
+        root.clearSelectedSubjectRequested()
+      }
+    }
     onCloseRequested: root.closeRequested()
   }
 
@@ -163,7 +186,7 @@ Item {
   // =========================================================================
   Column {
     id: listCol
-    visible: !root.inConversationView
+    visible: !root.inDetailOrDraftView
     width: parent.width
     spacing: Commons.Style.space(8)
 
@@ -291,32 +314,89 @@ Item {
           objectName: "newChatButton"
           mouseAreaObjectName: "newChatMouseArea"
           anchors.verticalCenter: parent.verticalCenter
-          text: root.newThreadDrawerOpen ? "Hide" : "+ New Session"
+          text: "+ New Session"
           variant: "subtle"
-          active: root.newThreadDrawerOpen
+          active: false
           compact: true
           buttonHeight: Commons.Style.space(22)
           horizontalPadding: Commons.Style.space(12)
           buttonRadius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
           width: Math.min(parent.width, implicitWidth)
           uiFont: root.uiFont
-          onClicked: {
-            root.filterPopoverOpen = false
-            root.setNewThreadDrawerOpen(!root.newThreadDrawerOpen)
-          }
+          onClicked: root.openAndFocusNewChat()
         }
       }
     }
 
-    // ---------------------------------- + New Session Composer Drawer
-    CompanionNewChatDrawer {
-      id: newThreadDrawer
+    // ---------------------------------- Saved New Session Draft Banner (Issue #128)
+    Rectangle {
+      id: resumeDraftBanner
+      objectName: "resumeDraftBanner"
+      visible: root.hasNewSessionDraft
       width: parent.width
-      controller: root.controller
-      providersList: root.providersList
-      uiFont: root.uiFont
-      open: root.newThreadDrawerOpen
-      onCloseDrawerRequested: root.setNewThreadDrawerOpen(false)
+      implicitHeight: visible ? (draftBannerRow.implicitHeight + Commons.Style.space(12)) : 0
+      radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(6)
+      color: Commons.Util.alpha(Commons.Color.accent, 0.08)
+      border.width: 1
+      border.color: Commons.Util.alpha(Commons.Color.accent, 0.35)
+
+      Row {
+        id: draftBannerRow
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.leftMargin: Commons.Style.space(8)
+        anchors.rightMargin: Commons.Style.space(8)
+        spacing: Commons.Style.space(6)
+
+        Text {
+          objectName: "resumeDraftLabel"
+          anchors.verticalCenter: parent.verticalCenter
+          width: Math.max(
+            Commons.Style.space(40),
+            draftBannerRow.width - resumeDraftBtn.width - discardDraftBtn.width - (draftBannerRow.spacing * 2)
+          )
+          text: {
+            var d = root.controller && root.controller.newSessionDraft ? root.controller.newSessionDraft : null
+            var snippet = d && typeof d.prompt === "string" ? d.prompt.replace(/\s+/g, " ").trim() : ""
+            return snippet !== "" ? ("Draft: " + snippet) : "Unfinished draft"
+          }
+          color: Commons.Color.foreground
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.caption
+          elide: Text.ElideRight
+        }
+
+        CompanionButton {
+          id: resumeDraftBtn
+          objectName: "resumeDraftButton"
+          mouseAreaObjectName: "resumeDraftMouseArea"
+          anchors.verticalCenter: parent.verticalCenter
+          text: "Resume draft"
+          variant: "accent"
+          compact: true
+          buttonHeight: Commons.Style.space(22)
+          horizontalPadding: Commons.Style.space(8)
+          buttonRadius: Commons.Style.space(4)
+          uiFont: root.uiFont
+          onClicked: root.openAndFocusNewChat()
+        }
+
+        CompanionButton {
+          id: discardDraftBtn
+          objectName: "discardDraftButton"
+          mouseAreaObjectName: "discardDraftMouseArea"
+          anchors.verticalCenter: parent.verticalCenter
+          text: "Discard"
+          variant: "subtle"
+          compact: true
+          buttonHeight: Commons.Style.space(22)
+          horizontalPadding: Commons.Style.space(8)
+          buttonRadius: Commons.Style.space(4)
+          uiFont: root.uiFont
+          onClicked: root.discardNewSessionDraft()
+        }
+      }
     }
 
     // ---------------------------------- Row 2: Search Bar + Filter Popover Trigger
@@ -697,7 +777,7 @@ Item {
   // =========================================================================
   Item {
     id: filterPopoverOverlay
-    visible: root.filterPopoverOpen && !root.inConversationView
+    visible: root.filterPopoverOpen && !root.inDetailOrDraftView
     anchors.fill: parent
     z: 45
 
