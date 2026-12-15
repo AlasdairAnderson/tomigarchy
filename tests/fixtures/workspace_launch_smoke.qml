@@ -70,6 +70,14 @@ Item {
       var choice = Array.from(choices.children).find(item => item.text === "original" || item.text === "updated")
       var launch = test.find(drawer, "newChatLaunchButton")
       if (test.phase === "select" && choice && choice.text === "original") {
+        var input = test.find(drawer, "newChatWorkspaceInput")
+        var prompt = test.find(drawer, "newChatPromptInput")
+        input.text = test.home + "/original "
+        prompt.text = "keep this draft"
+        launch.clicked()
+        if (test.launches.length || !drawer.newChatError.includes("whitespace") || prompt.text !== "keep this draft")
+          return test.fail("Accepted a trimmed path or lost the draft")
+        prompt.clear()
         choice.clicked()
         drawer.visible = false
         test.phase = "saving"
