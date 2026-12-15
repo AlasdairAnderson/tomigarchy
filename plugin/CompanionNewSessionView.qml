@@ -15,9 +15,12 @@ FocusScope {
   property string uiFont: Commons.Style.font.family
 
   // Draft & form state
+  readonly property bool pickerOpen: workspaces.pickerOpen
   property string promptText: ""
+  property string workspaceId: ""
   property string workspacePath: ""
   property string workspaceName: ""
+  property var pendingLaunch: null
   property string selectedInstanceId: ""
   property string selectedModel: ""
   property string selectedThinking: ""
@@ -76,8 +79,15 @@ FocusScope {
   readonly property bool noEnabledAccounts: Array.isArray(root.providersList) && root.providersList.length > 0 && root.enabledProviders.length === 0
 
   readonly property var matchedWorkspaceEntry: {
+    if (!Array.isArray(workspaces.entries)) return null
+    var id = root.workspaceId.trim()
+    if (id) {
+      for (var j = 0; j < workspaces.entries.length; j++) {
+        if (workspaces.entries[j] && workspaces.entries[j].id === id) return workspaces.entries[j]
+      }
+    }
     var p = root.workspacePath.trim()
-    if (!p || !Array.isArray(workspaces.entries)) return null
+    if (!p) return null
     for (var i = 0; i < workspaces.entries.length; i++) {
       if (workspaces.entries[i] && workspaces.entries[i].path === p) return workspaces.entries[i]
     }
@@ -152,7 +162,7 @@ FocusScope {
     if (root.matchedWorkspaceEntry) return false
     return workspaces.checkedPath !== p
   }
-  readonly property bool canLaunch: !root.launching && root.hasPromptText && root.blockingReason === "" && !root.workspaceCheckPending
+  readonly property bool canLaunch: !root.launching && root.pendingLaunch === null && root.hasPromptText && root.blockingReason === "" && !root.workspaceCheckPending
   readonly property bool primaryInputFocused: Boolean(promptEdit && (promptEdit.activeFocus || promptEdit.focus))
 
   function focusPrimaryInput() {
@@ -181,21 +191,61 @@ FocusScope {
     }
   }
 
+  function findWorkspaceEntry(id, path) {
+    if (!Array.isArray(workspaces.entries)) return null
+    var cleanId = String(id || "").trim()
+    if (cleanId) {
+      for (var j = 0; j < workspaces.entries.length; j++) {
+        if (workspaces.entries[j] && workspaces.entries[j].id === cleanId) return workspaces.entries[j]
+      }
+    }
+    var cleanPath = String(path || "").trim()
+    if (!cleanPath) return null
+    for (var i = 0; i < workspaces.entries.length; i++) {
+      if (workspaces.entries[i] && workspaces.entries[i].path === cleanPath) return workspaces.entries[i]
+    }
+    return null
+  }
+
+  function isCurrentWorkspaceAvailable() {
+    var p = root.workspacePath.trim()
+    if (!p) return true
+    var entry = root.findWorkspaceEntry(root.workspaceId, p)
+    if (entry) return Boolean(entry.available)
+    if (workspaces.checkedPath === p && workspaces.checkedPathAvailable !== null) {
+      return Boolean(workspaces.checkedPathAvailable)
+    }
+    return false
+  }
+
+  function syncWorkspaceSelection() {
+    var entry = root.findWorkspaceEntry(root.workspaceId, root.workspacePath)
+    if (entry) {
+      root.workspaceId = entry.id || ""
+      root.workspacePath = entry.path || ""
+      root.workspaceName = entry.name || ""
+    }
+  }
+
   function _applyDraft(draft) {
     if (!draft) return
     root._userTouched = true
+    root.pendingLaunch = null
+    root.workspaceId = draft.workspaceId || ""
     root.workspacePath = draft.workspacePath || ""
     root.workspaceName = draft.workspaceName || ""
     root.selectedInstanceId = draft.providerInstanceId || ""
     root.selectedModel = draft.model || ""
     root.selectedThinking = draft.thinking || ""
     root._setPromptInternal(draft.prompt || "")
+    root.syncWorkspaceSelection()
   }
 
   function persistDraft(immediate) {
     if (!root.controller || typeof root.controller.saveNewSessionDraft !== "function") return
     root.controller.saveNewSessionDraft({
       prompt: root.promptText,
+      workspaceId: root.workspaceId.trim(),
       workspacePath: root.workspacePath.trim(),
       workspaceName: root.workspaceName.trim(),
       providerInstanceId: root.selectedInstanceId.trim(),
@@ -207,6 +257,7 @@ FocusScope {
   function prefillFromLastLaunch() {
     if (root._userTouched || root.hasSavedDraft) return
     var cfg = root.lastLaunchConfig
+    root.workspaceId = (cfg && cfg.workspaceId) ? cfg.workspaceId : ""
     root.workspacePath = (cfg && cfg.cwd) ? cfg.cwd : ""
     root.workspaceName = (cfg && cfg.projectTitle) ? cfg.projectTitle : ""
     root.selectedInstanceId = (cfg && cfg.providerInstanceId)
@@ -215,6 +266,7 @@ FocusScope {
     root.selectedModel = (cfg && cfg.model) ? cfg.model : ""
     root.selectedThinking = (cfg && cfg.thinking) ? cfg.thinking : ""
     root._setPromptInternal("")
+    root.syncWorkspaceSelection()
   }
 
   function hydrateOnOpen() {
@@ -222,6 +274,7 @@ FocusScope {
     root.modelMenuOpen = false
     root.launchError = ""
     root.launching = false
+    root.pendingLaunch = null
 
     var draft = root.savedDraft
     if (draft) {
@@ -232,8 +285,10 @@ FocusScope {
     }
   }
 
-  function selectWorkspace(path, name) {
+  function selectWorkspace(path, name, id) {
     root._userTouched = true
+    root.pendingLaunch = null
+    root.workspaceId = id || ""
     root.workspacePath = path || ""
     root.workspaceName = name || ""
     root.launchError = ""
@@ -245,13 +300,34 @@ FocusScope {
     root.workspaceMenuOpen = false
     root.modelMenuOpen = false
     root.launchError = ""
+    root.pendingLaunch = null
     root._userTouched = true
+    root.workspaceId = ""
     root.workspacePath = ""
     root.workspaceName = ""
     root.selectedInstanceId = root.resolveDefaultInstanceId()
     root.selectedModel = ""
     root.selectedThinking = ""
     root.persistDraft(true)
+  }
+
+  function _dispatchLaunch(payload) {
+    if (!root.controller || typeof root.controller.startNewChat !== "function") return
+    root.launching = true
+    var started = root.controller.startNewChat(payload, function(ok, errMsg) {
+      root.launching = false
+      if (ok) {
+        root.launchError = ""
+        root._userTouched = false
+        root._setPromptInternal("")
+      } else {
+        root.launchError = errMsg || "Could not start session."
+        root.persistDraft(true)
+      }
+    })
+    if (started === false) {
+      root.launching = false
+    }
   }
 
   function submitNewSession() {
@@ -267,29 +343,19 @@ FocusScope {
     var payload = {
       mode: ws === "" ? "blank" : "custom",
       workspace: ws,
+      workspaceId: ws === "" ? "" : root.workspaceId.trim(),
       providerInstanceId: root.selectedInstanceId.trim(),
       model: root.selectedModel.trim(),
       thinking: root.selectedThinking.trim(),
       prompt: trimmedPrompt
     }
 
-    if (root.controller && typeof root.controller.startNewChat === "function") {
-      root.launching = true
-      var started = root.controller.startNewChat(payload, function(ok, errMsg) {
-        root.launching = false
-        if (ok) {
-          root.launchError = ""
-          root._userTouched = false
-          root._setPromptInternal("")
-        } else {
-          root.launchError = errMsg || "Could not start session."
-          root.persistDraft(true)
-        }
-      })
-      if (started === false) {
-        root.launching = false
-      }
+    if (ws !== "") {
+      root.pendingLaunch = payload
+      workspaces.request("list", { checkPath: ws })
+      return
     }
+    root._dispatchLaunch(payload)
   }
 
   onOpenChanged: {
@@ -340,12 +406,28 @@ FocusScope {
     id: workspaces
     visible: root.open
     checkPath: root.workspacePath.trim()
+    onLoadedChanged: {
+      if (!loaded) return
+      root.syncWorkspaceSelection()
+      if (root.pendingLaunch) {
+        var queued = root.pendingLaunch
+        root.pendingLaunch = null
+        if (root.isCurrentWorkspaceAvailable() && !root.selectionDisabled && !root.accountMissing && !root.accountUnavailable && !root.noEnabledAccounts && root.workspacePath.trim() !== "") {
+          queued.workspace = root.workspacePath.trim()
+          queued.workspaceId = root.workspaceId.trim()
+          root._dispatchLaunch(queued)
+        }
+      }
+    }
     onSelected: function(entry) {
       if (!entry) return
-      root.selectWorkspace(entry.path, entry.name)
+      root.selectWorkspace(entry.path, entry.name, entry.id)
     }
     onErrorChanged: {
-      if (error) root.launchError = error
+      if (error) {
+        root.pendingLaunch = null
+        root.launchError = error
+      }
     }
   }
 
@@ -645,7 +727,7 @@ FocusScope {
             uiFont: root.uiFont
             onClicked: {
               if (!modelData.available) return
-              root.selectWorkspace(modelData.path, modelData.name)
+              root.selectWorkspace(modelData.path, modelData.name, modelData.id)
             }
           }
         }
@@ -810,6 +892,7 @@ FocusScope {
             onTextChanged: {
               if (root._syncingPrompt) return
               root._userTouched = true
+              root.pendingLaunch = null
               root.promptText = promptEdit.text
               root.launchError = ""
               root.persistDraft(false)

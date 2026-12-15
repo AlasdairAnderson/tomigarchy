@@ -11,6 +11,7 @@ import {
   sanitizeThreadArtifacts,
 } from "./launchers.ts";
 import {
+  isValidDirectory,
   resolveDefaultScratchWorkspaceDir,
   resolveHomeDir,
   resolveXdgBaseDir,
@@ -473,6 +474,25 @@ export function sanitizeInspectionDetail(
   };
 }
 
+function savedWorkspacePath(settingsFile: string | undefined, id: string): string {
+  if (settingsFile) {
+    try {
+      const file = Path.join(Path.dirname(settingsFile), "workspaces.json");
+      const entries: unknown = JSON.parse(FS.readFileSync(file, "utf8"));
+      const valid = Array.isArray(entries) && entries.every(
+        entry => entry !== null && typeof entry === "object" && !Array.isArray(entry),
+      );
+      const path = valid && entries.find(entry => entry.id === id)?.path;
+      if (typeof path === "string" && path === path.trim() && Path.isAbsolute(path) && isValidDirectory(path)) {
+        return path;
+      }
+    } catch {
+      // A missing or unreadable registry must never redirect to the old directory.
+    }
+  }
+  throw new CompanionCommandError("capability_unavailable", "Workspace unavailable. Check Settings.");
+}
+
 function readLaunchIdentifier(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? redactSecrets(value.trim()) : undefined;
 }
@@ -524,6 +544,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     );
     // Identifiers are sent back to the engine. Display truncation changes their meaning.
     const providerInstanceId = readLaunchIdentifier(candidate.providerInstanceId);
+    const workspaceId = readLaunchIdentifier(candidate.workspaceId);
     const model = readLaunchIdentifier(candidate.model);
     const thinking = readLaunchIdentifier(candidate.thinking);
     const runtimeMode =
@@ -536,6 +557,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         : now().toISOString();
     return {
       ...(cwd ? { cwd } : {}),
+      ...(cwd && workspaceId ? { workspaceId } : {}),
       ...(thinking ? { thinking } : {}),
       ...(projectTitle !== undefined ? { projectTitle } : {}),
       providerId,
@@ -1488,7 +1510,13 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         const startMode = command.mode ?? "custom";
         const lastLaunch = lastLaunchConfig;
 
-        let effectiveCwd: string | undefined;
+        const explicitCwd = command.cwd?.trim();
+        const workspaceId = command.workspaceId ||
+          (startMode === "same-as-last" && !explicitCwd ? lastLaunch?.workspaceId : undefined);
+        // The folder can change between the drawer check and daemon dispatch.
+        let effectiveCwd = startMode !== "blank" && workspaceId
+          ? savedWorkspacePath(options.settingsFile, workspaceId)
+          : undefined;
         let effectiveProviderId = command.providerId;
         let effectiveProviderInstanceId = command.providerInstanceId;
         let effectiveModel = command.model?.trim() || undefined;
@@ -1499,7 +1527,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         }
         if (startMode !== "custom") {
           if (startMode === "same-as-last") {
-            effectiveCwd = command.cwd?.trim() || lastLaunch?.cwd;
+            effectiveCwd ??= explicitCwd || lastLaunch?.cwd;
             if (!effectiveCwd) {
               throw new CompanionCommandError(
                 "capability_unavailable",
@@ -1525,14 +1553,13 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
             effectiveRuntimeMode = lastLaunch.runtimeMode;
           }
         } else {
-          const explicitCwd = typeof command.cwd === "string" ? command.cwd.trim() : "";
-          if (!explicitCwd) {
+          effectiveCwd ??= explicitCwd;
+          if (!effectiveCwd) {
             throw new CompanionCommandError(
               "capability_unavailable",
               "Workspace directory (cwd) is required to start a custom thread.",
             );
           }
-          effectiveCwd = explicitCwd;
         }
 
         const resolvedTarget = resolveStartTarget({
@@ -1557,6 +1584,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         const {
           providerInstanceId: _omittedInstanceId,
           cwd: _omittedCwd,
+          workspaceId: _omittedWorkspaceId,
           model: _omittedModel,
           runtimeMode: _omittedRuntimeMode,
           mode: _omittedMode,
@@ -1595,6 +1623,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         const workspaceRuntimeMode = effectiveCwd ? effectiveRuntimeMode : lastLaunchConfig?.runtimeMode;
         lastLaunchConfig = normalizeLastLaunchConfig({
           cwd,
+          workspaceId: effectiveCwd ? workspaceId : lastLaunchConfig?.workspaceId,
           projectTitle: effectiveCwd
             ? returnedProjectTitle ?? (Path.basename(effectiveCwd) || "workspace")
             : lastLaunchConfig?.projectTitle,

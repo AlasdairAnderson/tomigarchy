@@ -1081,6 +1081,7 @@ QtObject {
       if (mode === "same-as-last") args.push("--same-as-last")
       var workspace = opts.workspace ? String(opts.workspace).trim() : ""
       if (workspace !== "") args.push("--workspace=" + workspace)
+      if (opts.workspaceId) args.push("--workspace-id=" + opts.workspaceId)
     }
     if (prompt !== "") args.push("--prompt=" + prompt)
     if (opts.providerId) args.push("--provider=" + String(opts.providerId).trim())

@@ -248,9 +248,12 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
     });
 
     // 6. Secret-bearing model text is redacted in lastLaunch and getNewThreadContext
+    const registry = Path.join(Path.dirname(settingsFile), "workspaces.json");
+    await NodeFS.writeFile(registry, JSON.stringify([{ id: "saved-beta", path: projectB }]));
     await companion.dispatch({
       type: "start",
       cwd: projectB,
+      workspaceId: "saved-beta",
       providerInstanceId: "codex:default",
       model: "custom-model Bearer super-secret-model-token-123",
       prompt: "Secret model check",
@@ -289,11 +292,28 @@ describe("Issue #61: New thread launch modes (Same as last vs Blank scratch work
     activeDisposers.push(() => restored.dispose());
     expect(restored.getLastLaunchConfig()).toMatchObject({
       cwd: projectB,
+      workspaceId: "saved-beta",
       projectTitle: "project-beta",
       providerId: "codex",
       providerInstanceId: "codex:default",
       model: longModel,
     });
+
+    restored.setEngineStatus({ connected: true, providers });
+    restored.registerSourceHandlers("t3-engine", { start: recordStarts(startedCalls) });
+    await NodeFS.writeFile(registry, JSON.stringify([{ id: "saved-beta", path: projectA }]));
+    await restored.dispatch({ type: "start", mode: "same-as-last", prompt: "After move" });
+    expect(startedCalls.at(-1)?.cwd).toBe(projectA);
+    await restored.dispatch({
+      type: "start", mode: "same-as-last", cwd: projectB, workspaceId: "saved-beta", prompt: "Stale path",
+    });
+    expect(startedCalls.at(-1)?.cwd).toBe(projectA);
+    await NodeFS.writeFile(registry, JSON.stringify([null, { id: "saved-beta", path: projectA }]));
+    await expect(restored.dispatch({ type: "start", mode: "same-as-last", prompt: "Malformed" }))
+      .rejects.toMatchObject({ code: "capability_unavailable" });
+    await NodeFS.writeFile(registry, "[]");
+    await expect(restored.dispatch({ type: "start", mode: "same-as-last", prompt: "Removed" }))
+      .rejects.toMatchObject({ code: "capability_unavailable" });
   });
 
   it("leaves legacy folders untouched and remembers Scratch choices independently of workspace", async () => {

@@ -8,6 +8,7 @@ import "ProviderHelpers.js" as ProviderHelpers
 
 Item {
   id: root
+  readonly property bool pickerOpen: detailView.pickerOpen
 
   property var controller: null
   property var snapshot: null

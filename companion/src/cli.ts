@@ -403,6 +403,7 @@ export async function runCli(args: string[]): Promise<void> {
 
     case "start": {
       let workspace: string | undefined;
+      let workspaceId: string | undefined;
       let mode: StartThreadMode | undefined;
       let prompt = "";
       let title: string | undefined;
@@ -428,6 +429,8 @@ export async function runCli(args: string[]): Promise<void> {
             process.exit(1);
           }
           mode = val;
+        } else if (arg.startsWith("--workspace-id=")) {
+          workspaceId = arg.slice("--workspace-id=".length).trim();
         } else if (arg.startsWith("--workspace=")) {
           const val = arg.slice("--workspace=".length).trim();
           if (val) workspace = val;
@@ -470,6 +473,7 @@ export async function runCli(args: string[]): Promise<void> {
         command: "start",
         ...(mode !== undefined ? { mode } : {}),
         ...(resolvedCwd !== undefined ? { cwd: resolvedCwd } : {}),
+        ...(workspaceId ? { workspaceId } : {}),
         prompt,
         ...(title !== undefined ? { title } : {}),
         ...(providerId ? { providerId } : {}),

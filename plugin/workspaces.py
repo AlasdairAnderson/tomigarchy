@@ -5,7 +5,9 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import unicodedata
 import uuid
+from urllib.parse import unquote, urlsplit
 
 
 def describe(entry):
@@ -33,6 +35,10 @@ def update(action, data, entries):
             entries.remove(entry)
             return None
     folder = Path(data["path"])
+    # Match ECMAScript trim() in QML and the CLI, including the byte order mark.
+    last = str(folder)[-1]
+    if last in "\t\n\v\f\r\ufeff" or unicodedata.category(last).startswith("Z"):
+        raise ValueError("Choose a folder whose path does not end in whitespace.")
     if not folder.is_absolute() or not folder.is_dir():
         raise ValueError("Choose an existing local folder.")
     existing = next((e for e in entries if e["path"] == str(folder)), None)
@@ -44,6 +50,17 @@ def update(action, data, entries):
         name = data["name"].strip()
         if not name:
             raise ValueError("Enter a display name.")
+        icon_file = data.get("iconFile", "") if not data["icon"] else ""
+        if icon_file:
+            url = urlsplit(icon_file)
+            image = Path(unquote(url.path))
+            if url.scheme != "file" or url.netloc or not image.is_absolute():
+                raise ValueError("Choose a local image.")
+            if icon_file != entry.get("iconFile") and not image.is_file():
+                raise ValueError("Choose an existing image.")
+            entry["iconFile"] = image.as_uri()
+        else:
+            entry.pop("iconFile", None)
         entry.update(name=name, path=str(folder), icon=data["icon"], colour=data["colour"])
         return entry
     if action != "add":

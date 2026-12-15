@@ -16,6 +16,7 @@ FocusScope {
   property bool detached: false
   property string uiFont: Commons.Style.font.family
   readonly property bool newSessionInputFocused: newSessionView.primaryInputFocused
+  readonly property bool pickerOpen: newSessionView.pickerOpen
   function focusNewSessionInput() { return newSessionView.focusPrimaryInput() }
   readonly property string monoFont: Commons.Style.font && Commons.Style.font.mono ? Commons.Style.font.mono : "monospace"
   readonly property var snapshot: controller ? controller.snapshot : null

@@ -931,6 +931,7 @@ function normalizeLastLaunchConfig(raw) {
   var model = typeof raw.model === "string" ? raw.model.trim() : "";
   return {
     cwd: cwd,
+    workspaceId: typeof raw.workspaceId === "string" ? raw.workspaceId : "",
     projectTitle: projectTitle,
     providerId: providerId,
     providerInstanceId: providerInstanceId,
@@ -959,6 +960,7 @@ function normalizeNewSessionDraft(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   return {
     prompt: typeof raw.prompt === "string" ? raw.prompt : "",
+    workspaceId: typeof raw.workspaceId === "string" ? raw.workspaceId.trim() : "",
     workspacePath: typeof raw.workspacePath === "string" ? raw.workspacePath.trim() : "",
     workspaceName: typeof raw.workspaceName === "string" ? raw.workspaceName.trim() : "",
     providerInstanceId: typeof raw.providerInstanceId === "string" ? raw.providerInstanceId.trim() : "",
