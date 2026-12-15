@@ -28,6 +28,23 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.run_command()["entries"], [selected])
         self.assertEqual(self.run_command("add", path=str(self.project))["selected"], selected)
 
+    def test_file_icon_survives_folder_changes_and_clears_on_auto(self):
+        image = self.home / "Logo #1.png"
+        image.touch()
+        entry = self.run_command("add", path=str(self.project))["selected"]
+        entry["iconFile"] = image.as_uri()
+        self.run_command("save", **entry)
+        self.assertEqual(self.run_command()["entries"][0]["iconFile"], image.as_uri())
+        other = self.home / "renamed"
+        self.project.rename(other)
+        entry["path"] = str(other)
+        self.assertEqual(self.run_command("save", **entry)["selected"]["iconFile"], image.as_uri())
+        for invalid in ["https://example.org/logo.png", other.as_uri(), (other / "missing.png").as_uri()]:
+            self.assertIn("error", self.run_command("save", **dict(entry, iconFile=invalid)))
+        self.assertEqual(self.run_command()["entries"][0]["iconFile"], image.as_uri())
+        self.assertNotIn("iconFile", self.run_command("save", **dict(entry, iconFile=""))["selected"])
+        self.assertTrue(image.exists())
+
     def test_edit_move_missing_and_remove_leave_files_alone(self):
         sentinel = self.project / "keep"
         sentinel.write_text("original")

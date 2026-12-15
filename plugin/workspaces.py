@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unicodedata
 import uuid
+from urllib.parse import unquote, urlsplit
 
 
 def describe(entry):
@@ -49,6 +50,17 @@ def update(action, data, entries):
         name = data["name"].strip()
         if not name:
             raise ValueError("Enter a display name.")
+        icon_file = data.get("iconFile", "") if not data["icon"] else ""
+        if icon_file:
+            url = urlsplit(icon_file)
+            image = Path(unquote(url.path))
+            if url.scheme != "file" or url.netloc or not image.is_absolute():
+                raise ValueError("Choose a local image.")
+            if icon_file != entry.get("iconFile") and not image.is_file():
+                raise ValueError("Choose an existing image.")
+            entry["iconFile"] = image.as_uri()
+        else:
+            entry.pop("iconFile", None)
         entry.update(name=name, path=str(folder), icon=data["icon"], colour=data["colour"])
         return entry
     if action != "add":

@@ -6,6 +6,7 @@ import "ProviderHelpers.js" as ProviderHelpers
 
 FocusScope {
   id: root
+  readonly property bool pickerOpen: settingsView.pickerOpen || chatsView.pickerOpen
   focus: true
   Keys.priority: Keys.AfterItem
 

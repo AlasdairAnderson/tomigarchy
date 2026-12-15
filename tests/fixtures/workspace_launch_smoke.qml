@@ -7,6 +7,7 @@ Item {
   readonly property string home: Quickshell.env("HOME")
   property string phase: "select"
   property var launches: []
+  property string providerError: ""
 
   function find(item, name) {
     if (item.objectName === name) return item
@@ -29,7 +30,7 @@ Item {
       property var lastLaunchConfig: null
       function startNewChat(payload, done) {
         test.launches.push(payload.workspace)
-        done(true, "")
+        done(!test.providerError, test.providerError)
       }
     }
   }
@@ -43,6 +44,11 @@ Item {
       drawer.open = true
     }
     onSaved: {
+      if (test.phase === "repair") {
+        test.phase = "recovered"
+        drawer.visible = true
+        return
+      }
       if (test.phase === "prefill") drawer.open = true
       else drawer.visible = true
       test.phase = test.phase === "prefill" ? "checkPrefill" : "launch"
@@ -131,6 +137,26 @@ Item {
           launch.clicked()
           return
         }
+        test.providerError = drawer.newChatError
+        drawer.visible = false
+        test.phase = "repair"
+        settings.request("save", Object.assign({}, settings.entries[0], {path: test.home + "/moved"}))
+      } else if (test.phase === "recovered" && input.text === test.home + "/moved" && ready) {
+        if (drawer.newChatError || test.find(drawer, "newChatPromptInput").text !== "keep this draft")
+          return test.fail("Repaired workspace retained an error or lost the prompt")
+        launch.clicked()
+        test.phase = "retry"
+      } else if (test.phase === "retry" && test.launches.length === 2) {
+        if (test.launches[1] !== test.home + "/moved") return test.fail("Retry used old path")
+        // A provider can return the same text as the earlier local warning.
+        drawer.syncWorkspaceSelection()
+        if (drawer.newChatError !== test.providerError) return test.fail("Refresh cleared a provider error")
+        test.providerError = ""
+        test.phase = "finalRetry"
+        launch.clicked()
+      } else if (test.phase === "finalRetry" && test.launches.length === 3) {
+        if (drawer.newChatError || test.launches[2] !== test.home + "/moved")
+          return test.fail("Retry did not clear the provider error and launch in the repaired folder")
         console.log("COMPANION PLUGIN DUAL-SURFACE SMOKE PASS (workspace launch)")
         Qt.quit()
       }
