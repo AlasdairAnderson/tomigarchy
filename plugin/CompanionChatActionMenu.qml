@@ -10,6 +10,7 @@ Item {
   property var providersList: []
   property bool hasDiffCommand: false
   property bool engineConnected: true
+  property string scratchWorkspaceDir: ""
   property string uiFont: Commons.Style.font.family
   property bool open: false
   property real anchorY: 0
@@ -18,7 +19,8 @@ Item {
   readonly property var menuModel: ChatHelpers.buildChatMenuActions(root.subject, {
     hasDiffCommand: root.hasDiffCommand,
     providers: root.providersList,
-    engineConnected: root.engineConnected
+    engineConnected: root.engineConnected,
+    scratchWorkspaceDir: root.scratchWorkspaceDir
   })
   readonly property bool hasVisibleLifecycleActions: {
     var items = root.menuModel && root.menuModel.lifecycle ? root.menuModel.lifecycle : []
@@ -30,6 +32,7 @@ Item {
 
   signal closed()
   signal settled(string subjectId)
+  signal promoteRequested(var subject)
 
   visible: root.open && root.subject !== null
   z: 100
@@ -51,6 +54,12 @@ Item {
   function triggerLifecycle(actionId) {
     if (!root.subject) return
     var sid = root.subject.id
+    if (actionId === "promote") {
+      var targetSubject = root.subject
+      root.closeMenu()
+      root.promoteRequested(targetSubject)
+      return
+    }
     if (actionId === "fork") {
       if (root.menuModel.forkTargets.length > 0) {
         root.forkSubmenuOpen = !root.forkSubmenuOpen

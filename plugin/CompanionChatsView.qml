@@ -9,7 +9,7 @@ import "SessionPresentation.js" as SessionPresentation
 
 Item {
   id: root
-  readonly property bool pickerOpen: detailView.pickerOpen
+  readonly property bool pickerOpen: detailView.pickerOpen || promoteDialog.pickerOpen
 
   property var controller: null
   property var snapshot: null
@@ -51,9 +51,12 @@ Item {
   }
 
   property var workspaceEntriesOverride: null
+  readonly property string scratchWorkspaceDir: root.controller && root.controller.scratchWorkspaceDir
+    ? root.controller.scratchWorkspaceDir
+    : ""
   readonly property var workspaceContext: ({
     entries: root.workspaceEntriesOverride !== null ? root.workspaceEntriesOverride : workspaceRegistry.entries,
-    scratchDir: root.controller && root.controller.scratchWorkspaceDir ? root.controller.scratchWorkspaceDir : ""
+    scratchDir: root.scratchWorkspaceDir
   })
 
   readonly property var subjectsList: Helpers.getSessionsByFilter(root.snapshot, root.sessionFilter)
@@ -223,6 +226,7 @@ Item {
       }
     }
     onCloseRequested: root.closeRequested()
+    onPromoteRequested: function(subj) { promoteDialog.openForSubject(subj) }
   }
 
   // =========================================================================
@@ -1105,6 +1109,21 @@ Item {
     providersList: root.providersList
     hasDiffCommand: root.hasDiffCommand
     engineConnected: root.engineConnected
+    scratchWorkspaceDir: root.scratchWorkspaceDir
     uiFont: root.uiFont
+    onPromoteRequested: function(subj) { promoteDialog.openForSubject(subj) }
+  }
+
+  // =========================================================================
+  // Turn Scratch Session into Project Dialog
+  // =========================================================================
+  CompanionPromoteProjectDialog {
+    id: promoteDialog
+    objectName: "promoteProjectDialog"
+    anchors.fill: parent
+    controller: root.controller
+    scratchWorkspaceDir: root.scratchWorkspaceDir
+    uiFont: root.uiFont
+    onPromoted: workspaceRegistry.request("list")
   }
 }

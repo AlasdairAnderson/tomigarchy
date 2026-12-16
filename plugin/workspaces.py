@@ -65,16 +65,20 @@ def update(action, data, entries):
         return entry
     if action != "add":
         raise ValueError("Unknown workspace action.")
+    custom_name = str(data.get("name") or "").strip()
     if existing:
+        if custom_name:
+            existing["name"] = custom_name
         return existing
-    entry = dict(id=uuid.uuid4().hex, path=str(folder), name=folder.name or "/",
+    entry = dict(id=uuid.uuid4().hex, path=str(folder), name=custom_name or folder.name or "/",
                  icon="", colour="accent")
     entries.append(entry)
     return entry
 
 
 def main(action, data):
-    config = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config") / "tomigarchy"
+    override_dir = os.getenv("TOMIGARCHY_WORKSPACES_DIR")
+    config = Path(override_dir) if override_dir else Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config") / "tomigarchy"
     config.mkdir(parents=True, exist_ok=True)
     registry = config / "workspaces.json"
     with (config / "workspaces.lock").open("a") as lock:
