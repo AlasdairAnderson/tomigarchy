@@ -850,6 +850,40 @@ QtObject {
     })
   }
 
+  function promoteSubject(subjectId, name, destinationDir, onResult) {
+    if (!subjectId) {
+      if (typeof onResult === "function") onResult(false, "Session unavailable.")
+      return
+    }
+    var args = ["promote", String(subjectId)]
+    var cleanName = name && String(name).trim() !== "" ? String(name).trim() : ""
+    if (cleanName !== "") {
+      args.push("--name=" + cleanName)
+    }
+    var rawDest = destinationDir !== undefined && destinationDir !== null ? String(destinationDir) : ""
+    if (rawDest !== "") {
+      args.push("--destination=" + rawDest)
+    }
+    store.dispatchAction({
+      subjectId: subjectId,
+      actionKey: "promote",
+      tag: "promote",
+      args: args,
+      label: "Turning into project…",
+      fallbackError: "Could not turn Scratch session into a project.",
+      successToast: cleanName !== "" ? ("Turned into project \"" + cleanName + "\"") : "Turned into project",
+      suppressErrorToast: true,
+      onResult: function(ok, errMsg, parsed) {
+        if (ok) {
+          store.refreshSnapshotNow()
+        }
+        if (typeof onResult === "function") {
+          onResult(ok, errMsg, parsed)
+        }
+      }
+    })
+  }
+
   function dismissRemediation(subjectId, requestId) {
     if (!subjectId) return
     var reqId = requestId && String(requestId).trim() !== "" ? String(requestId).trim() : ""

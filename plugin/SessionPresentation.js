@@ -40,6 +40,7 @@ function isScratchPath(workspaceDir, scratchWorkspaceDir) {
 function isScratchSession(subject, scratchWorkspaceDir) {
   if (!subject || typeof subject !== "object") return false;
   if (subject.isScratch === true) return true;
+  if (subject.isScratch === false) return false;
   if (isScratchPath(subject.workspaceDir, scratchWorkspaceDir)) return true;
   if (!subject.workspaceDir) {
     var rawLabel = typeof subject.workspaceLabel === "string" ? subject.workspaceLabel.trim().toLowerCase() : "";

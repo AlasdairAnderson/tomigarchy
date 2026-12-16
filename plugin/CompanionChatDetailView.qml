@@ -29,6 +29,7 @@ FocusScope {
   readonly property string backButtonText: "← Back to Sessions"
   signal backRequested()
   signal closeRequested()
+  signal promoteRequested(var subject)
   function triggerBack() { root.backRequested() }
   implicitHeight: Commons.Style.space(500)
   property var focusedTextInputs: []
@@ -1662,8 +1663,12 @@ FocusScope {
         : []
       hasDiffCommand: root.hasDiffCommand
       engineConnected: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
+      scratchWorkspaceDir: root.workspaceContext && root.workspaceContext.scratchDir
+        ? root.workspaceContext.scratchDir
+        : ""
       uiFont: root.uiFont
       onSettled: root.goBack()
+      onPromoteRequested: function(subj) { root.promoteRequested(subj) }
     }
   }
 }

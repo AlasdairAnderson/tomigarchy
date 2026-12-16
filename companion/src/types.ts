@@ -269,6 +269,19 @@ export interface ForkThreadInput {
   readonly title?: string;
 }
 
+export interface PromoteScratchInput {
+  readonly subjectKey: SubjectKey;
+  readonly name?: string;
+  readonly destinationDir?: string;
+}
+
+export interface PromoteScratchResult {
+  readonly projectId: string;
+  readonly workspaceDir: string;
+  readonly name: string;
+  readonly moved: boolean;
+}
+
 export type SubjectCommand =
   | {
       readonly type: "acknowledge";
@@ -318,6 +331,9 @@ export type SubjectCommand =
     }
   | (ForkThreadInput & {
       readonly type: "fork";
+    })
+  | (PromoteScratchInput & {
+      readonly type: "promote";
     })
   | {
       readonly type: "dismissRemediation";
@@ -405,6 +421,7 @@ export type CompanionCommandResult =
   | { readonly type: "settled"; readonly subjectId: string }
   | { readonly type: "unsettled"; readonly subjectId: string }
   | { readonly type: "forked"; readonly subjectId: string; readonly subjectKey: SubjectKey }
+  | ({ readonly type: "promoted"; readonly subjectId: string } & PromoteScratchResult)
   | { readonly type: "remediation_dismissed"; readonly subjectId: string; readonly requestId: string }
   | (ProviderTarget & {
       readonly type: "provider_configured";
@@ -641,6 +658,7 @@ export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandle
     readonly prompt?: string;
   }) => Promise<void>;
   readonly fork?: (input: ForkThreadInput) => Promise<SubjectKey>;
+  readonly promote?: (input: PromoteScratchInput) => Promise<PromoteScratchResult>;
   readonly getHistory?: (input: GetThreadHistoryInput) => Promise<ThreadHistoryPage>;
   readonly getDetail?: (input: GetThreadDetailInput) => Promise<ThreadInspectionDetail>;
   readonly resolveWorkspaceDir?: (subjectKey: SubjectKey) => Promise<string | undefined>;

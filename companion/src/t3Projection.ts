@@ -367,7 +367,7 @@ export function mapThreadShellToObservation(input: {
     capabilities,
     title: thread.title,
     ...(model !== undefined ? { model } : {}),
-    ...(input.isScratch ? { isScratch: true } : {}),
+    ...(input.isScratch !== undefined ? { isScratch: input.isScratch } : {}),
     ...(workspaceDir ? { workspaceDir } : {}),
     ...(workspaceLabel !== undefined ? { workspaceLabel } : {}),
     observedAt: DateTime.isDateTime(thread.updatedAt)

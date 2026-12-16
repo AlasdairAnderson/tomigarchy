@@ -804,6 +804,33 @@ export async function runCli(args: string[]): Promise<void> {
       break;
     }
 
+    case "promote": {
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy [companion] promote <subjectId> [--name=TEXT] [--destination=DIR]",
+      );
+      let name: string | undefined;
+      let destinationDir: string | undefined;
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (!arg) continue;
+        if (arg.startsWith("--name=")) {
+          const val = arg.slice("--name=".length).trim();
+          if (val) name = val;
+        } else if (arg.startsWith("--destination=") || arg.startsWith("--destination-dir=")) {
+          const val = arg.slice(arg.indexOf("=") + 1);
+          if (val) destinationDir = val;
+        }
+      }
+      await executeSocketCommand(paths.socketPath, {
+        command: "promote",
+        subjectId,
+        ...(name !== undefined ? { name } : {}),
+        ...(destinationDir !== undefined ? { destinationDir } : {}),
+      });
+      break;
+    }
+
     case "dismiss-remediation": {
       const subjectId = requireCliSubjectId(
         args[1],
@@ -894,6 +921,7 @@ Commands:
   answer <subjectId> <reqId> <turnId> <answer> [--question-id=ID] Answer a user question
   resume <subjectId> [message]            Resume an imported historical chat
   fork <subjectId> [--instance=ID] [--provider=ID] [--title=TEXT] Fork a chat to another account
+  promote <subjectId> [--name=TEXT] [--destination=DIR] Turn a Scratch session into a project
   workspace <subjectId>                   Resolve the verified workspace directory for a chat
   historical [--query=TEXT] [--limit=N]   Search recent historical chats by title or workspace
   new-thread-context [--query=TEXT]       Fetch last launch config, scratch workspace, and recent historical chats

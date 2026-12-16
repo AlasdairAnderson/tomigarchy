@@ -237,6 +237,129 @@ async function requireScratchFolder(root: string, folder: string | null) {
   throw new CompanionCommandError("capability_unavailable", "Scratch session folder is unavailable.");
 }
 
+async function validateAlternateDestination(input: {
+  readonly rawDest: string;
+  readonly sourceFolder: string;
+  readonly realSource: string;
+  readonly scratchWorkspaceDir: string;
+  readonly existingProjectRoots: ReadonlyArray<string>;
+}): Promise<string> {
+  if (input.rawDest !== input.rawDest.trimEnd()) {
+    throw new CompanionCommandError(
+      "capability_unavailable",
+      "Choose a destination path that does not end in whitespace.",
+    );
+  }
+  const trimmedDest = input.rawDest.trim();
+  if (!NodePath.isAbsolute(trimmedDest)) {
+    throw new CompanionCommandError(
+      "capability_unavailable",
+      "Choose an absolute destination folder path.",
+    );
+  }
+  const resolvedDest = NodePath.resolve(trimmedDest);
+  const realScratchRoot = await NodeFS.realpath(input.scratchWorkspaceDir).catch(
+    () => input.scratchWorkspaceDir,
+  );
+  if (resolvedDest === input.scratchWorkspaceDir || resolvedDest === realScratchRoot) {
+    throw new CompanionCommandError(
+      "capability_unavailable",
+      "Destination cannot be the Scratch root folder.",
+    );
+  }
+  const parentDir = NodePath.dirname(resolvedDest);
+  const parentStat = await NodeFS.stat(parentDir).catch(() => undefined);
+  if (!parentStat?.isDirectory()) {
+    throw new CompanionCommandError(
+      "capability_unavailable",
+      `Destination parent folder does not exist: ${parentDir}`,
+    );
+  }
+  const realParent = await NodeFS.realpath(parentDir).catch(() => parentDir);
+  if (
+    realParent === input.realSource ||
+    realParent.startsWith(`${input.realSource}${NodePath.sep}`) ||
+    resolvedDest.startsWith(`${input.sourceFolder}${NodePath.sep}`)
+  ) {
+    throw new CompanionCommandError(
+      "capability_unavailable",
+      "Destination cannot be inside the current Scratch folder.",
+    );
+  }
+  const existingDest = await NodeFS.lstat(resolvedDest).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === "ENOENT") return undefined;
+    throw err;
+  });
+  if (existingDest !== undefined) {
+    throw new CompanionCommandError(
+      "capability_unavailable",
+      `Destination already exists: ${resolvedDest}. Choose a different name or folder.`,
+    );
+  }
+  for (const root of input.existingProjectRoots) {
+    if (NodePath.resolve(root) === resolvedDest) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Destination already belongs to another project: ${resolvedDest}.`,
+      );
+    }
+  }
+  try {
+    await NodeFS.access(parentDir, NodeFS.constants.W_OK | NodeFS.constants.X_OK);
+  } catch (err: any) {
+    throw new CompanionCommandError(
+      "capability_unavailable",
+      `Could not move Scratch folder to destination: ${err?.message || String(err)}`,
+    );
+  }
+  return resolvedDest;
+}
+
+async function moveDirectorySafely(
+  sourceFolder: string,
+  destFolder: string,
+): Promise<{ readonly usedCrossDeviceCopy: boolean }> {
+  try {
+    await NodeFS.rename(sourceFolder, destFolder);
+    return { usedCrossDeviceCopy: false };
+  } catch (err: any) {
+    if (err?.code !== "EXDEV") {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Could not move Scratch folder to destination: ${err?.message || String(err)}`,
+      );
+    }
+    try {
+      await NodeFS.cp(sourceFolder, destFolder, {
+        recursive: true,
+        errorOnExist: true,
+        force: false,
+        preserveTimestamps: true,
+        verbatimSymlinks: true,
+      });
+      return { usedCrossDeviceCopy: true };
+    } catch (copyErr: any) {
+      await NodeFS.rm(destFolder, { recursive: true, force: true }).catch(() => {});
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Could not copy Scratch files to destination: ${copyErr?.message || String(copyErr)}`,
+      );
+    }
+  }
+}
+
+async function rollbackDirectoryMove(
+  sourceFolder: string,
+  destFolder: string,
+  usedCrossDeviceCopy: boolean,
+): Promise<void> {
+  if (usedCrossDeviceCopy) {
+    await NodeFS.rm(destFolder, { recursive: true, force: true }).catch(() => {});
+  } else {
+    await NodeFS.rename(destFolder, sourceFolder).catch(() => {});
+  }
+}
+
 export async function startCompanionRuntime(
   options: StartCompanionRuntimeOptions = {},
 ): Promise<CompanionRuntime> {
@@ -525,6 +648,18 @@ export async function startCompanionRuntime(
     publishProviders: (providers) => companion.setEngineStatus({ providers }),
   });
 
+  const upsertProject = (project: OrchestrationProjectShell) => {
+    const previous = projectsById.get(project.id);
+    if (
+      previous &&
+      NodePath.resolve(previous.workspaceRoot) !== NodePath.resolve(project.workspaceRoot)
+    ) {
+      projectIdByWorkspaceRoot.delete(NodePath.resolve(previous.workspaceRoot));
+    }
+    projectsById.set(project.id, project);
+    projectIdByWorkspaceRoot.set(NodePath.resolve(project.workspaceRoot), project.id);
+  };
+
   const clearCachedRequestDetails = (requestId: string | undefined) => {
     if (!requestId) return;
     questionsByRequestId.delete(requestId);
@@ -711,8 +846,12 @@ export async function startCompanionRuntime(
 
     if (item.kind === "project.updated" || item.kind === "project.removed") {
       if (item.kind === "project.updated") {
-        projectsById.set(item.project.id, item.project);
-        projectIdByWorkspaceRoot.set(NodePath.resolve(item.project.workspaceRoot), item.project.id);
+        upsertProject(item.project);
+        for (const thread of threadsById.values()) {
+          if (thread.projectId === item.project.id && isVisibleThread(thread)) {
+            publishThread(thread);
+          }
+        }
       } else {
         const removed = projectsById.get(item.projectId);
         if (removed) {
@@ -1235,6 +1374,215 @@ export async function startCompanionRuntime(
     authStart: providerAdmin.authStart,
     authCancel: providerAdmin.authCancel,
     authLogout: providerAdmin.authLogout,
+
+    promote: async (input) => {
+      requireRoot();
+      const thread = requireManagedThread(input.subjectKey);
+      if (!isScratch(thread.projectId)) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          "Only Scratch sessions can be turned into a project.",
+        );
+      }
+      await requireScratchFolder(scratchWorkspaceDir, thread.worktreePath);
+      const sourceFolder = NodePath.resolve(thread.worktreePath!);
+      const requestedName = typeof input.name === "string" ? input.name.trim() : "";
+      const projectName = sanitizeDisplayLabel(
+        requestedName || thread.title || NodePath.basename(sourceFolder) || "project",
+        NodePath.basename(sourceFolder) || "project",
+      );
+
+      const rawDest = typeof input.destinationDir === "string" ? input.destinationDir : "";
+      const realSource = await NodeFS.realpath(sourceFolder).catch(() => sourceFolder);
+      const hasRawDest = rawDest.length > 0 && rawDest.trim().length > 0;
+      const isSameFolder =
+        !hasRawDest ||
+        (rawDest === rawDest.trimEnd() &&
+          NodePath.isAbsolute(rawDest.trim()) &&
+          (NodePath.resolve(rawDest.trim()) === sourceFolder ||
+            (await NodeFS.realpath(NodePath.resolve(rawDest.trim())).catch(() => undefined)) ===
+              realSource));
+
+      let resolvedDest: string | undefined;
+      if (!isSameFolder) {
+        resolvedDest = await validateAlternateDestination({
+          rawDest,
+          sourceFolder,
+          realSource,
+          scratchWorkspaceDir,
+          existingProjectRoots: [...projectsById.values()].map((p) => p.workspaceRoot),
+        });
+      }
+
+      const affectedThreads: OrchestrationV2ThreadShell[] = [thread];
+      for (const candidate of threadsById.values()) {
+        if (
+          candidate.id !== thread.id &&
+          candidate.deletedAt === null &&
+          candidate.archivedAt === null &&
+          isScratch(candidate.projectId) &&
+          candidate.worktreePath !== null &&
+          NodePath.resolve(candidate.worktreePath) === sourceFolder
+        ) {
+          affectedThreads.push(candidate);
+        }
+      }
+
+      // Use the bundled engine's in-place promotion first: it atomically verifies
+      // unfinished work and adopts all active & archived threads sharing this folder.
+      let projectId: ProjectId;
+      try {
+        const promoted = await Effect.runPromise(
+          rpcClient["projects.createFromThread"]({ threadId: thread.id }),
+        );
+        projectId = promoted.projectId;
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          err?.message || "Could not turn Scratch session into a project.",
+        );
+      }
+
+      const originalScratchProjectId = thread.projectId;
+      const publishPromoted = (updatedProject: OrchestrationProjectShell) => {
+        upsertProject(updatedProject);
+        for (const candidate of affectedThreads) {
+          const latest = threadsById.get(candidate.id) ?? candidate;
+          const updatedThread: OrchestrationV2ThreadShell = {
+            ...latest,
+            projectId: updatedProject.id,
+            worktreePath: null,
+          };
+          threadsById.set(updatedThread.id, updatedThread);
+          if (isVisibleThread(updatedThread)) {
+            publishThread(updatedThread);
+          }
+        }
+      };
+
+      const rollbackEnginePromotion = async () => {
+        let allThreadsRestored = true;
+        for (const candidate of affectedThreads) {
+          try {
+            const movedToScratch = await Effect.runPromise(
+              rpcClient["threads.moveWorkspace"]({
+                threadId: candidate.id,
+                target: { type: "scratch" },
+              }),
+            );
+            await Effect.runPromise(
+              rpcClient["threads.moveWorkspace"]({
+                threadId: candidate.id,
+                target: { type: "directory", path: sourceFolder },
+              }),
+            );
+            if (NodePath.resolve(movedToScratch.cwd) !== sourceFolder) {
+              await NodeFS.rm(movedToScratch.cwd, { recursive: true, force: true }).catch(() => {});
+            }
+            const latest = threadsById.get(candidate.id) ?? candidate;
+            const restored: OrchestrationV2ThreadShell = {
+              ...latest,
+              projectId: originalScratchProjectId,
+              worktreePath: sourceFolder,
+            };
+            threadsById.set(restored.id, restored);
+            if (isVisibleThread(restored)) {
+              publishThread(restored);
+            }
+          } catch {
+            allThreadsRestored = false;
+          }
+        }
+        if (!allThreadsRestored) return;
+        // Omit force:true so the engine refuses to cascade-delete if any adopted
+        // (including archived) thread is still attached to this project.
+        try {
+          await Effect.runPromise(
+            rpcClient["projects.mutate"]({
+              type: "project.delete",
+              commandId: CommandId.make(NodeCrypto.randomUUID()),
+              projectId,
+            }),
+          );
+          const removed = projectsById.get(projectId);
+          if (removed) {
+            projectIdByWorkspaceRoot.delete(NodePath.resolve(removed.workspaceRoot));
+          }
+          projectsById.delete(projectId);
+        } catch {
+          // Non-empty project safely preserved rather than cascade-deleting threads.
+        }
+      };
+
+      if (isSameFolder) {
+        try {
+          const updatedProject = await Effect.runPromise(
+            rpcClient["projects.mutate"]({
+              type: "project.update",
+              commandId: CommandId.make(NodeCrypto.randomUUID()),
+              projectId,
+              title: projectName,
+            }),
+          );
+          publishPromoted(updatedProject);
+        } catch (err: any) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            `Project was created, but renaming it failed: ${err?.message || String(err)}`,
+          );
+        }
+        return {
+          projectId,
+          workspaceDir: sourceFolder,
+          name: projectName,
+          moved: false,
+        };
+      }
+
+      // Alternate destination: move files safely, then atomically update the project's
+      // workspaceRoot & title so every adopted active & archived thread follows together.
+      const targetDir = resolvedDest!;
+      let usedCrossDeviceCopy = false;
+      try {
+        const moveOutcome = await moveDirectorySafely(sourceFolder, targetDir);
+        usedCrossDeviceCopy = moveOutcome.usedCrossDeviceCopy;
+      } catch (err) {
+        await rollbackEnginePromotion();
+        throw err;
+      }
+
+      let updatedProject: OrchestrationProjectShell;
+      try {
+        updatedProject = await Effect.runPromise(
+          rpcClient["projects.mutate"]({
+            type: "project.update",
+            commandId: CommandId.make(NodeCrypto.randomUUID()),
+            projectId,
+            title: projectName,
+            workspaceRoot: targetDir,
+          }),
+        );
+      } catch (err: any) {
+        await rollbackDirectoryMove(sourceFolder, targetDir, usedCrossDeviceCopy);
+        await rollbackEnginePromotion();
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Could not turn Scratch session into a project: ${err?.message || String(err)}`,
+        );
+      }
+
+      if (usedCrossDeviceCopy) {
+        await NodeFS.rm(sourceFolder, { recursive: true, force: true }).catch(() => {});
+      }
+
+      publishPromoted(updatedProject);
+      return {
+        projectId,
+        workspaceDir: targetDir,
+        name: projectName,
+        moved: true,
+      };
+    },
 
     getHistory: async (input) => {
       const thread = requireManagedThread(input.subjectKey);

@@ -205,6 +205,26 @@ function decodeResumeRequest(req: Record<string, unknown>): {
   };
 }
 
+function decodePromoteRequest(req: Record<string, unknown>): {
+  subjectKey: SubjectKey;
+  name?: string;
+  destinationDir?: string;
+} {
+  const subjectKey = parseSubjectKeyFromRequest(req);
+  const name = typeof req.name === "string" ? req.name.trim() : "";
+  const destinationDir =
+    typeof req.destinationDir === "string"
+      ? req.destinationDir
+      : typeof req.destination === "string"
+        ? req.destination
+        : "";
+  return {
+    subjectKey,
+    ...(name.length > 0 ? { name } : {}),
+    ...(destinationDir.length > 0 ? { destinationDir } : {}),
+  };
+}
+
 function decodeGetHistoryRequest(req: Record<string, unknown>): {
   subjectKey: SubjectKey;
   cursor?: string;
@@ -599,6 +619,11 @@ const DAEMON_COMMAND_HANDLERS: Readonly<Record<string, DaemonCommandHandler>> = 
     wrapDispatch(() => {
       const decoded = decodeForkRequest(req);
       return companion.dispatch({ type: "fork", ...decoded });
+    }),
+  promote: (companion, req) =>
+    wrapDispatch(() => {
+      const decoded = decodePromoteRequest(req);
+      return companion.dispatch({ type: "promote", ...decoded });
     }),
   dismissRemediation: (companion, req) =>
     wrapDispatch(() => {

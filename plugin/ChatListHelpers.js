@@ -358,9 +358,18 @@ function buildChatMenuActions(subject, options) {
   var canStop = Boolean(subject && caps.indexOf("stop") !== -1);
   var canSettle = Boolean(subject && caps.indexOf("settle") !== -1);
   var restoreAction = Helpers.restoreActionForSubject(subject);
+  var isScratch = SessionPresentation.isScratchSession(subject, opts.scratchWorkspaceDir);
+  var canPromote = Boolean(
+    isScratch &&
+    subject &&
+    subject.coverage === "managed" &&
+    subject.freshness !== "stale" &&
+    opts.engineConnected !== false
+  );
   var hasDiff = opts.hasDiffCommand === true;
 
   var lifecycle = [
+    { id: "promote", label: "Turn into project…", visible: canPromote, destructive: false, hasSubmenu: false },
     { id: "settle", label: "Archive", visible: canSettle, destructive: false, hasSubmenu: false },
     { id: restoreAction || "resume", label: "Restore", visible: restoreAction !== "", destructive: false, hasSubmenu: false },
     { id: "fork", label: "Fork Session to Account…", visible: canFork, destructive: false, hasSubmenu: true },

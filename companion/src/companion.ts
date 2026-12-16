@@ -1,6 +1,11 @@
+import { execFile } from "node:child_process";
 import * as FS from "node:fs";
 import * as Path from "node:path";
 import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
 
 import {
   launchDesktopArtifact,
@@ -494,6 +499,68 @@ function savedWorkspacePath(settingsFile: string | undefined, id: string): strin
   throw new CompanionCommandError("capability_unavailable", "Workspace unavailable. Check Settings.");
 }
 
+const WORKSPACES_SCRIPT_PATH = Path.resolve(
+  Path.dirname(fileURLToPath(import.meta.url)),
+  "../../plugin/workspaces.py",
+);
+
+async function runWorkspaceRegistryCommand(
+  settingsFile: string,
+  action: "list" | "add",
+  payload: Record<string, unknown>,
+): Promise<void> {
+  const configDir = Path.dirname(settingsFile);
+  let stdout: string;
+  try {
+    const res = await execFileAsync(
+      "python3",
+      [WORKSPACES_SCRIPT_PATH, action, JSON.stringify(payload)],
+      {
+        encoding: "utf8",
+        env: { ...process.env, TOMIGARCHY_WORKSPACES_DIR: configDir },
+      },
+    );
+    stdout = res.stdout;
+  } catch (err) {
+    throw new CompanionCommandError(
+      "capability_unavailable",
+      `Could not update Tomigarchy workspace registry: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  let parsed: { readonly error?: unknown } | undefined;
+  try {
+    parsed = JSON.parse(stdout) as { readonly error?: unknown };
+  } catch {
+    throw new CompanionCommandError(
+      "capability_unavailable",
+      "Could not update Tomigarchy workspace registry: invalid registry response.",
+    );
+  }
+  if (parsed?.error) {
+    throw new CompanionCommandError(
+      "capability_unavailable",
+      `Could not update Tomigarchy workspace registry: ${String(parsed.error)}`,
+    );
+  }
+}
+
+async function preflightWorkspaceRegistry(settingsFile: string | undefined): Promise<void> {
+  if (!settingsFile) return;
+  await runWorkspaceRegistryCommand(settingsFile, "list", {});
+}
+
+async function registerPromotedWorkspace(
+  settingsFile: string | undefined,
+  workspaceDir: string,
+  name: string,
+): Promise<void> {
+  if (!settingsFile) return;
+  await runWorkspaceRegistryCommand(settingsFile, "add", {
+    path: Path.resolve(workspaceDir),
+    name: name.trim(),
+  });
+}
+
 function sanitizeOptionalIdentifier(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? redactSecrets(value.trim()) : undefined;
 }
@@ -501,7 +568,7 @@ function sanitizeOptionalIdentifier(value: unknown): string | undefined {
 function sanitizeThreadWorkspace(source: ThreadWorkspace): ThreadWorkspace {
   const workspaceLabel = sanitizeOptionalLabel(source.workspaceLabel);
   return {
-    ...(source.isScratch ? { isScratch: true } : {}),
+    ...(source.isScratch !== undefined ? { isScratch: source.isScratch } : {}),
     ...(source.workspaceDir ? { workspaceDir: redactSecrets(source.workspaceDir) } : {}),
     ...(workspaceLabel ? { workspaceLabel } : {}),
   };
@@ -2015,6 +2082,53 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         const forkedKey = await forkHandler(forkInput);
         const forkedSubjectId = formatSubjectKey(forkedKey);
         return { type: "forked", subjectId: forkedSubjectId, subjectKey: forkedKey };
+      }
+
+      if (command.type === "promote") {
+        if (!engineStatus.connected) {
+          throw new CompanionCommandError(
+            "engine_unavailable",
+            "Cannot turn a Scratch session into a project while the Tomigarchy engine is disconnected.",
+          );
+        }
+        if (subject.freshness === "stale") {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            "Cannot promote a stale session until fresh state is restored.",
+          );
+        }
+        if (subject.coverage !== "managed") {
+          throw new CompanionCommandError(
+            "ownership_rejected",
+            "Only managed Scratch sessions can be turned into a project.",
+          );
+        }
+        if (subject.isScratch !== true) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            "Only Scratch sessions can be turned into a project.",
+          );
+        }
+        const promoteHandler = handlersBySource.get(sourceId)?.promote;
+        if (!promoteHandler) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            "Source adapter does not support turning Scratch sessions into projects.",
+          );
+        }
+        emitLog("info", "Routing promote to subject", {
+          subjectId,
+          ...(command.destinationDir ? { moved: true } : { moved: false }),
+        });
+        const { type: _promoteType, ...promoteInput } = command;
+        await preflightWorkspaceRegistry(options.settingsFile);
+        const promoted = await promoteHandler(promoteInput);
+        await registerPromotedWorkspace(options.settingsFile, promoted.workspaceDir, promoted.name);
+        return {
+          type: "promoted",
+          subjectId,
+          ...promoted,
+        };
       }
 
       if (command.type === "dismissRemediation") {
