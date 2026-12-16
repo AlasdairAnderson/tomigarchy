@@ -254,7 +254,7 @@ FocusScope {
           objectName: "speechBubbleTitle_" + root.bubbleKey
           width: Math.max(0, headerRow.width - tierDot.width - dismissBtn.width - headerRow.spacing * 2)
           anchors.verticalCenter: parent.verticalCenter
-          text: root.bubble && root.bubble.title ? root.bubble.title : "Untitled Chat"
+          text: root.bubble && root.bubble.title ? root.bubble.title : "Untitled Session"
           color: Commons.Color.foreground
           font.family: root.uiFont
           font.pixelSize: Commons.Style.font.caption

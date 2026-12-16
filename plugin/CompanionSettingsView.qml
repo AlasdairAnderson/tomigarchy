@@ -6,12 +6,14 @@ import "DeveloperToolHelpers.js" as DeveloperToolHelpers
 
 Item {
   id: root
+  readonly property bool pickerOpen: workspaces.pickerOpen
 
   property var controller: null
   property var snapshot: null
   property int providerIssueCount: 0
   property string uiFont: Commons.Style.font.family
-  property bool providersExpanded: true
+  property bool providersExpanded: providerIssueCount > 0
+  property bool notificationsExpanded: false
   property string openToolDropdownKey: ""
   property var customToolModeKeys: ({})
 
@@ -63,7 +65,9 @@ Item {
   readonly property var providersList: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers
     ? root.snapshot.engine.providers
     : []
-  readonly property var sortedProvidersList: ProviderHelpers.sortProviders(root.providersList)
+  readonly property var sortedEnabledProviders: ProviderHelpers.sortProviders(root.providersList.filter(ProviderHelpers.isEnabled))
+  readonly property var disabledProviders: root.providersList.filter(function(p) { return !ProviderHelpers.isEnabled(p) })
+  property bool moreProvidersExpanded: false
   readonly property string defaultProviderInstanceId: root.snapshot && root.snapshot.settings && typeof root.snapshot.settings.defaultProviderInstanceId === "string"
     ? root.snapshot.settings.defaultProviderInstanceId
     : ""
@@ -74,11 +78,12 @@ Item {
   Column {
     id: settingsCol
     width: parent.width
-    spacing: Commons.Style.space(12)
+    spacing: Commons.Style.space(8)
 
     // ---------------------------------- Provider Instance Administration (Collapsible & Sorted)
     Column {
       id: providersSection
+      visible: !workspaces.editing
       objectName: "providersSection"
       width: parent.width
       spacing: Commons.Style.space(6)
@@ -88,7 +93,7 @@ Item {
         objectName: "providersSectionToggle"
         mouseAreaObjectName: "providersSectionToggleMouseArea"
         width: parent.width
-        height: Commons.Style.space(26)
+        height: Commons.Style.space(24)
         radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
         color: providersSectionToggle.pressed
           ? Commons.Util.alpha(Commons.Color.foreground, 0.12)
@@ -111,23 +116,22 @@ Item {
             id: providersChevron
             objectName: "providersSectionChevron"
             text: root.providersExpanded ? "▾" : "▸"
-            color: Commons.Color.muted
+            color: Commons.Util.alpha(Commons.Color.foreground, .76)
             font.family: root.uiFont
             font.pixelSize: Commons.Style.font.caption
-            font.bold: true
             anchors.verticalCenter: parent.verticalCenter
           }
 
           Text {
             text: "PROVIDERS"
-            color: Commons.Color.muted
+            color: Commons.Util.alpha(Commons.Color.foreground, .76)
             font.family: root.uiFont
             font.pixelSize: Commons.Style.font.caption
-            font.bold: true
             anchors.verticalCenter: parent.verticalCenter
           }
 
           Rectangle {
+            visible: root.providersExpanded
             objectName: "providersCountPill"
             height: Commons.Style.space(16)
             width: providersCountText.implicitWidth + Commons.Style.space(8)
@@ -138,7 +142,7 @@ Item {
             Text {
               id: providersCountText
               anchors.centerIn: parent
-              text: String(root.sortedProvidersList.length)
+              text: String(root.sortedEnabledProviders.length)
               color: Commons.Color.muted
               font.family: root.uiFont
               font.pixelSize: Commons.Style.font.caption
@@ -164,8 +168,8 @@ Item {
         spacing: Commons.Style.space(6)
 
         Text {
-          visible: root.sortedProvidersList.length === 0
-          text: "No provider instances reported by Tomigarchy Daemon."
+          visible: root.sortedEnabledProviders.length === 0
+          text: root.disabledProviders.length ? "No enabled accounts." : "No provider instances reported by Tomigarchy Daemon."
           color: Commons.Color.muted
           font.family: root.uiFont
           font.pixelSize: Commons.Style.font.body
@@ -174,7 +178,7 @@ Item {
         Repeater {
           id: providersRepeater
           objectName: "providersRepeater"
-          model: root.sortedProvidersList
+          model: root.sortedEnabledProviders
 
           Rectangle {
             id: provCard
@@ -185,8 +189,6 @@ Item {
             readonly property bool isReady: !provCard.isAlert && modelData.status === "ready"
             readonly property bool isInstalled: ProviderHelpers.isProviderInstalled(modelData)
             readonly property bool isDefault: root.defaultProviderInstanceId !== "" && modelData.instanceId === root.defaultProviderInstanceId
-            readonly property bool supportsSetupMode: modelData.supportsSetupMode !== false
-            readonly property string setupModeLabel: modelData.setupMode === "managed" ? "Managed Auth" : "Existing CLI"
             readonly property string authMethodLabel: ProviderHelpers.formatAuthMethodLabel(modelData.authMethod)
             readonly property bool canSignIn: modelData.status !== "ready" && modelData.status !== "rate_limited"
             readonly property bool canSignOut: modelData.status === "ready" || modelData.status === "rate_limited"
@@ -220,7 +222,7 @@ Item {
                 objectName: "providerTitle_" + modelData.instanceId
                 width: Math.max(0, providerHeader.width - providerStatus.width - providerHeader.spacing)
                 elide: Text.ElideRight
-                text: (modelData.label || ProviderHelpers.formatProviderBadge(modelData.providerId || "Provider", modelData.instanceId || "")) + (provCard.supportsSetupMode ? (" (" + provCard.setupModeLabel + ")") : "")
+                text: modelData.label || ProviderHelpers.formatProviderBadge(modelData.providerId || "Provider", modelData.instanceId || "")
                 color: Commons.Color.foreground
                 font.family: root.uiFont
                 font.pixelSize: Commons.Style.font.body
@@ -396,28 +398,6 @@ Item {
               }
 
               CompanionButton {
-                objectName: "providerSetupModeBtn_" + providerActionsRow.targetInstanceId
-                visible: provCard.supportsSetupMode
-                text: modelData.setupMode === "managed" ? "Use Existing CLI" : "Use Managed Auth"
-                variant: "subtle"
-                bold: false
-                compact: true
-                buttonHeight: Commons.Style.space(22)
-                horizontalPadding: Commons.Style.space(12)
-                buttonRadius: Commons.Style.space(4)
-                uiFont: root.uiFont
-                onClicked: {
-                  if (root.controller && typeof root.controller.configureProvider === "function") {
-                    root.controller.configureProvider(
-                      modelData.setupMode === "managed" ? "existing" : "managed",
-                      providerActionsRow.targetInstanceId,
-                      providerActionsRow.targetProviderId
-                    )
-                  }
-                }
-              }
-
-              CompanionButton {
                 objectName: "providerSignOutBtn_" + providerActionsRow.targetInstanceId
                 visible: provCard.canSignOut
                 text: "Sign Out"
@@ -437,28 +417,57 @@ Item {
           }
         }
       }
+
+        CompanionButton {
+          objectName: "moreProvidersToggle"
+          visible: root.disabledProviders.length > 0
+          text: (root.moreProvidersExpanded ? "▾ " : "▸ ") + "More providers (" + root.disabledProviders.length + ")"
+          variant: "subtle"
+          uiFont: root.uiFont
+          onClicked: root.moreProvidersExpanded = !root.moreProvidersExpanded
+        }
+
+        Repeater {
+          model: root.moreProvidersExpanded ? root.disabledProviders : []
+          Text {
+            required property var modelData
+            objectName: "disabledProvider_" + modelData.instanceId
+            width: parent.width
+            text: modelData.label || ProviderHelpers.formatProviderBadge(modelData.providerId, modelData.instanceId)
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            color: Commons.Color.muted
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.body
+          }
+        }
       }
     }
 
-    Rectangle {
+    WorkspaceSettings {
+      id: workspaces
       width: parent.width
-      height: 1
-      color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
     }
 
-    // ---------------------------------- Opt-in Attention Sound Chime
-    Column {
+    CompanionInteractiveSurface {
+      visible: !workspaces.editing
       width: parent.width
-      spacing: Commons.Style.space(6)
-
+      height: 26
+      objectName: "notificationsToggle"
+      color: Commons.Color.background
+      onClicked: root.notificationsExpanded = !root.notificationsExpanded
       Text {
-        text: "NOTIFICATIONS & AUDIO"
-        color: Commons.Color.muted
+        anchors.verticalCenter: parent.verticalCenter
+        text: (root.notificationsExpanded ? "▾  " : "▸  ") + "NOTIFICATIONS"
         font.family: root.uiFont
         font.pixelSize: Commons.Style.font.caption
-        font.bold: true
+        color: Commons.Util.alpha(Commons.Color.foreground, .76)
       }
+    }
 
+    Column {
+      visible: !workspaces.editing && root.notificationsExpanded
+      width: parent.width
       Rectangle {
         id: soundToggleRow
         objectName: "soundToggleRow"
@@ -569,6 +578,7 @@ Item {
     }
 
     Rectangle {
+      visible: !workspaces.editing
       width: parent.width
       height: 1
       color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
@@ -578,6 +588,7 @@ Item {
     Column {
       id: developerToolsSection
       objectName: "developerToolsSection"
+      visible: !workspaces.editing
       width: parent.width
       spacing: Commons.Style.space(8)
 

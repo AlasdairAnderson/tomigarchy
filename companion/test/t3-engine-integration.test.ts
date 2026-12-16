@@ -132,17 +132,17 @@ describe("Live headless T3 engine and external-local companion integration", () 
     );
 
     // Exercise generalized ProviderAdminCommand routing against the real headless engine
-    const configuredClaude = await runtime.companion.dispatch({
+    await expect(runtime.companion.dispatch({
       type: "configureProvider",
       providerId: "claudeAgent",
       instanceId: "claude-work",
       setupMode: "existing",
-    });
-    expect(configuredClaude).toEqual({
-      type: "provider_configured",
+    })).rejects.toMatchObject({ code: "capability_unavailable" });
+    await runtime.companion.dispatch({
+      type: "mutateProviderInstance",
+      operation: "create",
       providerId: "claudeAgent",
       instanceId: "claude-work",
-      setupMode: "existing",
     });
 
     const configuredSnap = await waitForSnapshot(runtime, (s) =>
@@ -987,6 +987,20 @@ rl.on("line", (line) => {
     expect(explicitStart.subjectKey.providerId).toBe("codex");
     expect(explicitStart.subjectKey.providerInstanceId).toBe("codex-personal");
 
+    // The sandbox can make built-in Codex ready. Leave Personal as the only healthy fallback.
+    await runtime2.companion.dispatch({
+      type: "mutateProviderInstance",
+      operation: "upsert",
+      providerId: "codex",
+      instanceId: "codex",
+      enabled: false,
+    });
+    await waitForSnapshot(
+      runtime2,
+      (s) => Boolean(s.engine.providers?.some((p) => p.instanceId === "codex" && p.status === "disabled")),
+      10_000,
+    );
+
     // 5. Removing default instance clears preferred default and falls back to first healthy instance (codex-personal)
     await runtime2.companion.dispatch({
       type: "mutateProviderInstance",
@@ -1032,7 +1046,7 @@ rl.on("line", (line) => {
             (p) =>
               p.instanceId === "codex-disabled" &&
               p.label === "Codex Disabled" &&
-              p.status === "unconfigured",
+              p.status === "disabled",
           ),
         ),
       10_000,
@@ -1058,7 +1072,7 @@ rl.on("line", (line) => {
     const disabledProvider = disabledAfterUpsert.engine.providers!.find(
       (p) => p.instanceId === "codex-disabled",
     );
-    expect(disabledProvider?.status).toBe("unconfigured");
+    expect(disabledProvider?.status).toBe("disabled");
   }, 45_000);
 
   it("orchestrates full Claude Code thread lifecycle via live headless T3 engine: CLI/SDK probe, instance binding, acceptForSession & decline tool approvals, AskUserQuestion answering, and turn completion", async () => {
@@ -1428,7 +1442,6 @@ rl.on("line", (line) => {
       providerId: "claudeAgent",
       instanceId: "claude-work",
       displayName: "Claude Work",
-      setupMode: "existing",
       binaryPath: mockClaudePath,
       homePath: claudeWorkHome,
       environment: [{ name: "ANTHROPIC_API_KEY", value: secretApiKey, sensitive: true }],

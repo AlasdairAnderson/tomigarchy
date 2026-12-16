@@ -146,7 +146,7 @@ Rectangle {
       } else {
         root.errorMessage = errMsg && String(errMsg).trim() !== ""
           ? String(errMsg)
-          : "Could not start Tomigarchy Builder chat."
+          : "Could not start Tomigarchy Builder session."
       }
     })
   }

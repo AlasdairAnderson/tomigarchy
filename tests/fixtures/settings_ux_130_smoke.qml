@@ -73,7 +73,10 @@ Item {
       '  property bool soundEnabled: false\n' +
       '  property string activeTab: "chats"\n' +
       '  property string selectedSubjectId: ""\n' +
-      '  property bool newThreadDrawerOpen: false\n' +
+      '  property bool newSessionOpen: false\n' +
+      '  property var newSessionDraft: null\n' +
+      '  readonly property bool hasNewSessionDraft: newSessionDraft !== null\n' +
+      '  property string defaultProviderInstanceId: ""\n' +
       '  property string companionActivityHint: ""\n' +
       '  property string pendingFocusIntent: ""\n' +
       '  property string pendingFocusRequestId: ""\n' +
@@ -84,12 +87,55 @@ Item {
       '  function openSettingsTab() { detached = false; activeTab = "settings" }\n' +
       '  function selectSubject(id) { selectedSubjectId = id }\n' +
       '  function clearSelectedSubject() { selectedSubjectId = "" }\n' +
-      '  function setNewThreadDrawerOpen(open) { newThreadDrawerOpen = !!open }\n' +
+      '  function openNewSession() { newSessionOpen = true }\n' +
+      '  function closeNewSession() { newSessionOpen = false }\n' +
+      '  function saveNewSessionDraft(d) { newSessionDraft = d }\n' +
+      '  function discardNewSessionDraft() { newSessionDraft = null }\n' +
       '  function clearPendingFocus() { pendingFocusIntent = ""; pendingFocusRequestId = "" }\n' +
       '}',
       testRoot,
       "mockCtrl130"
     );
+  }
+
+  function sessionSnapshot(original, enabled) {
+    var next = JSON.parse(JSON.stringify(original));
+    next.revision++;
+    next.engine.providers = [
+      { providerId: "codex", instanceId: "codex:work", enabled: enabled, status: enabled ? "ready" : "disabled" },
+      { providerId: "codex", instanceId: "codex:personal", enabled: true, status: "ready" },
+      { providerId: "claudeAgent", instanceId: "claude", enabled: true, status: "unconfigured" }
+    ];
+    next.subjects = ["active", "historic"].map(function(id) {
+      return {
+        id: id, title: id === "active" ? "Current project" : "Archived project",
+        key: { environmentId: "env", kind: "agent-thread", providerId: "codex", providerInstanceId: "codex:work", nativeId: id },
+        coverage: id === "active" ? "managed" : "historical", freshness: "current",
+        execution: id === "active" ? "running" : "idle", attention: [], capabilities: id === "active" ? ["stop"] : ["resume"]
+      };
+    });
+    next.subjects[0].attention = [{ kind: "approval", requestId: "work-request", live: true, prompt: "Continue?" }];
+    next.subjects.push({
+      id: "failed", title: "Previous project", key: Object.assign({}, next.subjects[0].key, { nativeId: "failed" }),
+      coverage: "managed", freshness: "current", execution: "idle", attention: [], capabilities: [],
+      unreadOutcome: { unread: true, result: "failed", turnId: "work-failure" }
+    });
+    return next;
+  }
+
+  function checkForkTargets(menu, workEnabled, detached) {
+    var work = hasVisibleText(menu, "Codex (Work)");
+    var personal = hasVisibleText(menu, "Codex (Personal)");
+    if (!menu.visible || !menu.forkSubmenuOpen || !personal || work !== workEnabled)
+      fail("Open Fork menu must track account changes, Work enabled=" + workEnabled + ", detached=" + detached);
+  }
+
+  function checkSessionIdentity(tray) {
+    for (var id of ["active", "historic"]) {
+      var badge = findByObjectName(tray, "chatCardProviderBadge_" + id);
+      if (!badge || !badge.visible || !hasVisibleText(badge, "Codex (Work)"))
+        fail("Lost Codex Work identity on " + id + " session");
+    }
   }
 
   Component.onCompleted: {
@@ -150,7 +196,8 @@ Item {
       engine: {
         mode: "managed-headless",
         connected: true,
-        providers: unsorted
+        providers: unsorted.concat([{ instanceId: "codex:off", providerId: "codex", enabled: false,
+          label: "Quiet account", status: "error", message: "stale failure" }])
       },
       aggregate: {
         priority: "idle",
@@ -213,6 +260,14 @@ Item {
     if (!providersContainer || !providersContainer.visible) {
       fail("providersListContainer must be visible by default");
     }
+    var more = findByObjectName(tray, "moreProvidersToggle");
+    if (!more || !more.visible || more.text.indexOf("More providers (1)") < 0 ||
+        findByObjectName(tray, "disabledProvider_codex:off") || tray.providerIssuesTooltip.indexOf("stale failure") >= 0)
+      fail("Disabled account should start collapsed and quiet");
+    more.clicked();
+    var quiet = findByObjectName(tray, "disabledProvider_codex:off");
+    if (!quiet || !quiet.visible || quiet.text !== "Quiet account" || findByObjectName(tray, "providerSignInBtn_codex:off"))
+      fail("Expanded section should show only the account name");
     var cards = [];
     findAllCardsInOrder(providersContainer, cards);
     if (cards.length !== expectedOrder.length) {
@@ -248,6 +303,50 @@ Item {
     toggleMouse.clicked(null);
     if (!providersContainer.visible) fail("Clicking Providers header again must expand providersListContainer");
     if (chevron.text !== "▾") fail("Re-expanded chevron should be ▾");
+
+    ctrl.activeTab = "chats";
+    ctrl.newSessionOpen = true;
+    var modelMouse = findByObjectName(tray, "newSessionModelMouseArea");
+    if (!modelMouse) fail("missing newSessionModelMouseArea");
+    modelMouse.clicked(null);
+    for (var detached of [false, true]) {
+      ctrl.detached = detached;
+      if (findByObjectName(tray, "launchProviderChip_codex:off") ||
+          !findByObjectName(tray, "launchProviderChip_ready-inst"))
+        fail("New Session must show only enabled accounts on both surfaces");
+    }
+    ctrl.newSessionOpen = false;
+    findByObjectName(tray, "sessionFilterPopoverMouseArea").clicked(null);
+    findByObjectName(tray, "sessionFilterAllMouseArea").clicked(null);
+    for (var floating of [false, true]) {
+      ctrl.detached = floating;
+      ctrl.snapshot = sessionSnapshot(ctrl.snapshot, true);
+      checkSessionIdentity(tray);
+      if (!hasVisibleText(findByObjectName(tray, "chatCard_active"), "Needs Attention") ||
+          !hasVisibleText(findByObjectName(tray, "chatCard_failed"), "Failed"))
+        fail("Enabled profile must retain session warnings");
+      var newSession = findByObjectName(tray, "newSessionView");
+      newSession.selectedInstanceId = "codex:work";
+      if (newSession.selectionDisabled) fail("Enabled selection incorrectly blocked");
+      var menu = findByObjectName(tray, "chatsListActionMenu");
+      menu.openForSubject(ctrl.snapshot.subjects[0], 0);
+      menu.triggerLifecycle("fork");
+      checkForkTargets(menu, true, floating);
+      ctrl.snapshot = sessionSnapshot(ctrl.snapshot, false);
+      checkForkTargets(menu, false, floating);
+      checkSessionIdentity(tray);
+      if (!hasVisibleText(findByObjectName(tray, "chatCard_active"), "Running") ||
+          !hasVisibleText(findByObjectName(tray, "chatCard_failed"), "Idle") ||
+          findByObjectName(tray, "chatCardAttentionSection_active").visible)
+        fail("Disabled profile still warns on session cards, detached=" + floating);
+      if (!newSession.selectionDisabled || findByObjectName(tray, "launchProviderChip_codex:work"))
+        fail("Disabled selection must be blocked and removed");
+      ctrl.snapshot = sessionSnapshot(ctrl.snapshot, true);
+      checkForkTargets(menu, true, floating);
+      menu.closeMenu();
+    }
+    ctrl.detached = false;
+    ctrl.activeTab = "settings";
 
     // 8. Healthy providers hide the Settings issue badge; unknown installed hides CLI badge
     ctrl.snapshot = {

@@ -6,6 +6,7 @@ import "ProviderHelpers.js" as ProviderHelpers
 
 FocusScope {
   id: root
+  readonly property bool pickerOpen: settingsView.pickerOpen || chatsView.pickerOpen
   focus: true
   Keys.priority: Keys.AfterItem
 
@@ -20,7 +21,8 @@ FocusScope {
   }
 
   readonly property var effectiveController: root.controller || defaultStore
-  readonly property bool newThreadDrawerOpen: chatsView.newThreadDrawerOpen
+  readonly property bool inNewSessionView: chatsView.inNewSessionView
+  readonly property bool inSessionDetailPage: root.inConversationView || root.inNewSessionView
 
   property var snapshot: controller ? controller.snapshot : null
   readonly property string companionState: controller ? controller.companionState : "stale"
@@ -134,10 +136,10 @@ FocusScope {
     }
   }
 
-  implicitHeight: root.inConversationView ? Commons.Style.space(560) : trayColumn.implicitHeight
+  implicitHeight: root.inSessionDetailPage ? Commons.Style.space(560) : trayColumn.implicitHeight
 
   Keys.onPressed: function(event) {
-    if (root.chatsTabVisible && !root.inConversationView && chatsView.handleListKey(event.key, event.modifiers)) {
+    if (root.chatsTabVisible && !root.inSessionDetailPage && chatsView.handleListKey(event.key, event.modifiers)) {
       event.accepted = true
     }
   }
@@ -267,7 +269,7 @@ FocusScope {
 
           Repeater {
             model: [
-              { id: "chats", icon: "\uf086", label: "Chats" },
+              { id: "chats", icon: "\uf086", label: "Sessions" },
               { id: "avatars", icon: "\uf477", label: "Avatars" },
               { id: "settings", icon: "\uf013", label: "Settings" }
             ]

@@ -1,6 +1,7 @@
 import * as FS from "node:fs";
 import * as Path from "node:path";
 
+import { supportsSetupMode } from "./providerIdentity.ts";
 import { parseAvatarGenerateCliArgs } from "./avatarBuilder.ts";
 import { deleteUserAvatarPack, discoverAvatarPacks } from "./avatarPack.ts";
 import { detectDeveloperTools } from "./developerTools.ts";
@@ -24,7 +25,6 @@ import {
   resolveXdgPaths,
   validateWorkspaceDirectory,
 } from "./paths.ts";
-import { startCompanionRuntime } from "./t3EngineAdapter.ts";
 import {
   APPROVAL_DECISIONS,
   COMPANION_RUNTIME_MODES,
@@ -189,7 +189,7 @@ export function parseProviderCliArgs(
       }
     }
 
-    if (positional.length !== 1 || !providerId) {
+    if (positional.length !== 1 || !providerId || (setupMode && !supportsSetupMode(providerId))) {
       return {
         ok: false,
         usage: `Usage: tomigarchy [companion] provider ${subcommand} <instanceId> --provider=DRIVER [--label=NAME] [--env=NAME=VALUE] [--binary=PATH] [--home=PATH]`,
@@ -255,6 +255,9 @@ export function parseAuthCliArgs(
   };
 
   if (subcommand === "setup") {
+    if (providerId && !supportsSetupMode(providerId)) {
+      return { ok: false, usage: "Only Codex supports setup mode." };
+    }
     const setupArg = (positionalArgs[0] ?? "").toLowerCase();
     const setupMode: CompanionProviderSetupMode =
       setupArg === "chatgpt" || setupArg === "managed" || setupArg === "--managed"
@@ -309,6 +312,7 @@ export async function runDaemon(): Promise<void> {
   let runtime: any;
   let companion: any;
   try {
+    const { startCompanionRuntime } = await import("./t3EngineAdapter.ts");
     runtime = await startCompanionRuntime({
       companionOptions: {
         stateFile: paths.statePath,
@@ -400,6 +404,7 @@ export async function runCli(args: string[]): Promise<void> {
 
     case "start": {
       let workspace: string | undefined;
+      let workspaceId: string | undefined;
       let mode: StartThreadMode | undefined;
       let prompt = "";
       let title: string | undefined;
@@ -407,6 +412,7 @@ export async function runCli(args: string[]): Promise<void> {
       let providerInstanceId: string | undefined;
       let runtimeMode: CompanionRuntimeMode | undefined;
       let model: string | undefined;
+      let thinking: string | undefined;
 
       for (let i = 1; i < args.length; i++) {
         const arg = args[i];
@@ -424,6 +430,8 @@ export async function runCli(args: string[]): Promise<void> {
             process.exit(1);
           }
           mode = val;
+        } else if (arg.startsWith("--workspace-id=")) {
+          workspaceId = arg.slice("--workspace-id=".length).trim();
         } else if (arg.startsWith("--workspace=")) {
           const val = arg.slice("--workspace=".length).trim();
           if (val) workspace = val;
@@ -446,9 +454,10 @@ export async function runCli(args: string[]): Promise<void> {
             process.exit(1);
           }
           runtimeMode = val;
+        } else if (arg.startsWith("--thinking=")) {
+          thinking = arg.slice("--thinking=".length).trim();
         } else if (arg.startsWith("--model=")) {
-          const val = arg.slice("--model=".length).trim();
-          if (val) model = val;
+          model = arg.slice("--model=".length).trim();
         } else if (!prompt) {
           prompt = arg;
         }
@@ -465,12 +474,14 @@ export async function runCli(args: string[]): Promise<void> {
         command: "start",
         ...(mode !== undefined ? { mode } : {}),
         ...(resolvedCwd !== undefined ? { cwd: resolvedCwd } : {}),
+        ...(workspaceId ? { workspaceId } : {}),
         prompt,
         ...(title !== undefined ? { title } : {}),
         ...(providerId ? { providerId } : {}),
         ...(providerInstanceId ? { providerInstanceId } : {}),
         ...(runtimeMode ? { runtimeMode } : {}),
-        ...(model ? { model } : {}),
+        ...(model !== undefined ? { model } : {}),
+        ...(thinking !== undefined ? { thinking } : {}),
       });
       break;
     }
@@ -514,6 +525,30 @@ export async function runCli(args: string[]): Promise<void> {
       );
       await executeSocketCommand(paths.socketPath, {
         command: "stop",
+        subjectId,
+      });
+      break;
+    }
+
+    case "settle": {
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy [companion] settle <subjectId>",
+      );
+      await executeSocketCommand(paths.socketPath, {
+        command: "settle",
+        subjectId,
+      });
+      break;
+    }
+
+    case "unsettle": {
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy [companion] unsettle <subjectId>",
+      );
+      await executeSocketCommand(paths.socketPath, {
+        command: "unsettle",
         subjectId,
       });
       break;
@@ -852,7 +887,7 @@ export async function runCli(args: string[]): Promise<void> {
 Commands:
   serve, daemon                           Run the Tomigarchy daemon in the foreground
   acknowledge <subjectId>                 Acknowledge an unread outcome for a watched chat
-  start [--same-as-last|--blank|--workspace=DIR] [--prompt=TEXT] [--provider=ID] [--instance=ID] [--runtime-mode=MODE] [--model=MODEL] Start a new managed chat
+  start [--same-as-last|--blank|--workspace=DIR] [--prompt=TEXT] [--provider=ID] [--instance=ID] [--runtime-mode=MODE] [--model=MODEL] [--thinking=LEVEL] Start a new managed session
   prompt <subjectId> <message>            Send a prompt, steer, or queued follow-up to a managed chat
   stop <subjectId>                        Stop an active run on a running chat
   approve <subjectId> <reqId> <turnId>    Submit an approval decision (accept|acceptForSession|decline|cancel)
@@ -872,7 +907,7 @@ Commands:
   open-diff <subjectId>                   Launch the configured external diff command in the thread workspace
   detect-tools                            Detect installed local developer tools and system defaults
   auth status                             Show provider and authentication status
-  auth setup <cli|chatgpt|--managed|--existing> [--provider=ID] [--instance=ID] Configure provider auth mode
+  auth setup <cli|chatgpt|--managed|--existing> [--provider=codex] [--instance=ID] Configure Codex auth mode
   auth login [--provider=ID] [--instance=ID]  Start provider OAuth sign-in flow
   auth cancel [--provider=ID] [--instance=ID] Cancel an in-progress provider auth flow
   auth logout [--provider=ID] [--instance=ID] Log out a provider instance

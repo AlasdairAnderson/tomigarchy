@@ -1,13 +1,22 @@
 // Pure JS helpers for Speech Bubble lifecycle, urgency routing, DND chimes, and global hotkey resolution.
 .pragma library
 .import "AvatarLoader.js" as Helpers
+.import "ProviderHelpers.js" as ProviderHelpers
+
+function notificationSubjects(snapshot) {
+  if (!snapshot || !Array.isArray(snapshot.subjects)) return [];
+  var providers = snapshot.engine && snapshot.engine.providers;
+  return snapshot.subjects.filter(function(subject) {
+    return subject && !Helpers.isHistoricSession(subject) && !ProviderHelpers.isSubjectProviderDisabled(providers, subject);
+  });
+}
 
 function collectLiveAttentionIds(snapshot) {
   var ids = [];
-  if (!snapshot || !Array.isArray(snapshot.subjects)) return ids;
-  for (var i = 0; i < snapshot.subjects.length; i++) {
-    var subj = snapshot.subjects[i];
-    if (!subj || !Array.isArray(subj.attention)) continue;
+  var subjects = notificationSubjects(snapshot);
+  for (var i = 0; i < subjects.length; i++) {
+    var subj = subjects[i];
+    if (!Array.isArray(subj.attention)) continue;
     var live = Helpers.filterLiveAttention(subj.attention);
     for (var j = 0; j < live.length; j++) {
       if (live[j].requestId) {
@@ -44,7 +53,7 @@ function buildBubbleChoices(attention) {
     return [
       { id: "accept", label: "Approve", action: "approve", style: "accent" },
       { id: "decline", label: "Decline", action: "approve", style: "urgent" },
-      { id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" }
+      { id: "open_chat", label: "Open session", action: "open_chat", style: "neutral" }
     ];
   }
   if (attention.kind === "answer") {
@@ -63,11 +72,11 @@ function buildBubbleChoices(attention) {
       });
     }
     if (validChoices.length >= 2 && validChoices.length <= 3) {
-      validChoices.push({ id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" });
+      validChoices.push({ id: "open_chat", label: "Open session", action: "open_chat", style: "neutral" });
       return validChoices;
     }
     return [
-      { id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" }
+      { id: "open_chat", label: "Open session", action: "open_chat", style: "neutral" }
     ];
   }
   if (attention.kind === "remediation") {
@@ -77,11 +86,11 @@ function buildBubbleChoices(attention) {
       var parsed = Helpers.parseRemediationChoice(remChoices[r], "");
       if (parsed) bubbleChoices.push(parsed);
     }
-    bubbleChoices.push({ id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" });
+    bubbleChoices.push({ id: "open_chat", label: "Open session", action: "open_chat", style: "neutral" });
     return bubbleChoices;
   }
   return [
-    { id: "open_chat", label: "Open chat", action: "open_chat", style: "neutral" }
+    { id: "open_chat", label: "Open session", action: "open_chat", style: "neutral" }
   ];
 }
 
@@ -123,11 +132,11 @@ function outcomeEventKey(subjectId, turnId, result) {
 function collectSnapshotUnresolvedEntries(snapshot) {
   var entries = [];
   var seenKeys = {};
-  var subjects = snapshot && Array.isArray(snapshot.subjects) ? snapshot.subjects : [];
+  var subjects = notificationSubjects(snapshot);
   var orderIdx = 0;
   for (var i = 0; i < subjects.length; i++) {
     var subj = subjects[i];
-    if (!subj || !subj.id || subj.coverage === "historical") continue;
+    if (!subj.id) continue;
     var subjId = String(subj.id);
     var obsMs = parseTimestampMs(subj.observedAt);
 
@@ -309,10 +318,10 @@ function resolveGlobalHotkeyAction(ctx) {
 
 function collectLiveAttentionEvents(snapshot) {
   var events = [];
-  if (!snapshot || !Array.isArray(snapshot.subjects)) return events;
-  for (var i = 0; i < snapshot.subjects.length; i++) {
-    var subj = snapshot.subjects[i];
-    if (!subj || !subj.id || !Array.isArray(subj.attention)) continue;
+  var subjects = notificationSubjects(snapshot);
+  for (var i = 0; i < subjects.length; i++) {
+    var subj = subjects[i];
+    if (!subj.id || !Array.isArray(subj.attention)) continue;
     var live = Helpers.filterLiveAttention(subj.attention);
     for (var j = 0; j < live.length; j++) {
       var attn = live[j];
@@ -329,7 +338,7 @@ function collectLiveAttentionEvents(snapshot) {
         key: attentionEventKey(subj.id, attn.requestId),
         tier: "attention",
         subjectId: String(subj.id),
-        title: Helpers.normalizeOneLineSummary(subj.title, "Untitled Chat"),
+        title: Helpers.normalizeOneLineSummary(subj.title, "Untitled Session"),
         summary: summary,
         requestId: String(attn.requestId),
         turnId: attn.turnId ? String(attn.turnId) : "",
@@ -344,10 +353,10 @@ function collectLiveAttentionEvents(snapshot) {
 
 function collectUnreadOutcomeEvents(snapshot) {
   var events = [];
-  if (!snapshot || !Array.isArray(snapshot.subjects)) return events;
-  for (var i = 0; i < snapshot.subjects.length; i++) {
-    var subj = snapshot.subjects[i];
-    if (!subj || !subj.id || !subj.unreadOutcome || subj.unreadOutcome.unread !== true) continue;
+  var subjects = notificationSubjects(snapshot);
+  for (var i = 0; i < subjects.length; i++) {
+    var subj = subjects[i];
+    if (!subj.id || !subj.unreadOutcome || subj.unreadOutcome.unread !== true) continue;
     var result = String(subj.unreadOutcome.result || "");
     if (result !== "failed" && result !== "completed") continue;
     var turnId = subj.unreadOutcome.turnId ? String(subj.unreadOutcome.turnId) : "";
@@ -360,7 +369,7 @@ function collectUnreadOutcomeEvents(snapshot) {
       key: outcomeEventKey(subj.id, turnId, result),
       tier: result,
       subjectId: String(subj.id),
-      title: Helpers.normalizeOneLineSummary(subj.title, "Untitled Chat"),
+      title: Helpers.normalizeOneLineSummary(subj.title, "Untitled Session"),
       summary: summary,
       turnId: turnId,
       result: result,
@@ -426,7 +435,7 @@ function shouldPlayAttentionChime(soundEnabled, doNotDisturb, newAttentionCount)
 }
 
 function formatDesktopNotification(tier, event) {
-  var titleText = event && event.title ? String(event.title) : "Chat";
+  var titleText = event && event.title ? String(event.title) : "Session";
   var summaryText = event && event.summary ? String(event.summary) : "";
   if (tier === "attention") {
     var prefix = Helpers.attentionKindMeta(event && event.attentionKind).notificationPrefix;

@@ -1,3 +1,5 @@
+import { createModelCapabilities } from "@t3tools/shared/model";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -118,6 +120,82 @@ describe("t3ProviderAdmin over in-memory Engine RPC seam", () => {
     vi.useRealTimers();
   });
 
+  it("preserves Pi's advertised thinking option and rejects unavailable levels", async () => {
+    const base = makeBaseSnapshot();
+    const provider = {
+      ...base.providers[0]!,
+      instanceId: ProviderInstanceId.make("pi-work"),
+      driver: ProviderDriverKind.make("pi"),
+      models: [{
+        name: "Test", slug: "test", isCustom: false,
+        capabilities: createModelCapabilities({
+          optionDescriptors: [{
+            id: "thinking", type: "select", label: "Thinking",
+            options: [{ id: "high", label: "High" }],
+          }],
+        }),
+      }],
+    };
+    const admin = createT3ProviderAdmin({
+      rpc: makeFakeProviderRpc({ ...base, providers: [provider] }).rpc,
+      getPublishedProviders: () => undefined,
+      publishProviders: () => {},
+    });
+    try {
+      const selection = { model: "test", thinking: "high" };
+      await expect(admin.resolveLaunchModel("pi", "pi-work", selection)).resolves.toEqual({
+        model: "test", options: [{ id: "thinking", value: "high" }],
+      });
+      await expect(admin.resolveLaunchModel("pi", "pi-work", { ...selection, thinking: "low" }))
+        .rejects.toThrow(/Unsupported/);
+      await expect(admin.resolveLaunchModel("pi", "unknown", selection)).rejects.toThrow(/unavailable/);
+    } finally {
+      admin.dispose();
+    }
+  });
+
+  it("keeps a disabled profile quiet even with stale errors and quota", () => {
+    const stale = {
+      driver: "codex", instanceId: "codex:work", installed: false, status: "error",
+      auth: { status: "unauthenticated" }, message: "stale error",
+      rateLimitResetAt: "2099-01-01T00:00:00Z",
+    };
+    for (const profile of [
+      mapServerProviderToCompanionStatus(stale, { enabled: false }),
+      mapServerProviderToCompanionStatus({ ...stale, enabled: false }),
+      mapServerProviderToCompanionStatus({ ...stale, status: "disabled" }),
+    ]) {
+      expect(profile).toMatchObject({ enabled: false, status: "disabled" });
+      expect(profile.message).toBeUndefined();
+      expect(profile.rateLimitResetAt).toBeUndefined();
+    }
+    expect(mapServerProviderToCompanionStatus(stale)).toMatchObject({
+      enabled: true, status: "unconfigured", supportsSetupMode: true,
+    });
+  });
+
+  it("rejects nested and direct Claude setup mode before writing while preserving legacy settings", async () => {
+    const fake = makeFakeProviderRpc(makeBaseSnapshot());
+    const admin = createT3ProviderAdmin({
+      rpc: fake.rpc,
+      getPublishedProviders: () => undefined,
+      publishProviders: () => {},
+    });
+    const target = { providerId: "claudeAgent", instanceId: "claude-work" };
+    for (const operation of ["create", "upsert"] as const) {
+      for (const fields of [{ setupMode: "managed" }, { config: { setupMode: "managed" } }] as const) {
+        await expect(admin.mutateProviderInstance!({ operation, ...target, ...fields }))
+          .rejects.toMatchObject({ code: "capability_unavailable" });
+      }
+    }
+    expect(fake.calls.some(call => call.method === "updateSettings")).toBe(false);
+    await admin.mutateProviderInstance!({ operation: "upsert", ...target, displayName: "Renamed" });
+    expect(fake.getState().settings.providerInstances).toMatchObject({
+      "claude-work": { displayName: "Renamed", config: { setupMode: "existing" } },
+    });
+    await admin.dispose();
+  });
+
   it("unifies configureProvider with mutateProviderInstance while preserving existing config fields", async () => {
     const fake = makeFakeProviderRpc(makeBaseSnapshot());
     let published: ReadonlyArray<CompanionProviderStatus> | undefined;
@@ -133,6 +211,11 @@ describe("t3ProviderAdmin over in-memory Engine RPC seam", () => {
 
     await admin.refreshProviderStatus();
     expect(published?.map((p) => p.instanceId)).toEqual(["codex", "claude-work"]);
+
+    expect(published?.find(p => p.instanceId === "claude-work")?.supportsSetupMode).toBe(false);
+    await expect(admin.configureProvider!({
+      providerId: "claudeAgent", instanceId: "claude-work", setupMode: "managed",
+    })).rejects.toMatchObject({ code: "capability_unavailable" });
 
     const res = await admin.configureProvider!({
       providerId: "codex",
@@ -476,7 +559,7 @@ describe("t3ProviderAdmin over in-memory Engine RPC seam", () => {
     });
 
     await admin.refreshProviderStatus();
-    expect(publishedHistory[publishedHistory.length - 1]?.[0]?.status).toBe("unconfigured");
+    expect(publishedHistory[publishedHistory.length - 1]?.[0]?.status).toBe("disabled");
 
     const startRes = await admin.authStart!({
       providerId: "antigravity",

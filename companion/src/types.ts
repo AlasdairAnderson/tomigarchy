@@ -21,7 +21,9 @@ export type SubjectCapability =
   | "approve"
   | "answer"
   | "start"
-  | "resume";
+  | "resume"
+  | "settle"
+  | "unsettle";
 
 export type PromptDeliveryMode = "steer" | "queue";
 
@@ -57,7 +59,13 @@ export interface UnreadOutcome {
   readonly unread: boolean;
 }
 
-export interface WatchedSubject {
+export interface ThreadWorkspace {
+  readonly workspaceLabel?: string;
+  readonly isScratch?: boolean;
+  readonly workspaceDir?: string;
+}
+
+export interface WatchedSubject extends ThreadWorkspace {
   readonly schemaVersion: 1;
   readonly id: string;
   readonly key: SubjectKey;
@@ -66,13 +74,14 @@ export interface WatchedSubject {
   readonly coverage: SubjectCoverage;
   readonly freshness: SubjectFreshness;
   readonly execution: SubjectExecution;
+  readonly settled?: boolean;
+  readonly settledAt?: string;
   readonly activityHint?: SubjectActivityHint;
   readonly currentTurnId?: string;
   readonly attention: ReadonlyArray<AttentionRequest>;
   readonly unreadOutcome?: UnreadOutcome;
   readonly capabilities: ReadonlyArray<SubjectCapability>;
   readonly title: string;
-  readonly workspaceLabel?: string;
   readonly observedAt?: string;
 }
 
@@ -101,6 +110,7 @@ export type CompanionEngineMode = "managed-headless" | "external-local" | "custo
 export type CompanionProviderSetupMode = "existing" | "managed";
 export type CompanionProviderStatusKind =
   | "ready"
+  | "disabled"
   | "unconfigured"
   | "unauthenticated"
   | "rate_limited"
@@ -112,6 +122,7 @@ export interface CompanionProviderStatus {
   readonly providerId: string;
   readonly label?: string;
   readonly setupMode: CompanionProviderSetupMode;
+  readonly enabled?: boolean;
   readonly supportsSetupMode?: boolean;
   readonly status: CompanionProviderStatusKind;
   readonly installed?: boolean;
@@ -131,12 +142,17 @@ export interface CompanionEngineStatus {
   readonly providers?: ReadonlyArray<CompanionProviderStatus>;
 }
 
-export interface LastLaunchConfig {
-  readonly cwd: string;
-  readonly projectTitle?: string;
-  readonly providerId: string;
+export interface LaunchSelection {
   readonly providerInstanceId?: string;
   readonly model?: string;
+  readonly thinking?: string;
+}
+
+export interface LastLaunchConfig extends LaunchSelection {
+  readonly workspaceId?: string;
+  readonly cwd?: string;
+  readonly projectTitle?: string;
+  readonly providerId: string;
   readonly runtimeMode?: CompanionRuntimeMode;
   readonly updatedAt: string;
 }
@@ -157,12 +173,14 @@ export interface CompanionSnapshot {
   readonly settings?: CompanionSettings;
 }
 
-export interface SourceSubjectObservation {
+export interface SourceSubjectObservation extends ThreadWorkspace {
   readonly key: SubjectKey;
   readonly parent?: SubjectKey;
   readonly coverage: SubjectCoverage;
   readonly freshness: SubjectFreshness;
   readonly execution: SubjectExecution;
+  readonly settled?: boolean;
+  readonly settledAt?: string;
   readonly activityHint?: SubjectActivityHint;
   readonly currentTurnId?: string;
   readonly attention: ReadonlyArray<AttentionRequest>;
@@ -172,7 +190,6 @@ export interface SourceSubjectObservation {
   };
   readonly capabilities: ReadonlyArray<Exclude<SubjectCapability, "acknowledge">>;
   readonly title: string;
-  readonly workspaceLabel?: string;
   readonly observedAt?: string;
 }
 
@@ -232,16 +249,15 @@ export function isStartThreadMode(value: string): value is StartThreadMode {
   return (START_THREAD_MODES as ReadonlyArray<string>).includes(value);
 }
 
-export interface StartThreadInput {
+export interface StartThreadInput extends LaunchSelection {
+  readonly workspaceId?: string;
   readonly environmentId?: string;
   readonly mode?: StartThreadMode;
   readonly providerId?: string;
-  readonly providerInstanceId?: string;
   readonly cwd?: string;
   readonly prompt: string;
   readonly title?: string;
   readonly runtimeMode?: CompanionRuntimeMode;
-  readonly model?: string;
 }
 
 export interface ForkThreadInput {
@@ -264,6 +280,14 @@ export type SubjectCommand =
     }
   | {
       readonly type: "stop";
+      readonly subjectKey: SubjectKey;
+    }
+  | {
+      readonly type: "settle";
+      readonly subjectKey: SubjectKey;
+    }
+  | {
+      readonly type: "unsettle";
       readonly subjectKey: SubjectKey;
     }
   | {
@@ -376,6 +400,8 @@ export type CompanionCommandResult =
     }
   | { readonly type: "started"; readonly subjectKey: SubjectKey }
   | { readonly type: "resumed"; readonly subjectId: string }
+  | { readonly type: "settled"; readonly subjectId: string }
+  | { readonly type: "unsettled"; readonly subjectId: string }
   | { readonly type: "forked"; readonly subjectId: string; readonly subjectKey: SubjectKey }
   | { readonly type: "remediation_dismissed"; readonly subjectId: string; readonly requestId: string }
   | (ProviderTarget & {
@@ -546,11 +572,10 @@ export interface GetThreadHistoryInput {
   readonly cursor?: string;
 }
 
-export interface HistoricalThreadSummary {
+export interface HistoricalThreadSummary extends ThreadWorkspace {
   readonly id: string;
   readonly key: SubjectKey;
   readonly title: string;
-  readonly workspaceLabel?: string;
   readonly providerId: string;
   readonly providerInstanceId: string;
   readonly observedAt?: string;
@@ -582,12 +607,15 @@ export interface StartThreadHandlerResult {
 }
 
 export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandlers {
+  readonly getScratchWorkspaceDir?: () => string;
   readonly prompt?: (
     subjectKey: SubjectKey,
     text: string,
     options?: { readonly deliveryMode?: PromptDeliveryMode | undefined },
   ) => Promise<void>;
   readonly stop?: (subjectKey: SubjectKey) => Promise<void>;
+  readonly settle?: (subjectKey: SubjectKey) => Promise<void>;
+  readonly unsettle?: (subjectKey: SubjectKey) => Promise<void>;
   readonly approve?: (input: {
     readonly subjectKey: SubjectKey;
     readonly turnId: string;
@@ -603,7 +631,7 @@ export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandle
     readonly answers?: Readonly<Record<string, unknown>>;
   }) => Promise<void>;
   readonly start?: (
-    input: StartThreadInput & { readonly cwd: string; readonly providerId: string },
+    input: StartThreadInput & { readonly providerId: string },
   ) => Promise<SubjectKey | StartThreadHandlerResult>;
   readonly resume?: (input: {
     readonly subjectKey: SubjectKey;

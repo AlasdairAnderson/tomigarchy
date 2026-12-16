@@ -19,7 +19,19 @@ QtObject {
   property string activeTab: "chats"
   property string selectedChatId: ""
   readonly property string selectedSubjectId: store.selectedChatId
-  property bool newThreadDrawerOpen: false
+  property bool newSessionOpen: false
+  property var newSessionDraft: null
+  readonly property bool hasNewSessionDraft: store.newSessionDraft !== null
+  property bool newSessionDraftTouchedLocally: false
+  property string defaultProviderInstanceId: ""
+  readonly property string effectiveDefaultProviderInstanceId: {
+    var explicit = store.defaultProviderInstanceId.trim()
+    if (explicit !== "") return explicit
+    if (store.snapshot && store.snapshot.settings && typeof store.snapshot.settings.defaultProviderInstanceId === "string") {
+      return store.snapshot.settings.defaultProviderInstanceId.trim()
+    }
+    return ""
+  }
 
   // Strictly in-memory chat drafts, paginated history, inspection details, and New chat / historical state
   property var draftsBySubjectId: ({})
@@ -92,6 +104,9 @@ QtObject {
       var conf = Helpers.safeJsonParse(text(), {})
       var parsed = (conf && typeof conf === "object" && !Array.isArray(conf)) ? conf : ({})
       store.userSettings = parsed
+      if (!store.newSessionDraftTouchedLocally) {
+        store.newSessionDraft = Helpers.normalizeNewSessionDraft(parsed.newSessionDraft)
+      }
       store.settingsLoaded(parsed)
     }
   }
@@ -159,10 +174,10 @@ QtObject {
     var text = rawError !== undefined && rawError !== null ? String(rawError).trim() : ""
     if (text === "") return fallback
     return text
-      .replace(/\bThreads\b/g, "Chats")
-      .replace(/\bthreads\b/g, "chats")
-      .replace(/\bThread\b/g, "Chat")
-      .replace(/\bthread\b/g, "chat")
+      .replace(/\bThreads\b/g, "Sessions")
+      .replace(/\bthreads\b/g, "sessions")
+      .replace(/\bThread\b/g, "Session")
+      .replace(/\bthread\b/g, "session")
   }
 
   // ----------------------------------------- Overlay Toast & Inline Error API
@@ -255,6 +270,12 @@ QtObject {
     var ak = String(entry.actionKey || "")
     if (ak === "stop") {
       return subj.execution !== "running"
+    }
+    if (ak === "settle") {
+      return subj.settled === true
+    }
+    if (ak === "unsettle") {
+      return subj.settled !== true
     }
     if (ak === "acknowledge") {
       return !(subj.unreadOutcome && subj.unreadOutcome.unread === true)
@@ -449,13 +470,23 @@ QtObject {
 
   function performSaveSettings() {
     settingsSaveDebounceTimer.stop()
-    if (!store.settingsPath || typeof store.buildSettingsUpdatesFn !== "function") {
+    if (!store.settingsPath) {
+      store._settingsSavedSeq = store._settingsSaveSeq
+      return
+    }
+    if (typeof store.buildSettingsUpdatesFn !== "function" && !store.newSessionDraftTouchedLocally) {
       store._settingsSavedSeq = store._settingsSaveSeq
       return
     }
     store._settingsSaveSeq += 1
     var saveSeq = store._settingsSaveSeq
-    var updates = store.buildSettingsUpdatesFn()
+    var updates = typeof store.buildSettingsUpdatesFn === "function"
+      ? store.buildSettingsUpdatesFn()
+      : ({})
+    if (store.newSessionDraftTouchedLocally) {
+      updates = Helpers.cloneObj(updates)
+      updates.newSessionDraft = store.newSessionDraft
+    }
     var merged = Helpers.mergeSettingsPayload(store.userSettings, updates, store.retiredSettingsKeys)
     store.userSettings = merged
     var updatesPayload = JSON.stringify(updates)
@@ -485,8 +516,34 @@ QtObject {
     store.autoAcknowledgeIfViewingSelectedChat()
   }
 
-  function setNewThreadDrawerOpen(open) {
-    store.newThreadDrawerOpen = !!open
+  function openNewSession() {
+    store.selectedChatId = ""
+    store.activeTab = "chats"
+    store.newSessionOpen = true
+    store.loadNewChatContext("")
+  }
+
+  function closeNewSession() {
+    store.newSessionOpen = false
+    if (store.newSessionDraftTouchedLocally && settingsSaveDebounceTimer.running) {
+      store.performSaveSettings()
+    }
+  }
+
+  function saveNewSessionDraft(draftObj, immediate) {
+    store.newSessionDraft = Helpers.normalizeNewSessionDraft(draftObj)
+    store.newSessionDraftTouchedLocally = true
+    if (immediate === true) {
+      store.performSaveSettings()
+    } else {
+      store.saveSettings()
+    }
+  }
+
+  function discardNewSessionDraft() {
+    store.newSessionDraft = null
+    store.newSessionDraftTouchedLocally = true
+    store.performSaveSettings()
   }
 
   function getDraft(subjectId) {
@@ -535,6 +592,9 @@ QtObject {
 
   function openChat(subjectId) {
     var id = subjectId ? String(subjectId) : ""
+    if (id !== "") {
+      store.newSessionOpen = false
+    }
     store.selectedChatId = id
     store.reloadSettings()
     if (id !== "") {
@@ -553,6 +613,9 @@ QtObject {
 
   function goBackToMenu() {
     store.selectedChatId = ""
+    if (store.newSessionOpen) {
+      store.closeNewSession()
+    }
   }
 
   function clearSelectedSubject() {
@@ -618,7 +681,7 @@ QtObject {
           error: ""
         }
       } else {
-        var errMsg = parsed && parsed.error ? String(parsed.error) : (code !== 0 ? "Failed to load chat history" : "Unavailable")
+        var errMsg = parsed && parsed.error ? String(parsed.error) : (code !== 0 ? "Failed to load session history" : "Unavailable")
         nextMap[subjectId] = {
           entries: prevState.entries || [],
           nextCursor: prevState.nextCursor !== undefined ? prevState.nextCursor : null,
@@ -765,8 +828,8 @@ QtObject {
       tag: "fork",
       args: args,
       label: "Forking...",
-      fallbackError: "Could not fork chat",
-      successToast: "Forked chat"
+      fallbackError: "Could not fork session",
+      successToast: "Forked session"
     })
   }
 
@@ -797,7 +860,7 @@ QtObject {
       args: ["acknowledge", subjectId],
       label: "Acknowledging...",
       confirmedLabel: "Acknowledged",
-      fallbackError: "Could not acknowledge chat",
+      fallbackError: "Could not acknowledge session",
       successToast: "",
       suppressErrorToast: true,
       holdUntilSnapshot: true
@@ -814,7 +877,7 @@ QtObject {
       args.push("--steer")
     }
     var busyLabel = mode === "queue" ? "Queueing..." : (mode === "steer" ? "Steering..." : "Sending...")
-    var toastLabel = mode === "queue" ? "Queued follow-up" : (mode === "steer" ? "Steered chat" : "Sent")
+    var toastLabel = mode === "queue" ? "Queued follow-up" : (mode === "steer" ? "Steered session" : "Sent")
     store.dispatchAction({
       subjectId: subjectId,
       actionKey: "prompt",
@@ -845,10 +908,62 @@ QtObject {
       args: ["stop", subjectId],
       label: "Stopping...",
       confirmedLabel: "Stopping...",
-      fallbackError: "Could not stop chat",
-      successToast: "Stopping chat",
+      fallbackError: "Could not stop session",
+      successToast: "Stopping session",
       holdUntilSnapshot: true
     })
+  }
+
+  function settleSubject(subjectId, onResult) {
+    if (!subjectId) return
+    var hasCallback = typeof onResult === "function"
+    store.dispatchAction({
+      subjectId: subjectId,
+      actionKey: "settle",
+      tag: "settle",
+      args: ["settle", subjectId],
+      label: "Archiving...",
+      confirmedLabel: "Archived",
+      fallbackError: "Could not archive session",
+      successToast: "Archived session",
+      holdUntilSnapshot: true,
+      onDone: function(ok, errMsg) {
+        if (hasCallback) {
+          onResult(ok, errMsg)
+        }
+      }
+    })
+  }
+
+  function unsettleSubject(subjectId, onResult) {
+    if (!subjectId) return
+    var hasCallback = typeof onResult === "function"
+    store.dispatchAction({
+      subjectId: subjectId,
+      actionKey: "unsettle",
+      tag: "unsettle",
+      args: ["unsettle", subjectId],
+      label: "Restoring...",
+      confirmedLabel: "Restored",
+      fallbackError: "Could not restore session",
+      successToast: "Restored session",
+      holdUntilSnapshot: true,
+      onDone: function(ok, errMsg) {
+        if (hasCallback) {
+          onResult(ok, errMsg)
+        }
+      }
+    })
+  }
+
+  function restoreSubject(subject, prompt, onResult) {
+    if (!subject || !subject.id) return
+    var action = Helpers.restoreActionForSubject(subject)
+    if (action === "unsettle") {
+      store.unsettleSubject(subject.id, onResult)
+    } else if (action === "resume") {
+      store.resumeSubject(subject.id, prompt || "", onResult)
+    }
   }
 
   function resumeSubject(subjectId, prompt, onResult) {
@@ -861,12 +976,12 @@ QtObject {
       actionKey: "resume",
       tag: "resume",
       args: args,
-      label: "Resuming...",
-      confirmedLabel: "Resuming...",
+      label: "Restoring...",
+      confirmedLabel: "Restored",
       inlineErrorScope: hasCallback ? "" : "resume",
       suppressErrorToast: hasCallback,
-      fallbackError: "Could not resume chat",
-      successToast: "Resumed chat",
+      fallbackError: "Could not restore session",
+      successToast: "Restored session",
       holdUntilSnapshot: true,
       onDone: function(ok, errMsg) {
         if (ok && prompt) {
@@ -949,8 +1064,8 @@ QtObject {
       tag: "start",
       args: args,
       label: "Launching...",
-      fallbackError: "Could not start chat",
-      successToast: "Started new chat"
+      fallbackError: "Could not start session",
+      successToast: "Started new session"
     })
   }
 
@@ -962,41 +1077,45 @@ QtObject {
 
     if (mode === "blank") {
       args.push("--blank")
-      if (prompt !== "") {
-        args.push("--prompt=" + prompt)
-      }
     } else {
-      if (mode === "same-as-last") {
-        args.push("--same-as-last")
-      }
+      if (mode === "same-as-last") args.push("--same-as-last")
       var workspace = opts.workspace ? String(opts.workspace).trim() : ""
-      var providerId = opts.providerId ? String(opts.providerId).trim() : ""
-      var providerInstanceId = opts.providerInstanceId ? String(opts.providerInstanceId).trim() : ""
-      var model = opts.model ? String(opts.model).trim() : ""
-
       if (workspace !== "") args.push("--workspace=" + workspace)
-      if (providerId !== "") args.push("--provider=" + providerId)
-      if (providerInstanceId !== "") args.push("--instance=" + providerInstanceId)
-      if (model !== "") args.push("--model=" + model)
-      if (prompt !== "") args.push("--prompt=" + prompt)
+      if (opts.workspaceId) args.push("--workspace-id=" + opts.workspaceId)
     }
+    if (prompt !== "") args.push("--prompt=" + prompt)
+    if (opts.providerId) args.push("--provider=" + String(opts.providerId).trim())
+    if (opts.providerInstanceId) args.push("--instance=" + String(opts.providerInstanceId).trim())
+    if (typeof opts.model === "string") args.push("--model=" + opts.model.trim())
+    if (typeof opts.thinking === "string") args.push("--thinking=" + opts.thinking.trim())
 
     var hasCallback = typeof onResult === "function"
-    store.dispatchAction({
+    var dispatched = store.dispatchAction({
       subjectId: "global",
       actionKey: "start",
       tag: "start",
       args: args,
       label: "Launching...",
       suppressErrorToast: hasCallback,
-      fallbackError: "Could not start chat",
-      successToast: "Started new chat",
-      onDone: function(ok, errMsg) {
+      fallbackError: "Could not start session",
+      successToast: "Started new session",
+      onDone: function(ok, errMsg, parsed) {
+        var startedSubjectId = ""
+        if (ok) {
+          store.discardNewSessionDraft()
+          startedSubjectId = Helpers.subjectIdFromStartResult(parsed)
+          if (startedSubjectId !== "") {
+            store.selectSubject(startedSubjectId)
+          } else {
+            store.newSessionOpen = false
+          }
+        }
         if (hasCallback) {
-          onResult(ok, errMsg)
+          onResult(ok, errMsg, startedSubjectId)
         }
       }
     })
+    return dispatched
   }
 
   function generateAvatarPack(options, onResult) {
@@ -1028,7 +1147,7 @@ QtObject {
       if (!ok) {
         var errMsg = store.formatUiError(
           parsed && parsed.error ? parsed.error : "",
-          "Could not start Tomigarchy Builder chat"
+          "Could not start Tomigarchy Builder session"
         )
         if (typeof onResult === "function") onResult(false, errMsg)
         return
@@ -1083,6 +1202,9 @@ QtObject {
       function(parsed) {
         if (!parsed.context) return false
         store.lastLaunchConfig = Helpers.normalizeLastLaunchConfig(parsed.context.lastLaunch)
+        store.defaultProviderInstanceId = typeof parsed.context.defaultProviderInstanceId === "string"
+          ? parsed.context.defaultProviderInstanceId.trim()
+          : ""
         store.scratchWorkspaceDir = typeof parsed.context.scratchWorkspaceDir === "string"
           ? parsed.context.scratchWorkspaceDir
           : ""

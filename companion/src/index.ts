@@ -32,7 +32,6 @@ export {
   type LaunchExternalDiffOptions,
 } from "./launchers.ts";
 export {
-  ensureScratchWorkspaceDir,
   isValidDirectory,
   resolveAndValidateWorkspaceDirectory,
   resolveDefaultScratchWorkspaceDir,
@@ -56,6 +55,7 @@ export {
   resolveCheckpointDiffQuery,
   type PendingApprovalDetails,
 } from "./t3Projection.ts";
+export { resolveProviderAdminTarget } from "./providerIdentity.ts";
 export {
   SUPPORTED_START_PROVIDERS,
   createT3ProviderAdmin,
@@ -63,7 +63,6 @@ export {
   mapServerProviderToCompanionStatus,
   mapServerProvidersToCompanionStatuses,
   resolveDefaultModelForProvider,
-  resolveProviderAdminTarget,
   type ProviderConfigSnapshot,
   type ProviderModelDescriptor,
   type T3ProviderAdmin,

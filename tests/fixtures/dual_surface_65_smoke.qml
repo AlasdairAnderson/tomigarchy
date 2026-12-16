@@ -238,7 +238,7 @@ ShellRoot {
     if (tray.effectiveTab !== "chats" || !tray.chatsTabVisible || tray.avatarsTabVisible || tray.settingsTabVisible) {
       fail("Docked mode must default to Chats tab");
     }
-    if (!hasVisibleText(tray, "Chats") || !hasVisibleText(tray, "Avatars") || !hasVisibleText(tray, "Settings")) {
+    if (!hasVisibleText(tray, "Sessions") || !hasVisibleText(tray, "Avatars") || !hasVisibleText(tray, "Settings")) {
       fail("Docked 3-tab header must render Chats, Avatars, and Settings tabs");
     }
     if (hasVisibleText(tray, "💬") || hasVisibleText(tray, "👾") || hasVisibleText(tray, "⚙")) {
@@ -292,6 +292,7 @@ ShellRoot {
     var settingsTabMouse = findByObjectName(tray, "tabMouseArea_settings");
     if (!settingsTabMouse) fail("missing tabMouseArea_settings");
     else settingsTabMouse.clicked(null);
+    findByObjectName(tray, "notificationsToggle").clicked();
     if (tray.effectiveTab !== "settings" || !tray.settingsTabVisible || !hasVisibleText(tray, "PROVIDERS") || !hasVisibleText(tray, "Attention Sound Chime") || !hasVisibleText(tray, "DEVELOPER TOOLS")) {
       fail("Clicking Settings tab must show Providers, Sound Chime, and Developer Tools");
     }
@@ -389,8 +390,8 @@ ShellRoot {
     if (!tray.inConversationView || instance1.selectedSubjectId !== "env:agent-thread:codex:main:thread-1") {
       fail("Clicking chat card in Docked mode must open Single-Chat Conversation View");
     }
-    if (!hasVisibleText(tray, "← Back to Chats")) {
-      fail("Single-Chat Conversation View must show ← Back to Chats button");
+    if (!hasVisibleText(tray, "← Back to Sessions")) {
+      fail("Single-Session Conversation View must show ← Back to Sessions button");
     }
     var backMouse = findByObjectName(tray, "backToChatsMouseArea");
     if (!backMouse) fail("missing backToChatsMouseArea");
@@ -410,8 +411,8 @@ ShellRoot {
     if (tray.effectiveTab !== "chats" || tray.avatarsTabVisible || tray.settingsTabVisible) {
       fail("Detached mode must never render Avatars or Settings tabs");
     }
-    if (!hasVisibleText(tray, "Dock to Bar") || !hasVisibleText(tray, "+ New Chat")) {
-      fail("Detached operational header must render Dock to Bar and + New Chat");
+    if (!hasVisibleText(tray, "Dock to Bar") || !hasVisibleText(tray, "+ New Session")) {
+      fail("Detached operational header must render Dock to Bar and + New Session");
     }
     var compactHdr = findByObjectName(tray, "compactHeader");
     var compactActions = findByObjectName(tray, "compactHeaderActions");
@@ -437,8 +438,8 @@ ShellRoot {
     var detachedCardMouse = findByObjectName(tray, "chatCardOpenMouseArea");
     if (!detachedCardMouse) fail("missing chatCardOpenMouseArea in Detached mode");
     else detachedCardMouse.clicked(null);
-    if (!tray.inConversationView || !hasVisibleText(tray, "← Back to Chats")) {
-      fail("Clicking chat card in Detached mode must open Single-Chat Conversation View with ← Back to Chats");
+    if (!tray.inConversationView || !hasVisibleText(tray, "← Back to Sessions")) {
+      fail("Clicking session card in Detached mode must open Single-Session Conversation View with ← Back to Sessions");
     }
     var detachedBackMouse = findByObjectName(tray, "backToChatsMouseArea");
     if (!detachedBackMouse) fail("missing backToChatsMouseArea in Detached mode");
@@ -502,27 +503,29 @@ ShellRoot {
     if (instance1.detached !== false) fail("instance.detached should be false after second toggleDetached()");
 
     // --- Test 7: + New Chat Drawer Toggle Round-Trip (No QML Binding Break) ---
-    console.log("Cycle 1: Testing + New Chat drawer toggle round-trips...");
+    console.log("Cycle 1: Testing + New Session page open/back round-trips...");
     var newChatMouse = findByObjectName(tray, "newChatMouseArea");
     if (!newChatMouse) {
       fail("missing newChatMouseArea");
     } else {
-      if (tray.newThreadDrawerOpen !== false) fail("newThreadDrawerOpen must start false");
+      if (tray.inNewSessionView !== false) fail("inNewSessionView must start false");
       newChatMouse.clicked(null);
-      if (tray.newThreadDrawerOpen !== true || !hasVisibleText(tray, "Hide")) {
-        fail("First + New Chat click must open drawer and show Hide");
+      if (tray.inNewSessionView !== true || !hasVisibleText(tray, "New Session")) {
+        fail("First + New Session click must open New Session page");
+      }
+      var backMouse = findByObjectName(tray, "newSessionBackMouseArea");
+      if (!backMouse) fail("missing newSessionBackMouseArea");
+      backMouse.clicked(null);
+      if (tray.inNewSessionView !== false || !hasVisibleText(tray, "+ New Session")) {
+        fail("Back button must close New Session page and restore + New Session");
       }
       newChatMouse.clicked(null);
-      if (tray.newThreadDrawerOpen !== false || !hasVisibleText(tray, "+ New Chat")) {
-        fail("Second click must close drawer and restore + New Chat");
+      if (tray.inNewSessionView !== true) {
+        fail("Second + New Session click must reopen New Session page cleanly");
       }
-      newChatMouse.clicked(null);
-      if (tray.newThreadDrawerOpen !== true) {
-        fail("Third click must reopen drawer without broken QML binding");
-      }
-      newChatMouse.clicked(null);
-      if (tray.newThreadDrawerOpen !== false) {
-        fail("Fourth click must close drawer again");
+      backMouse.clicked(null);
+      if (tray.inNewSessionView !== false) {
+        fail("Second Back click must return to Sessions list");
       }
     }
 

@@ -84,7 +84,7 @@ SUBCMD="\${1:-}"
 shift || true
 if [[ "\$SUBCMD" == "start" ]]; then
   for arg in "\$@"; do
-    if [[ "\$arg" == "--workspace=/nonexistent/bad-ws" ]]; then
+    if [[ "\$arg" == "--workspace=/nonexistent/bad-ws" || "\$arg" == "--prompt=Preserve prompt on error" ]]; then
       printf '{"ok":false,"error":"Workspace directory does not exist for thread launch"}\n'
       exit 0
     fi
@@ -161,7 +161,7 @@ if (subcmd === "new-thread-context") {
     ok: true,
     context: {
       lastLaunch: {
-        cwd: "/tmp/projects/tomigarchy",
+        cwd: process.env.TEST_WORKSPACE_DIR || "/tmp/projects/tomigarchy",
         projectTitle: "tomigarchy",
         providerId: "claudeAgent",
         providerInstanceId: "claude:work",
@@ -441,7 +441,7 @@ ln -s "$OMARCHY_PATH/shell/Commons" "$TEST_DIR/Commons"
 ln -s "$OMARCHY_PATH/shell/Ui" "$TEST_DIR/Ui"
 cp -r "$REPO_DIR/plugin"/* "$TEST_DIR/"
 
-for fixture in dual_surface_smoke.qml dual_surface_65_smoke.qml issue_66_smoke.qml chat_urgency_shortcuts_67_smoke.qml pet_physics_73_smoke.qml speech_bubbles_62_smoke.qml choreographer_72_smoke.qml global_hotkey_63_smoke.qml avatars_gallery_68_smoke.qml avatar_builder_69_smoke.qml starter_fallback_74_smoke.qml multi_account_59_smoke.qml docked_bar_sizing_101_smoke.qml ui_interaction_feedback_104_smoke.qml settings_ux_130_smoke.qml developer_tools_132_smoke.qml; do
+for fixture in dual_surface_smoke.qml dual_surface_65_smoke.qml issue_66_smoke.qml chat_urgency_shortcuts_67_smoke.qml pet_physics_73_smoke.qml speech_bubbles_62_smoke.qml choreographer_72_smoke.qml global_hotkey_63_smoke.qml avatars_gallery_68_smoke.qml avatar_builder_69_smoke.qml starter_fallback_74_smoke.qml multi_account_59_smoke.qml docked_bar_sizing_101_smoke.qml ui_interaction_feedback_104_smoke.qml settings_ux_130_smoke.qml workspace_launch_smoke.qml new_session_128_smoke.qml developer_tools_132_smoke.qml; do
 cp "$REPO_DIR/tests/fixtures/$fixture" "$TEST_DIR/shell.qml"
 rm -f "$TEST_DIR/home/.config/tomigarchy/settings.json" "$TEST_DIR/home/.config/tomigarchy/companion-settings.json"
 rm -f "$TEST_DIR/cli_calls.log" "$TEST_DIR/pw_play_calls.log"
@@ -511,10 +511,12 @@ fi
 display=${WAYLAND_DISPLAY:-wayland-1}
 [[ $display == /* ]] || display="${XDG_RUNTIME_DIR:-/run/user/$UID}/$display"
 
+mkdir -p "$TEST_DIR/projects/tomigarchy"
 status=0
 env HOME="$TEST_DIR/home" XDG_CONFIG_HOME="$TEST_DIR/home/.config" \
   XDG_STATE_HOME="$TEST_DIR/home/.local/state" XDG_DATA_HOME="$TEST_DIR/home/.local/share" \
   XDG_CACHE_HOME="$TEST_DIR/cache" XDG_RUNTIME_DIR="$TEST_DIR/runtime" \
+  TEST_WORKSPACE_DIR="$TEST_DIR/projects/tomigarchy" \
   PATH="$TEST_DIR/bin:$PATH" \
   TOMIGARCHY_PLUGIN_SMOKE_FIXTURE=1 \
   WAYLAND_DISPLAY="$display" QT_QPA_PLATFORM=wayland QT_QPA_PLATFORMTHEME=none \
@@ -540,12 +542,12 @@ if grep -q "COMPANION PLUGIN DUAL-SURFACE SMOKE PASS" "$TEST_DIR/log"; then
     cat "$TEST_DIR/cli_calls.log"
     exit 1
   fi
-  if ! grep -q "companion start --same-as-last" "$TEST_DIR/cli_calls.log"; then
-    echo "=== Missing expected Same-as-last start CLI invocation ==="
+  if ! grep -q "companion start --workspace=$TEST_DIR/projects/tomigarchy --prompt=Continue work" "$TEST_DIR/cli_calls.log"; then
+    echo "=== Missing expected workspace start CLI invocation ==="
     cat "$TEST_DIR/cli_calls.log"
     exit 1
   fi
-  if ! grep -q "companion start --blank --prompt=Quick blank question" "$TEST_DIR/cli_calls.log"; then
+  if ! grep -q "companion start --blank --prompt=Quick blank question --instance=claude:work --model=claude-opus-5-5 --thinking=high" "$TEST_DIR/cli_calls.log"; then
     echo "=== Missing expected Blank start CLI invocation ==="
     cat "$TEST_DIR/cli_calls.log"
     exit 1
@@ -560,18 +562,8 @@ if grep -q "COMPANION PLUGIN DUAL-SURFACE SMOKE PASS" "$TEST_DIR/log"; then
     cat "$TEST_DIR/cli_calls.log"
     exit 1
   fi
-  if ! grep -q "companion historical --query=payments" "$TEST_DIR/cli_calls.log"; then
-    echo "=== Missing expected historical search CLI invocation ==="
-    cat "$TEST_DIR/cli_calls.log"
-    exit 1
-  fi
-  if grep -q "companion resume env:agent-thread:codex:main:hist-offline" "$TEST_DIR/cli_calls.log"; then
-    echo "=== Non-resumable historical chat must not dispatch resume ==="
-    cat "$TEST_DIR/cli_calls.log"
-    exit 1
-  fi
-  if ! grep -Eq "^companion resume env:agent-thread:claudeAgent:claude:work:hist-billing$" "$TEST_DIR/cli_calls.log"; then
-    echo "=== Historical resume must not hijack stray New chat prompt text ==="
+  if ! grep -Eq "^companion resume env:agent-thread:codex:main:thread-historical$" "$TEST_DIR/cli_calls.log"; then
+    echo "=== Missing expected Historic session Restore CLI invocation ==="
     cat "$TEST_DIR/cli_calls.log"
     exit 1
   fi

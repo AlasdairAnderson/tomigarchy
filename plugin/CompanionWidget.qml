@@ -3,6 +3,7 @@ import QtQuick.Controls
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
+import Quickshell.Wayland
 import qs.Ui
 import qs.Commons as Commons
 import qs.Commons
@@ -109,8 +110,7 @@ Panel {
       root.openSurfaceOverlay()
     }
     onOpenNewChatRequested: {
-      root.goBackToMenu()
-      root.activeTab = "chats"
+      root.openNewSession()
       root.openSurfaceOverlay()
     }
     onCloseOverlayRequested: root.closeSurfaceOverlay()
@@ -121,7 +121,11 @@ Panel {
   property alias activeTab: clientStore.activeTab
   readonly property string selectedSubjectId: clientStore.selectedSubjectId
   property alias selectedChatId: clientStore.selectedChatId
-  property alias newThreadDrawerOpen: clientStore.newThreadDrawerOpen
+  property alias newSessionOpen: clientStore.newSessionOpen
+  property alias newSessionDraft: clientStore.newSessionDraft
+  readonly property bool hasNewSessionDraft: clientStore.hasNewSessionDraft
+  property alias defaultProviderInstanceId: clientStore.defaultProviderInstanceId
+  readonly property string effectiveDefaultProviderInstanceId: clientStore.effectiveDefaultProviderInstanceId
   property alias draftsBySubjectId: clientStore.draftsBySubjectId
   property alias historyBySubjectId: clientStore.historyBySubjectId
   property alias detailsByKey: clientStore.detailsByKey
@@ -278,6 +282,8 @@ Panel {
     function prompt(subjectId: string, text: string): void { root.promptSubject(subjectId, text) }
     function promptWithMode(subjectId: string, text: string, deliveryMode: string): void { root.promptSubject(subjectId, text, deliveryMode) }
     function stop(subjectId: string): void { root.stopSubject(subjectId) }
+    function settle(subjectId: string): void { root.settleSubject(subjectId) }
+    function unsettle(subjectId: string): void { root.unsettleSubject(subjectId) }
     function resume(subjectId: string, prompt: string): void { root.resumeSubject(subjectId, prompt) }
     function approve(subjectId: string, requestId: string, turnId: string, decision: string): void { root.approveSubject(subjectId, requestId, turnId, decision) }
     function answer(subjectId: string, requestId: string, turnId: string, text: string): void { root.answerSubject(subjectId, requestId, turnId, text) }
@@ -386,8 +392,7 @@ Panel {
 
   function isInNewChatMenu() {
     if (root.activeTab !== "chats" || root.selectedChatId !== "") return false
-    var tray = root.activeTrayContent()
-    return Boolean(tray && tray.newThreadDrawerOpen)
+    return Boolean(root.newSessionOpen)
   }
 
   function clearPendingFocus() { notificationRouter.clearPendingFocus() }
@@ -497,7 +502,10 @@ Panel {
   function selectTab(tabName) { clientStore.selectTab(tabName) }
   function selectSubject(subjectId) { clientStore.selectSubject(subjectId) }
   function clearSelectedSubject() { clientStore.clearSelectedSubject() }
-  function setNewThreadDrawerOpen(open) { clientStore.setNewThreadDrawerOpen(open) }
+  function openNewSession() { clientStore.openNewSession() }
+  function closeNewSession() { clientStore.closeNewSession() }
+  function saveNewSessionDraft(draftObj, immediate) { clientStore.saveNewSessionDraft(draftObj, immediate) }
+  function discardNewSessionDraft() { clientStore.discardNewSessionDraft() }
   function saveSettings() { clientStore.saveSettings() }
   function performSaveSettings() { clientStore.performSaveSettings() }
 
@@ -516,9 +524,8 @@ Panel {
       Commons.IpcRegistry.call("tomigarchy.companion", "openNewChat", [])
       return
     }
-    root.activeTab = "chats"
-    root.clearSelectedSubject()
-    root.newThreadDrawerOpen = true
+    root.openNewSession()
+    root.requestCardFocus("new_chat", "")
     root.openSurfaceOverlay()
   }
 
@@ -664,11 +671,14 @@ Panel {
   function acknowledgeSubject(subjectId) { clientStore.acknowledgeSubject(subjectId) }
   function promptSubject(subjectId, text, deliveryMode, onResult) { clientStore.promptSubject(subjectId, text, deliveryMode, onResult) }
   function stopSubject(subjectId) { clientStore.stopSubject(subjectId) }
+  function settleSubject(subjectId, onResult) { clientStore.settleSubject(subjectId, onResult) }
+  function unsettleSubject(subjectId, onResult) { clientStore.unsettleSubject(subjectId, onResult) }
+  function restoreSubject(subject, prompt, onResult) { clientStore.restoreSubject(subject, prompt, onResult) }
   function resumeSubject(subjectId, prompt, onResult) { clientStore.resumeSubject(subjectId, prompt, onResult) }
   function approveSubject(subjectId, requestId, turnId, decision, onResult) { clientStore.approveSubject(subjectId, requestId, turnId, decision, onResult) }
   function answerSubject(subjectId, requestId, turnId, answer, questionId, onResult) { clientStore.answerSubject(subjectId, requestId, turnId, answer, questionId, onResult) }
   function startThread(workspace, prompt) { clientStore.startThread(workspace, prompt) }
-  function startNewChat(options, onResult) { clientStore.startNewChat(options, onResult) }
+  function startNewChat(options, onResult) { return clientStore.startNewChat(options, onResult) }
   function generateAvatarPack(options, onResult) { clientStore.generateAvatarPack(options, onResult) }
   function loadNewChatContext(query) { clientStore.loadNewChatContext(query) }
   function searchHistoricalChats(query) { clientStore.searchHistoricalChats(query) }
@@ -795,6 +805,9 @@ Panel {
   // ---------------------------------------------------- Activity Tray Popup
   KeyboardPanel {
     id: panel
+    yielding: !!loadedContent?.trayContentRef?.pickerOpen
+    // A tiled native chooser may overlap the card itself.
+    WlrLayershell.layer: yielding ? WlrLayer.Bottom : WlrLayer.Overlay
     anchorItem: button
     owner: root
     bar: root.bar

@@ -11,8 +11,13 @@ FocusScope {
   property var controller: null
   property var subject: null
   property string subjectId: ""
+  property bool draftMode: false
+  property var providersList: []
   property bool detached: false
   property string uiFont: Commons.Style.font.family
+  readonly property bool newSessionInputFocused: newSessionView.primaryInputFocused
+  readonly property bool pickerOpen: newSessionView.pickerOpen
+  function focusNewSessionInput() { return newSessionView.focusPrimaryInput() }
   readonly property string monoFont: Commons.Style.font && Commons.Style.font.mono ? Commons.Style.font.mono : "monospace"
   readonly property var snapshot: controller ? controller.snapshot : null
   readonly property bool hasDiffCommand: controller ? Boolean(controller.hasDiffCommand) : false
@@ -20,7 +25,7 @@ FocusScope {
   readonly property var expandedDetailKeys: controller && controller.expandedDetailKeys ? controller.expandedDetailKeys : ({})
   readonly property var pendingActionsMap: controller && controller.pendingActions ? controller.pendingActions : ({})
   readonly property var inlineErrorsMap: controller && controller.inlineErrors ? controller.inlineErrors : ({})
-  readonly property string backButtonText: "← Back to Chats"
+  readonly property string backButtonText: "← Back to Sessions"
   signal backRequested()
   signal closeRequested()
   function triggerBack() { root.backRequested() }
@@ -764,6 +769,12 @@ FocusScope {
   }
 
   function submitPrompt(subjectId, text, deliveryMode) {
+    if (singleChatView.composeViaResume) {
+      if (controller && typeof controller.resumeSubject === "function") {
+        controller.resumeSubject(subjectId, text)
+      }
+      return
+    }
     if (controller && typeof controller.promptSubject === "function") {
       controller.promptSubject(subjectId, text, deliveryMode)
     } else {
@@ -775,6 +786,35 @@ FocusScope {
     if (controller && typeof controller.stopSubject === "function") {
       controller.stopSubject(subjectId)
     }
+  }
+
+  function submitArchive(subjectId) {
+    if (!subjectId || !controller || typeof controller.settleSubject !== "function") return
+    controller.settleSubject(subjectId, function(ok) {
+      if (ok) {
+        root.goBack()
+      }
+    })
+  }
+
+  function submitRestore() {
+    if (!controller || !root.selectedSubject || !root.selectedSubject.id) return
+    if (typeof controller.restoreSubject === "function") {
+      controller.restoreSubject(root.selectedSubject)
+    }
+  }
+
+  function toggleArchiveRestore() {
+    if (root.effectiveSelectedChatId === "") return false
+    if (singleChatView.hasSettle) {
+      root.submitArchive(root.effectiveSelectedChatId)
+      return true
+    }
+    if (singleChatView.canRestore) {
+      root.submitRestore()
+      return true
+    }
+    return false
   }
 
   function isDetailExpanded(target) {
@@ -814,13 +854,17 @@ FocusScope {
   }
 
   function handleCardKey(key, modifiers) {
+    if (root.draftMode) return false
     if (!root.activeFocus) return false
     var typing = root.anyTextInputFocused
     var hasAlt = (modifiers & Qt.AltModifier) !== 0
     var hasCtrl = (modifiers & Qt.ControlModifier) !== 0
     var hasShift = (modifiers & Qt.ShiftModifier) !== 0
 
-    // Card-scoped modifier shortcuts cycle active chats even when focus is inside a composer
+    // Card-scoped modifier shortcuts cycle active sessions or toggle Archive/Restore even while typing
+    if (hasCtrl && hasShift && key === Qt.Key_A) {
+      return root.toggleArchiveRestore()
+    }
     if ((hasAlt && key === Qt.Key_Right) || (hasCtrl && !hasShift && key === Qt.Key_Tab)) {
       return root.cycleChat(1) !== ""
     }
@@ -830,6 +874,9 @@ FocusScope {
 
     // Plain keys must never hijack cursor movement or character entry inside a TextInput
     if (!typing) {
+      if (!hasCtrl && !hasAlt && !hasShift && key === Qt.Key_E) {
+        return root.toggleArchiveRestore()
+      }
       if (key === Qt.Key_BracketRight || key === Qt.Key_PageDown) {
         return root.cycleChat(1) !== ""
       }
@@ -854,19 +901,43 @@ FocusScope {
     }
   }
 
+  // ========================================================= NEW SESSION DRAFT VIEW
+  CompanionNewSessionView {
+    id: newSessionView
+    anchors.fill: parent
+    visible: root.draftMode && root.effectiveSelectedChatId === ""
+    open: visible
+    controller: root.controller
+    providersList: root.providersList
+    detached: root.detached
+    uiFont: root.uiFont
+    onBackRequested: root.backRequested()
+    onCloseRequested: root.closeRequested()
+  }
+
   // ========================================================= SINGLE-CHAT VIEW
   Item {
     id: singleChatView
     anchors.fill: parent
-    visible: root.effectiveSelectedChatId !== ""
+    visible: !root.draftMode && root.effectiveSelectedChatId !== ""
 
-    property bool hasStop: Boolean(root.selectedSubject && root.selectedSubject.capabilities && root.selectedSubject.capabilities.indexOf("stop") !== -1)
-    property bool hasPrompt: Boolean(root.selectedSubject && root.selectedSubject.capabilities && root.selectedSubject.capabilities.indexOf("prompt") !== -1)
+    property bool hasStop: Helpers.hasCapability(root.selectedSubject, "stop")
+    property bool hasSettle: Helpers.hasCapability(root.selectedSubject, "settle")
+    property bool hasResume: Helpers.hasCapability(root.selectedSubject, "resume")
+    property bool canRestore: Helpers.canRestoreSubject(root.selectedSubject)
+    property bool isHistoric: Helpers.isHistoricSession(root.selectedSubject)
+    property bool hasPrompt: Helpers.hasCapability(root.selectedSubject, "prompt")
+    property bool canCompose: hasPrompt || hasResume
+    readonly property bool composeViaResume: !hasPrompt && hasResume
+    readonly property string composerActionKey: composeViaResume ? "resume" : "prompt"
     property bool isRunning: Boolean(root.selectedSubject && root.selectedSubject.execution === "running")
     readonly property var stopPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "stop")
+    readonly property var settlePending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "settle")
+    readonly property var restorePending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "unsettle")
+      || Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "resume")
     readonly property var diffPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "open-diff")
-    readonly property var promptPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "prompt")
-    readonly property string composerErrorText: Helpers.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, "prompt")
+    readonly property var promptPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, singleChatView.composerActionKey)
+    readonly property string composerErrorText: Helpers.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, singleChatView.composerActionKey)
 
     Row {
       id: surfaceActions
@@ -1006,6 +1077,40 @@ FocusScope {
               }
 
               CompanionButton {
+                id: archiveHeaderBtn
+                objectName: "sessionDetailArchiveBtn"
+                mouseAreaObjectName: "sessionDetailArchiveMouseArea"
+                visible: singleChatView.hasSettle
+                text: "Archive"
+                busy: singleChatView.settlePending !== null
+                busyText: "Archiving..."
+                variant: "subtle"
+                compact: true
+                buttonHeight: Commons.Style.space(22)
+                horizontalPadding: Commons.Style.space(10)
+                buttonRadius: Commons.Style.space(4)
+                uiFont: root.uiFont
+                onClicked: root.submitArchive(root.effectiveSelectedChatId)
+              }
+
+              CompanionButton {
+                id: restoreHeaderBtn
+                objectName: "sessionDetailRestoreBtn"
+                mouseAreaObjectName: "sessionDetailRestoreMouseArea"
+                visible: singleChatView.isHistoric && singleChatView.canRestore
+                text: "Restore"
+                busy: singleChatView.restorePending !== null
+                busyText: "Restoring..."
+                variant: "accent"
+                compact: true
+                buttonHeight: Commons.Style.space(22)
+                horizontalPadding: Commons.Style.space(10)
+                buttonRadius: Commons.Style.space(4)
+                uiFont: root.uiFont
+                onClicked: root.submitRestore()
+              }
+
+              CompanionButton {
                 id: stopHeaderBtn
                 objectName: "chatDetailStopBtn"
                 visible: singleChatView.hasStop
@@ -1047,6 +1152,33 @@ FocusScope {
         showAttentionBadge: false
         showCoverageBadge: false
         uiFont: root.uiFont
+      }
+
+      Rectangle {
+        id: historicDetailBanner
+        objectName: "historicSessionBanner"
+        visible: singleChatView.isHistoric
+        width: parent.width
+        implicitHeight: visible ? (historicBannerTxt.implicitHeight + Commons.Style.space(12)) : 0
+        radius: Commons.Style.space(4)
+        color: Commons.Util.alpha(Commons.Color.foreground, 0.05)
+        border.width: 1
+        border.color: Commons.Util.alpha(Commons.Color.foreground, 0.14)
+
+        Text {
+          id: historicBannerTxt
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          anchors.margins: Commons.Style.space(6)
+          text: singleChatView.canRestore
+            ? "Archived session — reply or press Ctrl+Shift+A to Restore to Active."
+            : "Archived session — unavailable to restore."
+          color: Commons.Color.muted
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.caption
+          wrapMode: Text.WordWrap
+        }
       }
 
       Rectangle {
@@ -1106,7 +1238,7 @@ FocusScope {
           font.family: root.uiFont
           font.pixelSize: Commons.Style.font.caption
           text: {
-            if (root.selectedHistoryState && root.selectedHistoryState.loading) return "Loading chat history..."
+            if (root.selectedHistoryState && root.selectedHistoryState.loading) return "Loading session history..."
             if (root.selectedHistoryState && root.selectedHistoryState.error) return root.selectedHistoryState.error
             return "No messages yet."
           }
@@ -1342,7 +1474,7 @@ FocusScope {
     // Composer Footer (draft preserved in-memory across navigation & surfaces; cleared only on ok: true)
     Column {
       id: composerArea
-      visible: singleChatView.hasPrompt
+      visible: singleChatView.canCompose
       anchors.left: parent.left
       anchors.right: parent.right
       anchors.bottom: parent.bottom
@@ -1426,13 +1558,15 @@ FocusScope {
               if (!syncingDraft && root.effectiveSelectedChatId !== "") {
                 root.setDraft(root.effectiveSelectedChatId, text)
                 if (root.controller && typeof root.controller.clearInlineError === "function") {
-                  root.controller.clearInlineError(root.effectiveSelectedChatId, "prompt")
+                  root.controller.clearInlineError(root.effectiveSelectedChatId, singleChatView.composerActionKey)
                 }
               }
             }
 
             Text {
-              text: singleChatView.isRunning ? "Steer (Enter) or Queue (Shift+Enter)..." : "Prompt..."
+              text: singleChatView.isRunning
+                ? "Steer (Enter) or Queue (Shift+Enter)..."
+                : (singleChatView.isHistoric ? "Reply to restore & continue..." : "Prompt...")
               color: Commons.Color.muted
               visible: !chatPromptInput.text && !chatPromptInput.activeFocus
               font.family: root.uiFont
@@ -1534,6 +1668,7 @@ FocusScope {
       hasDiffCommand: root.hasDiffCommand
       engineConnected: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
       uiFont: root.uiFont
+      onSettled: root.goBack()
     }
   }
 }

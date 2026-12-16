@@ -12,12 +12,12 @@ import {
   sanitizeThreadArtifacts,
 } from "./launchers.ts";
 import {
-  ensureScratchWorkspaceDir,
+  isValidDirectory,
   resolveDefaultScratchWorkspaceDir,
   resolveHomeDir,
   resolveXdgBaseDir,
 } from "./paths.ts";
-import { inferProviderId } from "./providerIdentity.ts";
+import { inferProviderId, isProviderEnabled } from "./providerIdentity.ts";
 import {
   redactSecrets,
   sanitizeDisplayLabel,
@@ -69,6 +69,7 @@ import {
   type ThreadHistoryPage,
   type ThreadInspectionDetail,
   type UnreadOutcome,
+  type ThreadWorkspace,
   type WatchedSubject,
   type PromptDeliveryMode,
 } from "./types.ts";
@@ -144,16 +145,20 @@ const ENGINE_LIVE_CAPABILITIES: ReadonlySet<SubjectCapability> = new Set([
   "answer",
   "start",
   "resume",
+  "settle",
+  "unsettle",
 ]);
 
-function normalizeCapabilities(
-  coverage: SubjectCoverage,
-  baseCapabilities: ReadonlyArray<SubjectCapability>,
-  unreadOutcome: UnreadOutcome | undefined,
-  attention: ReadonlyArray<AttentionRequest>,
-  disconnected: boolean,
-  execution?: SubjectExecution,
-): ReadonlyArray<SubjectCapability> {
+function normalizeCapabilities(input: {
+  readonly coverage: SubjectCoverage;
+  readonly baseCapabilities: ReadonlyArray<SubjectCapability>;
+  readonly unreadOutcome: UnreadOutcome | undefined;
+  readonly attention: ReadonlyArray<AttentionRequest>;
+  readonly disconnected: boolean;
+  readonly execution?: SubjectExecution | undefined;
+  readonly settled?: boolean | undefined;
+}): ReadonlyArray<SubjectCapability> {
+  const { coverage, baseCapabilities, unreadOutcome, attention, disconnected, execution, settled } = input;
   if (coverage === "observed") {
     return unreadOutcome?.unread === true ? ["acknowledge"] : [];
   }
@@ -161,7 +166,13 @@ function normalizeCapabilities(
   for (const cap of baseCapabilities) {
     if (
       coverage === "historical" &&
-      (cap === "prompt" || cap === "stop" || cap === "approve" || cap === "answer" || cap === "start")
+      (cap === "prompt" ||
+        cap === "stop" ||
+        cap === "approve" ||
+        cap === "answer" ||
+        cap === "start" ||
+        cap === "settle" ||
+        cap === "unsettle")
     ) {
       continue;
     }
@@ -181,12 +192,46 @@ function normalizeCapabilities(
   } else {
     set.delete("stop");
   }
+  if (coverage === "managed" && !disconnected) {
+    if (execution === "running") {
+      set.delete("settle");
+      set.delete("unsettle");
+    } else if (settled === true) {
+      set.delete("settle");
+      set.add("unsettle");
+    } else {
+      set.delete("unsettle");
+      set.add("settle");
+    }
+  } else {
+    set.delete("settle");
+    set.delete("unsettle");
+  }
   if (unreadOutcome?.unread === true) {
     set.add("acknowledge");
   } else {
     set.delete("acknowledge");
   }
   return Array.from(set);
+}
+
+function normalizeSubjectCapabilities(
+  subject: WatchedSubject,
+  overrides: {
+    readonly unreadOutcome?: UnreadOutcome | undefined;
+    readonly attention?: ReadonlyArray<AttentionRequest>;
+    readonly disconnected?: boolean;
+  } = {},
+): ReadonlyArray<SubjectCapability> {
+  return normalizeCapabilities({
+    coverage: subject.coverage,
+    baseCapabilities: subject.capabilities,
+    unreadOutcome: "unreadOutcome" in overrides ? overrides.unreadOutcome : subject.unreadOutcome,
+    attention: overrides.attention ?? subject.attention,
+    disconnected: overrides.disconnected ?? subject.freshness === "stale",
+    execution: subject.execution,
+    settled: subject.settled,
+  });
 }
 
 const ACTIVITY_HINT_PRIORITY: Readonly<Record<SubjectActivityHint, number>> = {
@@ -204,8 +249,11 @@ function normalizeActivityHint(raw: unknown): SubjectActivityHint | undefined {
 
 function reduceAggregateStatus(
   subjects: ReadonlyArray<WatchedSubject>,
-  engineConnected: boolean,
+  engine: CompanionEngineStatus,
 ): CompanionAggregateStatus {
+  const disabledIds = new Set(
+    engine.providers?.filter(p => !isProviderEnabled(p)).map(p => p.instanceId),
+  );
   let attention = 0;
   let failed = 0;
   let unreadOutcome = 0;
@@ -215,11 +263,18 @@ function reduceAggregateStatus(
   let unknown = 0;
   let activityHint: SubjectActivityHint | undefined;
 
+  let activeTotal = 0;
   for (const subject of subjects) {
-    if (subject.attention.some((item) => item.live)) {
+    if (subject.settled === true) {
+      continue;
+    }
+    activeTotal += 1;
+    // Keep session activity and history intact while muting account alerts.
+    const alertsEnabled = !disabledIds.has(subject.key.providerInstanceId);
+    if (alertsEnabled && subject.attention.some((item) => item.live)) {
       attention += 1;
     }
-    if (subject.unreadOutcome?.unread === true) {
+    if (alertsEnabled && subject.unreadOutcome?.unread === true) {
       unreadOutcome += 1;
       if (subject.unreadOutcome.result === "failed") {
         failed += 1;
@@ -255,7 +310,7 @@ function reduceAggregateStatus(
     priority = "running";
   }
 
-  const hasStaleSubjects = stale > 0 || !engineConnected;
+  const hasStaleSubjects = stale > 0 || !engine.connected;
   const hasUnknownSubjects = unknown > 0;
   const freshness: SubjectFreshness = hasStaleSubjects
     ? "stale"
@@ -270,7 +325,7 @@ function reduceAggregateStatus(
     hasStaleSubjects,
     hasUnknownSubjects,
     counts: {
-      total: subjects.length,
+      total: activeTotal,
       attention,
       failed,
       unreadOutcome,
@@ -420,6 +475,38 @@ export function sanitizeInspectionDetail(
   };
 }
 
+function savedWorkspacePath(settingsFile: string | undefined, id: string): string {
+  if (settingsFile) {
+    try {
+      const file = Path.join(Path.dirname(settingsFile), "workspaces.json");
+      const entries: unknown = JSON.parse(FS.readFileSync(file, "utf8"));
+      const valid = Array.isArray(entries) && entries.every(
+        entry => entry !== null && typeof entry === "object" && !Array.isArray(entry),
+      );
+      const path = valid && entries.find(entry => entry.id === id)?.path;
+      if (typeof path === "string" && path === path.trim() && Path.isAbsolute(path) && isValidDirectory(path)) {
+        return path;
+      }
+    } catch {
+      // A missing or unreadable registry must never redirect to the old directory.
+    }
+  }
+  throw new CompanionCommandError("capability_unavailable", "Workspace unavailable. Check Settings.");
+}
+
+function readLaunchIdentifier(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? redactSecrets(value.trim()) : undefined;
+}
+
+function sanitizeThreadWorkspace(source: ThreadWorkspace): ThreadWorkspace {
+  const workspaceLabel = sanitizeOptionalLabel(source.workspaceLabel);
+  return {
+    ...(source.isScratch ? { isScratch: true } : {}),
+    ...(source.workspaceDir ? { workspaceDir: redactSecrets(source.workspaceDir) } : {}),
+    ...(workspaceLabel ? { workspaceLabel } : {}),
+  };
+}
+
 export function createCompanion(options: CompanionOptions = {}): Companion {
   const now = options.now ?? (() => new Date());
   const records = new Map<string, StoredSubjectRecord>();
@@ -440,42 +527,27 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
   let lastLaunchConfig: LastLaunchConfig | undefined;
   let revision = 0;
 
-  const resolveScratchWorkspaceDir = (): string => {
-    if (options.scratchWorkspaceDir && options.scratchWorkspaceDir.trim().length > 0) {
-      return Path.resolve(options.scratchWorkspaceDir.trim());
-    }
-    if (options.stateFile) {
-      return resolveDefaultScratchWorkspaceDir({
-        stateDir: Path.dirname(Path.resolve(options.stateFile)),
-      });
-    }
-    if (options.snapshotFile) {
-      return resolveDefaultScratchWorkspaceDir({
-        stateDir: Path.dirname(Path.resolve(options.snapshotFile)),
-      });
-    }
-    return resolveDefaultScratchWorkspaceDir();
-  };
+  const scratchWorkspaceDir = options.scratchWorkspaceDir?.trim()
+    ? Path.resolve(options.scratchWorkspaceDir.trim())
+    : resolveDefaultScratchWorkspaceDir();
 
-  const scratchWorkspaceDir = resolveScratchWorkspaceDir();
+  const getScratchWorkspaceDir = () =>
+    handlersBySource.get("t3-engine")?.getScratchWorkspaceDir?.() ?? scratchWorkspaceDir;
 
   const normalizeLastLaunchConfig = (raw: unknown): LastLaunchConfig | undefined => {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
     const candidate = raw as Record<string, unknown>;
     const cwd = typeof candidate.cwd === "string" ? redactSecrets(candidate.cwd.trim()) : "";
     const providerId = typeof candidate.providerId === "string" ? candidate.providerId.trim() : "";
-    if (!cwd || !providerId) return undefined;
+    if (!providerId) return undefined;
     const projectTitle = sanitizeOptionalLabel(
       typeof candidate.projectTitle === "string" ? candidate.projectTitle : undefined,
     );
-    const providerInstanceId =
-      typeof candidate.providerInstanceId === "string" && candidate.providerInstanceId.trim().length > 0
-        ? sanitizeOptionalLabel(candidate.providerInstanceId)
-        : undefined;
-    const model =
-      typeof candidate.model === "string" && candidate.model.trim().length > 0
-        ? sanitizeOptionalLabel(candidate.model)
-        : undefined;
+    // Identifiers are sent back to the engine. Display truncation changes their meaning.
+    const providerInstanceId = readLaunchIdentifier(candidate.providerInstanceId);
+    const workspaceId = readLaunchIdentifier(candidate.workspaceId);
+    const model = readLaunchIdentifier(candidate.model);
+    const thinking = readLaunchIdentifier(candidate.thinking);
     const runtimeMode =
       typeof candidate.runtimeMode === "string" && isCompanionRuntimeMode(candidate.runtimeMode)
         ? candidate.runtimeMode
@@ -485,7 +557,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         ? candidate.updatedAt.trim()
         : now().toISOString();
     return {
-      cwd,
+      ...(cwd ? { cwd } : {}),
+      ...(cwd && workspaceId ? { workspaceId } : {}),
+      ...(thinking ? { thinking } : {}),
       ...(projectTitle !== undefined ? { projectTitle } : {}),
       providerId,
       ...(providerInstanceId !== undefined ? { providerInstanceId } : {}),
@@ -647,7 +721,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       revision: nextRevision,
       generatedAt: now().toISOString(),
       engine: engineStatus,
-      aggregate: reduceAggregateStatus(subjects, engineStatus.connected),
+      aggregate: reduceAggregateStatus(subjects, engineStatus),
       subjects,
       ...(companionSettings.defaultProviderInstanceId !== undefined
         ? { settings: { defaultProviderInstanceId: companionSettings.defaultProviderInstanceId } }
@@ -797,16 +871,18 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       sanitizeAttentionRequest(item, freshness === "current"),
     );
 
-    const capabilities = normalizeCapabilities(
-      obs.coverage,
-      obs.capabilities,
-      unreadOutcome,
-      sanitizedAttention,
-      freshness === "stale",
-      execution,
-    );
+    const isSettled = obs.coverage === "managed" && obs.settled === true;
+    const settledAt = isSettled ? obs.settledAt : undefined;
 
-    const workspaceLabel = sanitizeOptionalLabel(obs.workspaceLabel);
+    const capabilities = normalizeCapabilities({
+      coverage: obs.coverage,
+      baseCapabilities: obs.capabilities,
+      unreadOutcome,
+      attention: sanitizedAttention,
+      disconnected: freshness === "stale",
+      execution,
+      settled: isSettled,
+    });
 
     const subject: WatchedSubject = {
       schemaVersion: 1,
@@ -817,13 +893,15 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       coverage: obs.coverage,
       freshness,
       execution,
+      ...(isSettled ? { settled: true } : {}),
+      ...(settledAt !== undefined ? { settledAt } : {}),
       ...(execution === "running" && activityHint !== undefined ? { activityHint } : {}),
       ...(currentTurnId !== undefined ? { currentTurnId } : {}),
       attention: sanitizedAttention,
       ...(unreadOutcome !== undefined ? { unreadOutcome } : {}),
       capabilities,
       title: sanitizeDisplayLabel(obs.title, "Untitled"),
-      ...(workspaceLabel !== undefined ? { workspaceLabel } : {}),
+      ...sanitizeThreadWorkspace(obs),
       ...(obs.observedAt !== undefined ? { observedAt: obs.observedAt } : {}),
     };
 
@@ -843,14 +921,10 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         item.live ? { ...item, live: false } : item,
       );
       const nextFreshness: SubjectFreshness = prev.coverage === "historical" ? "unknown" : "stale";
-      const nextCapabilities = normalizeCapabilities(
-        prev.coverage,
-        prev.capabilities,
-        prev.unreadOutcome,
-        nextAttention,
-        true,
-        prev.execution,
-      );
+      const nextCapabilities = normalizeSubjectCapabilities(prev, {
+        attention: nextAttention,
+        disconnected: true,
+      });
       records.set(id, {
         ...record,
         subject: {
@@ -871,14 +945,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       const updatedAttention = latestRecord.subject.attention.map((req) =>
         req.requestId === requestId ? { ...req, live: false } : req,
       );
-      const updatedCapabilities = normalizeCapabilities(
-        latestRecord.subject.coverage,
-        latestRecord.subject.capabilities,
-        latestRecord.subject.unreadOutcome,
-        updatedAttention,
-        latestRecord.subject.freshness === "stale",
-        latestRecord.subject.execution,
-      );
+      const updatedCapabilities = normalizeSubjectCapabilities(latestRecord.subject, {
+        attention: updatedAttention,
+      });
       records.set(subjectId, {
         ...latestRecord,
         subject: {
@@ -1028,24 +1097,25 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     const candidates: Array<{ summary: HistoricalThreadSummary; sortTime: number }> = [];
     for (const record of records.values()) {
       const subject = record.subject;
-      if (subject.coverage !== "historical") continue;
+      if (subject.coverage !== "historical" && subject.settled !== true) continue;
       if (loweredQuery.length > 0) {
         const titleMatch = subject.title.toLowerCase().includes(loweredQuery);
         const workspaceMatch = (subject.workspaceLabel ?? "").toLowerCase().includes(loweredQuery);
         if (!titleMatch && !workspaceMatch) continue;
       }
-      const parsedTime = subject.observedAt ? Date.parse(subject.observedAt) : NaN;
+      const sortTimestamp = subject.settledAt ?? subject.observedAt;
+      const parsedTime = sortTimestamp ? Date.parse(sortTimestamp) : NaN;
       const sortTime = Number.isFinite(parsedTime) ? parsedTime : 0;
-      const workspaceLabel = sanitizeOptionalLabel(subject.workspaceLabel);
       const summary: HistoricalThreadSummary = {
         id: subject.id,
         key: subject.key,
         title: sanitizeDisplayLabel(subject.title, "Untitled"),
-        ...(workspaceLabel !== undefined ? { workspaceLabel } : {}),
+        ...sanitizeThreadWorkspace(subject),
         providerId: subject.key.providerId,
         providerInstanceId: subject.key.providerInstanceId,
         ...(subject.observedAt !== undefined ? { observedAt: subject.observedAt } : {}),
-        canResume: subject.capabilities.includes("resume"),
+        canResume:
+          subject.capabilities.includes("resume") || subject.capabilities.includes("unsettle"),
       };
       candidates.push({ summary, sortTime });
     }
@@ -1077,9 +1147,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       return lastLaunchConfig;
     },
 
-    getScratchWorkspaceDir() {
-      return scratchWorkspaceDir;
-    },
+    getScratchWorkspaceDir,
 
     searchHistoricalThreads(input) {
       return searchHistoricalThreadsImpl(input);
@@ -1097,7 +1165,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         ...(companionSettings.defaultProviderInstanceId !== undefined
           ? { defaultProviderInstanceId: companionSettings.defaultProviderInstanceId }
           : {}),
-        scratchWorkspaceDir: redactSecrets(scratchWorkspaceDir),
+        scratchWorkspaceDir: redactSecrets(getScratchWorkspaceDir()),
         historicalThreads: historical.threads,
       };
     },
@@ -1139,10 +1207,13 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         ...(diagnostic !== undefined ? { diagnostic } : {}),
         ...(status.providers !== undefined
           ? {
-              providers: status.providers.map((p) => ({
-                ...p,
-                instanceId: p.instanceId ?? p.providerId,
-              })),
+              providers: status.providers.map((p) => {
+                const enabled = isProviderEnabled(p);
+                const identity = { instanceId: p.instanceId ?? p.providerId, enabled };
+                if (enabled) return { ...p, ...identity };
+                const { message, rateLimitResetAt, ...quiet } = p;
+                return { ...quiet, ...identity, status: "disabled" as const };
+              }),
             }
           : engineStatus.providers !== undefined
             ? { providers: engineStatus.providers }
@@ -1327,6 +1398,12 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         };
       }
 
+      const rejectDisabledInstance = (instanceId: string) => {
+        if (engineStatus.providers?.some((p) => p.instanceId === instanceId && !isProviderEnabled(p))) {
+          throw new CompanionCommandError("capability_unavailable", "Choose an enabled provider.");
+        }
+      };
+
       const selectPreferredOrHealthyInstance = (
         candidates: ReadonlyArray<{ readonly instanceId: string; readonly providerId: string; readonly status: string }>,
         defaultId: string | undefined,
@@ -1344,7 +1421,8 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       const resolveStartTarget = (
         startCmd: Extract<SubjectCommand, { readonly type: "start" }>,
       ): { readonly providerId: string; readonly providerInstanceId?: string } => {
-        const providers = engineStatus.providers ?? [];
+        const allProviders = engineStatus.providers ?? [];
+        const providers = allProviders.filter(isProviderEnabled);
         const requestedProviderId =
           typeof startCmd.providerId === "string" ? startCmd.providerId.trim() : "";
         const requestedInstanceId =
@@ -1357,6 +1435,15 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
             "identity_mismatch",
             "providerInstanceId cannot be empty.",
           );
+        }
+
+        if (requestedInstanceId) {
+          rejectDisabledInstance(requestedInstanceId);
+        } else if ((allProviders.length > 0 && providers.length === 0) ||
+            (requestedProviderId &&
+              allProviders.some((p) => p.providerId === requestedProviderId) &&
+              !providers.some((p) => p.providerId === requestedProviderId))) {
+          throw new CompanionCommandError("capability_unavailable", "Choose an enabled provider.");
         }
 
         if (requestedInstanceId) {
@@ -1424,30 +1511,31 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         const startMode = command.mode ?? "custom";
         const lastLaunch = lastLaunchConfig;
 
-        let effectiveCwd: string;
+        const explicitCwd = command.cwd?.trim();
+        const workspaceId = command.workspaceId ||
+          (startMode === "same-as-last" && !explicitCwd ? lastLaunch?.workspaceId : undefined);
+        // The folder can change between the drawer check and daemon dispatch.
+        let effectiveCwd = startMode !== "blank" && workspaceId
+          ? savedWorkspacePath(options.settingsFile, workspaceId)
+          : undefined;
         let effectiveProviderId = command.providerId;
         let effectiveProviderInstanceId = command.providerInstanceId;
         let effectiveModel = command.model?.trim() || undefined;
         let effectiveRuntimeMode = command.runtimeMode;
 
-        if (startMode === "blank") {
-          if (command.prompt.trim().length === 0) {
-            throw new CompanionCommandError(
-              "capability_unavailable",
-              "Blank thread requires prompt text.",
-            );
+        if (startMode === "blank" && !command.prompt.trim()) {
+          throw new CompanionCommandError("capability_unavailable", "Blank thread requires prompt text.");
+        }
+        if (startMode !== "custom") {
+          if (startMode === "same-as-last") {
+            effectiveCwd ??= explicitCwd || lastLaunch?.cwd;
+            if (!effectiveCwd) {
+              throw new CompanionCommandError(
+                "capability_unavailable",
+                "No previous thread launch configuration exists; specify a workspace directory or use blank mode.",
+              );
+            }
           }
-          effectiveCwd = ensureScratchWorkspaceDir(scratchWorkspaceDir);
-        } else if (startMode === "same-as-last") {
-          const explicitCwd = typeof command.cwd === "string" ? command.cwd.trim() : "";
-          const chosenCwd = explicitCwd || lastLaunch?.cwd || "";
-          if (!chosenCwd) {
-            throw new CompanionCommandError(
-              "capability_unavailable",
-              "No previous thread launch configuration exists; specify a workspace directory or use blank mode.",
-            );
-          }
-          effectiveCwd = chosenCwd;
 
           const explicitProvider =
             typeof command.providerId === "string" && command.providerId.trim().length > 0;
@@ -1462,18 +1550,17 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
             }
           }
 
-          if (effectiveRuntimeMode === undefined && lastLaunch?.runtimeMode) {
+          if (startMode === "same-as-last" && effectiveRuntimeMode === undefined && lastLaunch?.runtimeMode) {
             effectiveRuntimeMode = lastLaunch.runtimeMode;
           }
         } else {
-          const explicitCwd = typeof command.cwd === "string" ? command.cwd.trim() : "";
-          if (!explicitCwd) {
+          effectiveCwd ??= explicitCwd;
+          if (!effectiveCwd) {
             throw new CompanionCommandError(
               "capability_unavailable",
               "Workspace directory (cwd) is required to start a custom thread.",
             );
           }
-          effectiveCwd = explicitCwd;
         }
 
         const resolvedTarget = resolveStartTarget({
@@ -1485,20 +1572,20 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         });
 
         const sameProviderAsLast =
-          startMode === "same-as-last" &&
+          startMode !== "custom" &&
           lastLaunch !== undefined &&
           resolvedTarget.providerId === lastLaunch.providerId &&
           (lastLaunch.providerInstanceId === undefined ||
-            resolvedTarget.providerInstanceId === undefined ||
-            resolvedTarget.providerInstanceId === lastLaunch.providerInstanceId);
+            (resolvedTarget.providerInstanceId ?? resolvedTarget.providerId) === lastLaunch.providerInstanceId);
 
-        if (!effectiveModel && sameProviderAsLast && lastLaunch?.model) {
+        if (command.model === undefined && sameProviderAsLast && lastLaunch?.model) {
           effectiveModel = lastLaunch.model;
         }
 
         const {
           providerInstanceId: _omittedInstanceId,
           cwd: _omittedCwd,
+          workspaceId: _omittedWorkspaceId,
           model: _omittedModel,
           runtimeMode: _omittedRuntimeMode,
           mode: _omittedMode,
@@ -1507,7 +1594,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         const resolvedCommand = {
           ...baseStartCommand,
           ...(command.mode !== undefined ? { mode: command.mode } : {}),
-          cwd: effectiveCwd,
+          ...(effectiveCwd ? { cwd: effectiveCwd } : {}),
+          ...(command.thinking === undefined && sameProviderAsLast && effectiveModel === lastLaunch?.model && lastLaunch?.thinking
+            ? { thinking: lastLaunch.thinking } : {}),
           providerId: resolvedTarget.providerId,
           ...(resolvedTarget.providerInstanceId !== undefined
             ? { providerInstanceId: resolvedTarget.providerInstanceId }
@@ -1530,26 +1619,24 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         const returnedProjectTitle =
           "subjectKey" in startResult ? startResult.projectTitle : undefined;
 
-        if (startMode !== "blank") {
-          const projectTitle = sanitizeOptionalLabel(
-            returnedProjectTitle ?? (Path.basename(effectiveCwd) || "workspace"),
-          );
-          const sanitizedModel = sanitizeOptionalLabel(returnedModel ?? effectiveModel);
-          const sanitizedInstanceId = sanitizeOptionalLabel(resolvedTarget.providerInstanceId);
-          lastLaunchConfig = {
-            cwd: redactSecrets(effectiveCwd),
-            ...(projectTitle !== undefined ? { projectTitle } : {}),
-            providerId: subjectKey.providerId || resolvedTarget.providerId,
-            ...(sanitizedInstanceId !== undefined
-              ? { providerInstanceId: sanitizedInstanceId }
-              : {}),
-            ...(sanitizedModel !== undefined ? { model: sanitizedModel } : {}),
-            ...(effectiveRuntimeMode !== undefined ? { runtimeMode: effectiveRuntimeMode } : {}),
-            updatedAt: now().toISOString(),
-          };
-          persistSettings();
-          persist();
-        }
+        // Scratch changes the selection, but never becomes the next real workspace.
+        const cwd = effectiveCwd ?? lastLaunchConfig?.cwd;
+        const workspaceRuntimeMode = effectiveCwd ? effectiveRuntimeMode : lastLaunchConfig?.runtimeMode;
+        lastLaunchConfig = normalizeLastLaunchConfig({
+          cwd,
+          workspaceId: effectiveCwd ? workspaceId : lastLaunchConfig?.workspaceId,
+          projectTitle: effectiveCwd
+            ? returnedProjectTitle ?? (Path.basename(effectiveCwd) || "workspace")
+            : lastLaunchConfig?.projectTitle,
+          providerId: subjectKey.providerId || resolvedTarget.providerId,
+          providerInstanceId: subjectKey.providerInstanceId,
+          model: returnedModel ?? effectiveModel,
+          thinking: resolvedCommand.thinking,
+          runtimeMode: workspaceRuntimeMode,
+          updatedAt: now().toISOString(),
+        });
+        persistSettings();
+        persist();
 
         return { type: "started", subjectKey };
       }
@@ -1695,14 +1782,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           ...subject.unreadOutcome,
           unread: false,
         };
-        const nextCapabilities = normalizeCapabilities(
-          subject.coverage,
-          subject.capabilities,
-          nextUnreadOutcome,
-          subject.attention,
-          subject.freshness === "stale",
-          subject.execution,
-        );
+        const nextCapabilities = normalizeSubjectCapabilities(subject, {
+          unreadOutcome: nextUnreadOutcome,
+        });
         records.set(subjectId, {
           ...record,
           subject: {
@@ -1807,7 +1889,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         };
       }
 
-      const requireManagedHandler = <K extends "prompt" | "stop" | "resume">(
+      const requireManagedHandler = <K extends "prompt" | "stop" | "resume" | "settle" | "unsettle">(
         capability: K,
         messages: { observed: string; missingCap: string; missingHandler: string },
       ) => {
@@ -1854,6 +1936,32 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         return { type: "stopped", subjectId };
       }
 
+      if (command.type === "settle") {
+        const settleHandler = requireManagedHandler("settle", {
+          observed: "Cannot archive an externally observed subject without lifecycle ownership.",
+          missingCap: "Subject cannot currently be archived.",
+          missingHandler: "Source adapter does not support archiving threads.",
+        });
+        emitLog("info", "Routing settle to subject", {
+          subjectId,
+        });
+        await settleHandler(command.subjectKey);
+        return { type: "settled", subjectId };
+      }
+
+      if (command.type === "unsettle") {
+        const unsettleHandler = requireManagedHandler("unsettle", {
+          observed: "Cannot restore an externally observed subject without lifecycle ownership.",
+          missingCap: "Subject cannot currently be restored.",
+          missingHandler: "Source adapter does not support restoring threads.",
+        });
+        emitLog("info", "Routing unsettle to subject", {
+          subjectId,
+        });
+        await unsettleHandler(command.subjectKey);
+        return { type: "unsettled", subjectId };
+      }
+
       if (command.type === "resume") {
         const resumeHandler = requireManagedHandler("resume", {
           observed: "Cannot resume an externally observed subject without lifecycle ownership.",
@@ -1887,6 +1995,8 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
             "Cannot fork an externally observed subject without lifecycle ownership.",
           );
         }
+        const targetId = command.providerInstanceId?.trim() || command.providerId?.trim() || subject.key.providerInstanceId;
+        rejectDisabledInstance(targetId);
         const forkHandler = handlersBySource.get(sourceId)?.fork;
         if (!forkHandler) {
           throw new CompanionCommandError(
