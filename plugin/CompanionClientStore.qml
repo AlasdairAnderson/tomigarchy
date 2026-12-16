@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "AvatarLoader.js" as Helpers
+import "ChatListHelpers.js" as ChatHelpers
 
 // Deep daemon client, in-memory chat/draft/history/detail store, and atomic settings persistence module.
 QtObject {
@@ -19,6 +20,8 @@ QtObject {
   property string activeTab: "chats"
   property string selectedChatId: ""
   readonly property string selectedSubjectId: store.selectedChatId
+  property string sessionGroupMode: "none"
+  property string sessionSortMode: "recent"
   property bool newSessionOpen: false
   property var newSessionDraft: null
   readonly property bool hasNewSessionDraft: store.newSessionDraft !== null
@@ -456,6 +459,20 @@ QtObject {
       store.snapshotReloadRequested()
       onResult(ok, errMsg)
     })
+  }
+
+  function setSessionGroupMode(mode) {
+    var next = ChatHelpers.normalizeGroupMode(mode)
+    if (store.sessionGroupMode === next) return
+    store.sessionGroupMode = next
+    store.saveSettings()
+  }
+
+  function setSessionSortMode(mode) {
+    var next = ChatHelpers.normalizeSortMode(mode)
+    if (store.sessionSortMode === next) return
+    store.sessionSortMode = next
+    store.saveSettings()
   }
 
   // ------------------------------------------- Atomic Settings Persistence

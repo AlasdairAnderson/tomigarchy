@@ -535,16 +535,25 @@ ShellRoot {
       harness.passed = false;
     }
 
+    // Issue #158: default sort is Recent activity (with Needs you pinned first).
+    // Switch to Priority sort explicitly when verifying priority ordering.
+    var prevSortMode = w.sessionSortMode;
+    w.setSessionSortMode("priority");
+    var prioTexts = [];
+    harness.collectTextNodes(tray, prioTexts);
+    var prioJoined = prioTexts.map(function(t) { return t.text; }).join("\n");
+
     var titles = ["Implementing active chat history UX", "Failed Unread Chat", "Unread Completed Chat", "Running Background Chat", "Idle Acknowledged Chat"];
     var lastPosition = -1;
     for (var t = 0; t < titles.length; t++) {
-      var position = menuJoined.indexOf(titles[t]);
+      var position = prioJoined.indexOf(titles[t]);
       if (position <= lastPosition) {
         console.error("SMOKE FAIL: rendered active-chat menu priority order incorrect");
         harness.passed = false;
       }
       lastPosition = position;
     }
+    w.setSessionSortMode(prevSortMode);
 
     w.openChat(attnId);
     // Wrap around backwards: attnId -> lastActiveId

@@ -8,6 +8,7 @@ import qs.Ui
 import qs.Commons as Commons
 import qs.Commons
 import "AvatarLoader.js" as Helpers
+import "ChatListHelpers.js" as ChatHelpers
 
 Panel {
   id: root
@@ -121,6 +122,8 @@ Panel {
   property alias activeTab: clientStore.activeTab
   readonly property string selectedSubjectId: clientStore.selectedSubjectId
   property alias selectedChatId: clientStore.selectedChatId
+  property alias sessionGroupMode: clientStore.sessionGroupMode
+  property alias sessionSortMode: clientStore.sessionSortMode
   property alias newSessionOpen: clientStore.newSessionOpen
   property alias newSessionDraft: clientStore.newSessionDraft
   readonly property bool hasNewSessionDraft: clientStore.hasNewSessionDraft
@@ -171,7 +174,9 @@ Panel {
         fileManagerCommand: root.fileManagerCommand,
         petX: root.petX,
         petY: root.petY,
-        petScreenName: root.petScreen && root.petScreen.name ? root.petScreen.name : ""
+        petScreenName: root.petScreen && root.petScreen.name ? root.petScreen.name : "",
+        sessionGroupMode: root.sessionGroupMode,
+        sessionSortMode: root.sessionSortMode
       }
       if (root._diffCommandTouched || root.diffCommand !== "") {
         updates.diffCommand = root.diffCommand
@@ -493,6 +498,12 @@ Panel {
     if (conf && typeof conf.reducedMotion === "boolean") {
       root.reducedMotion = conf.reducedMotion
     }
+    if (conf && typeof conf.sessionGroupMode === "string") {
+      root.sessionGroupMode = ChatHelpers.normalizeGroupMode(conf.sessionGroupMode)
+    }
+    if (conf && typeof conf.sessionSortMode === "string") {
+      root.sessionSortMode = ChatHelpers.normalizeSortMode(conf.sessionSortMode)
+    }
     for (var k = 0; k < root.externalToolKeys.length; k++) {
       var keyName = root.externalToolKeys[k]
       root[keyName] = (conf && typeof conf[keyName] === "string") ? conf[keyName] : ""
@@ -502,6 +513,8 @@ Panel {
   function selectTab(tabName) { clientStore.selectTab(tabName) }
   function selectSubject(subjectId) { clientStore.selectSubject(subjectId) }
   function clearSelectedSubject() { clientStore.clearSelectedSubject() }
+  function setSessionGroupMode(mode) { clientStore.setSessionGroupMode(mode) }
+  function setSessionSortMode(mode) { clientStore.setSessionSortMode(mode) }
   function openNewSession() { clientStore.openNewSession() }
   function closeNewSession() { clientStore.closeNewSession() }
   function saveNewSessionDraft(draftObj, immediate) { clientStore.saveNewSessionDraft(draftObj, immediate) }
