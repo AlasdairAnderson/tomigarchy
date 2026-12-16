@@ -5,6 +5,7 @@ import qs.Commons as Commons
 import "AvatarLoader.js" as Helpers
 import "ChatListHelpers.js" as ChatHelpers
 import "ProviderHelpers.js" as ProviderHelpers
+import "SessionPresentation.js" as SessionPresentation
 
 Item {
   id: root
@@ -43,9 +44,24 @@ Item {
     }
   }
 
+  property var workspaceEntriesOverride: null
+  readonly property var workspaceContext: ({
+    entries: root.workspaceEntriesOverride !== null ? root.workspaceEntriesOverride : workspaceRegistry.entries,
+    scratchDir: root.controller && root.controller.scratchWorkspaceDir ? root.controller.scratchWorkspaceDir : ""
+  })
+
   readonly property var subjectsList: Helpers.getSessionsByFilter(root.snapshot, root.sessionFilter)
-  readonly property var filteredSubjects: ChatHelpers.filterSessions(root.subjectsList, root.searchQuery)
-  readonly property var groupedSubjects: ChatHelpers.groupSessions(root.filteredSubjects, root.groupMode, root.providersList)
+  readonly property var filteredSubjects: ChatHelpers.filterSessions(
+    root.subjectsList,
+    root.searchQuery,
+    root.workspaceContext
+  )
+  readonly property var groupedSubjects: ChatHelpers.groupSessions(
+    root.filteredSubjects,
+    root.groupMode,
+    root.providersList,
+    root.workspaceContext
+  )
   readonly property bool hasNonDefaultFilter: root.sessionFilter !== "active" || root.groupMode !== "priority"
   readonly property bool hasDiffCommand: root.controller ? Boolean(root.controller.hasDiffCommand) : false
 
@@ -156,6 +172,11 @@ Item {
         root.filterPopoverOpen ? (root.filterMenuY + filterPopover.implicitHeight + Commons.Style.space(8)) : 0
       )
 
+  WorkspaceRegistry {
+    id: workspaceRegistry
+    visible: root.visible
+  }
+
   // =========================================================================
   // Session Detail & New Session Draft View (Docked & Detached)
   // =========================================================================
@@ -169,6 +190,7 @@ Item {
     subjectId: root.selectedSubjectId
     draftMode: root.inNewSessionView && !root.inConversationView
     providersList: root.providersList
+    workspaceContext: root.workspaceContext
     detached: root.detached
     uiFont: root.uiFont
     onBackRequested: {
@@ -549,40 +571,60 @@ Item {
           Rectangle {
             id: subjectCard
             required property var modelData
+            property bool forceHovered: false
             readonly property bool isHistoric: Helpers.isHistoricSession(subjectCard.modelData)
             readonly property bool canRestore: Helpers.canRestoreSubject(subjectCard.modelData)
             readonly property bool expanded: ChatHelpers.isChatCardExpanded(subjectCard.modelData)
             readonly property string urgencyTier: Helpers.chatUrgencyTier(subjectCard.modelData)
-            readonly property string providerBadgeLabel: subjectCard.modelData && subjectCard.modelData.key
-              ? ProviderHelpers.formatProviderBadge(subjectCard.modelData.key.providerId, subjectCard.modelData.key.providerInstanceId)
-              : ""
-            readonly property color urgencyAccentColor: urgencyTier === "attention" || urgencyTier === "failed"
-              ? Commons.Color.urgent
-              : (urgencyTier === "idle" || urgencyTier === "historic" ? Commons.Color.muted : Commons.Color.accent)
+            readonly property var statusInfo: SessionPresentation.resolveSessionStatus(subjectCard.modelData, root.providersList)
+            readonly property string statusKind: subjectCard.statusInfo.kind
+            readonly property string statusLabel: subjectCard.statusInfo.label
+            readonly property color statusColor: SessionPresentation.resolveStatusColor(subjectCard.statusInfo.tone, Commons.Color)
+            readonly property var workspaceInfo: SessionPresentation.resolveSessionWorkspace(
+              subjectCard.modelData,
+              root.workspaceContext
+            )
+            readonly property string subtitleText: SessionPresentation.formatSessionSubtitle(
+              subjectCard.modelData,
+              subjectCard.workspaceInfo,
+              { detail: false }
+            )
+            readonly property bool hasResumeCap: Helpers.hasCapability(subjectCard.modelData, "resume")
+            readonly property bool menuOpenForCard: Boolean(
+              chatActionMenu.open && chatActionMenu.subject && subjectCard.modelData &&
+              chatActionMenu.subject.id === subjectCard.modelData.id
+            )
+            readonly property bool pointerHovered: cardHoverHandler.hovered
+              || cardOpenMouseArea.containsMouse
+              || overflowMenuBtn.hovered
+              || historicRestoreBtn.hovered
+            readonly property bool keyboardFocused: subjectCard.activeFocus
+              || overflowMenuBtn.activeFocus
+              || historicRestoreBtn.activeFocus
+            readonly property bool actionsRevealed: subjectCard.pointerHovered
+              || subjectCard.keyboardFocused
+              || subjectCard.menuOpenForCard
+              || subjectCard.forceHovered
             objectName: "chatCard_" + subjectCard.modelData.id
-            opacity: subjectCard.isHistoric ? 0.88 : 1.0
+            activeFocusOnTab: true
             width: parent.width
-            implicitHeight: cardContent.implicitHeight + (subjectCard.expanded ? Commons.Style.space(14) : Commons.Style.space(10))
+            implicitHeight: cardContent.implicitHeight + Commons.Style.space(18)
             radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(8)
             color: cardOpenMouseArea.pressed
-              ? (subjectCard.expanded
-                ? Commons.Util.alpha(subjectCard.urgencyAccentColor, 0.16)
-                : Commons.Util.alpha(Commons.Color.foreground, 0.12))
-              : (cardOpenMouseArea.containsMouse
-                ? (subjectCard.expanded
-                  ? Commons.Util.alpha(subjectCard.urgencyAccentColor, 0.12)
-                  : Commons.Util.alpha(Commons.Color.foreground, 0.08))
-                : (subjectCard.expanded
-                  ? Commons.Util.alpha(subjectCard.urgencyAccentColor, 0.07)
-                  : Commons.Util.alpha(Commons.Color.foreground, 0.04)))
-            border.width: 1
-            border.color: cardOpenMouseArea.containsMouse
-              ? (subjectCard.expanded
-                ? Commons.Util.alpha(subjectCard.urgencyAccentColor, 0.65)
-                : Commons.Util.alpha(Commons.Color.foreground, 0.2))
-              : (subjectCard.expanded
-                ? Commons.Util.alpha(subjectCard.urgencyAccentColor, 0.4)
+              ? Commons.Util.alpha(Commons.Color.foreground, 0.12)
+              : (subjectCard.actionsRevealed
+                ? Commons.Util.alpha(Commons.Color.foreground, 0.08)
+                : Commons.Util.alpha(Commons.Color.foreground, 0.04))
+            border.width: subjectCard.activeFocus ? 2 : 1
+            border.color: subjectCard.activeFocus
+              ? Commons.Color.accent
+              : (subjectCard.actionsRevealed
+                ? Commons.Util.alpha(Commons.Color.foreground, 0.22)
                 : Commons.Util.alpha(Commons.Color.foreground, 0.08))
+
+            Accessible.role: Accessible.ListItem
+            Accessible.name: (subjectCard.modelData ? (subjectCard.modelData.title || subjectCard.modelData.id) : "")
+              + ", " + subjectCard.statusLabel
 
             Behavior on color {
               ColorAnimation { duration: 100 }
@@ -591,8 +633,23 @@ Item {
               ColorAnimation { duration: 100 }
             }
 
+            Keys.onPressed: function(event) {
+              if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                root.selectSubjectRequested(subjectCard.modelData.id)
+                event.accepted = true
+              } else if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))) {
+                subjectCard.openContextMenu()
+                event.accepted = true
+              }
+            }
+
             function openContextMenu() {
               root.openChatMenu(subjectCard.modelData, subjectCard)
+            }
+
+            // HoverHandler stays true even as pointer moves onto child buttons (⋯ / Restore)
+            HoverHandler {
+              id: cardHoverHandler
             }
 
             // Left-click opens Single-Chat Conversation View; Right-click opens Per-Chat Action Menu
@@ -617,51 +674,86 @@ Item {
               anchors.left: parent.left
               anchors.right: parent.right
               anchors.top: parent.top
-              anchors.margins: subjectCard.expanded ? Commons.Style.space(7) : Commons.Style.space(5)
-              spacing: subjectCard.expanded ? Commons.Style.space(6) : Commons.Style.space(3)
+              anchors.leftMargin: Commons.Style.space(12)
+              anchors.rightMargin: Commons.Style.space(12)
+              anchors.topMargin: Commons.Style.space(9)
+              spacing: Commons.Style.space(8)
 
-              // Row 1: Urgency Dot + Title + Inline Quick Actions (when expanded) + ⋯ Menu Button
+              // Main Row: Leading Workspace/Scratch Icon + Title/Subtitle + Trailing Status Icon (+ Hover/Focus Word & ⋯)
               Row {
-                id: cardTopRow
+                id: cardMainRow
                 width: parent.width
-                spacing: Commons.Style.space(6)
+                spacing: Commons.Style.space(10)
 
-                Rectangle {
-                  width: Commons.Style.space(7)
-                  height: Commons.Style.space(7)
-                  radius: width / 2
+                Item {
+                  id: leadingIconBox
+                  objectName: "chatCardWorkspaceIcon_" + subjectCard.modelData.id
+                  width: Commons.Style.space(18)
+                  height: Commons.Style.space(18)
                   anchors.verticalCenter: parent.verticalCenter
-                  color: subjectCard.urgencyAccentColor
+                  Accessible.role: Accessible.Graphic
+                  Accessible.name: subjectCard.workspaceInfo.accessibleName
+
+                  WorkspaceIcon {
+                    anchors.centerIn: parent
+                    width: Commons.Style.space(18)
+                    height: width
+                    entry: subjectCard.workspaceInfo.iconEntry
+                  }
                 }
 
-                Text {
+                Column {
+                  id: cardTextCol
                   width: Math.max(
                     Commons.Style.space(60),
-                    cardTopRow.width
-                      - Commons.Style.space(7)
+                    cardMainRow.width
+                      - leadingIconBox.width
                       - cardRightControls.width
-                      - Commons.Style.space(12)
+                      - (cardMainRow.spacing * 2)
                   )
                   anchors.verticalCenter: parent.verticalCenter
-                  text: subjectCard.modelData ? (subjectCard.modelData.title || subjectCard.modelData.id) : ""
-                  color: Commons.Color.foreground
-                  font.family: root.uiFont
-                  font.pixelSize: Commons.Style.font.body
-                  font.bold: true
-                  elide: Text.ElideRight
+                  spacing: Commons.Style.space(2)
+
+                  Text {
+                    objectName: "chatCardTitle_" + subjectCard.modelData.id
+                    width: parent.width
+                    text: subjectCard.modelData ? (subjectCard.modelData.title || subjectCard.modelData.id) : ""
+                    textFormat: Text.PlainText
+                    color: Commons.Color.foreground
+                    font.family: root.uiFont
+                    font.pixelSize: Commons.Style.font.body
+                    font.bold: true
+                    elide: Text.ElideRight
+                    maximumLineCount: 1
+                  }
+
+                  Text {
+                    id: cardSubtitleText
+                    objectName: "chatCardSubtitle_" + subjectCard.modelData.id
+                    visible: subjectCard.subtitleText !== ""
+                    width: parent.width
+                    text: subjectCard.subtitleText
+                    textFormat: Text.PlainText
+                    color: Commons.Color.muted
+                    font.family: root.uiFont
+                    font.pixelSize: Commons.Style.font.caption
+                    elide: Text.ElideRight
+                    maximumLineCount: 1
+                  }
                 }
 
                 Row {
                   id: cardRightControls
                   anchors.verticalCenter: parent.verticalCenter
-                  spacing: Commons.Style.space(4)
+                  spacing: Commons.Style.space(6)
 
-                  // Inline Restore button on Historic cards
+                  // Inline Restore button on Historic cards (revealed on hover/focus, collapsed at rest)
                   CompanionButton {
                     id: historicRestoreBtn
                     objectName: "restoreSessionBtn_" + subjectCard.modelData.id
                     mouseAreaObjectName: "restoreSessionMouseArea_" + subjectCard.modelData.id
-                    visible: subjectCard.isHistoric
+                    visible: subjectCard.isHistoric && subjectCard.actionsRevealed
+                    anchors.verticalCenter: parent.verticalCenter
                     text: subjectCard.canRestore ? "Restore" : "Unavailable"
                     disabled: !subjectCard.canRestore
                     variant: "subtle"
@@ -675,81 +767,65 @@ Item {
                     onClicked: root.restoreHistoricSession(subjectCard.modelData)
                   }
 
-                  // Inline Resume actions surfaced automatically on expanded cards
+                  // Inline Resume actions if a non-historic card exposes resume capability
                   CompanionSubjectActions {
                     id: cardInlineActions
-                    visible: subjectCard.expanded && !subjectCard.isHistoric
+                    visible: subjectCard.expanded && !subjectCard.isHistoric && subjectCard.hasResumeCap
+                    anchors.verticalCenter: parent.verticalCenter
                     controller: root.controller
                     subject: subjectCard.modelData
                     uiFont: root.uiFont
                   }
 
-                  // Per-Session (⋯) Overflow Action Menu Button
+                  // Status word (hidden at rest, revealed on hover or keyboard focus)
+                  Text {
+                    id: statusLabelText
+                    objectName: "chatCardStatusLabel_" + subjectCard.modelData.id
+                    visible: subjectCard.actionsRevealed
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: subjectCard.statusLabel
+                    textFormat: Text.PlainText
+                    color: Commons.Color.muted
+                    font.family: root.uiFont
+                    font.pixelSize: Commons.Style.font.caption
+                  }
+
+                  // Compact static theme-coloured Nerd Font status icon
+                  Item {
+                    id: statusIconBox
+                    objectName: "chatCardStatusIcon_" + subjectCard.modelData.id
+                    width: Math.max(Commons.Style.space(16), Math.ceil(statusIconGlyph.implicitWidth))
+                    height: Commons.Style.space(18)
+                    anchors.verticalCenter: parent.verticalCenter
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: subjectCard.statusLabel
+
+                    Text {
+                      id: statusIconGlyph
+                      objectName: "chatCardStatusGlyph_" + subjectCard.modelData.id
+                      anchors.verticalCenter: parent.verticalCenter
+                      x: subjectCard.actionsRevealed
+                        ? Math.round((parent.width - width) / 2)
+                        : Math.max(0, parent.width - width)
+                      text: subjectCard.statusInfo.glyph
+                      textFormat: Text.PlainText
+                      color: subjectCard.statusColor
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.space(15)
+                    }
+                  }
+
+                  // Per-Session (⋯) Overflow Action Menu Button (collapsed at rest, revealed on hover/focus)
                   CompanionOverflowButton {
                     id: overflowMenuBtn
                     objectName: "chatMenuButton_" + subjectCard.modelData.id
                     mouseAreaObjectName: "chatMenuMouseArea_" + subjectCard.modelData.id
+                    visible: subjectCard.actionsRevealed
+                    anchors.verticalCenter: parent.verticalCenter
                     uiFont: root.uiFont
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Session actions"
                     onClicked: root.openChatMenu(subjectCard.modelData, overflowMenuBtn)
-                  }
-                }
-              }
-
-              // Row 2: Compact Summary Metadata Line (Workspace · Provider · Urgency Status)
-              Row {
-                id: cardMetaRow
-                width: parent.width
-                spacing: Commons.Style.space(6)
-
-                Text {
-                  visible: Boolean(subjectCard.modelData && subjectCard.modelData.workspaceLabel)
-                  text: subjectCard.modelData && subjectCard.modelData.workspaceLabel ? subjectCard.modelData.workspaceLabel : ""
-                  color: Commons.Color.muted
-                  font.family: root.uiFont
-                  font.pixelSize: Commons.Style.font.caption
-                  elide: Text.ElideRight
-                  width: Math.min(implicitWidth, Commons.Style.space(120))
-                  anchors.verticalCenter: parent.verticalCenter
-                }
-
-                Rectangle {
-                  objectName: "chatCardProviderBadge_" + subjectCard.modelData.id
-                  visible: subjectCard.providerBadgeLabel !== ""
-                  height: Commons.Style.space(16)
-                  width: Math.min(Commons.Style.space(140), providerBadgeText.implicitWidth + Commons.Style.space(8))
-                  radius: Commons.Style.space(3)
-                  anchors.verticalCenter: parent.verticalCenter
-                  color: Commons.Util.alpha(Commons.Color.foreground, 0.08)
-                  border.width: 1
-                  border.color: Commons.Util.alpha(Commons.Color.foreground, 0.14)
-
-                  Text {
-                    id: providerBadgeText
-                    anchors.centerIn: parent
-                    width: Math.min(implicitWidth, parent.width - Commons.Style.space(6))
-                    text: subjectCard.providerBadgeLabel
-                    color: Commons.Color.foreground
-                    font.family: root.uiFont
-                    font.pixelSize: Commons.Style.font.caption
-                    elide: Text.ElideRight
-                  }
-                }
-
-                Rectangle {
-                  height: Commons.Style.space(16)
-                  width: statusPillText.implicitWidth + Commons.Style.space(8)
-                  radius: Commons.Style.space(3)
-                  anchors.verticalCenter: parent.verticalCenter
-                  color: Commons.Util.alpha(subjectCard.urgencyAccentColor, 0.18)
-
-                  Text {
-                    id: statusPillText
-                    anchors.centerIn: parent
-                    text: ChatHelpers.urgencyTierLabel(subjectCard.urgencyTier)
-                    color: subjectCard.urgencyAccentColor
-                    font.family: root.uiFont
-                    font.pixelSize: Commons.Style.font.caption
-                    font.bold: true
                   }
                 }
               }

@@ -11,13 +11,13 @@ Item {
 
   function resolveColour(value) {
     if (value === "foreground") return Commons.Color.foreground
-    return value === "accent" ? Commons.Color.accent : value
+    return value === "accent" ? Commons.Color.accent : (value || Commons.Color.foreground)
   }
 
   Image {
     id: favicon
     anchors.fill: parent
-    source: root.entry.icon ? "" : root.entry.iconFile || root.entry.favicon || ""
+    source: root.entry && !root.entry.icon ? (root.entry.iconFile || root.entry.favicon || "") : ""
     sourceSize.width: width * 2
     sourceSize.height: height * 2
     fillMode: Image.PreserveAspectFit
@@ -27,9 +27,9 @@ Item {
   Text {
     anchors.centerIn: parent
     visible: favicon.status !== Image.Ready
-    text: root.entry.icon || ""
-    color: root.entry.icon ? root.resolveColour(root.entry.colour) : Commons.Color.foreground
+    text: (root.entry && root.entry.icon) ? root.entry.icon : ""
+    color: (root.entry && root.entry.icon) ? root.resolveColour(root.entry.colour) : Commons.Color.foreground
     font.family: Commons.Style.font.family
-    font.pixelSize: Commons.Style.space(root.entry.icon ? 18 : 16)
+    font.pixelSize: Math.max(Commons.Style.space(11), Math.round(root.width * ((root.entry && root.entry.icon) ? 0.85 : 0.78)))
   }
 }

@@ -82,6 +82,7 @@ export interface WatchedSubject extends ThreadWorkspace {
   readonly unreadOutcome?: UnreadOutcome;
   readonly capabilities: ReadonlyArray<SubjectCapability>;
   readonly title: string;
+  readonly model?: string;
   readonly observedAt?: string;
 }
 
@@ -190,6 +191,7 @@ export interface SourceSubjectObservation extends ThreadWorkspace {
   };
   readonly capabilities: ReadonlyArray<Exclude<SubjectCapability, "acknowledge">>;
   readonly title: string;
+  readonly model?: string;
   readonly observedAt?: string;
 }
 
@@ -578,6 +580,7 @@ export interface HistoricalThreadSummary extends ThreadWorkspace {
   readonly title: string;
   readonly providerId: string;
   readonly providerInstanceId: string;
+  readonly model?: string;
   readonly observedAt?: string;
   readonly canResume: boolean;
 }

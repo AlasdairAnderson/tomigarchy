@@ -281,8 +281,9 @@ ShellRoot {
       if (runCard.expanded) {
         fail("Running chat without attention/unread outcome must render compact (expanded === false)");
       }
-      if (!(attnCard.implicitHeight > runCard.implicitHeight)) {
-        fail("Expanded attention card height (" + attnCard.implicitHeight + ") must exceed compact running card height (" + runCard.implicitHeight + ")");
+      var attnSection = findByObjectName(attnCard, "chatCardAttentionSection_env:agent-thread:claudeAgent:claude:personal:attn-1");
+      if (!attnSection || !attnSection.visible) {
+        fail("Expanded attention card must render visible inline attention section");
       }
       if (!hasVisibleText(attnCard, "Accept") || !hasVisibleText(attnCard, "Decline")) {
         fail("Expanded attention card must surface inline approval buttons");
@@ -655,9 +656,17 @@ ShellRoot {
       if (hasVisibleText(afterAckCard, "Acknowledge")) {
         fail("After acknowledge, inline Acknowledge button must be cleared");
       }
-      if (!hasVisibleText(afterAckCard, "Idle")) {
-        fail("After acknowledge, chat card must display Idle status pill");
+      if (afterAckCard.statusKind !== "idle" || afterAckCard.statusLabel !== "Idle") {
+        fail("After acknowledge, chat card must expose Idle status icon and label");
       }
+      if (hasVisibleText(afterAckCard, "Idle")) {
+        fail("Idle status word must remain hidden at rest until hover or focus");
+      }
+      afterAckCard.forceHovered = true;
+      if (!hasVisibleText(afterAckCard, "Idle")) {
+        fail("After acknowledge, hovered chat card must reveal Idle status word");
+      }
+      afterAckCard.forceHovered = false;
       var ackOpenMouse = findByObjectName(afterAckCard, "chatCardOpenMouseArea");
       if (!ackOpenMouse) {
         fail("Acknowledged card missing chatCardOpenMouseArea");
