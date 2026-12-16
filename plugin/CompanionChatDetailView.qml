@@ -1163,14 +1163,45 @@ FocusScope {
 
         Text {
           id: historicBannerTxt
+          objectName: "historicSessionBannerText"
           anchors.left: parent.left
           anchors.right: parent.right
           anchors.verticalCenter: parent.verticalCenter
           anchors.margins: Commons.Style.space(6)
-          text: singleChatView.canRestore
-            ? "Archived session — reply or press Ctrl+Shift+A to Restore to Active."
-            : "Archived session — unavailable to restore."
+          text: root.selectedSubject && root.selectedSubject.scratchFolderState === "cleaned"
+            ? (singleChatView.canRestore
+                ? "Archived Scratch session — folder was cleaned up. Restoring creates an empty folder; previously deleted files are unavailable."
+                : "Archived Scratch session — folder was cleaned up; previously deleted files are unavailable.")
+            : (singleChatView.canRestore
+                ? "Archived session — reply or press Ctrl+Shift+A to Restore to Active."
+                : "Archived session — unavailable to restore.")
           color: Commons.Color.muted
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.caption
+          wrapMode: Text.WordWrap
+        }
+      }
+
+      Rectangle {
+        id: scratchRecreatedBanner
+        objectName: "scratchRecreatedBanner"
+        visible: !singleChatView.isHistoric && Boolean(root.selectedSubject && root.selectedSubject.scratchFolderState === "recreated")
+        width: parent.width
+        implicitHeight: visible ? (scratchRecreatedBannerTxt.implicitHeight + Commons.Style.space(12)) : 0
+        radius: Commons.Style.space(4)
+        color: Commons.Util.alpha(Commons.Color.warning, 0.1)
+        border.width: 1
+        border.color: Commons.Util.alpha(Commons.Color.warning, 0.35)
+
+        Text {
+          id: scratchRecreatedBannerTxt
+          objectName: "scratchRecreatedBannerText"
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          anchors.margins: Commons.Style.space(6)
+          text: "Empty Scratch folder recreated on resume — previously deleted files are unavailable. Conversation history is preserved."
+          color: Commons.Color.foreground
           font.family: root.uiFont
           font.pixelSize: Commons.Style.font.caption
           wrapMode: Text.WordWrap

@@ -34,10 +34,12 @@ import {
   type GetThreadHistoryInput,
   isApprovalDecision,
   isCompanionRuntimeMode,
+  isScratchCleanupPolicy,
   isStartThreadMode,
   type MutateProviderInstanceInput,
   type PromptDeliveryMode,
   type ProviderInstanceEnvironmentEntry,
+  type ScratchCleanupPolicy,
   type StartThreadInput,
   type StartThreadMode,
   type SubjectKey,
@@ -530,6 +532,40 @@ function decodeSetDefaultProviderInstanceRequest(req: Record<string, unknown>): 
   return { providerInstanceId: trimmed };
 }
 
+function decodeSetScratchCleanupRequest(req: Record<string, unknown>): {
+  readonly retention?: ScratchCleanupPolicy;
+  readonly deleteNonEmpty?: boolean;
+} {
+  let retention: ScratchCleanupPolicy | undefined;
+  if (req.retention !== undefined) {
+    const raw =
+      typeof req.retention === "string" && /^\d+$/u.test(req.retention.trim())
+        ? Number(req.retention.trim())
+        : req.retention;
+    if (!isScratchCleanupPolicy(raw)) {
+      throw new Error("invalid_scratch_cleanup_retention");
+    }
+    retention = raw;
+  }
+
+  let deleteNonEmpty: boolean | undefined;
+  if (req.deleteNonEmpty !== undefined) {
+    if (typeof req.deleteNonEmpty !== "boolean") {
+      throw new Error("invalid_scratch_cleanup_delete_non_empty");
+    }
+    deleteNonEmpty = req.deleteNonEmpty;
+  }
+
+  if (retention === undefined && deleteNonEmpty === undefined) {
+    throw new Error("missing_scratch_cleanup_fields");
+  }
+
+  return {
+    ...(retention !== undefined ? { retention } : {}),
+    ...(deleteNonEmpty !== undefined ? { deleteNonEmpty } : {}),
+  };
+}
+
 type DaemonCommandHandler = (
   companion: Companion,
   req: Record<string, unknown>,
@@ -672,6 +708,16 @@ const DAEMON_COMMAND_HANDLERS: Readonly<Record<string, DaemonCommandHandler>> = 
         providerInstanceId: decoded.providerInstanceId,
       });
     }),
+  setScratchCleanup: (companion, req) =>
+    wrapDispatch(() => {
+      const decoded = decodeSetScratchCleanupRequest(req);
+      return companion.dispatch({
+        type: "setScratchCleanup",
+        ...decoded,
+      });
+    }),
+  runScratchCleanup: (companion) =>
+    wrapDispatch(() => companion.dispatch({ type: "runScratchCleanup" })),
   authStart: (companion, req) =>
     wrapDispatch(() =>
       companion.dispatch({

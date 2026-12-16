@@ -59,10 +59,21 @@ export interface UnreadOutcome {
   readonly unread: boolean;
 }
 
+export const SCRATCH_FOLDER_STATES = ["cleaned", "recreated"] as const;
+export type ScratchFolderState = (typeof SCRATCH_FOLDER_STATES)[number];
+
+export function isScratchFolderState(value: unknown): value is ScratchFolderState {
+  return (
+    typeof value === "string" &&
+    (SCRATCH_FOLDER_STATES as ReadonlyArray<string>).includes(value)
+  );
+}
+
 export interface ThreadWorkspace {
   readonly workspaceLabel?: string;
   readonly isScratch?: boolean;
   readonly workspaceDir?: string;
+  readonly scratchFolderState?: ScratchFolderState;
 }
 
 export interface WatchedSubject extends ThreadWorkspace {
@@ -160,8 +171,60 @@ export interface LastLaunchConfig extends LaunchSelection {
 
 export type DiffCommandSpec = string | ReadonlyArray<string>;
 
+export const SCRATCH_CLEANUP_RETENTION_DAYS = [7, 30, 60, 90] as const;
+export type ScratchCleanupRetentionDays = (typeof SCRATCH_CLEANUP_RETENTION_DAYS)[number];
+export type ScratchCleanupPolicy = "never" | ScratchCleanupRetentionDays;
+
+export function isScratchCleanupPolicy(value: unknown): value is ScratchCleanupPolicy {
+  return (
+    value === "never" ||
+    (typeof value === "number" &&
+      (SCRATCH_CLEANUP_RETENTION_DAYS as ReadonlyArray<number>).includes(value))
+  );
+}
+
+export interface ScratchCleanupSettings {
+  readonly retention: ScratchCleanupPolicy;
+  readonly deleteNonEmpty: boolean;
+}
+
+export type ScratchCleanupSkipReason =
+  | "thread_not_found"
+  | "deleted_or_engine_archived"
+  | "not_scratch_project"
+  | "not_archived"
+  | "active_run"
+  | "missing_settled_at"
+  | "within_retention"
+  | "not_managed_scratch_child"
+  | "already_missing"
+  | "symlink"
+  | "not_directory"
+  | "linked_or_outside_root"
+  | "shared_folder"
+  | "promoted_or_project_folder"
+  | "non_empty";
+
+export interface ScratchCleanupSkippedItem {
+  readonly threadId: string;
+  readonly reason: ScratchCleanupSkipReason;
+}
+
+export interface ScratchCleanupFailedItem {
+  readonly threadId: string;
+  readonly error: string;
+}
+
+export interface ScratchCleanupRunSummary {
+  readonly checked: number;
+  readonly removed: ReadonlyArray<string>;
+  readonly skipped: ReadonlyArray<ScratchCleanupSkippedItem>;
+  readonly failed: ReadonlyArray<ScratchCleanupFailedItem>;
+}
+
 export interface CompanionSettings {
   readonly defaultProviderInstanceId?: string;
+  readonly scratchCleanup?: ScratchCleanupSettings;
 }
 
 export interface CompanionSnapshot {
@@ -397,16 +460,25 @@ export type ProviderAdminCommand =
       readonly type: "authLogout";
     });
 
-export type CompanionSettingsCommand = {
-  readonly type: "setDefaultProviderInstance";
-  readonly providerInstanceId: string | null;
-};
+export type CompanionSettingsCommand =
+  | {
+      readonly type: "setDefaultProviderInstance";
+      readonly providerInstanceId: string | null;
+    }
+  | {
+      readonly type: "setScratchCleanup";
+      readonly retention?: ScratchCleanupPolicy;
+      readonly deleteNonEmpty?: boolean;
+    }
+  | {
+      readonly type: "runScratchCleanup";
+    };
 
 export type CompanionCommand = SubjectCommand | ProviderAdminCommand | CompanionSettingsCommand;
 
 export type CompanionCommandResult =
   | { readonly type: "acknowledged"; readonly subjectId: string }
-  | { readonly type: "prompted"; readonly subjectId: string }
+  | { readonly type: "prompted"; readonly subjectId: string; readonly recreatedScratchFolder?: boolean }
   | { readonly type: "stopped"; readonly subjectId: string }
   | { readonly type: "approved"; readonly subjectId: string; readonly requestId: string }
   | {
@@ -417,9 +489,9 @@ export type CompanionCommandResult =
       readonly answers: Readonly<Record<string, unknown>>;
     }
   | { readonly type: "started"; readonly subjectKey: SubjectKey }
-  | { readonly type: "resumed"; readonly subjectId: string }
+  | { readonly type: "resumed"; readonly subjectId: string; readonly recreatedScratchFolder?: boolean }
   | { readonly type: "settled"; readonly subjectId: string }
-  | { readonly type: "unsettled"; readonly subjectId: string }
+  | { readonly type: "unsettled"; readonly subjectId: string; readonly recreatedScratchFolder?: boolean }
   | { readonly type: "forked"; readonly subjectId: string; readonly subjectKey: SubjectKey }
   | ({ readonly type: "promoted"; readonly subjectId: string } & PromoteScratchResult)
   | { readonly type: "remediation_dismissed"; readonly subjectId: string; readonly requestId: string }
@@ -446,6 +518,14 @@ export type CompanionCommandResult =
   | {
       readonly type: "default_provider_instance_updated";
       readonly providerInstanceId?: string;
+    }
+  | {
+      readonly type: "scratch_cleanup_updated";
+      readonly scratchCleanup: ScratchCleanupSettings;
+    }
+  | {
+      readonly type: "scratch_cleanup_completed";
+      readonly summary: ScratchCleanupRunSummary;
     };
 
 export type CompanionCommandErrorCode =
@@ -632,10 +712,12 @@ export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandle
     subjectKey: SubjectKey,
     text: string,
     options?: { readonly deliveryMode?: PromptDeliveryMode | undefined },
-  ) => Promise<void>;
+  ) => Promise<void | { readonly recreatedScratchFolder?: boolean }>;
   readonly stop?: (subjectKey: SubjectKey) => Promise<void>;
   readonly settle?: (subjectKey: SubjectKey) => Promise<void>;
-  readonly unsettle?: (subjectKey: SubjectKey) => Promise<void>;
+  readonly unsettle?: (
+    subjectKey: SubjectKey,
+  ) => Promise<void | { readonly recreatedScratchFolder?: boolean }>;
   readonly approve?: (input: {
     readonly subjectKey: SubjectKey;
     readonly turnId: string;
@@ -656,9 +738,12 @@ export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandle
   readonly resume?: (input: {
     readonly subjectKey: SubjectKey;
     readonly prompt?: string;
-  }) => Promise<void>;
+  }) => Promise<void | { readonly recreatedScratchFolder?: boolean }>;
   readonly fork?: (input: ForkThreadInput) => Promise<SubjectKey>;
   readonly promote?: (input: PromoteScratchInput) => Promise<PromoteScratchResult>;
+  readonly runScratchCleanup?: (
+    policy: ScratchCleanupSettings,
+  ) => Promise<ScratchCleanupRunSummary>;
   readonly getHistory?: (input: GetThreadHistoryInput) => Promise<ThreadHistoryPage>;
   readonly getDetail?: (input: GetThreadDetailInput) => Promise<ThreadInspectionDetail>;
   readonly resolveWorkspaceDir?: (subjectKey: SubjectKey) => Promise<string | undefined>;

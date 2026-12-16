@@ -918,6 +918,12 @@ QtObject {
     })
   }
 
+  function notifyIfScratchFolderRecreated(ok, parsed) {
+    if (ok && parsed && parsed.result && parsed.result.recreatedScratchFolder === true) {
+      store.showToast("Restored with empty Scratch folder — previously deleted files are unavailable.", "info")
+    }
+  }
+
   function promptSubject(subjectId, text, deliveryMode, onResult) {
     if (!subjectId || !text) return
     var mode = (deliveryMode === "queue" || deliveryMode === "steer") ? deliveryMode : "send"
@@ -939,10 +945,11 @@ QtObject {
       inlineErrorScope: "prompt",
       fallbackError: "Could not send message",
       successToast: toastLabel,
-      onDone: function(ok, errMsg) {
+      onDone: function(ok, errMsg, parsed) {
         if (ok) {
           store.clearDraft(subjectId)
         }
+        store.notifyIfScratchFolderRecreated(ok, parsed)
         if (typeof onResult === "function") {
           onResult(ok, errMsg)
         }
@@ -999,7 +1006,8 @@ QtObject {
       fallbackError: "Could not restore session",
       successToast: "Restored session",
       holdUntilSnapshot: true,
-      onDone: function(ok, errMsg) {
+      onDone: function(ok, errMsg, parsed) {
+        store.notifyIfScratchFolderRecreated(ok, parsed)
         if (hasCallback) {
           onResult(ok, errMsg)
         }
@@ -1034,10 +1042,11 @@ QtObject {
       fallbackError: "Could not restore session",
       successToast: "Restored session",
       holdUntilSnapshot: true,
-      onDone: function(ok, errMsg) {
+      onDone: function(ok, errMsg, parsed) {
         if (ok && prompt) {
           store.clearDraft(subjectId)
         }
+        store.notifyIfScratchFolderRecreated(ok, parsed)
         if (hasCallback) {
           onResult(ok, errMsg)
         }
@@ -1286,6 +1295,37 @@ QtObject {
     if (instanceId && String(instanceId).trim() !== "") args.push("--instance-id=" + String(instanceId).trim())
     if (providerId && String(providerId).trim() !== "") args.push("--provider-id=" + String(providerId).trim())
     store.dispatchCli(args)
+  }
+
+  function setScratchCleanup(retention, deleteNonEmpty, onResult) {
+    var args = ["scratch-cleanup", "set"]
+    if (retention !== undefined && retention !== null && String(retention).trim() !== "") {
+      args.push("--retention=" + String(retention).trim())
+    }
+    if (typeof deleteNonEmpty === "boolean") {
+      args.push("--delete-non-empty=" + (deleteNonEmpty ? "true" : "false"))
+    }
+    if (args.length <= 2) {
+      if (typeof onResult === "function") onResult(false, "No Scratch cleanup changes specified.")
+      return
+    }
+    store.dispatchAction({
+      subjectId: "global",
+      actionKey: "scratch-cleanup",
+      tag: "scratch-cleanup",
+      args: args,
+      label: "Saving…",
+      fallbackError: "Could not save Scratch cleanup settings",
+      suppressSuccessToast: true,
+      onDone: function(ok, errMsg, parsed) {
+        if (ok) {
+          store.refreshSnapshotNow()
+        }
+        if (typeof onResult === "function") {
+          onResult(ok, errMsg, parsed)
+        }
+      }
+    })
   }
 
   function configureProvider(setupMode, instanceId, providerId) {

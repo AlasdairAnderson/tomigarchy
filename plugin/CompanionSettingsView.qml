@@ -14,6 +14,7 @@ Item {
   property string uiFont: Commons.Style.font.family
   property bool providersExpanded: providerIssueCount > 0
   property bool notificationsExpanded: false
+  property bool scratchCleanupExpanded: true
   property string openToolDropdownKey: ""
   property var customToolModeKeys: ({})
 
@@ -71,9 +72,130 @@ Item {
   readonly property string defaultProviderInstanceId: root.snapshot && root.snapshot.settings && typeof root.snapshot.settings.defaultProviderInstanceId === "string"
     ? root.snapshot.settings.defaultProviderInstanceId
     : ""
+  readonly property var scratchCleanupSettings: root.snapshot && root.snapshot.settings && root.snapshot.settings.scratchCleanup
+    ? root.snapshot.settings.scratchCleanup
+    : ({ retention: "never", deleteNonEmpty: false })
+  readonly property string scratchCleanupRetention: {
+    var raw = root.scratchCleanupSettings && root.scratchCleanupSettings.retention !== undefined
+      ? String(root.scratchCleanupSettings.retention)
+      : "never"
+    return (raw === "7" || raw === "30" || raw === "60" || raw === "90") ? raw : "never"
+  }
+  readonly property bool scratchCleanupDeleteNonEmpty: Boolean(root.scratchCleanupSettings && root.scratchCleanupSettings.deleteNonEmpty === true)
+  readonly property var scratchCleanupRetentionOptions: [
+    { value: "never", label: "Never" },
+    { value: "7", label: "7d" },
+    { value: "30", label: "30d" },
+    { value: "60", label: "60d" },
+    { value: "90", label: "90d" }
+  ]
   readonly property bool soundEnabled: root.controller ? !!root.controller.soundEnabled : false
 
   implicitHeight: settingsCol.implicitHeight
+
+  component SettingsToggleRow: Rectangle {
+    id: toggleCard
+    property string title: ""
+    property string description: ""
+    property bool checked: false
+    property color activeTone: Commons.Color.accent
+    property string pillObjectName: ""
+    property string stateTextObjectName: ""
+    property string mouseAreaObjectName: ""
+    signal toggled()
+
+    width: parent.width
+    implicitHeight: toggleRowContent.implicitHeight + Commons.Style.space(14)
+    radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(6)
+    activeFocusOnTab: true
+    color: toggleCardMouse.pressed
+      ? Commons.Util.alpha(Commons.Color.foreground, 0.12)
+      : (toggleCardMouse.containsMouse
+        ? Commons.Util.alpha(Commons.Color.foreground, 0.08)
+        : Commons.Util.alpha(Commons.Color.foreground, 0.04))
+    border.width: toggleCard.activeFocus ? 2 : 1
+    border.color: toggleCard.activeFocus
+      ? Commons.Color.accent
+      : (toggleCardMouse.containsMouse
+        ? (toggleCard.checked ? toggleCard.activeTone : Commons.Util.alpha(Commons.Color.foreground, 0.24))
+        : (toggleCard.checked
+          ? Commons.Util.alpha(toggleCard.activeTone, 0.45)
+          : Commons.Util.alpha(Commons.Color.foreground, 0.1)))
+
+    Behavior on color { ColorAnimation { duration: 100 } }
+    Behavior on border.color { ColorAnimation { duration: 100 } }
+
+    Keys.onReturnPressed: function(event) { toggleCard.toggled(); event.accepted = true }
+    Keys.onEnterPressed: function(event) { toggleCard.toggled(); event.accepted = true }
+    Keys.onSpacePressed: function(event) { toggleCard.toggled(); event.accepted = true }
+
+    Row {
+      id: toggleRowContent
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.margins: Commons.Style.space(8)
+      spacing: Commons.Style.space(8)
+
+      Column {
+        width: parent.width - togglePill.width - Commons.Style.space(8)
+        spacing: Commons.Style.space(2)
+
+        Text {
+          text: toggleCard.title
+          color: Commons.Color.foreground
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.body
+          font.bold: true
+        }
+
+        Text {
+          text: toggleCard.description
+          color: Commons.Color.muted
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.caption
+          wrapMode: Text.WordWrap
+          width: parent.width
+        }
+      }
+
+      Rectangle {
+        id: togglePill
+        objectName: toggleCard.pillObjectName
+        anchors.verticalCenter: parent.verticalCenter
+        height: Commons.Style.space(22)
+        width: toggleStateText.implicitWidth + Commons.Style.space(14)
+        radius: Commons.Style.space(11)
+        color: toggleCard.checked
+          ? toggleCard.activeTone
+          : Commons.Util.alpha(Commons.Color.foreground, 0.1)
+        border.width: 1
+        border.color: toggleCard.checked
+          ? toggleCard.activeTone
+          : Commons.Util.alpha(Commons.Color.foreground, 0.2)
+
+        Text {
+          id: toggleStateText
+          objectName: toggleCard.stateTextObjectName
+          anchors.centerIn: parent
+          text: toggleCard.checked ? "On" : "Off"
+          color: toggleCard.checked ? Commons.Color.background : Commons.Color.foreground
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.caption
+          font.bold: true
+        }
+      }
+    }
+
+    MouseArea {
+      id: toggleCardMouse
+      objectName: toggleCard.mouseAreaObjectName
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: toggleCard.toggled()
+    }
+  }
 
   Column {
     id: settingsCol
@@ -449,6 +571,112 @@ Item {
       width: parent.width
     }
 
+    // ---------------------------------- Scratch Folder Cleanup (Scratch-only retention)
+    CompanionInteractiveSurface {
+      visible: !workspaces.editing
+      width: parent.width
+      height: 26
+      objectName: "scratchCleanupToggle"
+      color: Commons.Color.background
+      onClicked: root.scratchCleanupExpanded = !root.scratchCleanupExpanded
+      Text {
+        anchors.verticalCenter: parent.verticalCenter
+        text: (root.scratchCleanupExpanded ? "▾  " : "▸  ") + "SCRATCH CLEANUP"
+        font.family: root.uiFont
+        font.pixelSize: Commons.Style.font.caption
+        color: Commons.Util.alpha(Commons.Color.foreground, .76)
+      }
+    }
+
+    Column {
+      id: scratchCleanupSection
+      objectName: "scratchCleanupSection"
+      visible: !workspaces.editing && root.scratchCleanupExpanded
+      width: parent.width
+      spacing: Commons.Style.space(8)
+
+      Rectangle {
+        width: parent.width
+        implicitHeight: scratchRetentionCol.implicitHeight + Commons.Style.space(14)
+        radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(6)
+        color: Commons.Util.alpha(Commons.Color.foreground, 0.04)
+        border.width: 1
+        border.color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
+
+        Column {
+          id: scratchRetentionCol
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          anchors.margins: Commons.Style.space(8)
+          spacing: Commons.Style.space(6)
+
+          Text {
+            text: "Remove archived Scratch folders"
+            color: Commons.Color.foreground
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.body
+            font.bold: true
+          }
+
+          Text {
+            width: parent.width
+            text: "Applies only to archived managed Scratch folders. Git project folders and legacy shared Scratch data are never affected."
+            color: Commons.Color.muted
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+
+          Row {
+            id: scratchRetentionRow
+            objectName: "scratchRetentionRow"
+            width: parent.width
+            spacing: Commons.Style.space(4)
+
+            Repeater {
+              model: root.scratchCleanupRetentionOptions
+
+              CompanionButton {
+                id: retentionBtn
+                required property var modelData
+                objectName: "scratchRetentionOption_" + modelData.value
+                mouseAreaObjectName: "scratchRetentionMouse_" + modelData.value
+                text: modelData.label
+                compact: true
+                buttonHeight: Commons.Style.space(24)
+                horizontalPadding: Commons.Style.space(8)
+                active: root.scratchCleanupRetention === modelData.value
+                variant: active ? "accent" : "neutral"
+                onClicked: {
+                  if (root.controller && typeof root.controller.setScratchCleanup === "function") {
+                    root.controller.setScratchCleanup(modelData.value, undefined)
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      SettingsToggleRow {
+        id: scratchDeleteNonEmptyRow
+        objectName: "scratchDeleteNonEmptyRow"
+        pillObjectName: "scratchDeleteNonEmptyPill"
+        stateTextObjectName: "scratchDeleteNonEmptyStateText"
+        mouseAreaObjectName: "scratchDeleteNonEmptyMouseArea"
+        title: "Delete folders containing files"
+        description: "Off by default: only empty folders are removed. Deleted files cannot be recovered; conversation history stays in Historic."
+        checked: root.scratchCleanupDeleteNonEmpty
+        activeTone: Commons.Color.urgent
+        onToggled: {
+          if (root.controller && typeof root.controller.setScratchCleanup === "function") {
+            root.controller.setScratchCleanup(undefined, !root.scratchCleanupDeleteNonEmpty)
+          }
+        }
+      }
+    }
+
     CompanionInteractiveSurface {
       visible: !workspaces.editing
       width: parent.width
@@ -468,110 +696,17 @@ Item {
     Column {
       visible: !workspaces.editing && root.notificationsExpanded
       width: parent.width
-      Rectangle {
+      SettingsToggleRow {
         id: soundToggleRow
         objectName: "soundToggleRow"
-        width: parent.width
-        implicitHeight: soundRowContent.implicitHeight + Commons.Style.space(14)
-        radius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(6)
-        activeFocusOnTab: true
-        color: soundToggleMouse.pressed
-          ? Commons.Util.alpha(Commons.Color.foreground, 0.12)
-          : (soundToggleMouse.containsMouse
-            ? Commons.Util.alpha(Commons.Color.foreground, 0.08)
-            : Commons.Util.alpha(Commons.Color.foreground, 0.04))
-        border.width: soundToggleRow.activeFocus ? 2 : 1
-        border.color: soundToggleRow.activeFocus
-          ? Commons.Color.accent
-          : (soundToggleMouse.containsMouse
-            ? (root.soundEnabled ? Commons.Color.accent : Commons.Util.alpha(Commons.Color.foreground, 0.24))
-            : (root.soundEnabled
-              ? Commons.Util.alpha(Commons.Color.accent, 0.45)
-              : Commons.Util.alpha(Commons.Color.foreground, 0.1)))
-
-        Behavior on color {
-          ColorAnimation { duration: 100 }
-        }
-        Behavior on border.color {
-          ColorAnimation { duration: 100 }
-        }
-
-        function toggleSound() {
+        mouseAreaObjectName: "soundToggleMouseArea"
+        title: "Attention Sound Chime"
+        description: "Play a subtle chime only when an approval or question arrives (respects Do Not Disturb)."
+        checked: root.soundEnabled
+        activeTone: Commons.Color.accent
+        onToggled: {
           if (root.controller && typeof root.controller.setSoundEnabled === "function") {
             root.controller.setSoundEnabled(!root.soundEnabled)
-          }
-        }
-
-        Keys.onReturnPressed: function(event) { soundToggleRow.toggleSound(); event.accepted = true }
-        Keys.onEnterPressed: function(event) { soundToggleRow.toggleSound(); event.accepted = true }
-        Keys.onSpacePressed: function(event) { soundToggleRow.toggleSound(); event.accepted = true }
-
-        Row {
-          id: soundRowContent
-          anchors.left: parent.left
-          anchors.right: parent.right
-          anchors.verticalCenter: parent.verticalCenter
-          anchors.margins: Commons.Style.space(8)
-          spacing: Commons.Style.space(8)
-
-          Column {
-            width: parent.width - soundPill.width - Commons.Style.space(8)
-            spacing: Commons.Style.space(2)
-
-            Text {
-              text: "Attention Sound Chime"
-              color: Commons.Color.foreground
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.body
-              font.bold: true
-            }
-
-            Text {
-              text: "Play a subtle chime only when an approval or question arrives (respects Do Not Disturb)."
-              color: Commons.Color.muted
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-              wrapMode: Text.WordWrap
-              width: parent.width
-            }
-          }
-
-          Rectangle {
-            id: soundPill
-            anchors.verticalCenter: parent.verticalCenter
-            height: Commons.Style.space(22)
-            width: soundStateText.implicitWidth + Commons.Style.space(14)
-            radius: Commons.Style.space(11)
-            color: root.soundEnabled
-              ? Commons.Color.accent
-              : Commons.Util.alpha(Commons.Color.foreground, 0.1)
-            border.width: 1
-            border.color: root.soundEnabled
-              ? Commons.Color.accent
-              : Commons.Util.alpha(Commons.Color.foreground, 0.2)
-
-            Text {
-              id: soundStateText
-              anchors.centerIn: parent
-              text: root.soundEnabled ? "On" : "Off"
-              color: root.soundEnabled ? Commons.Color.background : Commons.Color.foreground
-              font.family: root.uiFont
-              font.pixelSize: Commons.Style.font.caption
-              font.bold: true
-            }
-          }
-        }
-
-        MouseArea {
-          id: soundToggleMouse
-          objectName: "soundToggleMouseArea"
-          anchors.fill: parent
-          hoverEnabled: true
-          cursorShape: Qt.PointingHandCursor
-          onClicked: {
-            if (root.controller && typeof root.controller.setSoundEnabled === "function") {
-              root.controller.setSoundEnabled(!root.soundEnabled)
-            }
           }
         }
       }
