@@ -325,18 +325,18 @@ ShellRoot {
       filterPopoverMouse.clicked(null);
     }
     var groupWsMouse = findByObjectName(tray, "groupModeWorkspaceMouseArea");
-    var groupPriMouse = findByObjectName(tray, "groupModePriorityMouseArea");
-    if (!groupWsMouse || !groupPriMouse) {
+    var groupNoneMouse = findByObjectName(tray, "groupModeNoneMouseArea");
+    if (!groupWsMouse || !groupNoneMouse) {
       fail("Missing grouping toggle mouse areas");
     } else {
       groupWsMouse.clicked(null);
-      var wsHeaderTom = findByObjectName(tray, "workspaceGroupHeader_tomigarchy");
+      var needsYouHeader = findByObjectName(tray, "needsYouSectionHeader");
       var wsHeaderBackend = findByObjectName(tray, "workspaceGroupHeader_backend-api");
       var wsHeaderDocs = findByObjectName(tray, "workspaceGroupHeader_docs-site");
-      if (!wsHeaderTom || !wsHeaderTom.visible || !wsHeaderBackend || !wsHeaderBackend.visible || !wsHeaderDocs || !wsHeaderDocs.visible) {
-        fail("By Workspace grouping must render workspace group headers");
+      if (!needsYouHeader || !needsYouHeader.visible || !wsHeaderBackend || !wsHeaderBackend.visible || !wsHeaderDocs || !wsHeaderDocs.visible) {
+        fail("By Workspace grouping must render Needs you plus remaining workspace group headers");
       }
-      groupPriMouse.clicked(null);
+      groupNoneMouse.clicked(null);
     }
     if (filterPopoverMouse && filterPopover.visible) {
       filterPopoverMouse.clicked(null);

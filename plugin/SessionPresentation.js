@@ -114,10 +114,33 @@ function formatSessionSubtitle(subject, workspaceInfo, options) {
   return parts.join(" · ");
 }
 
+function isProviderDisabled(subject, providers) {
+  var providerList = Helpers.toList(providers);
+  return providerList.length > 0 && ProviderHelpers.isSubjectProviderDisabled(providerList, subject);
+}
+
+function liveSessionAttention(subject, providers) {
+  if (!subject || typeof subject !== "object") return [];
+  if (Helpers.isHistoricSession(subject)) return [];
+  if (isProviderDisabled(subject, providers)) return [];
+  return Helpers.filterLiveAttention(subject.attention);
+}
+
+function hasLiveAttentionKind(subject, providers, kind) {
+  var target = String(kind || "").toLowerCase();
+  if (target === "question") target = "answer";
+  if (target !== "approval" && target !== "answer") return false;
+  var liveAttn = liveSessionAttention(subject, providers);
+  for (var i = 0; i < liveAttn.length; i++) {
+    var itemKind = String((liveAttn[i] && liveAttn[i].kind) || "").toLowerCase();
+    if (itemKind === target) return true;
+  }
+  return false;
+}
+
 function resolveSessionStatus(subject, providers) {
   if (Helpers.isHistoricSession(subject)) return STATUS_META.historic;
-  var disabled = Array.isArray(providers) && ProviderHelpers.isSubjectProviderDisabled(providers, subject);
-  if (!disabled) {
+  if (!isProviderDisabled(subject, providers)) {
     var liveAttn = Helpers.filterLiveAttention(subject && subject.attention);
     if (liveAttn.length > 0) {
       var kind = String((liveAttn[0] && liveAttn[0].kind) || "").toLowerCase();
