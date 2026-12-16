@@ -318,9 +318,9 @@ ShellRoot {
     }
 
     // 2. Verify provider & account profile badges on chat cards in overlay
-    var badgeClaudePersonal = findByObjectName(tray, "chatCardProviderBadge_" + claudePersonalId);
-    var badgeClaudeWork = findByObjectName(tray, "chatCardProviderBadge_" + claudeWorkId);
-    var badgeCodexPersonal = findByObjectName(tray, "chatCardProviderBadge_" + codexPersonalId);
+    var badgeClaudePersonal = findByObjectName(tray, "chatCardSubtitle_" + claudePersonalId);
+    var badgeClaudeWork = findByObjectName(tray, "chatCardSubtitle_" + claudeWorkId);
+    var badgeCodexPersonal = findByObjectName(tray, "chatCardSubtitle_" + codexPersonalId);
     if (!badgeClaudePersonal || !hasVisibleText(badgeClaudePersonal, "Claude (Personal)")) {
       fail("Missing or mismatched Claude (Personal) provider badge on chat card");
     }
@@ -380,7 +380,7 @@ ShellRoot {
 
     // 3b. Verify drill-down Single-Chat Conversation View also renders provider badge + inline acceptForSession / remediation countdown
     widget.selectSubject(claudeWorkId);
-    var detailProviderBadge = findByObjectName(tray, "subjectProviderBadge");
+    var detailProviderBadge = findByObjectName(tray, "detailSessionSubtitle");
     if (!detailProviderBadge || !hasVisibleText(detailProviderBadge, "Claude (Work)")) {
       fail("Conversation detail view must display Claude (Work) provider badge");
     }

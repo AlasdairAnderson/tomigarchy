@@ -2,6 +2,7 @@
 .pragma library
 .import "AvatarLoader.js" as Helpers
 .import "ProviderHelpers.js" as ProviderHelpers
+.import "SessionPresentation.js" as SessionPresentation
 
 var URGENCY_TIER_LABELS = {
   attention: "Needs Attention",
@@ -30,7 +31,7 @@ function isChatCardExpanded(subject) {
   return tier === "attention" || tier === "failed" || tier === "unread_outcome";
 }
 
-function filterSessions(sessions, query) {
+function filterSessions(sessions, query, workspaceContext) {
   var list = Helpers.toList(sessions);
   var q = typeof query === "string" ? query.trim().toLowerCase() : "";
   if (q === "") return list.slice();
@@ -40,6 +41,9 @@ function filterSessions(sessions, query) {
     if (!subj || typeof subj !== "object") continue;
     var title = String(subj.title || "").toLowerCase();
     var ws = String(subj.workspaceLabel || "").toLowerCase();
+    var wsInfo = SessionPresentation.resolveSessionWorkspace(subj, workspaceContext);
+    var resolvedWs = String(wsInfo.detailName || "").toLowerCase();
+    var model = String(subj.model || "").toLowerCase();
     var pid = subj.key && subj.key.providerId ? String(subj.key.providerId).toLowerCase() : "";
     var iid = subj.key && subj.key.providerInstanceId ? String(subj.key.providerInstanceId).toLowerCase() : "";
     var badge = subj.key
@@ -48,6 +52,8 @@ function filterSessions(sessions, query) {
     if (
       title.indexOf(q) !== -1 ||
       ws.indexOf(q) !== -1 ||
+      resolvedWs.indexOf(q) !== -1 ||
+      model.indexOf(q) !== -1 ||
       pid.indexOf(q) !== -1 ||
       iid.indexOf(q) !== -1 ||
       badge.indexOf(q) !== -1
@@ -58,7 +64,7 @@ function filterSessions(sessions, query) {
   return out;
 }
 
-function groupSessions(sessions, groupMode, providers) {
+function groupSessions(sessions, groupMode, providers, workspaceContext) {
   // Mute card warnings before sorting. The detail view keeps the original thread.
   var cards = Helpers.toList(sessions).map(function(subject) {
     if (!ProviderHelpers.isSubjectProviderDisabled(providers, subject)) return subject;
@@ -74,7 +80,8 @@ function groupSessions(sessions, groupMode, providers) {
   var keys = [];
   for (var i = 0; i < list.length; i++) {
     var subj = list[i];
-    var rawLabel = subj && typeof subj.workspaceLabel === "string" ? subj.workspaceLabel.trim() : "";
+    var wsInfo = SessionPresentation.resolveSessionWorkspace(subj, workspaceContext);
+    var rawLabel = String(wsInfo.detailName || "").trim();
     var label = rawLabel !== "" ? rawLabel : "Other";
     var key = label.toLowerCase();
     if (!byKey[key]) {

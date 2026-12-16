@@ -32,6 +32,7 @@ describe("Settle / Unsettle lifecycle and Historic projection (ADR-0010)", () =>
       projectId: "proj-1",
       title: "Refactor header",
       providerInstanceId: "codex-default",
+      modelSelection: { instanceId: "codex-default", model: "gpt-5.3-codex" },
       status: "completed",
       activityRunStatus: null,
       activeRunId: null,
@@ -55,6 +56,8 @@ describe("Settle / Unsettle lifecycle and Historic projection (ADR-0010)", () =>
       projectsById,
     });
     expect(activeObs).not.toBeNull();
+    expect(activeObs!.model).toBe("gpt-5.3-codex");
+    expect(activeObs!.workspaceDir).toBe("/tmp/tomigarchy");
     expect(activeObs!.settled).toBeUndefined();
     expect(activeObs!.capabilities).toContain("settle");
     expect(activeObs!.capabilities).not.toContain("unsettle");

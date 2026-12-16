@@ -494,7 +494,7 @@ function savedWorkspacePath(settingsFile: string | undefined, id: string): strin
   throw new CompanionCommandError("capability_unavailable", "Workspace unavailable. Check Settings.");
 }
 
-function readLaunchIdentifier(value: unknown): string | undefined {
+function sanitizeOptionalIdentifier(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? redactSecrets(value.trim()) : undefined;
 }
 
@@ -544,10 +544,10 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       typeof candidate.projectTitle === "string" ? candidate.projectTitle : undefined,
     );
     // Identifiers are sent back to the engine. Display truncation changes their meaning.
-    const providerInstanceId = readLaunchIdentifier(candidate.providerInstanceId);
-    const workspaceId = readLaunchIdentifier(candidate.workspaceId);
-    const model = readLaunchIdentifier(candidate.model);
-    const thinking = readLaunchIdentifier(candidate.thinking);
+    const providerInstanceId = sanitizeOptionalIdentifier(candidate.providerInstanceId);
+    const workspaceId = sanitizeOptionalIdentifier(candidate.workspaceId);
+    const model = sanitizeOptionalIdentifier(candidate.model);
+    const thinking = sanitizeOptionalIdentifier(candidate.thinking);
     const runtimeMode =
       typeof candidate.runtimeMode === "string" && isCompanionRuntimeMode(candidate.runtimeMode)
         ? candidate.runtimeMode
@@ -884,6 +884,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       settled: isSettled,
     });
 
+    const model = sanitizeOptionalIdentifier(obs.model);
     const subject: WatchedSubject = {
       schemaVersion: 1,
       id,
@@ -901,6 +902,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       ...(unreadOutcome !== undefined ? { unreadOutcome } : {}),
       capabilities,
       title: sanitizeDisplayLabel(obs.title, "Untitled"),
+      ...(model !== undefined ? { model } : {}),
       ...sanitizeThreadWorkspace(obs),
       ...(obs.observedAt !== undefined ? { observedAt: obs.observedAt } : {}),
     };
@@ -1113,6 +1115,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         ...sanitizeThreadWorkspace(subject),
         providerId: subject.key.providerId,
         providerInstanceId: subject.key.providerInstanceId,
+        ...(subject.model !== undefined ? { model: subject.model } : {}),
         ...(subject.observedAt !== undefined ? { observedAt: subject.observedAt } : {}),
         canResume:
           subject.capabilities.includes("resume") || subject.capabilities.includes("unsettle"),

@@ -348,7 +348,9 @@ export function mapThreadShellToObservation(input: {
 
   const project = projectsById.get(thread.projectId);
   const workspaceLabel = input.isScratch ? "No project" : project?.title;
-  const workspaceDir = input.isScratch ? resolveThreadWorkspaceDir(thread, projectsById, true) : undefined;
+  const workspaceDir = resolveThreadWorkspaceDir(thread, projectsById, Boolean(input.isScratch));
+  const rawModel = (thread as { readonly modelSelection?: { readonly model?: unknown } }).modelSelection?.model;
+  const model = typeof rawModel === "string" && rawModel.trim().length > 0 ? rawModel.trim() : undefined;
 
   return {
     key,
@@ -364,6 +366,7 @@ export function mapThreadShellToObservation(input: {
     ...(turnOutcome !== undefined ? { turnOutcome } : {}),
     capabilities,
     title: thread.title,
+    ...(model !== undefined ? { model } : {}),
     ...(input.isScratch ? { isScratch: true } : {}),
     ...(workspaceDir ? { workspaceDir } : {}),
     ...(workspaceLabel !== undefined ? { workspaceLabel } : {}),

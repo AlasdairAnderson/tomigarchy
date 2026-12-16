@@ -13,6 +13,7 @@ FocusScope {
   property string subjectId: ""
   property bool draftMode: false
   property var providersList: []
+  property var workspaceContext: ({ entries: [], scratchDir: "" })
   property bool detached: false
   property string uiFont: Commons.Style.font.family
   readonly property bool newSessionInputFocused: newSessionView.primaryInputFocused
@@ -1137,21 +1138,15 @@ FocusScope {
             }
           }
 
-          // Full-width chat title and workspace label (actions live in chatHeaderActions above)
+          // Full-width chat title, workspace identity, provider/model metadata, and status
           CompanionSubjectHeader {
             width: parent.width
             subject: root.selectedSubject
+            workspaceContext: root.workspaceContext
+            providersList: root.providersList
             uiFont: root.uiFont
           }
         }
-      }
-
-      CompanionSubjectBadges {
-        width: parent.width
-        subject: root.selectedSubject
-        showAttentionBadge: false
-        showCoverageBadge: false
-        uiFont: root.uiFont
       }
 
       Rectangle {

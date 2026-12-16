@@ -132,7 +132,7 @@ Item {
 
   function checkSessionIdentity(tray) {
     for (var id of ["active", "historic"]) {
-      var badge = findByObjectName(tray, "chatCardProviderBadge_" + id);
+      var badge = findByObjectName(tray, "chatCardSubtitle_" + id);
       if (!badge || !badge.visible || !hasVisibleText(badge, "Codex (Work)"))
         fail("Lost Codex Work identity on " + id + " session");
     }
@@ -322,9 +322,16 @@ Item {
       ctrl.detached = floating;
       ctrl.snapshot = sessionSnapshot(ctrl.snapshot, true);
       checkSessionIdentity(tray);
-      if (!hasVisibleText(findByObjectName(tray, "chatCard_active"), "Needs Attention") ||
-          !hasVisibleText(findByObjectName(tray, "chatCard_failed"), "Failed"))
+      var activeCard = findByObjectName(tray, "chatCard_active");
+      var failedCard = findByObjectName(tray, "chatCard_failed");
+      if (!activeCard || !failedCard || activeCard.statusLabel !== "Approval" || failedCard.statusLabel !== "Failed")
         fail("Enabled profile must retain session warnings");
+      activeCard.forceHovered = true;
+      failedCard.forceHovered = true;
+      if (!hasVisibleText(activeCard, "Approval") || !hasVisibleText(failedCard, "Failed"))
+        fail("Enabled profile must reveal Approval/Failed on hover");
+      activeCard.forceHovered = false;
+      failedCard.forceHovered = false;
       var newSession = findByObjectName(tray, "newSessionView");
       newSession.selectedInstanceId = "codex:work";
       if (newSession.selectionDisabled) fail("Enabled selection incorrectly blocked");
@@ -335,10 +342,17 @@ Item {
       ctrl.snapshot = sessionSnapshot(ctrl.snapshot, false);
       checkForkTargets(menu, false, floating);
       checkSessionIdentity(tray);
-      if (!hasVisibleText(findByObjectName(tray, "chatCard_active"), "Running") ||
-          !hasVisibleText(findByObjectName(tray, "chatCard_failed"), "Idle") ||
+      activeCard = findByObjectName(tray, "chatCard_active");
+      failedCard = findByObjectName(tray, "chatCard_failed");
+      if (!activeCard || !failedCard || activeCard.statusLabel !== "Running" || failedCard.statusLabel !== "Idle" ||
           findByObjectName(tray, "chatCardAttentionSection_active").visible)
         fail("Disabled profile still warns on session cards, detached=" + floating);
+      activeCard.forceHovered = true;
+      failedCard.forceHovered = true;
+      if (!hasVisibleText(activeCard, "Running") || !hasVisibleText(failedCard, "Idle"))
+        fail("Disabled profile must reveal Running/Idle on hover, detached=" + floating);
+      activeCard.forceHovered = false;
+      failedCard.forceHovered = false;
       if (!newSession.selectionDisabled || findByObjectName(tray, "launchProviderChip_codex:work"))
         fail("Disabled selection must be blocked and removed");
       ctrl.snapshot = sessionSnapshot(ctrl.snapshot, true);
