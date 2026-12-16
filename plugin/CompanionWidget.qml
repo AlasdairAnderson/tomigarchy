@@ -217,6 +217,9 @@ Panel {
   property string editorCommand: ""
   property string fileManagerCommand: ""
   property string diffCommand: ""
+  property var detectedDeveloperTools: ({})
+  property bool detectedDeveloperToolsLoaded: false
+  property bool _detectToolsInFlight: false
   property int petX: -1
   property int petY: -1
   property var petScreen: root.screen || (root.bar ? root.bar.screen : null) || (Quickshell.screens && Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
@@ -542,6 +545,21 @@ Panel {
       root._diffCommandTouched = true
     }
     saveSettings()
+  }
+
+  function refreshDetectedDeveloperTools() {
+    if (root._detectToolsInFlight) return
+    root._detectToolsInFlight = true
+    var ok = root.runCliJson("detect-tools", ["detect-tools"], function(code, parsed) {
+      root._detectToolsInFlight = false
+      if (code === 0 && parsed && parsed.ok === true && parsed.categories && typeof parsed.categories === "object") {
+        root.detectedDeveloperTools = parsed.categories
+        root.detectedDeveloperToolsLoaded = true
+      }
+    })
+    if (!ok) {
+      root._detectToolsInFlight = false
+    }
   }
 
   function selectAvatarPack(packId) { avatarRegistry.selectAvatarPack(packId) }
