@@ -3,6 +3,7 @@ import * as Path from "node:path";
 
 import { parseAvatarGenerateCliArgs } from "./avatarBuilder.ts";
 import { deleteUserAvatarPack, discoverAvatarPacks } from "./avatarPack.ts";
+import { detectDeveloperTools } from "./developerTools.ts";
 import {
   createCompanion,
   formatSubjectKey,
@@ -800,6 +801,12 @@ export async function runCli(args: string[]): Promise<void> {
       break;
     }
 
+    case "detect-tools": {
+      const detected = detectDeveloperTools();
+      console.log(JSON.stringify(detected, null, 2));
+      break;
+    }
+
     case "snapshot": {
       if (!FS.existsSync(paths.snapshotPath)) {
         console.error(`Snapshot file not found at ${paths.snapshotPath}`);
@@ -863,6 +870,7 @@ Commands:
   detail <subjectId> [--item-id=ID] [--request-id=ID] [--turn-id=ID] Fetch full redacted inspection detail in memory
   open-artifact <subjectId> <relPath>     Open a real workspace artifact via the desktop default opener
   open-diff <subjectId>                   Launch the configured external diff command in the thread workspace
+  detect-tools                            Detect installed local developer tools and system defaults
   auth status                             Show provider and authentication status
   auth setup <cli|chatgpt|--managed|--existing> [--provider=ID] [--instance=ID] Configure provider auth mode
   auth login [--provider=ID] [--instance=ID]  Start provider OAuth sign-in flow

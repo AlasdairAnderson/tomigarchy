@@ -292,8 +292,8 @@ ShellRoot {
     var settingsTabMouse = findByObjectName(tray, "tabMouseArea_settings");
     if (!settingsTabMouse) fail("missing tabMouseArea_settings");
     else settingsTabMouse.clicked(null);
-    if (tray.effectiveTab !== "settings" || !tray.settingsTabVisible || !hasVisibleText(tray, "PROVIDERS") || !hasVisibleText(tray, "Attention Sound Chime") || !hasVisibleText(tray, "DEVELOPER TOOL OVERRIDES")) {
-      fail("Clicking Settings tab must show Providers, Sound Chime, and Developer Tool Overrides");
+    if (tray.effectiveTab !== "settings" || !tray.settingsTabVisible || !hasVisibleText(tray, "PROVIDERS") || !hasVisibleText(tray, "Attention Sound Chime") || !hasVisibleText(tray, "DEVELOPER TOOLS")) {
+      fail("Clicking Settings tab must show Providers, Sound Chime, and Developer Tools");
     }
 
     // Toggle sound chime & set tool overrides (verify external reload does not break binding after edit)

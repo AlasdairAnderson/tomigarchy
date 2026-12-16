@@ -101,9 +101,16 @@ var SHORTCUT_BUILDERS = {
     }
     if (ctx.overrideStr === "") return [];
     var strScript =
-      'DIR="$1"; OV="$2"; ' + DIR_GUARD +
-      '(cd "$DIR" && setsid -f bash -lc "$OV" >/dev/null 2>&1)';
-    return ["bash", "-c", strScript, "open-diff", ctx.workspaceDir, ctx.overrideStr];
+      'DIR="$1"; OV="$2"; TERM_OV="$3"; ' +
+      DIR_GUARD +
+      TERMINAL_FALLBACK_HELPER +
+      'BIN="${OV%% *}"; BASE="${BIN##*/}"; ' +
+      'if [[ "$BASE" =~ ^(lazygit|gitui|tig)$ ]]; then ' +
+        'launch_in_term "$DIR" "$TERM_OV" bash -lc "$OV"; ' +
+      'else ' +
+        '(cd "$DIR" && setsid -f bash -lc "$OV" >/dev/null 2>&1); ' +
+      'fi';
+    return ["bash", "-c", strScript, "open-diff", ctx.workspaceDir, ctx.overrideStr, ctx.terminalOverride];
   },
 
   copy_workspace_path: function(ctx) {

@@ -6,13 +6,30 @@ export {
   parseSubjectIdToKey,
 } from "./companion.ts";
 export {
+  DEVELOPER_TOOL_CATALOG,
+  TUI_DIFF_BINARIES,
+  createPathExecutableChecker,
+  detectDeveloperTools,
+  extractCommandBinaryBase,
+  isTuiDiffCommand,
+  type DetectDeveloperToolsOptions,
+  type DetectedDeveloperTool,
+  type DetectedDeveloperToolCategory,
+  type DetectedDeveloperToolsResult,
+  type DeveloperToolCatalogEntry,
+  type DeveloperToolCategoryKey,
+} from "./developerTools.ts";
+export {
+  buildTerminalWrappedCommandArgs,
   launchDesktopArtifact,
   launchDesktopBrowser,
   launchExternalDiffCommand,
   normalizeDiffCommand,
   normalizeWorkspaceRelativePath,
   readDiffCommandFromUserConfig,
+  readTerminalCommandFromUserConfig,
   sanitizeThreadArtifacts,
+  type LaunchExternalDiffOptions,
 } from "./launchers.ts";
 export {
   ensureScratchWorkspaceDir,
