@@ -441,7 +441,7 @@ ln -s "$OMARCHY_PATH/shell/Commons" "$TEST_DIR/Commons"
 ln -s "$OMARCHY_PATH/shell/Ui" "$TEST_DIR/Ui"
 cp -r "$REPO_DIR/plugin"/* "$TEST_DIR/"
 
-for fixture in dual_surface_smoke.qml dual_surface_65_smoke.qml issue_66_smoke.qml chat_urgency_shortcuts_67_smoke.qml pet_physics_73_smoke.qml speech_bubbles_62_smoke.qml choreographer_72_smoke.qml global_hotkey_63_smoke.qml avatars_gallery_68_smoke.qml avatar_builder_69_smoke.qml starter_fallback_74_smoke.qml multi_account_59_smoke.qml docked_bar_sizing_101_smoke.qml ui_interaction_feedback_104_smoke.qml settings_ux_130_smoke.qml workspace_launch_smoke.qml new_session_128_smoke.qml; do
+for fixture in dual_surface_smoke.qml dual_surface_65_smoke.qml issue_66_smoke.qml chat_urgency_shortcuts_67_smoke.qml pet_physics_73_smoke.qml speech_bubbles_62_smoke.qml choreographer_72_smoke.qml global_hotkey_63_smoke.qml avatars_gallery_68_smoke.qml avatar_builder_69_smoke.qml starter_fallback_74_smoke.qml multi_account_59_smoke.qml docked_bar_sizing_101_smoke.qml ui_interaction_feedback_104_smoke.qml settings_ux_130_smoke.qml workspace_launch_smoke.qml new_session_128_smoke.qml developer_tools_132_smoke.qml; do
 cp "$REPO_DIR/tests/fixtures/$fixture" "$TEST_DIR/shell.qml"
 rm -f "$TEST_DIR/home/.config/tomigarchy/settings.json" "$TEST_DIR/home/.config/tomigarchy/companion-settings.json"
 rm -f "$TEST_DIR/cli_calls.log" "$TEST_DIR/pw_play_calls.log"

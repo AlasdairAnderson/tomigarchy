@@ -7,6 +7,7 @@ import {
   launchExternalDiffCommand,
   normalizeWorkspaceRelativePath,
   readDiffCommandFromUserConfig,
+  readTerminalCommandFromUserConfig,
   relativePathWithinRoot,
   sanitizeThreadArtifacts,
 } from "./launchers.ts";
@@ -2137,8 +2138,14 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         );
       }
 
-      const diffLauncher = options.launchers?.openDiff ?? launchExternalDiffCommand;
-      await diffLauncher(diffCommand, realWorkspaceDir);
+      if (options.launchers?.openDiff) {
+        await options.launchers.openDiff(diffCommand, realWorkspaceDir);
+      } else {
+        const terminalCommand = readTerminalCommandFromUserConfig(options.settingsFile);
+        await launchExternalDiffCommand(diffCommand, realWorkspaceDir, {
+          ...(terminalCommand !== undefined ? { terminalCommand } : {}),
+        });
+      }
       emitLog("info", "Launched external diff command", {
         subjectId,
       });

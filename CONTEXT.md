@@ -74,3 +74,7 @@ A reported turn or subject result the user has not yet acknowledged (`completed`
 **Verification Sandbox**:
 An isolated, self-contained runtime for exercising and visually inspecting Tomigarchy end-to-end without affecting the user's live desktop, companion service, or real agent threads.
 _Avoid_: Dev container, VM, test env
+
+**Developer Tools**:
+The user's local desktop applications for inspecting a chat's workspace across four categories: **Terminal**, **Editor**, **File Manager**, and **Diff Viewer**. Terminal, Editor, and File Manager fall back to the desktop's system default when unset; Diff Viewer is opt-in and disabled when unset. Local tool choices are private to the user's machine and never appear in the shared daemon snapshot.
+_Avoid_: "Developer Tool Overrides" in UI copy

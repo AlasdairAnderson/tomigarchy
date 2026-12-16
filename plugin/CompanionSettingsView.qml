@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import qs.Commons as Commons
 import "ProviderHelpers.js" as ProviderHelpers
+import "DeveloperToolHelpers.js" as DeveloperToolHelpers
 
 Item {
   id: root
@@ -13,6 +14,53 @@ Item {
   property string uiFont: Commons.Style.font.family
   property bool providersExpanded: providerIssueCount > 0
   property bool notificationsExpanded: false
+  property string openToolDropdownKey: ""
+  property var customToolModeKeys: ({})
+
+  readonly property var detectedDeveloperTools: root.controller && root.controller.detectedDeveloperTools
+    ? root.controller.detectedDeveloperTools
+    : ({})
+
+  function setCustomToolMode(key, enabled) {
+    var next = {}
+    for (var k in root.customToolModeKeys) {
+      if (Object.prototype.hasOwnProperty.call(root.customToolModeKeys, k)) {
+        next[k] = root.customToolModeKeys[k]
+      }
+    }
+    if (enabled) {
+      next[key] = true
+    } else {
+      delete next[key]
+    }
+    root.customToolModeKeys = next
+  }
+
+  function requestToolDetectionRefresh() {
+    if (root.controller && typeof root.controller.refreshDetectedDeveloperTools === "function") {
+      root.controller.refreshDetectedDeveloperTools()
+    }
+  }
+
+  Component.onCompleted: {
+    if (root.visible) {
+      root.requestToolDetectionRefresh()
+    }
+  }
+
+  onVisibleChanged: {
+    if (root.visible) {
+      root.requestToolDetectionRefresh()
+    } else {
+      root.openToolDropdownKey = ""
+    }
+  }
+
+  onControllerChanged: {
+    if (root.visible) {
+      root.requestToolDetectionRefresh()
+    }
+  }
 
   readonly property var providersList: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers
     ? root.snapshot.engine.providers
@@ -536,14 +584,16 @@ Item {
       color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
     }
 
-    // ---------------------------------- External Developer Tool Command Overrides
+    // ---------------------------------- Developer Tools (Device-Detected Inline Dropdowns)
     Column {
+      id: developerToolsSection
+      objectName: "developerToolsSection"
       visible: !workspaces.editing
       width: parent.width
-      spacing: Commons.Style.space(6)
+      spacing: Commons.Style.space(8)
 
       Text {
-        text: "DEVELOPER TOOL OVERRIDES"
+        text: "DEVELOPER TOOLS"
         color: Commons.Color.muted
         font.family: root.uiFont
         font.pixelSize: Commons.Style.font.caption
@@ -551,37 +601,354 @@ Item {
       }
 
       Repeater {
-        model: [
-          { key: "terminalCommand", label: "Terminal", placeholder: "Default (xdg-terminal-exec / $TERMINAL)" },
-          { key: "editorCommand", label: "Editor", placeholder: "Default ($VISUAL / $EDITOR)" },
-          { key: "fileManagerCommand", label: "File Manager", placeholder: "Default (xdg-open)" },
-          { key: "diffCommand", label: "Diff Viewer", placeholder: "Optional (e.g. meld, code --diff)" }
-        ]
+        id: developerToolsRepeater
+        model: DeveloperToolHelpers.DEVELOPER_TOOL_CATEGORIES
 
         Column {
+          id: toolRowRoot
           required property var modelData
+          objectName: "toolOverrideRow_" + modelData.key
           width: parent.width
-          spacing: Commons.Style.space(3)
+          spacing: Commons.Style.space(4)
 
-          Text {
-            text: modelData.label
-            color: Commons.Color.foreground
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.caption
-            font.bold: true
+          readonly property var categoryInfo: DeveloperToolHelpers.getCategoryInfo(root.detectedDeveloperTools, modelData.key)
+          readonly property var rawValue: {
+            if (!root.controller) return ""
+            if (modelData.key === "terminalCommand") return root.controller.terminalCommand || ""
+            if (modelData.key === "editorCommand") return root.controller.editorCommand || ""
+            if (modelData.key === "fileManagerCommand") return root.controller.fileManagerCommand || ""
+            if (modelData.key === "diffCommand") {
+              if (root.controller.diffCommand && root.controller.diffCommand !== "") {
+                return root.controller.diffCommand
+              }
+              if (root.controller.userSettings && Array.isArray(root.controller.userSettings.diffCommand)) {
+                return root.controller.userSettings.diffCommand
+              }
+              return root.controller.diffCommand || ""
+            }
+            return ""
+          }
+          readonly property bool isForcedCustom: Boolean(root.customToolModeKeys && root.customToolModeKeys[modelData.key])
+          readonly property var selection: DeveloperToolHelpers.resolveSelectionState(
+            modelData,
+            toolRowRoot.categoryInfo,
+            toolRowRoot.rawValue,
+            toolRowRoot.isForcedCustom
+          )
+          readonly property bool dropdownOpen: root.openToolDropdownKey === modelData.key
+
+          // Inline label + dropdown trigger
+          Row {
+            id: inlineToolRow
+            width: parent.width
+            spacing: Commons.Style.space(8)
+
+            Text {
+              id: toolRowLabel
+              objectName: "toolOverrideLabel_" + toolRowRoot.modelData.key
+              width: Commons.Style.space(102)
+              anchors.verticalCenter: parent.verticalCenter
+              text: toolRowRoot.modelData.label
+              color: Commons.Color.foreground
+              font.family: root.uiFont
+              font.pixelSize: Commons.Style.font.caption
+              font.bold: true
+              elide: Text.ElideRight
+            }
+
+            CompanionInteractiveSurface {
+              id: dropdownTrigger
+              objectName: "toolDropdownTrigger_" + toolRowRoot.modelData.key
+              mouseAreaObjectName: "toolDropdownMouseArea_" + toolRowRoot.modelData.key
+              width: Math.max(0, inlineToolRow.width - toolRowLabel.width - inlineToolRow.spacing)
+              height: Commons.Style.space(28)
+              radius: Commons.Style.space(4)
+              color: dropdownTrigger.pressed
+                ? Commons.Util.alpha(Commons.Color.foreground, 0.12)
+                : (dropdownTrigger.hovered
+                  ? Commons.Util.alpha(Commons.Color.foreground, 0.08)
+                  : Commons.Util.alpha(Commons.Color.background, 0.6))
+              border.width: (dropdownTrigger.showFocusRing || toolRowRoot.dropdownOpen) ? 1.5 : 1
+              border.color: (dropdownTrigger.showFocusRing || toolRowRoot.dropdownOpen)
+                ? Commons.Color.accent
+                : Commons.Util.alpha(Commons.Color.foreground, 0.2)
+              onClicked: {
+                root.openToolDropdownKey = toolRowRoot.dropdownOpen ? "" : toolRowRoot.modelData.key
+              }
+              Keys.onEscapePressed: function(event) {
+                if (root.openToolDropdownKey !== "") {
+                  root.openToolDropdownKey = ""
+                  event.accepted = true
+                }
+              }
+
+              Row {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: Commons.Style.space(8)
+                anchors.rightMargin: Commons.Style.space(8)
+                spacing: Commons.Style.space(6)
+
+                Text {
+                  objectName: "toolDropdownTriggerText_" + toolRowRoot.modelData.key
+                  width: Math.max(0, parent.width - triggerChevron.implicitWidth - parent.spacing)
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: toolRowRoot.selection.triggerLabel
+                  color: toolRowRoot.selection.mode === "default"
+                    ? Commons.Color.muted
+                    : Commons.Color.foreground
+                  font.family: root.uiFont
+                  font.pixelSize: Commons.Style.font.caption
+                  font.bold: toolRowRoot.selection.mode !== "default"
+                  elide: Text.ElideRight
+                }
+
+                Text {
+                  id: triggerChevron
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: toolRowRoot.dropdownOpen ? "▴" : "▾"
+                  color: Commons.Color.muted
+                  font.family: root.uiFont
+                  font.pixelSize: Commons.Style.font.caption
+                }
+              }
+            }
           }
 
+          // In-flow dropdown menu (safe inside Wayland/Quickshell popups & overlays)
+          Rectangle {
+            id: dropdownMenu
+            objectName: "toolDropdownMenu_" + toolRowRoot.modelData.key
+            visible: toolRowRoot.dropdownOpen
+            width: parent.width
+            implicitHeight: visible ? (dropdownOptionsCol.implicitHeight + Commons.Style.space(8)) : 0
+            radius: Commons.Style.space(6)
+            color: Commons.Util.alpha(Commons.Color.background, 0.92)
+            border.width: 1
+            border.color: Commons.Util.alpha(Commons.Color.foreground, 0.16)
+
+            Column {
+              id: dropdownOptionsCol
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.margins: Commons.Style.space(4)
+              spacing: Commons.Style.space(2)
+
+              // 1. System Default / None (Disabled)
+              CompanionInteractiveSurface {
+                id: defaultOption
+                objectName: "toolDropdownOption_" + toolRowRoot.modelData.key + "_default"
+                mouseAreaObjectName: "toolDropdownOptionMouse_" + toolRowRoot.modelData.key + "_default"
+                readonly property bool selected: toolRowRoot.selection.mode === "default"
+                width: parent.width
+                height: Commons.Style.space(26)
+                radius: Commons.Style.space(4)
+                color: defaultOption.pressed
+                  ? Commons.Util.alpha(defaultOption.selected ? Commons.Color.accent : Commons.Color.foreground, 0.2)
+                  : (defaultOption.hovered
+                    ? Commons.Util.alpha(defaultOption.selected ? Commons.Color.accent : Commons.Color.foreground, 0.1)
+                    : (defaultOption.selected ? Commons.Util.alpha(Commons.Color.accent, 0.1) : "transparent"))
+                onClicked: {
+                  root.setCustomToolMode(toolRowRoot.modelData.key, false)
+                  root.openToolDropdownKey = ""
+                  if (root.controller && typeof root.controller.setToolOverride === "function") {
+                    root.controller.setToolOverride(toolRowRoot.modelData.key, "")
+                  }
+                }
+                Keys.onEscapePressed: function(event) {
+                  root.openToolDropdownKey = ""
+                  event.accepted = true
+                }
+
+                Row {
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  anchors.leftMargin: Commons.Style.space(8)
+                  anchors.rightMargin: Commons.Style.space(8)
+                  spacing: Commons.Style.space(6)
+
+                  Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: defaultOption.selected ? "✓" : " "
+                    color: Commons.Color.accent
+                    font.family: root.uiFont
+                    font.pixelSize: Commons.Style.font.caption
+                    font.bold: true
+                    width: Commons.Style.space(12)
+                  }
+
+                  Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: toolRowRoot.modelData.defaultLabel
+                    color: defaultOption.selected ? Commons.Color.accent : Commons.Color.foreground
+                    font.family: root.uiFont
+                    font.pixelSize: Commons.Style.font.caption
+                    font.bold: defaultOption.selected
+                  }
+
+                  Text {
+                    objectName: "toolDropdownDefaultHint_" + toolRowRoot.modelData.key
+                    visible: toolRowRoot.categoryInfo.defaultHint !== ""
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "(" + toolRowRoot.categoryInfo.defaultHint + ")"
+                    color: Commons.Color.muted
+                    font.family: root.uiFont
+                    font.pixelSize: Commons.Style.font.caption
+                    elide: Text.ElideRight
+                    width: Math.max(0, parent.width - Commons.Style.space(120))
+                  }
+                }
+              }
+
+              // 2. Detected installed tools
+              Repeater {
+                model: toolRowRoot.categoryInfo.tools
+
+                CompanionInteractiveSurface {
+                  id: toolOption
+                  required property var modelData
+                  objectName: "toolDropdownOption_" + toolRowRoot.modelData.key + "_" + modelData.id
+                  mouseAreaObjectName: "toolDropdownOptionMouse_" + toolRowRoot.modelData.key + "_" + modelData.id
+                  readonly property bool selected: toolRowRoot.selection.mode === "tool"
+                    && toolRowRoot.selection.matchedTool !== null
+                    && toolRowRoot.selection.matchedTool.id === modelData.id
+                  width: parent.width
+                  height: Commons.Style.space(26)
+                  radius: Commons.Style.space(4)
+                  color: toolOption.pressed
+                    ? Commons.Util.alpha(toolOption.selected ? Commons.Color.accent : Commons.Color.foreground, 0.2)
+                    : (toolOption.hovered
+                      ? Commons.Util.alpha(toolOption.selected ? Commons.Color.accent : Commons.Color.foreground, 0.1)
+                      : (toolOption.selected ? Commons.Util.alpha(Commons.Color.accent, 0.1) : "transparent"))
+                  onClicked: {
+                    root.setCustomToolMode(toolRowRoot.modelData.key, false)
+                    root.openToolDropdownKey = ""
+                    if (root.controller && typeof root.controller.setToolOverride === "function") {
+                      root.controller.setToolOverride(toolRowRoot.modelData.key, toolOption.modelData.command)
+                    }
+                  }
+                  Keys.onEscapePressed: function(event) {
+                    root.openToolDropdownKey = ""
+                    event.accepted = true
+                  }
+
+                  Row {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.leftMargin: Commons.Style.space(8)
+                    anchors.rightMargin: Commons.Style.space(8)
+                    spacing: Commons.Style.space(6)
+
+                    Text {
+                      anchors.verticalCenter: parent.verticalCenter
+                      text: toolOption.selected ? "✓" : " "
+                      color: Commons.Color.accent
+                      font.family: root.uiFont
+                      font.pixelSize: Commons.Style.font.caption
+                      font.bold: true
+                      width: Commons.Style.space(12)
+                    }
+
+                    Text {
+                      anchors.verticalCenter: parent.verticalCenter
+                      width: Math.max(0, parent.width - Commons.Style.space(18))
+                      text: toolOption.modelData.label || toolOption.modelData.command
+                      color: toolOption.selected ? Commons.Color.accent : Commons.Color.foreground
+                      font.family: root.uiFont
+                      font.pixelSize: Commons.Style.font.caption
+                      font.bold: toolOption.selected
+                      elide: Text.ElideRight
+                    }
+                  }
+                }
+              }
+
+              // 3. Custom command fallback
+              CompanionInteractiveSurface {
+                id: customOption
+                objectName: "toolDropdownOption_" + toolRowRoot.modelData.key + "_custom"
+                mouseAreaObjectName: "toolDropdownOptionMouse_" + toolRowRoot.modelData.key + "_custom"
+                readonly property bool selected: toolRowRoot.selection.mode === "custom"
+                width: parent.width
+                height: Commons.Style.space(26)
+                radius: Commons.Style.space(4)
+                color: customOption.pressed
+                  ? Commons.Util.alpha(customOption.selected ? Commons.Color.accent : Commons.Color.foreground, 0.2)
+                  : (customOption.hovered
+                    ? Commons.Util.alpha(customOption.selected ? Commons.Color.accent : Commons.Color.foreground, 0.1)
+                    : (customOption.selected ? Commons.Util.alpha(Commons.Color.accent, 0.1) : "transparent"))
+                onClicked: {
+                  root.setCustomToolMode(toolRowRoot.modelData.key, true)
+                  root.openToolDropdownKey = ""
+                  customInput.focusInput()
+                }
+                Keys.onEscapePressed: function(event) {
+                  root.openToolDropdownKey = ""
+                  event.accepted = true
+                }
+
+                Row {
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  anchors.leftMargin: Commons.Style.space(8)
+                  anchors.rightMargin: Commons.Style.space(8)
+                  spacing: Commons.Style.space(6)
+
+                  Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: customOption.selected ? "✓" : " "
+                    color: Commons.Color.accent
+                    font.family: root.uiFont
+                    font.pixelSize: Commons.Style.font.caption
+                    font.bold: true
+                    width: Commons.Style.space(12)
+                  }
+
+                  Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.max(0, parent.width - Commons.Style.space(18))
+                    text: "Custom command…"
+                    color: customOption.selected ? Commons.Color.accent : Commons.Color.muted
+                    font.family: root.uiFont
+                    font.pixelSize: Commons.Style.font.caption
+                    font.bold: customOption.selected
+                    elide: Text.ElideRight
+                  }
+                }
+              }
+            }
+          }
+
+          // Inline custom command input (revealed only when Custom command… is active)
           CompanionTextInput {
-            objectName: "toolOverrideInput_" + modelData.key
+            id: customInput
+            objectName: "toolOverrideInput_" + toolRowRoot.modelData.key
+            visible: toolRowRoot.selection.mode === "custom"
             width: parent.width
             uiFont: root.uiFont
-            placeholder: modelData.placeholder
+            placeholder: toolRowRoot.modelData.customPlaceholder
             highlightOnFocus: true
             syncExternalText: true
-            externalText: root.controller && root.controller[modelData.key] ? root.controller[modelData.key] : ""
+            externalText: toolRowRoot.selection.customText
             onSubmitted: function(val) {
+              var trimmed = String(val || "").trim()
+              if (trimmed === "") {
+                root.setCustomToolMode(toolRowRoot.modelData.key, false)
+              } else if (DeveloperToolHelpers.findMatchingTool(toolRowRoot.categoryInfo.tools, trimmed)) {
+                root.setCustomToolMode(toolRowRoot.modelData.key, false)
+              }
               if (root.controller && typeof root.controller.setToolOverride === "function") {
-                root.controller.setToolOverride(modelData.key, val)
+                root.controller.setToolOverride(toolRowRoot.modelData.key, trimmed)
+              }
+            }
+            onEscapePressed: {
+              if (toolRowRoot.selection.customText === "") {
+                root.setCustomToolMode(toolRowRoot.modelData.key, false)
               }
             }
           }

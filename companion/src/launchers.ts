@@ -2,6 +2,11 @@ import * as ChildProcess from "node:child_process";
 import * as FS from "node:fs";
 import * as Path from "node:path";
 
+import {
+  createPathExecutableChecker,
+  extractCommandBinaryBase,
+  isTuiDiffCommand,
+} from "./developerTools.ts";
 import { sanitizeOptionalLabel } from "./privacy.ts";
 import { CompanionCommandError, type DiffCommandSpec, type ThreadArtifact } from "./types.ts";
 
@@ -121,6 +126,22 @@ export function readDiffCommandFromUserConfig(
   }
 }
 
+export function readTerminalCommandFromUserConfig(
+  userSettingsFile: string | undefined,
+): string | undefined {
+  if (!userSettingsFile || !FS.existsSync(userSettingsFile)) return undefined;
+  try {
+    const parsed = JSON.parse(FS.readFileSync(userSettingsFile, "utf8")) as {
+      terminalCommand?: unknown;
+    };
+    if (typeof parsed?.terminalCommand !== "string") return undefined;
+    const trimmed = parsed.terminalCommand.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function spawnDetachedVerified(
   bin: string,
   args: ReadonlyArray<string>,
@@ -202,10 +223,86 @@ export function launchDesktopArtifact(filePath: string, workspaceDir: string): P
   return spawnDetachedVerified(opener, [filePath], workspaceDir, "open workspace artifact");
 }
 
+export interface LaunchExternalDiffOptions {
+  readonly terminalCommand?: string | undefined;
+  readonly env?: NodeJS.ProcessEnv | undefined;
+  readonly isExecutable?: ((binary: string) => boolean) | undefined;
+}
+
+export function buildTerminalWrappedCommandArgs(
+  innerShellCommand: string,
+  workspaceDir: string,
+  options: LaunchExternalDiffOptions = {},
+): { bin: string; args: string[] } | undefined {
+  const env = options.env ?? process.env;
+  const isExecutable = options.isExecutable ?? createPathExecutableChecker(env);
+  const terminalOverride = options.terminalCommand?.trim() ?? "";
+  const innerArgs = ["bash", "-lc", innerShellCommand];
+
+  const wrapCustomTerminal = (termCmd: string): { bin: string; args: string[] } => {
+    const base = extractCommandBinaryBase(termCmd);
+    if (base === "xdg-terminal-exec" || base === "foot" || base === "kitty") {
+      return {
+        bin: "bash",
+        args: ["-c", 'OV="$1"; shift; eval "exec $OV \\"\\$@\\""', "_", termCmd, ...innerArgs],
+      };
+    }
+    return {
+      bin: "bash",
+      args: ["-c", 'OV="$1"; shift; eval "exec $OV -e \\"\\$@\\""', "_", termCmd, ...innerArgs],
+    };
+  };
+
+  if (terminalOverride) {
+    return wrapCustomTerminal(terminalOverride);
+  }
+  if (isExecutable("xdg-terminal-exec")) {
+    return { bin: "xdg-terminal-exec", args: innerArgs };
+  }
+  const envTerm = (env.TERMINAL ?? "").trim();
+  if (envTerm) {
+    const envBin = envTerm.split(/\s+/u)[0] ?? "";
+    if (envBin && isExecutable(envBin)) {
+      return wrapCustomTerminal(envTerm);
+    }
+  }
+  if (isExecutable("ghostty")) {
+    return { bin: "ghostty", args: [`--working-directory=${workspaceDir}`, "-e", ...innerArgs] };
+  }
+  if (isExecutable("alacritty")) {
+    return { bin: "alacritty", args: ["--working-directory", workspaceDir, "-e", ...innerArgs] };
+  }
+  if (isExecutable("kitty")) {
+    return { bin: "kitty", args: ["--directory", workspaceDir, ...innerArgs] };
+  }
+  if (isExecutable("foot")) {
+    return { bin: "foot", args: ["--working-directory", workspaceDir, ...innerArgs] };
+  }
+  return undefined;
+}
+
 export function launchExternalDiffCommand(
   command: DiffCommandSpec,
   workspaceDir: string,
+  options: LaunchExternalDiffOptions = {},
 ): Promise<void> {
+  if (typeof command === "string" && isTuiDiffCommand(command)) {
+    const wrapped = buildTerminalWrappedCommandArgs(command, workspaceDir, options);
+    if (!wrapped) {
+      return Promise.reject(
+        new CompanionCommandError(
+          "capability_unavailable",
+          `Failed to launch external diff command: no terminal emulator found for TUI diff tool "${command}".`,
+        ),
+      );
+    }
+    return spawnDetachedVerified(
+      wrapped.bin,
+      wrapped.args,
+      workspaceDir,
+      "launch external diff command",
+    );
+  }
   return typeof command === "string"
     ? spawnDetachedVerified("/bin/sh", ["-c", command], workspaceDir, "launch external diff command")
     : spawnDetachedVerified(
