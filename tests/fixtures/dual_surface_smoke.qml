@@ -535,16 +535,21 @@ ShellRoot {
       harness.passed = false;
     }
 
+    w.sessionSortMode = "priority";
+    var priTexts = [];
+    harness.collectTextNodes(tray, priTexts);
+    var priJoined = priTexts.map(function(t) { return t.text; }).join("\n");
     var titles = ["Implementing active chat history UX", "Failed Unread Chat", "Unread Completed Chat", "Running Background Chat", "Idle Acknowledged Chat"];
     var lastPosition = -1;
     for (var t = 0; t < titles.length; t++) {
-      var position = menuJoined.indexOf(titles[t]);
+      var position = priJoined.indexOf(titles[t]);
       if (position <= lastPosition) {
         console.error("SMOKE FAIL: rendered active-chat menu priority order incorrect");
         harness.passed = false;
       }
       lastPosition = position;
     }
+    w.sessionSortMode = "recent";
 
     w.openChat(attnId);
     // Wrap around backwards: attnId -> lastActiveId

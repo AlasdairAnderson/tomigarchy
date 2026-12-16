@@ -20,11 +20,19 @@ Item {
   readonly property bool hasNewSessionDraft: Boolean(root.controller && root.controller.hasNewSessionDraft)
   property real conversationHeight: Commons.Style.space(500)
 
-  // Issue #67 / #126: Search, filter & grouping state
+  // Issue #67 / #126 / #158: Search, status filter, grouping & sorting state
   property string sessionFilter: "active" // "active" | "historic" | "all"
+  property string statusFilter: "any" // "any" | "approval" | "question" | "failed" | "unread" | "running" | "idle"
   property bool filterPopoverOpen: false
   property string searchQuery: ""
-  property string groupMode: "priority" // "priority" | "workspace"
+  property string _localGroupMode: "none"
+  property string _localSortMode: "recent"
+  property string groupMode: (root.controller && typeof root.controller.sessionGroupMode === "string")
+    ? ChatHelpers.normalizeGroupMode(root.controller.sessionGroupMode)
+    : root._localGroupMode // "none" | "workspace"
+  property string sortMode: (root.controller && typeof root.controller.sessionSortMode === "string")
+    ? ChatHelpers.normalizeSortMode(root.controller.sessionSortMode)
+    : root._localSortMode // "recent" | "oldest" | "title" | "priority"
 
   function openNewSession() {
     if (root.controller && typeof root.controller.openNewSession === "function") {
@@ -51,18 +59,29 @@ Item {
   })
 
   readonly property var subjectsList: Helpers.getSessionsByFilter(root.snapshot, root.sessionFilter)
-  readonly property var filteredSubjects: ChatHelpers.filterSessions(
+  readonly property var searchFilteredSubjects: ChatHelpers.filterSessions(
     root.subjectsList,
     root.searchQuery,
     root.workspaceContext
   )
-  readonly property var groupedSubjects: ChatHelpers.groupSessions(
-    root.filteredSubjects,
-    root.groupMode,
-    root.providersList,
-    root.workspaceContext
+  readonly property var filteredSubjects: ChatHelpers.filterSessionsByStatus(
+    root.searchFilteredSubjects,
+    root.statusFilter,
+    root.providersList
   )
-  readonly property bool hasNonDefaultFilter: root.sessionFilter !== "active" || root.groupMode !== "priority"
+  readonly property var groupedSubjects: ChatHelpers.buildSessionSections(
+    root.filteredSubjects,
+    {
+      groupMode: root.groupMode,
+      sortMode: root.sortMode,
+      providers: root.providersList,
+      workspaceContext: root.workspaceContext
+    }
+  )
+  readonly property bool hasNonDefaultFilter: root.sessionFilter !== "active"
+    || root.statusFilter !== "any"
+    || root.groupMode !== "none"
+    || root.sortMode !== "recent"
   readonly property bool hasDiffCommand: root.controller ? Boolean(root.controller.hasDiffCommand) : false
 
   readonly property var selectedSubject: Helpers.findSubjectById(root.subjectsList, root.selectedSubjectId)
@@ -99,6 +118,10 @@ Item {
     root.sessionFilter = (mode === "historic" || mode === "all") ? mode : "active"
   }
 
+  function setStatusFilter(mode) {
+    root.statusFilter = ChatHelpers.normalizeStatusFilter(mode)
+  }
+
   property real filterMenuY: Commons.Style.space(62)
 
   function toggleFilterPopover() {
@@ -116,7 +139,19 @@ Item {
   }
 
   function setGroupMode(mode) {
-    root.groupMode = (mode === "workspace") ? "workspace" : "priority"
+    var next = ChatHelpers.normalizeGroupMode(mode)
+    root._localGroupMode = next
+    if (root.controller && typeof root.controller.setSessionGroupMode === "function") {
+      root.controller.setSessionGroupMode(next)
+    }
+  }
+
+  function setSortMode(mode) {
+    var next = ChatHelpers.normalizeSortMode(mode)
+    root._localSortMode = next
+    if (root.controller && typeof root.controller.setSessionSortMode === "function") {
+      root.controller.setSessionSortMode(next)
+    }
   }
 
   function restoreHistoricSession(subj) {
@@ -511,7 +546,18 @@ Item {
       objectName: "emptyFilterStateText"
       visible: root.subjectsList.length > 0 && root.filteredSubjects.length === 0
       width: parent.width
-      text: "No sessions match \"" + root.searchQuery.trim() + "\"."
+      text: {
+        var q = root.searchQuery.trim()
+        var hasStatus = root.statusFilter !== "any"
+        var statusWord = ChatHelpers.statusFilterLabel(root.statusFilter).toLowerCase()
+        if (q !== "" && hasStatus) {
+          return "No " + statusWord + " sessions match \"" + q + "\"."
+        }
+        if (hasStatus) {
+          return "No " + statusWord + " sessions."
+        }
+        return "No sessions match \"" + q + "\"."
+      }
       color: Commons.Color.muted
       font.family: root.uiFont
       font.pixelSize: Commons.Style.font.caption
@@ -529,16 +575,24 @@ Item {
         width: parent.width
         spacing: Commons.Style.space(6)
 
-        // Workspace Group Header (only in By Workspace mode)
+        // Section Header (Needs you, Other sessions, or Workspace group)
         Row {
           visible: Boolean(groupSection.modelData.showHeader)
-          objectName: "workspaceGroupHeader_" + groupSection.modelData.key
+          objectName: groupSection.modelData.isNeedsYou
+            ? "needsYouSectionHeader"
+            : (groupSection.modelData.key === "__flat__"
+              ? "otherSessionsSectionHeader"
+              : ("workspaceGroupHeader_" + groupSection.modelData.key))
           width: parent.width
           spacing: Commons.Style.space(6)
 
           Text {
-            text: String(groupSection.modelData.label || "Other").toUpperCase()
-            color: Commons.Color.muted
+            text: (groupSection.modelData.isNeedsYou || groupSection.modelData.key === "__flat__")
+              ? String(groupSection.modelData.label || "")
+              : String(groupSection.modelData.label || "Other").toUpperCase()
+            color: (groupSection.modelData.isNeedsYou || groupSection.modelData.key === "__flat__")
+              ? Commons.Color.accent
+              : Commons.Color.muted
             font.family: root.uiFont
             font.pixelSize: Commons.Style.font.caption
             font.bold: true
@@ -546,17 +600,20 @@ Item {
           }
 
           Rectangle {
+            visible: groupSection.modelData.key !== "__flat__"
             height: Commons.Style.space(16)
             width: groupCountTxt.implicitWidth + Commons.Style.space(8)
             radius: Commons.Style.space(8)
-            color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
+            color: groupSection.modelData.isNeedsYou
+              ? Commons.Util.alpha(Commons.Color.accent, 0.16)
+              : Commons.Util.alpha(Commons.Color.foreground, 0.1)
             anchors.verticalCenter: parent.verticalCenter
 
             Text {
               id: groupCountTxt
               anchors.centerIn: parent
               text: String(groupSection.modelData.subjects ? groupSection.modelData.subjects.length : 0)
-              color: Commons.Color.muted
+              color: groupSection.modelData.isNeedsYou ? Commons.Color.accent : Commons.Color.muted
               font.family: root.uiFont
               font.pixelSize: Commons.Style.font.caption
               font.bold: true
@@ -867,8 +924,8 @@ Item {
       id: filterPopover
       objectName: "sessionFilterPopover"
       visible: filterPopoverOverlay.visible
-      width: Math.min(parent.width, Commons.Style.space(184))
-      implicitHeight: filterMenuCol.implicitHeight + Commons.Style.space(10)
+      width: Math.min(parent.width, Commons.Style.space(332))
+      implicitHeight: filterMenuRow.implicitHeight + Commons.Style.space(12)
       height: implicitHeight
       anchors.right: parent.right
       y: root.filterMenuY
@@ -943,8 +1000,10 @@ Item {
               }
 
               Text {
+                width: Math.max(0, parent.width - Commons.Style.space(18))
                 anchors.verticalCenter: parent.verticalCenter
                 text: menuRow.modelData.label
+                elide: Text.ElideRight
                 color: menuRow.selected ? Commons.Color.accent : Commons.Color.foreground
                 font.family: root.uiFont
                 font.pixelSize: Commons.Style.font.caption
@@ -964,39 +1023,90 @@ Item {
         }
       }
 
-      Column {
-        id: filterMenuCol
+      Row {
+        id: filterMenuRow
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.margins: Commons.Style.space(5)
-        spacing: Commons.Style.space(4)
+        anchors.margins: Commons.Style.space(6)
+        spacing: Commons.Style.space(6)
 
-        FilterMenuSection {
-          heading: "SHOW"
-          currentValue: root.sessionFilter
-          options: [
-            { id: "active", label: "Active", btnName: "sessionFilterActiveBtn", mouseName: "sessionFilterActiveMouseArea" },
-            { id: "historic", label: "Historic", btnName: "sessionFilterHistoricBtn", mouseName: "sessionFilterHistoricMouseArea" },
-            { id: "all", label: "All", btnName: "sessionFilterAllBtn", mouseName: "sessionFilterAllMouseArea" }
-          ]
-          onOptionSelected: function(optionId) { root.setSessionFilter(optionId) }
+        Column {
+          id: filterLeftCol
+          width: Math.max(Commons.Style.space(120), Math.round((filterMenuRow.width - Commons.Style.space(13)) * 0.56))
+          spacing: Commons.Style.space(4)
+
+          FilterMenuSection {
+            heading: "SHOW"
+            currentValue: root.sessionFilter
+            options: [
+              { id: "active", label: "Active", btnName: "sessionFilterActiveBtn", mouseName: "sessionFilterActiveMouseArea" },
+              { id: "historic", label: "Historic", btnName: "sessionFilterHistoricBtn", mouseName: "sessionFilterHistoricMouseArea" },
+              { id: "all", label: "All", btnName: "sessionFilterAllBtn", mouseName: "sessionFilterAllMouseArea" }
+            ]
+            onOptionSelected: function(optionId) { root.setSessionFilter(optionId) }
+          }
+
+          Rectangle {
+            width: parent.width
+            height: 1
+            color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
+          }
+
+          FilterMenuSection {
+            heading: "GROUP"
+            currentValue: root.groupMode
+            options: [
+              { id: "none", label: "None", btnName: "groupModeNoneBtn", mouseName: "groupModeNoneMouseArea" },
+              { id: "workspace", label: "By workspace", btnName: "groupModeWorkspaceBtn", mouseName: "groupModeWorkspaceMouseArea" }
+            ]
+            onOptionSelected: function(optionId) { root.setGroupMode(optionId) }
+          }
+
+          Rectangle {
+            width: parent.width
+            height: 1
+            color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
+          }
+
+          FilterMenuSection {
+            heading: "SORT"
+            currentValue: root.sortMode
+            options: [
+              { id: "recent", label: "Recent activity", btnName: "sortModeRecentBtn", mouseName: "sortModeRecentMouseArea" },
+              { id: "oldest", label: "Oldest activity", btnName: "sortModeOldestBtn", mouseName: "sortModeOldestMouseArea" },
+              { id: "title", label: "Title A–Z", btnName: "sortModeTitleBtn", mouseName: "sortModeTitleMouseArea" },
+              { id: "priority", label: "Priority", btnName: "sortModePriorityBtn", mouseName: "sortModePriorityMouseArea" }
+            ]
+            onOptionSelected: function(optionId) { root.setSortMode(optionId) }
+          }
         }
 
         Rectangle {
-          width: parent.width
-          height: 1
+          width: 1
+          height: Math.max(filterLeftCol.implicitHeight, filterRightCol.implicitHeight)
           color: Commons.Util.alpha(Commons.Color.foreground, 0.1)
         }
 
-        FilterMenuSection {
-          heading: "GROUP"
-          currentValue: root.groupMode
-          options: [
-            { id: "priority", label: "Priority", btnName: "groupModePriorityBtn", mouseName: "groupModePriorityMouseArea" },
-            { id: "workspace", label: "By Workspace", btnName: "groupModeWorkspaceBtn", mouseName: "groupModeWorkspaceMouseArea" }
-          ]
-          onOptionSelected: function(optionId) { root.setGroupMode(optionId) }
+        Column {
+          id: filterRightCol
+          width: Math.max(Commons.Style.space(96), filterMenuRow.width - filterLeftCol.width - Commons.Style.space(13))
+          spacing: Commons.Style.space(4)
+
+          FilterMenuSection {
+            heading: "STATUS"
+            currentValue: root.statusFilter
+            options: [
+              { id: "any", label: "Any", btnName: "statusFilterAnyBtn", mouseName: "statusFilterAnyMouseArea" },
+              { id: "approval", label: "Approval", btnName: "statusFilterApprovalBtn", mouseName: "statusFilterApprovalMouseArea" },
+              { id: "question", label: "Question", btnName: "statusFilterQuestionBtn", mouseName: "statusFilterQuestionMouseArea" },
+              { id: "failed", label: "Failed", btnName: "statusFilterFailedBtn", mouseName: "statusFilterFailedMouseArea" },
+              { id: "unread", label: "Unread", btnName: "statusFilterUnreadBtn", mouseName: "statusFilterUnreadMouseArea" },
+              { id: "running", label: "Running", btnName: "statusFilterRunningBtn", mouseName: "statusFilterRunningMouseArea" },
+              { id: "idle", label: "Idle", btnName: "statusFilterIdleBtn", mouseName: "statusFilterIdleMouseArea" }
+            ]
+            onOptionSelected: function(optionId) { root.setStatusFilter(optionId) }
+          }
         }
       }
     }

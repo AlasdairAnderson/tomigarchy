@@ -8,6 +8,7 @@ import qs.Ui
 import qs.Commons as Commons
 import qs.Commons
 import "AvatarLoader.js" as Helpers
+import "ChatListHelpers.js" as ChatHelpers
 
 Panel {
   id: root
@@ -171,7 +172,9 @@ Panel {
         fileManagerCommand: root.fileManagerCommand,
         petX: root.petX,
         petY: root.petY,
-        petScreenName: root.petScreen && root.petScreen.name ? root.petScreen.name : ""
+        petScreenName: root.petScreen && root.petScreen.name ? root.petScreen.name : "",
+        sessionGroupMode: root.sessionGroupMode,
+        sessionSortMode: root.sessionSortMode
       }
       if (root._diffCommandTouched || root.diffCommand !== "") {
         updates.diffCommand = root.diffCommand
@@ -222,6 +225,8 @@ Panel {
   property bool _detectToolsInFlight: false
   property int petX: -1
   property int petY: -1
+  property string sessionGroupMode: "none"
+  property string sessionSortMode: "recent"
   property var petScreen: root.screen || (root.bar ? root.bar.screen : null) || (Quickshell.screens && Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
   readonly property alias petWindowItem: petLoader.item
   readonly property alias barButtonRef: button
@@ -493,6 +498,12 @@ Panel {
     if (conf && typeof conf.reducedMotion === "boolean") {
       root.reducedMotion = conf.reducedMotion
     }
+    if (conf && typeof conf.sessionGroupMode === "string") {
+      root.sessionGroupMode = ChatHelpers.normalizeGroupMode(conf.sessionGroupMode)
+    }
+    if (conf && typeof conf.sessionSortMode === "string") {
+      root.sessionSortMode = ChatHelpers.normalizeSortMode(conf.sessionSortMode)
+    }
     for (var k = 0; k < root.externalToolKeys.length; k++) {
       var keyName = root.externalToolKeys[k]
       root[keyName] = (conf && typeof conf[keyName] === "string") ? conf[keyName] : ""
@@ -531,6 +542,20 @@ Panel {
 
   function setSoundEnabled(enabled) {
     root.soundEnabled = !!enabled
+    saveSettings()
+  }
+
+  function setSessionGroupMode(mode) {
+    var next = ChatHelpers.normalizeGroupMode(mode)
+    if (root.sessionGroupMode === next) return
+    root.sessionGroupMode = next
+    saveSettings()
+  }
+
+  function setSessionSortMode(mode) {
+    var next = ChatHelpers.normalizeSortMode(mode)
+    if (root.sessionSortMode === next) return
+    root.sessionSortMode = next
     saveSettings()
   }
 
