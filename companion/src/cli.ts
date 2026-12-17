@@ -30,12 +30,14 @@ import {
   COMPANION_RUNTIME_MODES,
   START_THREAD_MODES,
   isCompanionRuntimeMode,
+  isScratchCleanupPolicy,
   isStartThreadMode,
   type CompanionCommandResult,
   type CompanionProviderSetupMode,
   type CompanionRuntimeMode,
   type PromptDeliveryMode,
   type ProviderInstanceEnvironmentEntry,
+  type ScratchCleanupPolicy,
   type StartThreadMode,
 } from "./types.ts";
 
@@ -54,14 +56,69 @@ export function requireCliSubjectId(arg: string | undefined, usage: string): str
   return arg;
 }
 
-export type ParsedAuthCliCommand =
+export type ParsedCliCommand =
   | { ok: true; payload: Record<string, unknown> }
   | { ok: false; usage: string };
 
-export type ParsedProviderCliCommand = ParsedAuthCliCommand;
+export type ParsedAuthCliCommand = ParsedCliCommand;
+export type ParsedProviderCliCommand = ParsedCliCommand;
 
 const PROVIDER_CLI_USAGE =
   "Usage: tomigarchy [companion] provider <list|status|create|upsert|remove|default> ...";
+
+export function parseScratchCleanupCliArgs(
+  subcommand: string,
+  restArgs: ReadonlyArray<string>,
+): ParsedCliCommand {
+  const usage =
+    "Usage: tomigarchy [companion] scratch-cleanup <get|set|run> [--retention=never|7|30|60|90] [--delete-non-empty=true|false]";
+  if (!subcommand || subcommand === "get" || subcommand === "status") {
+    return { ok: true, payload: { command: "getSettings" } };
+  }
+  if (subcommand === "run") {
+    if (restArgs.length > 0) {
+      return { ok: false, usage: "Usage: tomigarchy [companion] scratch-cleanup run" };
+    }
+    return { ok: true, payload: { command: "runScratchCleanup" } };
+  }
+  if (subcommand === "set") {
+    let retention: ScratchCleanupPolicy | undefined;
+    let deleteNonEmpty: boolean | undefined;
+    for (const arg of restArgs) {
+      if (arg.startsWith("--retention=")) {
+        const val = arg.slice("--retention=".length).trim().toLowerCase();
+        const candidate: unknown = /^\d+$/u.test(val) ? Number(val) : val;
+        if (!isScratchCleanupPolicy(candidate)) {
+          return { ok: false, usage };
+        }
+        retention = candidate;
+      } else if (arg.startsWith("--delete-non-empty=")) {
+        const val = arg.slice("--delete-non-empty=".length).trim().toLowerCase();
+        if (val === "true" || val === "1" || val === "on") {
+          deleteNonEmpty = true;
+        } else if (val === "false" || val === "0" || val === "off") {
+          deleteNonEmpty = false;
+        } else {
+          return { ok: false, usage };
+        }
+      } else {
+        return { ok: false, usage };
+      }
+    }
+    if (retention === undefined && deleteNonEmpty === undefined) {
+      return { ok: false, usage };
+    }
+    return {
+      ok: true,
+      payload: {
+        command: "setScratchCleanup",
+        ...(retention !== undefined ? { retention } : {}),
+        ...(deleteNonEmpty !== undefined ? { deleteNonEmpty } : {}),
+      },
+    };
+  }
+  return { ok: false, usage };
+}
 
 export function parseProviderCliArgs(
   subcommand: string,
@@ -947,6 +1004,17 @@ export async function runCli(args: string[]): Promise<void> {
       break;
     }
 
+    case "scratch-cleanup": {
+      const subcommand = args[1] ?? "get";
+      const parsed = parseScratchCleanupCliArgs(subcommand, args.slice(2));
+      if (!parsed.ok) {
+        console.error(parsed.usage);
+        process.exit(1);
+      }
+      await executeSocketCommand(paths.socketPath, parsed.payload);
+      break;
+    }
+
     case "help":
     default: {
       console.log(`Tomigarchy CLI
@@ -963,6 +1031,7 @@ Commands:
   fork <subjectId> [--instance=ID] [--provider=ID] [--title=TEXT] Fork a chat to another account
   handoff <subjectId> <prompt> --instance=ID [--provider=ID] [--model=SLUG] Continue an unavailable session on a ready account
   promote <subjectId> [--name=TEXT] [--destination=DIR] Turn a Scratch session into a project
+  scratch-cleanup <get|set|run> [--retention=never|7|30|60|90] [--delete-non-empty=true|false] Configure or run archived Scratch folder cleanup
   workspace <subjectId>                   Resolve the verified workspace directory for a chat
   historical [--query=TEXT] [--limit=N]   Search recent historical chats by title or workspace
   new-thread-context [--query=TEXT]       Fetch last launch config, scratch workspace, and recent historical chats

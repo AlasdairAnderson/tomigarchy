@@ -702,6 +702,7 @@ Panel {
   function loadNewChatContext(query) { clientStore.loadNewChatContext(query) }
   function searchHistoricalChats(query) { clientStore.searchHistoricalChats(query) }
   function configureProvider(setupMode, instanceId, providerId) { clientStore.configureProvider(setupMode, instanceId, providerId) }
+  function setScratchCleanup(retention, deleteNonEmpty, onResult) { clientStore.setScratchCleanup(retention, deleteNonEmpty, onResult) }
   function authLogin(instanceId, providerId) { clientStore.authLogin(instanceId, providerId) }
   function authLogout(instanceId, providerId) { clientStore.authLogout(instanceId, providerId) }
 

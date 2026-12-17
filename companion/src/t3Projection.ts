@@ -16,6 +16,7 @@ import {
   type AttentionRequest,
   type InspectionDetailKind,
   isApprovalDecision,
+  type ScratchFolderState,
   type SourceSubjectObservation,
   type SubjectActivityHint,
   type SubjectCapability,
@@ -147,6 +148,7 @@ export function findLastItem<T>(items: ReadonlyArray<T>, predicate: (item: T) =>
 
 export function mapThreadShellToObservation(input: {
   readonly isScratch?: boolean;
+  readonly scratchFolderState?: ScratchFolderState;
   readonly environmentId: string;
   readonly thread: OrchestrationV2ThreadShell;
   readonly projectsById: ReadonlyMap<string, OrchestrationProjectShell>;
@@ -368,6 +370,9 @@ export function mapThreadShellToObservation(input: {
     title: thread.title,
     ...(model !== undefined ? { model } : {}),
     ...(input.isScratch !== undefined ? { isScratch: input.isScratch } : {}),
+    ...(input.scratchFolderState !== undefined
+      ? { scratchFolderState: input.scratchFolderState }
+      : {}),
     ...(workspaceDir ? { workspaceDir } : {}),
     ...(workspaceLabel !== undefined ? { workspaceLabel } : {}),
     observedAt: DateTime.isDateTime(thread.updatedAt)

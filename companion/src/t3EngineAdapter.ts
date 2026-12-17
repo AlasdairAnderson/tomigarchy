@@ -62,6 +62,12 @@ import {
 import { inferProviderId } from "./providerIdentity.ts";
 import { redactSecrets, sanitizeDisplayLabel } from "./privacy.ts";
 import {
+  DEFAULT_SCRATCH_CLEANUP_INTERVAL_MS,
+  DEFAULT_SCRATCH_CLEANUP_SETTINGS,
+  evaluateAndCleanScratchFolders,
+  recreateCleanedScratchFolder,
+} from "./scratchCleanup.ts";
+import {
   PERMISSION_REQUEST_KINDS,
   type PendingApprovalDetails,
   extractThreadInspectionDetail,
@@ -79,6 +85,9 @@ import {
   CompanionCommandError,
   type CompanionOptions,
   type PromptDeliveryMode,
+  type ScratchCleanupRunSummary,
+  type ScratchCleanupSettings,
+  type ScratchFolderState,
   type SourceSubjectObservation,
   type SubjectKey,
 } from "./types.ts";
@@ -109,6 +118,8 @@ export interface StartCompanionRuntimeOptions {
   readonly companion?: Companion;
   readonly companionOptions?: Omit<CompanionOptions, "engineMode">;
   readonly engine?: T3EngineConnectionConfig;
+  readonly scratchCleanupIntervalMs?: number;
+  readonly scratchCleanupNow?: () => Date;
 }
 
 export interface CompanionRuntime {
@@ -566,6 +577,12 @@ export async function startCompanionRuntime(
   let rootKnown = localRoot === scratchWorkspaceDir;
   const projectsById = new Map<string, OrchestrationProjectShell>();
   const scratchProjects = new Set<string>();
+  const scratchFolderStates = new Map<string, ScratchFolderState>();
+  for (const persisted of companion.getSnapshot().subjects) {
+    if (persisted.scratchFolderState === "recreated") {
+      scratchFolderStates.set(persisted.key.nativeId, "recreated");
+    }
+  }
   const isScratch = (id: string) => scratchProjects.has(id) ||
     (rootKnown && projectsById.get(id)?.workspaceRoot === scratchWorkspaceDir);
   const requireRoot = () => {
@@ -666,17 +683,21 @@ export async function startCompanionRuntime(
     approvalDetailsByRequestId.delete(requestId);
   };
 
-  const mapThread = (thread: OrchestrationV2ThreadShell): SourceSubjectObservation | null =>
-    mapThreadShellToObservation({
+  const mapThread = (thread: OrchestrationV2ThreadShell): SourceSubjectObservation | null => {
+    const threadIsScratch = isScratch(thread.projectId);
+    const scratchFolderState = threadIsScratch ? scratchFolderStates.get(thread.id) : undefined;
+    return mapThreadShellToObservation({
       environmentId,
       thread,
       projectsById,
-      isScratch: isScratch(thread.projectId),
+      isScratch: threadIsScratch,
+      ...(scratchFolderState !== undefined ? { scratchFolderState } : {}),
       threadsById,
       questionsByRequestId,
       approvalDetailsByRequestId,
       providerIdByInstanceId: providerAdmin.providerIdByInstanceId,
     });
+  };
 
   const publishThread = (thread: OrchestrationV2ThreadShell) => {
     const subject = mapThread(thread);
@@ -695,6 +716,47 @@ export async function startCompanionRuntime(
   const isVisibleThread = (thread: OrchestrationV2ThreadShell) =>
     isListedThreadLineage(thread.lineage) || thread.lineage.relationshipToParent === "subagent";
 
+  const setScratchFolderState = (
+    threadId: string,
+    nextState: ScratchFolderState | undefined,
+    fallbackThread?: OrchestrationV2ThreadShell,
+  ) => {
+    const currentState = scratchFolderStates.get(threadId);
+    if (currentState === nextState) return;
+    if (nextState === undefined) {
+      scratchFolderStates.delete(threadId);
+    } else {
+      scratchFolderStates.set(threadId, nextState);
+    }
+    const live = threadsById.get(threadId) ?? fallbackThread;
+    if (live && isVisibleThread(live)) {
+      publishThread(live);
+    }
+  };
+
+  const refreshSettledScratchFolderState = async (thread: OrchestrationV2ThreadShell) => {
+    if (disposed || !rootKnown || !isScratch(thread.projectId)) return;
+    if (thread.settledOverride !== "settled") return;
+    if (!isScratchChild(scratchWorkspaceDir, thread.worktreePath)) return;
+    const folder = NodePath.resolve(thread.worktreePath);
+    const stat = await NodeFS.lstat(folder).catch((error: NodeJS.ErrnoException) =>
+      error.code === "ENOENT" ? null : undefined,
+    );
+    if (disposed) return;
+    const current = threadsById.get(thread.id);
+    if (!current || current.settledOverride !== "settled" || !isScratch(current.projectId)) return;
+    if (stat === null) {
+      setScratchFolderState(thread.id, "cleaned", current);
+    } else if (
+      stat &&
+      !stat.isSymbolicLink() &&
+      stat.isDirectory() &&
+      scratchFolderStates.get(thread.id) === "cleaned"
+    ) {
+      setScratchFolderState(thread.id, undefined, current);
+    }
+  };
+
   function updateScratchRoot(root: string | undefined) {
     if (!root) return;
     if (rootKnown && root === scratchWorkspaceDir) return;
@@ -706,6 +768,7 @@ export async function startCompanionRuntime(
       const workspace = projectsById.get(thread.projectId)?.workspaceRoot;
       if (workspace !== previous && workspace !== root) continue;
       if (isVisibleThread(thread)) publishThread(thread);
+      void refreshSettledScratchFolderState(thread);
     }
   }
 
@@ -804,6 +867,12 @@ export async function startCompanionRuntime(
       for (const thread of item.snapshot.threads) {
         if (thread.deletedAt === null && thread.archivedAt === null) {
           threadsById.set(thread.id, thread);
+          if (
+            (!isScratch(thread.projectId) || thread.settledOverride === "settled") &&
+            scratchFolderStates.get(thread.id) === "recreated"
+          ) {
+            scratchFolderStates.delete(thread.id);
+          }
         }
       }
 
@@ -836,6 +905,11 @@ export async function startCompanionRuntime(
         sequence: adapterSequence,
         subjects: observations,
       });
+      for (const thread of threadsById.values()) {
+        if (isVisibleThread(thread)) {
+          void refreshSettledScratchFolderState(thread);
+        }
+      }
       Effect.runSync(Deferred.succeed(firstSnapshotReady, undefined));
       return;
     }
@@ -902,13 +976,23 @@ export async function startCompanionRuntime(
         return;
       }
 
-      const previousRequestId = threadsById.get(item.thread.id)?.pendingRuntimeRequest?.id;
+      const previousThread = threadsById.get(item.thread.id);
+      const previousRequestId = previousThread?.pendingRuntimeRequest?.id;
       const nextRequestId = item.thread.pendingRuntimeRequest?.id;
       if (previousRequestId && previousRequestId !== nextRequestId) {
         clearCachedRequestDetails(previousRequestId);
       }
 
       threadsById.set(item.thread.id, item.thread);
+      if (!isScratch(item.thread.projectId)) {
+        scratchFolderStates.delete(item.thread.id);
+      } else if (
+        previousThread?.settledOverride !== "settled" &&
+        item.thread.settledOverride === "settled" &&
+        scratchFolderStates.get(item.thread.id) === "recreated"
+      ) {
+        scratchFolderStates.delete(item.thread.id);
+      }
       if (item.thread.pendingRuntimeRequest !== null) {
         resolvePendingRuntimeRequestDetails(
           item.thread.id,
@@ -917,6 +1001,7 @@ export async function startCompanionRuntime(
         );
       }
       publishThread(item.thread);
+      void refreshSettledScratchFolderState(item.thread);
     }
   };
 
@@ -1171,6 +1256,73 @@ export async function startCompanionRuntime(
     return targetThreadId;
   };
 
+  const ensureScratchFolderForResume = async (
+    thread: OrchestrationV2ThreadShell,
+  ): Promise<{ readonly recreated: boolean }> => {
+    requireRoot();
+    if (!isScratch(thread.projectId)) {
+      return { recreated: false };
+    }
+    return recreateCleanedScratchFolder({
+      scratchRoot: scratchWorkspaceDir,
+      folder: thread.worktreePath,
+    });
+  };
+
+  const markScratchFolderAfterResume = (
+    thread: OrchestrationV2ThreadShell,
+    recreated: boolean,
+  ) => {
+    if (recreated) {
+      setScratchFolderState(thread.id, "recreated", thread);
+    } else if (scratchFolderStates.get(thread.id) === "cleaned") {
+      setScratchFolderState(thread.id, undefined, thread);
+    }
+  };
+
+  const cleanupNow = options.scratchCleanupNow ?? options.companionOptions?.now ?? (() => new Date());
+  let inFlightScratchCleanup: Promise<ScratchCleanupRunSummary> | null = null;
+  const runScratchCleanupPass = async (
+    policy: ScratchCleanupSettings,
+  ): Promise<ScratchCleanupRunSummary> => {
+    if (inFlightScratchCleanup) {
+      return inFlightScratchCleanup;
+    }
+    const run = evaluateAndCleanScratchFolders({
+      policy,
+      now: cleanupNow,
+      scratchRoot: scratchWorkspaceDir,
+      rootKnown,
+      getLiveThreads: () =>
+        Array.from(threadsById.values(), (t) => ({
+          id: t.id,
+          projectId: t.projectId,
+          worktreePath: t.worktreePath,
+          settledOverride: t.settledOverride,
+          settledAt: DateTime.isDateTime(t.settledAt) ? DateTime.formatIso(t.settledAt) : t.settledAt,
+          activeRunId: t.activeRunId,
+          archivedAt: DateTime.isDateTime(t.archivedAt) ? DateTime.formatIso(t.archivedAt) : t.archivedAt,
+          deletedAt: DateTime.isDateTime(t.deletedAt) ? DateTime.formatIso(t.deletedAt) : t.deletedAt,
+        })),
+      getLiveProjects: () =>
+        Array.from(projectsById.values(), (p) => ({
+          id: p.id,
+          workspaceRoot: p.workspaceRoot,
+        })),
+      isScratchProject: isScratch,
+      onRemoved: ({ threadId }) => {
+        setScratchFolderState(threadId, "cleaned");
+      },
+      onLog: (level, message, fields) => {
+        options.companionOptions?.onLog?.({ level, message, ...(fields ? { fields } : {}) });
+      },
+    }).finally(() => {
+      inFlightScratchCleanup = null;
+    });
+    inFlightScratchCleanup = run;
+    return run;
+  };
+
   const unregisterHandlers = companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
     getScratchWorkspaceDir: () => rootKnown ? scratchWorkspaceDir : "",
     start: async (input) => {
@@ -1269,7 +1421,16 @@ export async function startCompanionRuntime(
 
     prompt: async (subjectKey, text, options) => {
       const thread = requireManagedThread(subjectKey);
-      await checkThreadFolder(thread);
+      let recreatedScratchFolder = false;
+      if (
+        isScratch(thread.projectId) &&
+        (thread.settledOverride === "settled" || scratchFolderStates.get(thread.id) === "cleaned")
+      ) {
+        const result = await ensureScratchFolderForResume(thread);
+        recreatedScratchFolder = result.recreated;
+      } else {
+        await checkThreadFolder(thread);
+      }
       const dispatchMode =
         thread.activeRunId != null
           ? options?.deliveryMode === "queue"
@@ -1282,6 +1443,10 @@ export async function startCompanionRuntime(
           await dispatchUnsettle(subjectKey.nativeId);
         }
         await dispatchMessage(thread.id, text, dispatchMode);
+        if (isScratch(thread.projectId)) {
+          markScratchFolderAfterResume(thread, recreatedScratchFolder);
+        }
+        return recreatedScratchFolder ? { recreatedScratchFolder: true } : undefined;
       } catch (err: any) {
         throw new CompanionCommandError(
           "capability_unavailable",
@@ -1328,9 +1493,20 @@ export async function startCompanionRuntime(
     },
 
     unsettle: async (subjectKey) => {
-      requireManagedThread(subjectKey);
+      const thread = requireManagedThread(subjectKey);
+      const managedScratch =
+        isScratch(thread.projectId) &&
+        rootKnown &&
+        isScratchChild(scratchWorkspaceDir, thread.worktreePath);
+      const folderResult = managedScratch
+        ? await ensureScratchFolderForResume(thread)
+        : { recreated: false };
       try {
         await dispatchUnsettle(subjectKey.nativeId);
+        if (managedScratch) {
+          markScratchFolderAfterResume(thread, folderResult.recreated);
+        }
+        return folderResult.recreated ? { recreatedScratchFolder: true } : undefined;
       } catch (err: any) {
         throw new CompanionCommandError(
           "capability_unavailable",
@@ -1410,12 +1586,18 @@ export async function startCompanionRuntime(
 
     resume: async (input) => {
       const thread = requireManagedThread(input.subjectKey);
-      await checkThreadFolder(thread);
+      const folderResult = isScratch(thread.projectId)
+        ? await ensureScratchFolderForResume(thread)
+        : (await checkThreadFolder(thread), { recreated: false });
       try {
         if (thread.settledOverride === "settled") {
           await dispatchUnsettle(input.subjectKey.nativeId);
         }
         await dispatchMessage(thread.id, input.prompt ?? "Continue", { type: "start_immediately" });
+        if (isScratch(thread.projectId)) {
+          markScratchFolderAfterResume(thread, folderResult.recreated);
+        }
+        return folderResult.recreated ? { recreatedScratchFolder: true } : undefined;
       } catch (err: any) {
         throw new CompanionCommandError(
           "capability_unavailable",
@@ -1423,6 +1605,8 @@ export async function startCompanionRuntime(
         );
       }
     },
+
+    runScratchCleanup: async (policy) => runScratchCleanupPass(policy),
 
     configureProvider: providerAdmin.configureProvider,
     mutateProviderInstance: providerAdmin.mutateProviderInstance,
@@ -1968,6 +2152,21 @@ export async function startCompanionRuntime(
     throw error;
   }
 
+  const cleanupIntervalMs =
+    options.scratchCleanupIntervalMs ?? DEFAULT_SCRATCH_CLEANUP_INTERVAL_MS;
+  let cleanupTimer: ReturnType<typeof setInterval> | undefined;
+  const triggerScheduledCleanup = () => {
+    if (disposed) return;
+    const policy = companion.getSettings().scratchCleanup ?? DEFAULT_SCRATCH_CLEANUP_SETTINGS;
+    if (policy.retention === "never") return;
+    void runScratchCleanupPass(policy).catch(() => {});
+  };
+  triggerScheduledCleanup();
+  if (cleanupIntervalMs > 0) {
+    cleanupTimer = setInterval(triggerScheduledCleanup, cleanupIntervalMs);
+    cleanupTimer.unref?.();
+  }
+
   return {
     companion,
     engineEndpoint: origin,
@@ -1975,6 +2174,10 @@ export async function startCompanionRuntime(
     async dispose() {
       if (disposed) return;
       disposed = true;
+      if (cleanupTimer !== undefined) {
+        clearInterval(cleanupTimer);
+        cleanupTimer = undefined;
+      }
       unregisterHandlers();
       providerAdmin.dispose();
       await Effect.runPromise(Fiber.interrupt(providerStreamFiber));

@@ -31,8 +31,15 @@ import {
   sanitizeOptionalLabel,
 } from "./privacy.ts";
 import {
+  DEFAULT_SCRATCH_CLEANUP_SETTINGS,
+  isDefaultScratchCleanupSettings,
+  normalizeScratchCleanupSettings,
+} from "./scratchCleanup.ts";
+import {
   CompanionCommandError,
   isCompanionRuntimeMode,
+  isScratchCleanupPolicy,
+  isScratchFolderState,
   type AttentionKind,
   type AttentionRequest,
   type Companion,
@@ -567,10 +574,14 @@ function sanitizeOptionalIdentifier(value: unknown): string | undefined {
 
 function sanitizeThreadWorkspace(source: ThreadWorkspace): ThreadWorkspace {
   const workspaceLabel = sanitizeOptionalLabel(source.workspaceLabel);
+  const scratchFolderState = isScratchFolderState(source.scratchFolderState)
+    ? source.scratchFolderState
+    : undefined;
   return {
     ...(source.isScratch !== undefined ? { isScratch: source.isScratch } : {}),
     ...(source.workspaceDir ? { workspaceDir: redactSecrets(source.workspaceDir) } : {}),
     ...(workspaceLabel ? { workspaceLabel } : {}),
+    ...(scratchFolderState !== undefined ? { scratchFolderState } : {}),
   };
 }
 
@@ -638,12 +649,23 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
 
   const normalizeCompanionSettings = (raw: unknown): CompanionSettings => {
     if (!raw || typeof raw !== "object") return {};
-    const record = raw as { defaultProviderInstanceId?: unknown };
+    const record = raw as { defaultProviderInstanceId?: unknown; scratchCleanup?: unknown };
     const trimmed =
       typeof record.defaultProviderInstanceId === "string"
         ? record.defaultProviderInstanceId.trim()
         : "";
-    return trimmed.length > 0 ? { defaultProviderInstanceId: trimmed } : {};
+    const normalizedCleanup =
+      record.scratchCleanup !== undefined
+        ? normalizeScratchCleanupSettings(record.scratchCleanup)
+        : undefined;
+    const scratchCleanup =
+      normalizedCleanup && !isDefaultScratchCleanupSettings(normalizedCleanup)
+        ? normalizedCleanup
+        : undefined;
+    return {
+      ...(trimmed.length > 0 ? { defaultProviderInstanceId: trimmed } : {}),
+      ...(scratchCleanup !== undefined ? { scratchCleanup } : {}),
+    };
   };
 
   const emitLog = (
@@ -783,6 +805,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         attention: [...entry.subject.attention, remediation.request],
       };
     });
+    const hasSettings =
+      companionSettings.defaultProviderInstanceId !== undefined ||
+      companionSettings.scratchCleanup !== undefined;
     return {
       schemaVersion: 1,
       revision: nextRevision,
@@ -790,9 +815,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       engine: engineStatus,
       aggregate: reduceAggregateStatus(subjects, engineStatus),
       subjects,
-      ...(companionSettings.defaultProviderInstanceId !== undefined
-        ? { settings: { defaultProviderInstanceId: companionSettings.defaultProviderInstanceId } }
-        : {}),
+      ...(hasSettings ? { settings: companionSettings } : {}),
     };
   };
 
@@ -838,6 +861,11 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       nextPayload.defaultProviderInstanceId = companionSettings.defaultProviderInstanceId;
     } else {
       delete nextPayload.defaultProviderInstanceId;
+    }
+    if (companionSettings.scratchCleanup !== undefined) {
+      nextPayload.scratchCleanup = companionSettings.scratchCleanup;
+    } else {
+      delete nextPayload.scratchCleanup;
     }
     if (lastLaunchConfig !== undefined) {
       nextPayload.lastLaunch = lastLaunchConfig;
@@ -1459,12 +1487,69 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           );
         }
         const trimmed = typeof rawId === "string" ? rawId.trim() : "";
-        companionSettings = trimmed ? { defaultProviderInstanceId: trimmed } : {};
+        companionSettings = normalizeCompanionSettings({
+          ...companionSettings,
+          defaultProviderInstanceId: trimmed || undefined,
+        });
         persistSettings();
         publish();
         return {
           type: "default_provider_instance_updated",
           ...(trimmed ? { providerInstanceId: trimmed } : {}),
+        };
+      }
+
+      if (command.type === "setScratchCleanup") {
+        if (command.retention !== undefined && !isScratchCleanupPolicy(command.retention)) {
+          throw new CompanionCommandError(
+            "identity_mismatch",
+            "Scratch cleanup retention must be never, 7, 30, 60, or 90 days.",
+          );
+        }
+        if (command.deleteNonEmpty !== undefined && typeof command.deleteNonEmpty !== "boolean") {
+          throw new CompanionCommandError(
+            "identity_mismatch",
+            "deleteNonEmpty must be a boolean.",
+          );
+        }
+        const currentCleanup =
+          companionSettings.scratchCleanup ?? { ...DEFAULT_SCRATCH_CLEANUP_SETTINGS };
+        const nextCleanup = normalizeScratchCleanupSettings({
+          retention: command.retention ?? currentCleanup.retention,
+          deleteNonEmpty: command.deleteNonEmpty ?? currentCleanup.deleteNonEmpty,
+        });
+        companionSettings = normalizeCompanionSettings({
+          ...companionSettings,
+          scratchCleanup: nextCleanup,
+        });
+        persistSettings();
+        publish();
+        if (nextCleanup.retention !== "never") {
+          const cleanupHandler = handlersBySource.get("t3-engine")?.runScratchCleanup;
+          if (cleanupHandler) {
+            void cleanupHandler(nextCleanup).catch(() => {
+              emitLog("warn", "Background Scratch cleanup sweep failed after policy update");
+            });
+          }
+        }
+        return {
+          type: "scratch_cleanup_updated",
+          scratchCleanup: nextCleanup,
+        };
+      }
+
+      if (command.type === "runScratchCleanup") {
+        const cleanupHandler = requireEngineHandler(
+          "runScratchCleanup",
+          "Cannot run Scratch cleanup while the engine is disconnected.",
+          "No connected engine handler supports Scratch cleanup.",
+        );
+        const activePolicy =
+          companionSettings.scratchCleanup ?? { ...DEFAULT_SCRATCH_CLEANUP_SETTINGS };
+        const summary = await cleanupHandler(activePolicy);
+        return {
+          type: "scratch_cleanup_completed",
+          summary,
         };
       }
 
@@ -1778,7 +1863,10 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           result.operation === "remove" &&
           companionSettings.defaultProviderInstanceId === result.instanceId
         ) {
-          companionSettings = {};
+          companionSettings = normalizeCompanionSettings({
+            ...companionSettings,
+            defaultProviderInstanceId: undefined,
+          });
           persistSettings();
           publish();
         }
@@ -1989,8 +2077,12 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         const promptOptions = command.deliveryMode !== undefined
           ? { deliveryMode: command.deliveryMode }
           : undefined;
-        await promptHandler(command.subjectKey, command.text, promptOptions);
-        return { type: "prompted", subjectId };
+        const promptResult = await promptHandler(command.subjectKey, command.text, promptOptions);
+        return {
+          type: "prompted",
+          subjectId,
+          ...(promptResult?.recreatedScratchFolder ? { recreatedScratchFolder: true } : {}),
+        };
       }
 
       if (command.type === "stop") {
@@ -2028,8 +2120,12 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         emitLog("info", "Routing unsettle to subject", {
           subjectId,
         });
-        await unsettleHandler(command.subjectKey);
-        return { type: "unsettled", subjectId };
+        const unsettleResult = await unsettleHandler(command.subjectKey);
+        return {
+          type: "unsettled",
+          subjectId,
+          ...(unsettleResult?.recreatedScratchFolder ? { recreatedScratchFolder: true } : {}),
+        };
       }
 
       if (command.type === "resume") {
@@ -2042,8 +2138,12 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           subjectId,
           prompt: command.prompt,
         });
-        await resumeHandler(command);
-        return { type: "resumed", subjectId };
+        const resumeResult = await resumeHandler(command);
+        return {
+          type: "resumed",
+          subjectId,
+          ...(resumeResult?.recreatedScratchFolder ? { recreatedScratchFolder: true } : {}),
+        };
       }
 
       const assertCopyableSubject = (verb: string, objectLabel: string) => {
