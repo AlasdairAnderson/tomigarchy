@@ -30,6 +30,7 @@ import {
   type CompanionProviderSetupMode,
   type CompanionRuntimeMode,
   type ForkThreadInput,
+  type HandoffThreadInput,
   type GetThreadDetailInput,
   type GetThreadHistoryInput,
   isApprovalDecision,
@@ -298,6 +299,27 @@ function decodeForkRequest(req: Record<string, unknown>): ForkThreadInput {
     ...(providerId ? { providerId } : {}),
     ...(providerInstanceId ? { providerInstanceId } : {}),
     ...(title ? { title } : {}),
+  };
+}
+
+function decodeHandoffRequest(req: Record<string, unknown>): HandoffThreadInput {
+  const subjectKey = parseSubjectKeyFromRequest(req);
+  const prompt = typeof req.prompt === "string" ? req.prompt.trim() : "";
+  if (!prompt) {
+    throw new Error("missing_handoff_prompt");
+  }
+  const providerInstanceId = readTrimmedString(req.providerInstanceId ?? req.instanceId);
+  if (!providerInstanceId) {
+    throw new Error("missing_handoff_instance_id");
+  }
+  const providerId = readTrimmedString(req.providerId);
+  const model = readTrimmedString(req.model);
+  return {
+    subjectKey,
+    prompt,
+    providerInstanceId,
+    ...(providerId ? { providerId } : {}),
+    ...(model ? { model } : {}),
   };
 }
 
@@ -655,6 +677,11 @@ const DAEMON_COMMAND_HANDLERS: Readonly<Record<string, DaemonCommandHandler>> = 
     wrapDispatch(() => {
       const decoded = decodeForkRequest(req);
       return companion.dispatch({ type: "fork", ...decoded });
+    }),
+  handoff: (companion, req) =>
+    wrapDispatch(() => {
+      const decoded = decodeHandoffRequest(req);
+      return companion.dispatch({ type: "handoff", ...decoded });
     }),
   promote: (companion, req) =>
     wrapDispatch(() => {

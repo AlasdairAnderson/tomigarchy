@@ -303,6 +303,9 @@ Panel {
     function openArtifact(subjectId: string, path: string): void { root.openArtifact(subjectId, path) }
     function openDiff(subjectId: string): void { root.openDiff(subjectId) }
     function fork(subjectId: string, instanceId: string, providerId: string): void { root.forkSubject(subjectId, instanceId, providerId) }
+    function handoff(subjectId: string, text: string, instanceId: string, providerId: string, model: string): void {
+      root.handoffSubject(subjectId, text, { instanceId: instanceId, providerId: providerId, model: model })
+    }
   }
 
   // ------------------------------------------------------- State Ingestion
@@ -680,6 +683,9 @@ Panel {
   function openArtifact(subjectId, relativePath) { clientStore.openArtifact(subjectId, relativePath) }
   function openDiff(subjectId) { clientStore.openDiff(subjectId) }
   function forkSubject(subjectId, targetInstanceId, targetProviderId) { clientStore.forkSubject(subjectId, targetInstanceId, targetProviderId) }
+  function handoffSubject(subjectId, promptText, target, onResult) {
+    clientStore.handoffSubject(subjectId, promptText, target, onResult)
+  }
   function dismissRemediation(subjectId, requestId) { clientStore.dismissRemediation(subjectId, requestId) }
   function acknowledgeSubject(subjectId) { clientStore.acknowledgeSubject(subjectId) }
   function promptSubject(subjectId, text, deliveryMode, onResult) { clientStore.promptSubject(subjectId, text, deliveryMode, onResult) }

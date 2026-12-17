@@ -142,6 +142,7 @@ export interface CompanionProviderStatus {
   readonly accountLabel?: string;
   readonly message?: string;
   readonly rateLimitResetAt?: string;
+  readonly defaultModel?: string;
   readonly subscriptionSharing?: boolean;
 }
 
@@ -332,6 +333,14 @@ export interface ForkThreadInput {
   readonly title?: string;
 }
 
+export interface HandoffThreadInput {
+  readonly subjectKey: SubjectKey;
+  readonly prompt: string;
+  readonly providerInstanceId: string;
+  readonly providerId?: string;
+  readonly model?: string;
+}
+
 export interface PromoteScratchInput {
   readonly subjectKey: SubjectKey;
   readonly name?: string;
@@ -394,6 +403,9 @@ export type SubjectCommand =
     }
   | (ForkThreadInput & {
       readonly type: "fork";
+    })
+  | (HandoffThreadInput & {
+      readonly type: "handoff";
     })
   | (PromoteScratchInput & {
       readonly type: "promote";
@@ -493,6 +505,12 @@ export type CompanionCommandResult =
   | { readonly type: "settled"; readonly subjectId: string }
   | { readonly type: "unsettled"; readonly subjectId: string; readonly recreatedScratchFolder?: boolean }
   | { readonly type: "forked"; readonly subjectId: string; readonly subjectKey: SubjectKey }
+  | {
+      readonly type: "handed_off";
+      readonly subjectId: string;
+      readonly subjectKey: SubjectKey;
+      readonly sourceSubjectId: string;
+    }
   | ({ readonly type: "promoted"; readonly subjectId: string } & PromoteScratchResult)
   | { readonly type: "remediation_dismissed"; readonly subjectId: string; readonly requestId: string }
   | (ProviderTarget & {
@@ -740,6 +758,7 @@ export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandle
     readonly prompt?: string;
   }) => Promise<void | { readonly recreatedScratchFolder?: boolean }>;
   readonly fork?: (input: ForkThreadInput) => Promise<SubjectKey>;
+  readonly handoff?: (input: HandoffThreadInput) => Promise<SubjectKey>;
   readonly promote?: (input: PromoteScratchInput) => Promise<PromoteScratchResult>;
   readonly runScratchCleanup?: (
     policy: ScratchCleanupSettings,

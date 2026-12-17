@@ -226,6 +226,7 @@ Item {
       }
     }
     onCloseRequested: root.closeRequested()
+    onOpenSettingsRequested: root.openSettingsRequested()
     onPromoteRequested: function(subj) { promoteDialog.openForSubject(subj) }
   }
 
