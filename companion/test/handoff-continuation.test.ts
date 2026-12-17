@@ -9,6 +9,7 @@ import {
   createCompanion,
   formatSubjectKey,
   handleDaemonRequest,
+  mapServerProviderToCompanionStatus,
   startCompanionRuntime,
   T3_ENGINE_SOURCE_ID,
   type CompanionRuntime,
@@ -569,5 +570,391 @@ describe("Issue #149: Continue an unavailable thread on a ready default", () => 
       sourceUserMessagesAfter.some((e) => String(e.summary ?? "").includes("Continue on Codex B")),
     ).toBe(false);
     expect(sourceEntriesAfter.length).toBe(sourceEntriesBefore.length);
+  }, 90_000);
+});
+
+describe("Issue #150: Choose a handoff account, model and thinking level", () => {
+  it("projects model catalogs with selectable thinking levels while omitting prompt-injected and unsupported levels", () => {
+    const status = mapServerProviderToCompanionStatus({
+      instanceId: "claude:personal",
+      driver: "claudeAgent",
+      displayName: "Claude Personal",
+      enabled: true,
+      status: "ready",
+      installed: true,
+      models: [
+        {
+          slug: "claude-sonnet-4-6",
+          name: "Claude Sonnet 4.6",
+          shortName: "Sonnet 4.6",
+          isDefault: true,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "effort",
+                label: "Effort",
+                type: "select",
+                role: "reasoning",
+                currentValue: "medium",
+                promptInjectedValues: ["ultrathink"],
+                options: [
+                  { id: "low", label: "Low" },
+                  { id: "medium", label: "Medium", isDefault: true },
+                  { id: "high", label: "High" },
+                  { id: "ultrathink", label: "Ultrathink" },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          slug: "claude-haiku-4-5",
+          name: "Claude Haiku 4.5",
+          shortName: "Haiku 4.5",
+          capabilities: {
+            optionDescriptors: [],
+          },
+        },
+      ],
+    });
+
+    expect(status.defaultModel).toBe("claude-sonnet-4-6");
+    expect(status.models).toEqual([
+      {
+        slug: "claude-sonnet-4-6",
+        name: "Claude Sonnet 4.6",
+        shortName: "Sonnet 4.6",
+        isDefault: true,
+        thinkingLevels: [
+          { id: "low", label: "Low" },
+          { id: "medium", label: "Medium", isDefault: true },
+          { id: "high", label: "High" },
+        ],
+        defaultThinking: "medium",
+      },
+      {
+        slug: "claude-haiku-4-5",
+        name: "Claude Haiku 4.5",
+        shortName: "Haiku 4.5",
+      },
+    ]);
+  });
+
+  it("delivers the exact chosen account, model and thinking level without mutating global default settings", async () => {
+    const companion = createCompanion();
+    activeDisposers.push(() => companion.dispose());
+
+    const captured: Array<{
+      providerInstanceId: string;
+      providerId?: string;
+      model?: string;
+      thinking?: string;
+      prompt: string;
+    }> = [];
+
+    companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
+      handoff: async (input) => {
+        captured.push({
+          providerInstanceId: input.providerInstanceId,
+          ...(input.providerId !== undefined ? { providerId: input.providerId } : {}),
+          ...(input.model !== undefined ? { model: input.model } : {}),
+          ...(input.thinking !== undefined ? { thinking: input.thinking } : {}),
+          prompt: input.prompt,
+        });
+        return {
+          environmentId: "env-local",
+          kind: "agent-thread",
+          providerId: input.providerId ?? "claudeAgent",
+          providerInstanceId: input.providerInstanceId,
+          nativeId: "thread-copy-150",
+        };
+      },
+    });
+
+    companion.setEngineStatus({
+      connected: true,
+      providers: [
+        {
+          instanceId: "claude:work",
+          providerId: "claudeAgent",
+          label: "Claude Work",
+          setupMode: "existing",
+          enabled: false,
+          status: "disabled",
+        },
+        {
+          instanceId: "codex:default",
+          providerId: "codex",
+          label: "Codex Default",
+          setupMode: "existing",
+          enabled: true,
+          status: "ready",
+          defaultModel: "gpt-5.4",
+        },
+        {
+          instanceId: "claude:personal",
+          providerId: "claudeAgent",
+          label: "Claude Personal",
+          setupMode: "existing",
+          enabled: true,
+          status: "ready",
+          defaultModel: "claude-sonnet-4-6",
+        },
+      ],
+    });
+
+    await companion.dispatch({
+      type: "setDefaultProviderInstance",
+      providerInstanceId: "codex:default",
+    });
+
+    const sourceKey: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "claudeAgent",
+      providerInstanceId: "claude:work",
+      nativeId: "thread-disabled-150",
+    };
+
+    companion.ingestSourceSnapshot({
+      sourceId: T3_ENGINE_SOURCE_ID,
+      epoch: 1,
+      sequence: 1,
+      subjects: [
+        {
+          key: sourceKey,
+          coverage: "managed",
+          freshness: "current",
+          execution: "idle",
+          attention: [],
+          capabilities: ["prompt", "settle"],
+          title: "Disabled thread",
+          model: "claude-sonnet-4-5",
+        },
+      ],
+    });
+
+    const sourceId = formatSubjectKey(sourceKey);
+    const resp = await handleDaemonRequest(companion, {
+      command: "handoff",
+      subjectId: sourceId,
+      prompt: "Continue on explicit choice",
+      instanceId: "claude:personal",
+      providerId: "claudeAgent",
+      model: "claude-opus-4-6",
+      thinking: "high",
+    });
+
+    expect(resp.ok).toBe(true);
+    expect(captured).toEqual([
+      {
+        providerInstanceId: "claude:personal",
+        providerId: "claudeAgent",
+        model: "claude-opus-4-6",
+        thinking: "high",
+        prompt: "Continue on explicit choice",
+      },
+    ]);
+    // Global default account remains unchanged
+    expect(companion.getSettings().defaultProviderInstanceId).toBe("codex:default");
+    expect(companion.getSnapshot().settings?.defaultProviderInstanceId).toBe("codex:default");
+
+    // Now disable the chosen target before Send -> rejected cleanly with zero calls and no rerouting
+    companion.setEngineStatus({
+      connected: true,
+      providers: [
+        {
+          instanceId: "claude:work",
+          providerId: "claudeAgent",
+          label: "Claude Work",
+          setupMode: "existing",
+          enabled: false,
+          status: "disabled",
+        },
+        {
+          instanceId: "codex:default",
+          providerId: "codex",
+          label: "Codex Default",
+          setupMode: "existing",
+          enabled: true,
+          status: "ready",
+          defaultModel: "gpt-5.4",
+        },
+        {
+          instanceId: "claude:personal",
+          providerId: "claudeAgent",
+          label: "Claude Personal",
+          setupMode: "existing",
+          enabled: false,
+          status: "disabled",
+        },
+      ],
+    });
+
+    const disabledResp = await handleDaemonRequest(companion, {
+      command: "handoff",
+      subjectId: sourceId,
+      prompt: "Should not reroute",
+      instanceId: "claude:personal",
+      providerId: "claudeAgent",
+      model: "claude-opus-4-6",
+      thinking: "high",
+    });
+    expect(disabledResp.ok).toBe(false);
+    expect(disabledResp.error).toMatch(/disabled/i);
+    expect(captured).toHaveLength(1);
+    expect(companion.getSettings().defaultProviderInstanceId).toBe("codex:default");
+  });
+
+  it("real engine handoff validates thinking levels before forking and delivers explicit model + thinking without altering default", async () => {
+    const homeDir = await makeTempDir("tomigarchy-handoff-150-home-");
+    const workDir = await makeTempDir("tomigarchy-handoff-150-work-");
+    await NodeFS.mkdir(NodePath.join(homeDir, ".config/tomigarchy"), { recursive: true });
+    await NodeFS.writeFile(NodePath.join(workDir, "README.md"), "# handoff 150 test\n", "utf8");
+    const scenarioPath = NodePath.join(homeDir, "fake-codex-scenario.json");
+    await NodeFS.writeFile(
+      scenarioPath,
+      JSON.stringify({
+        account: { type: "chatgpt", email: "handoff150@example.com", planType: "plus" },
+      }),
+    );
+
+    await NodeFS.writeFile(
+      NodePath.join(homeDir, ".config/tomigarchy/settings.json"),
+      JSON.stringify({
+        providerInstances: {
+          "codex-a": {
+            driver: "codex",
+            displayName: "Codex A",
+            enabled: true,
+            environment: [
+              { name: "TOMIGARCHY_FAKE_CODEX_SCENARIO", value: scenarioPath, sensitive: false },
+            ],
+            config: { binaryPath: FAKE_CODEX_BIN },
+          },
+          "codex-b": {
+            driver: "codex",
+            displayName: "Codex B",
+            enabled: true,
+            environment: [
+              { name: "TOMIGARCHY_FAKE_CODEX_SCENARIO", value: scenarioPath, sensitive: false },
+            ],
+            config: { binaryPath: FAKE_CODEX_BIN },
+          },
+          "codex-default": {
+            driver: "codex",
+            displayName: "Codex Default",
+            enabled: true,
+            environment: [
+              { name: "TOMIGARCHY_FAKE_CODEX_SCENARIO", value: scenarioPath, sensitive: false },
+            ],
+            config: { binaryPath: FAKE_CODEX_BIN },
+          },
+        },
+      }),
+    );
+
+    const runtime = await startCompanionRuntime({
+      engine: {
+        mode: "managed-headless",
+        homeDir,
+        cwd: workDir,
+      },
+    });
+    activeDisposers.push(() => runtime.dispose());
+
+    const readySnap = await waitForSnapshot(
+      runtime,
+      (s) =>
+        s.engine.connected &&
+        Boolean(s.engine.providers?.some((p) => p.instanceId === "codex-a" && p.status === "ready")) &&
+        Boolean(s.engine.providers?.some((p) => p.instanceId === "codex-b" && p.status === "ready" && (p.models?.length ?? 0) > 0)) &&
+        Boolean(s.engine.providers?.some((p) => p.instanceId === "codex-default" && p.status === "ready")),
+      30_000,
+    );
+
+    // Verify snapshot exposes models and thinkingLevels for codex-b
+    const codexB = readySnap.engine.providers?.find((p) => p.instanceId === "codex-b");
+    expect(codexB?.models?.length).toBeGreaterThan(0);
+    const modelWithThinking = codexB?.models?.find((m) => (m.thinkingLevels?.length ?? 0) > 0);
+    expect(modelWithThinking).toBeDefined();
+    const chosenModel = modelWithThinking!.slug;
+    const chosenThinking = modelWithThinking!.thinkingLevels![modelWithThinking!.thinkingLevels!.length - 1]!.id;
+
+    // Pin global default to "codex-default" so we can verify choosing codex-b does not change it
+    const setDef = await handleDaemonRequest(runtime.companion, {
+      command: "setDefaultProviderInstance",
+      providerInstanceId: "codex-default",
+    });
+    expect(setDef.ok).toBe(true);
+
+    // Start a session on codex-a
+    const startResp = await handleDaemonRequest(runtime.companion, {
+      command: "start",
+      cwd: workDir,
+      providerId: "codex",
+      providerInstanceId: "codex-a",
+      prompt: "Seed context for #150",
+    });
+    expect(startResp.ok).toBe(true);
+    const sourceKey = (startResp.result as { subjectKey: SubjectKey }).subjectKey;
+    const sourceSubjectId = formatSubjectKey(sourceKey);
+
+    await waitForSnapshot(runtime, (s) => {
+      const subj = s.subjects.find((item) => item.id === sourceSubjectId);
+      return Boolean(subj && subj.execution === "idle" && subj.unreadOutcome?.result === "completed");
+    });
+
+    // Disable codex-a
+    const disableA = await handleDaemonRequest(runtime.companion, {
+      command: "mutateProviderInstance",
+      operation: "upsert",
+      providerId: "codex",
+      instanceId: "codex-a",
+      displayName: "Codex A",
+      enabled: false,
+    });
+    expect(disableA.ok).toBe(true);
+    await waitForSnapshot(runtime, (s) =>
+      Boolean(s.engine.providers?.some((p) => p.instanceId === "codex-a" && p.status === "disabled")),
+    );
+
+    const beforeCount = runtime.companion.getSnapshot().subjects.length;
+
+    // Unsupported thinking level must be rejected BEFORE forking
+    const badThinkingResp = await handleDaemonRequest(runtime.companion, {
+      command: "handoff",
+      subjectId: sourceSubjectId,
+      prompt: "Should not fork with invalid thinking",
+      instanceId: "codex-b",
+      providerId: "codex",
+      model: chosenModel,
+      thinking: "unsupported-level-999",
+    });
+    expect(badThinkingResp.ok).toBe(false);
+    expect(badThinkingResp.error).toMatch(/unsupported thinking level/i);
+    expect(runtime.companion.getSnapshot().subjects.length).toBe(beforeCount);
+
+    // Valid explicit non-default account + model + supported thinking level succeeds
+    const okResp = await handleDaemonRequest(runtime.companion, {
+      command: "handoff",
+      subjectId: sourceSubjectId,
+      prompt: "Continue with explicit thinking",
+      instanceId: "codex-b",
+      providerId: "codex",
+      model: chosenModel,
+      thinking: chosenThinking,
+    });
+    expect(okResp.ok).toBe(true);
+    const okResult = okResp.result as { subjectId: string; subjectKey: SubjectKey };
+    expect(okResult.subjectKey.providerInstanceId).toBe("codex-b");
+
+    const afterSnap = await waitForSnapshot(runtime, (s) => {
+      const copy = s.subjects.find((item) => item.id === okResult.subjectId);
+      return Boolean(copy && copy.execution === "idle" && copy.unreadOutcome?.result === "completed");
+    });
+    const copySubject = afterSnap.subjects.find((item) => item.id === okResult.subjectId);
+    expect(copySubject?.model).toBe(chosenModel);
+    expect(afterSnap.settings?.defaultProviderInstanceId).toBe("codex-default");
   }, 90_000);
 });

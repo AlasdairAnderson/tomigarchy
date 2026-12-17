@@ -18,7 +18,8 @@ FocusScope {
   property bool detached: false
   property string uiFont: Commons.Style.font.family
   readonly property bool newSessionInputFocused: newSessionView.primaryInputFocused
-  readonly property bool pickerOpen: newSessionView.pickerOpen
+  readonly property bool pickerOpen: newSessionView.pickerOpen || contextHandoffBar.pickerOpen
+  property var pendingHandoffBySubjectId: ({})
   function focusNewSessionInput() { return newSessionView.focusPrimaryInput() }
   readonly property string monoFont: Commons.Style.font && Commons.Style.font.mono ? Commons.Style.font.mono : "monospace"
   readonly property var snapshot: controller ? controller.snapshot : null
@@ -41,6 +42,25 @@ FocusScope {
 
   onEffectiveSelectedChatIdChanged: {
     root._focusedAttentionRequestId = ""
+    contextHandoffBar.pickerOpen = false
+  }
+
+  function setPendingHandoffTarget(subjectId, target) {
+    if (!subjectId) return
+    var next = Object.assign({}, root.pendingHandoffBySubjectId)
+    if (target && target.instanceId) {
+      next[subjectId] = target
+    } else {
+      delete next[subjectId]
+    }
+    root.pendingHandoffBySubjectId = next
+  }
+
+  function clearPendingHandoffTarget(subjectId) {
+    if (!subjectId || !root.pendingHandoffBySubjectId[subjectId]) return
+    var next = Object.assign({}, root.pendingHandoffBySubjectId)
+    delete next[subjectId]
+    root.pendingHandoffBySubjectId = next
   }
 
   onSelectedHistoryStateChanged: {
@@ -776,12 +796,17 @@ FocusScope {
 
   function submitPrompt(subjectId, text, deliveryMode) {
     if (singleChatView.handoffActive) {
-      if (singleChatView.handoffBlocked || !singleChatView.handoffState || !singleChatView.handoffState.suggestedTarget) {
+      contextHandoffBar.pickerOpen = false
+      if (singleChatView.handoffBlocked || !singleChatView.activeHandoffTarget) {
         return
       }
-      var target = singleChatView.handoffState.suggestedTarget
+      var target = singleChatView.activeHandoffTarget
       if (controller && typeof controller.handoffSubject === "function") {
-        controller.handoffSubject(subjectId, text, target)
+        controller.handoffSubject(subjectId, text, target, function(ok) {
+          if (ok) {
+            root.clearPendingHandoffTarget(subjectId)
+          }
+        })
       }
       return
     }
@@ -877,6 +902,12 @@ FocusScope {
     var hasCtrl = (modifiers & Qt.ControlModifier) !== 0
     var hasShift = (modifiers & Qt.ShiftModifier) !== 0
 
+    // Escape closes an open handoff picker even while the composer input has focus
+    if (key === Qt.Key_Escape && contextHandoffBar.pickerOpen) {
+      contextHandoffBar.pickerOpen = false
+      return true
+    }
+
     // Card-scoped modifier shortcuts cycle active sessions or toggle Archive/Restore even while typing
     if (hasCtrl && hasShift && key === Qt.Key_A) {
       return root.toggleArchiveRestore()
@@ -952,7 +983,25 @@ FocusScope {
       root.providersList,
       singleChatView.defaultProviderInstanceId
     )
+    readonly property var customHandoffTarget: root.effectiveSelectedChatId && root.pendingHandoffBySubjectId[root.effectiveSelectedChatId]
+      ? root.pendingHandoffBySubjectId[root.effectiveSelectedChatId]
+      : null
+    readonly property var effectiveHandoffSelection: ProviderHelpers.resolveEffectiveHandoffTarget(
+      singleChatView.handoffState,
+      singleChatView.customHandoffTarget
+    )
+    readonly property var activeHandoffTarget: singleChatView.effectiveHandoffSelection
+      ? singleChatView.effectiveHandoffSelection.target
+      : null
+    readonly property bool handoffTargetInvalidated: Boolean(
+      singleChatView.effectiveHandoffSelection && singleChatView.effectiveHandoffSelection.isInvalidated === true
+    )
     readonly property bool handoffActive: Boolean(singleChatView.handoffState && singleChatView.handoffState.active === true)
+    onHandoffActiveChanged: {
+      if (!singleChatView.handoffActive && root.effectiveSelectedChatId !== "") {
+        root.clearPendingHandoffTarget(root.effectiveSelectedChatId)
+      }
+    }
     readonly property bool handoffBlocked: Boolean(singleChatView.handoffState && singleChatView.handoffState.blocked === true)
     readonly property bool composeViaResume: !hasPrompt && hasResume
     readonly property string composerActionKey: singleChatView.handoffActive
@@ -1524,6 +1573,16 @@ FocusScope {
       }
     }
 
+    // Click-outside dismiss scrim while the handoff picker popover is open
+    MouseArea {
+      id: handoffPickerDismissScrim
+      objectName: "handoffPickerDismissScrim"
+      visible: contextHandoffBar.pickerOpen
+      anchors.fill: parent
+      z: 15
+      onClicked: contextHandoffBar.pickerOpen = false
+    }
+
     // Composer Footer (draft preserved in-memory across navigation & surfaces; cleared only on ok: true)
     Column {
       id: composerArea
@@ -1531,14 +1590,23 @@ FocusScope {
       anchors.left: parent.left
       anchors.right: parent.right
       anchors.bottom: parent.bottom
+      z: 20
       spacing: Commons.Style.space(4)
 
       CompanionContextHandoffBar {
         id: contextHandoffBar
         width: parent.width
         handoffState: singleChatView.handoffState
+        selectedTarget: singleChatView.activeHandoffTarget
+        targetInvalidated: singleChatView.handoffTargetInvalidated
         uiFont: root.uiFont
         onOpenSettingsRequested: root.openSettingsRequested()
+        onTargetSelected: function(target) {
+          root.setPendingHandoffTarget(root.effectiveSelectedChatId, target)
+          if (root.controller && typeof root.controller.clearInlineError === "function" && root.effectiveSelectedChatId !== "") {
+            root.controller.clearInlineError(root.effectiveSelectedChatId, "handoff")
+          }
+        }
       }
 
       Rectangle {
@@ -1628,7 +1696,7 @@ FocusScope {
               text: singleChatView.handoffActive
                 ? (singleChatView.handoffBlocked
                     ? "Draft saved — enable a ready account to continue..."
-                    : "Message to continue on " + (singleChatView.handoffState && singleChatView.handoffState.suggestedTarget ? singleChatView.handoffState.suggestedTarget.modelLabel : "ready account") + "...")
+                    : "Message to continue on " + (singleChatView.activeHandoffTarget ? singleChatView.activeHandoffTarget.modelLabel : "ready account") + "...")
                 : (singleChatView.isRunning
                     ? "Steer (Enter) or Queue (Shift+Enter)..."
                     : (singleChatView.isHistoric ? "Reply to restore & continue..." : "Prompt..."))

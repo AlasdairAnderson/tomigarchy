@@ -266,12 +266,191 @@ function formatShortModelName(modelSlug, providerId) {
   return raw;
 }
 
+function isList(val) {
+  return !!val && typeof val === "object" && typeof val.length === "number";
+}
+
 function defaultModelForProvider(provider) {
   if (!provider || typeof provider !== "object") return "";
   if (typeof provider.defaultModel === "string" && provider.defaultModel.trim() !== "") {
     return provider.defaultModel.trim();
   }
+  if (isList(provider.models) && provider.models.length > 0) {
+    for (var i = 0; i < provider.models.length; i++) {
+      var m = provider.models[i];
+      if (m && m.isDefault === true && typeof m.slug === "string" && m.slug.trim() !== "") {
+        return m.slug.trim();
+      }
+    }
+    if (provider.models[0] && typeof provider.models[0].slug === "string" && provider.models[0].slug.trim() !== "") {
+      return provider.models[0].slug.trim();
+    }
+  }
   return "";
+}
+
+function normalizeThinkingLevels(rawLevels) {
+  if (!isList(rawLevels) || rawLevels.length === 0) return [];
+  var out = [];
+  for (var i = 0; i < rawLevels.length; i++) {
+    var lvl = rawLevels[i];
+    if (!lvl || typeof lvl !== "object") continue;
+    var id = typeof lvl.id === "string" ? lvl.id.trim() : "";
+    if (!id) continue;
+    var label = typeof lvl.label === "string" && lvl.label.trim() !== ""
+      ? lvl.label.trim()
+      : capitalizeWord(id);
+    out.push({
+      id: id,
+      label: label,
+      isDefault: lvl.isDefault === true
+    });
+  }
+  return out;
+}
+
+function modelsForProvider(provider) {
+  if (!provider || typeof provider !== "object") return [];
+  var providerId = String(provider.providerId || "");
+  var rawModels = isList(provider.models) ? provider.models : [];
+  var out = [];
+  for (var i = 0; i < rawModels.length; i++) {
+    var m = rawModels[i];
+    if (!m || typeof m !== "object") continue;
+    var slug = typeof m.slug === "string" ? m.slug.trim() : "";
+    if (!slug) continue;
+    var levels = normalizeThinkingLevels(m.thinkingLevels);
+    var defaultThinking = "";
+    if (typeof m.defaultThinking === "string" && m.defaultThinking.trim() !== "") {
+      for (var t = 0; t < levels.length; t++) {
+        if (levels[t].id === m.defaultThinking.trim()) {
+          defaultThinking = levels[t].id;
+          break;
+        }
+      }
+    }
+    if (!defaultThinking) {
+      for (var d = 0; d < levels.length; d++) {
+        if (levels[d].isDefault === true) {
+          defaultThinking = levels[d].id;
+          break;
+        }
+      }
+    }
+    var shortLabel = typeof m.shortName === "string" && m.shortName.trim() !== ""
+      ? m.shortName.trim()
+      : formatShortModelName(slug, providerId);
+    out.push({
+      slug: slug,
+      label: shortLabel,
+      name: typeof m.name === "string" && m.name.trim() !== "" ? m.name.trim() : shortLabel,
+      isDefault: m.isDefault === true,
+      thinkingLevels: levels,
+      defaultThinking: defaultThinking
+    });
+  }
+  if (out.length === 0) {
+    var fallbackSlug = defaultModelForProvider(provider);
+    if (fallbackSlug !== "") {
+      out.push({
+        slug: fallbackSlug,
+        label: formatShortModelName(fallbackSlug, providerId),
+        name: formatShortModelName(fallbackSlug, providerId),
+        isDefault: true,
+        thinkingLevels: [],
+        defaultThinking: ""
+      });
+    }
+  }
+  return out;
+}
+
+function findModelEntry(provider, modelSlug) {
+  var models = modelsForProvider(provider);
+  var target = String(modelSlug || "").trim();
+  if (target !== "") {
+    for (var i = 0; i < models.length; i++) {
+      if (models[i].slug === target) return models[i];
+    }
+  }
+  return null;
+}
+
+function formatThinkingLabel(levelId, thinkingLevels) {
+  var clean = String(levelId || "").trim();
+  if (!clean) return "";
+  if (isList(thinkingLevels)) {
+    for (var i = 0; i < thinkingLevels.length; i++) {
+      if (thinkingLevels[i] && thinkingLevels[i].id === clean) {
+        return thinkingLevels[i].label || capitalizeWord(clean);
+      }
+    }
+  }
+  return capitalizeWord(clean);
+}
+
+function formatDestinationModelLabel(modelEntry, fallbackModelSlug, providerId, thinkingId) {
+  var base = modelEntry && modelEntry.label
+    ? String(modelEntry.label)
+    : formatShortModelName(fallbackModelSlug, providerId);
+  var levels = modelEntry && isList(modelEntry.thinkingLevels) ? modelEntry.thinkingLevels : [];
+  var cleanThinking = String(thinkingId || "").trim();
+  if (cleanThinking !== "") {
+    return base + " · " + formatThinkingLabel(cleanThinking, levels);
+  }
+  return base;
+}
+
+function buildHandoffTarget(provider, requestedModel, requestedThinking) {
+  if (!provider || typeof provider !== "object") return null;
+  var providerId = String(provider.providerId || "");
+  var models = modelsForProvider(provider);
+  var chosenModelEntry = null;
+  var reqModel = typeof requestedModel === "string" ? requestedModel.trim() : "";
+  if (reqModel !== "") {
+    for (var i = 0; i < models.length; i++) {
+      if (models[i].slug === reqModel) {
+        chosenModelEntry = models[i];
+        break;
+      }
+    }
+  }
+  if (!chosenModelEntry && models.length > 0) {
+    var defSlug = defaultModelForProvider(provider);
+    for (var j = 0; j < models.length; j++) {
+      if (models[j].slug === defSlug) {
+        chosenModelEntry = models[j];
+        break;
+      }
+    }
+    if (!chosenModelEntry) chosenModelEntry = models[0];
+  }
+
+  var resolvedModel = chosenModelEntry ? chosenModelEntry.slug : (reqModel || defaultModelForProvider(provider));
+  var levels = chosenModelEntry ? chosenModelEntry.thinkingLevels : [];
+  var resolvedThinking = "";
+  var reqThinking = typeof requestedThinking === "string" ? requestedThinking.trim() : "";
+  if (reqThinking !== "" && levels.length > 0) {
+    for (var k = 0; k < levels.length; k++) {
+      if (levels[k].id === reqThinking) {
+        resolvedThinking = levels[k].id;
+        break;
+      }
+    }
+  }
+  if (resolvedThinking === "" && chosenModelEntry && chosenModelEntry.defaultThinking) {
+    resolvedThinking = chosenModelEntry.defaultThinking;
+  }
+
+  return {
+    instanceId: String(provider.instanceId || ""),
+    providerId: providerId,
+    label: formatProviderDisplayLabel(provider),
+    model: resolvedModel,
+    thinking: resolvedThinking,
+    thinkingLabel: formatThinkingLabel(resolvedThinking, levels),
+    modelLabel: formatDestinationModelLabel(chosenModelEntry, resolvedModel, providerId, resolvedThinking)
+  };
 }
 
 function resolveHandoffState(subject, providers, defaultProviderInstanceId) {
@@ -282,6 +461,7 @@ function resolveHandoffState(subject, providers, defaultProviderInstanceId) {
     rateLimitResetAt: "",
     sourceProviderId: "",
     sourceModelLabel: "",
+    eligibleProviders: [],
     suggestedTarget: null,
     blocked: false,
     blockedReason: "",
@@ -330,36 +510,18 @@ function resolveHandoffState(subject, providers, defaultProviderInstanceId) {
   var sourceModelLabel = formatShortModelName(sourceModel, sourceProviderId);
   var defaultId = typeof defaultProviderInstanceId === "string" ? defaultProviderInstanceId.trim() : "";
 
-  var chosen = null;
-  if (defaultId !== "") {
-    for (var d = 0; d < readyCandidates.length; d++) {
-      if (readyCandidates[d].instanceId === defaultId) {
-        chosen = readyCandidates[d];
-        break;
-      }
-    }
-  }
-  if (!chosen && readyCandidates.length > 0) {
-    readyCandidates.sort(function(a, b) {
-      var aSame = a.providerId === sourceProviderId ? 0 : 1;
-      var bSame = b.providerId === sourceProviderId ? 0 : 1;
-      if (aSame !== bSame) return aSame - bSame;
-      return formatProviderDisplayLabel(a).localeCompare(formatProviderDisplayLabel(b));
-    });
-    chosen = readyCandidates[0];
-  }
+  readyCandidates.sort(function(a, b) {
+    var aDef = defaultId !== "" && a.instanceId === defaultId ? 0 : 1;
+    var bDef = defaultId !== "" && b.instanceId === defaultId ? 0 : 1;
+    if (aDef !== bDef) return aDef - bDef;
+    var aSame = a.providerId === sourceProviderId ? 0 : 1;
+    var bSame = b.providerId === sourceProviderId ? 0 : 1;
+    if (aSame !== bSame) return aSame - bSame;
+    return formatProviderDisplayLabel(a).localeCompare(formatProviderDisplayLabel(b));
+  });
 
-  var suggestedTarget = null;
-  if (chosen) {
-    var destModel = defaultModelForProvider(chosen);
-    suggestedTarget = {
-      instanceId: String(chosen.instanceId || ""),
-      providerId: String(chosen.providerId || ""),
-      label: formatProviderDisplayLabel(chosen),
-      model: destModel,
-      modelLabel: formatShortModelName(destModel, chosen.providerId)
-    };
-  }
+  var chosen = readyCandidates.length > 0 ? readyCandidates[0] : null;
+  var suggestedTarget = chosen ? buildHandoffTarget(chosen) : null;
 
   var blocked = suggestedTarget === null;
   var blockedReason = "";
@@ -382,9 +544,70 @@ function resolveHandoffState(subject, providers, defaultProviderInstanceId) {
       : "",
     sourceProviderId: sourceProviderId,
     sourceModelLabel: sourceModelLabel,
+    eligibleProviders: readyCandidates,
     suggestedTarget: suggestedTarget,
     blocked: blocked,
     blockedReason: blockedReason,
     offerOpenSettings: blocked
+  };
+}
+
+function resolveEffectiveHandoffTarget(handoffState, customTarget) {
+  if (!handoffState || handoffState.active !== true) {
+    return { target: null, isInvalidated: false };
+  }
+  if (!customTarget || !customTarget.instanceId) {
+    return {
+      target: handoffState.suggestedTarget || null,
+      isInvalidated: false
+    };
+  }
+
+  var targetId = String(customTarget.instanceId || "").trim();
+  var eligible = isList(handoffState.eligibleProviders) ? handoffState.eligibleProviders : [];
+  var liveEligible = null;
+  for (var i = 0; i < eligible.length; i++) {
+    if (eligible[i] && eligible[i].instanceId === targetId) {
+      liveEligible = eligible[i];
+      break;
+    }
+  }
+
+  if (!liveEligible) {
+    return { target: customTarget, isInvalidated: true };
+  }
+
+  var reqModel = String(customTarget.model || "").trim();
+  var reqThinking = String(customTarget.thinking || "").trim();
+  var rawModels = isList(liveEligible.models) ? liveEligible.models : [];
+  var modelEntry = findModelEntry(liveEligible, reqModel);
+  if (rawModels.length > 0 && reqModel !== "" && !modelEntry) {
+    return { target: customTarget, isInvalidated: true };
+  }
+  if (reqThinking !== "" && modelEntry) {
+    var supported = false;
+    for (var t = 0; t < modelEntry.thinkingLevels.length; t++) {
+      if (modelEntry.thinkingLevels[t].id === reqThinking) {
+        supported = true;
+        break;
+      }
+    }
+    if (!supported) {
+      return { target: customTarget, isInvalidated: true };
+    }
+  }
+
+  var effectiveModel = reqModel || defaultModelForProvider(liveEligible);
+  return {
+    target: {
+      instanceId: String(liveEligible.instanceId || ""),
+      providerId: String(liveEligible.providerId || ""),
+      label: formatProviderDisplayLabel(liveEligible),
+      model: effectiveModel,
+      thinking: reqThinking,
+      thinkingLabel: formatThinkingLabel(reqThinking, modelEntry ? modelEntry.thinkingLevels : []),
+      modelLabel: formatDestinationModelLabel(modelEntry, effectiveModel, liveEligible.providerId, reqThinking)
+    },
+    isInvalidated: false
   };
 }

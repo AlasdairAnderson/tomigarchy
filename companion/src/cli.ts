@@ -863,11 +863,12 @@ export async function runCli(args: string[]): Promise<void> {
 
     case "handoff": {
       const handoffUsage =
-        "Usage: tomigarchy [companion] handoff <subjectId> <prompt> --instance=ID [--provider=ID] [--model=SLUG]";
+        "Usage: tomigarchy [companion] handoff <subjectId> <prompt> --instance=ID [--provider=ID] [--model=SLUG] [--thinking=LEVEL]";
       const subjectId = requireCliSubjectId(args[1], handoffUsage);
       let instanceId: string | undefined;
       let providerId: string | undefined;
       let model: string | undefined;
+      let thinking: string | undefined;
       const promptParts: string[] = [];
       for (let i = 2; i < args.length; i++) {
         const arg = args[i];
@@ -881,6 +882,9 @@ export async function runCli(args: string[]): Promise<void> {
         } else if (arg.startsWith("--model=")) {
           const val = arg.slice("--model=".length).trim();
           if (val) model = val;
+        } else if (arg.startsWith("--thinking=")) {
+          const val = arg.slice("--thinking=".length).trim();
+          if (val) thinking = val;
         } else {
           promptParts.push(arg);
         }
@@ -897,6 +901,7 @@ export async function runCli(args: string[]): Promise<void> {
         instanceId,
         ...(providerId !== undefined ? { providerId } : {}),
         ...(model !== undefined ? { model } : {}),
+        ...(thinking !== undefined ? { thinking } : {}),
       });
       break;
     }
@@ -1029,7 +1034,7 @@ Commands:
   answer <subjectId> <reqId> <turnId> <answer> [--question-id=ID] Answer a user question
   resume <subjectId> [message]            Resume an imported historical chat
   fork <subjectId> [--instance=ID] [--provider=ID] [--title=TEXT] Fork a chat to another account
-  handoff <subjectId> <prompt> --instance=ID [--provider=ID] [--model=SLUG] Continue an unavailable session on a ready account
+  handoff <subjectId> <prompt> --instance=ID [--provider=ID] [--model=SLUG] [--thinking=LEVEL] Continue an unavailable session on a ready account
   promote <subjectId> [--name=TEXT] [--destination=DIR] Turn a Scratch session into a project
   scratch-cleanup <get|set|run> [--retention=never|7|30|60|90] [--delete-non-empty=true|false] Configure or run archived Scratch folder cleanup
   workspace <subjectId>                   Resolve the verified workspace directory for a chat

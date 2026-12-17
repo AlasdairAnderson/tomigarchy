@@ -2101,12 +2101,16 @@ export async function startCompanionRuntime(
       const targetInstanceId = resolved.resolvedInstanceId;
 
       const requestedModel = input.model?.trim();
+      const requestedThinking = input.thinking?.trim();
       providerAdmin.assertModelAvailable(targetInstanceId, requestedModel);
 
       const launchModel = await providerAdmin.resolveLaunchModel(
         targetProviderId,
         targetInstanceId,
-        requestedModel ? { model: requestedModel } : {},
+        {
+          ...(requestedModel ? { model: requestedModel } : {}),
+          ...(requestedThinking ? { thinking: requestedThinking } : {}),
+        },
       );
       const switchSelection = {
         instanceId: resolved.instanceId,

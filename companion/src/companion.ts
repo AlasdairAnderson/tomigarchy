@@ -2251,6 +2251,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           subjectId,
           providerInstanceId: targetId,
           ...(command.model ? { model: command.model } : {}),
+          ...(command.thinking ? { thinking: command.thinking } : {}),
         });
         const { type: _handoffType, ...handoffInput } = command;
         const forkedKey = await handoffHandler({

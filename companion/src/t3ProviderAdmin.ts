@@ -6,7 +6,7 @@ import {
   ProviderInstanceEnvironmentVariableName,
   ProviderInstanceId,
 } from "@t3tools/contracts";
-import { isReasoningSelect } from "@t3tools/client-runtime/model-traits";
+import { isReasoningSelect, selectableProviderOptionChoices } from "@t3tools/client-runtime/model-traits";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 
 import { launchDesktopBrowser } from "./launchers.ts";
@@ -15,9 +15,11 @@ import { inferProviderId, isProviderEnabled, resolveProviderAdminTarget, support
 import {
   type CompanionAuthMethod,
   CompanionCommandError,
+  type CompanionProviderModelStatus,
   type CompanionProviderSetupMode,
   type CompanionProviderStatus,
   type CompanionProviderStatusKind,
+  type CompanionProviderThinkingLevel,
   type LaunchSelection,
   type MutateProviderInstanceInput,
   type ProviderAdminCommandHandlers,
@@ -220,6 +222,82 @@ export function extractProviderAuthUrl(authState: unknown): string | undefined {
   return raw?.trim() || undefined;
 }
 
+function extractProviderModelStatuses(
+  reportedModels: ReadonlyArray<any>,
+): ReadonlyArray<CompanionProviderModelStatus> {
+  const out: CompanionProviderModelStatus[] = [];
+  for (const m of reportedModels) {
+    if (!m || typeof m.slug !== "string") continue;
+    const slug = m.slug.trim();
+    if (slug.length === 0) continue;
+
+    const name = typeof m.name === "string" && m.name.trim().length > 0
+      ? sanitizeDisplayLabel(m.name.trim())
+      : undefined;
+    const shortName = typeof m.shortName === "string" && m.shortName.trim().length > 0
+      ? sanitizeDisplayLabel(m.shortName.trim())
+      : undefined;
+
+    let thinkingLevels: CompanionProviderThinkingLevel[] | undefined;
+    let defaultThinking: string | undefined;
+
+    const descriptors = Array.isArray(m.capabilities?.optionDescriptors)
+      ? m.capabilities.optionDescriptors
+      : undefined;
+    const control = descriptors?.find(isReasoningSelect);
+    if (control) {
+      const selectable = selectableProviderOptionChoices(control);
+      if (selectable.length > 0) {
+        thinkingLevels = selectable.map((choice) => ({
+          id: String(choice.id),
+          label: typeof choice.label === "string" && choice.label.trim().length > 0
+            ? choice.label.trim()
+            : String(choice.id),
+          ...(choice.isDefault === true ? { isDefault: true } : {}),
+        }));
+        const explicitDefault = selectable.find((choice) => choice.isDefault === true)?.id;
+        if (explicitDefault) {
+          defaultThinking = String(explicitDefault);
+        } else if (
+          typeof control.currentValue === "string" &&
+          selectable.some((choice) => choice.id === control.currentValue)
+        ) {
+          defaultThinking = control.currentValue;
+        }
+      }
+    } else if (Array.isArray(m.thinkingLevels) && m.thinkingLevels.length > 0) {
+      const normalized: CompanionProviderThinkingLevel[] = [];
+      for (const lvl of m.thinkingLevels) {
+        if (!lvl || typeof lvl.id !== "string" || lvl.id.trim().length === 0) continue;
+        const id = lvl.id.trim();
+        normalized.push({
+          id,
+          label: typeof lvl.label === "string" && lvl.label.trim().length > 0 ? lvl.label.trim() : id,
+          ...(lvl.isDefault === true ? { isDefault: true } : {}),
+        });
+      }
+      if (normalized.length > 0) {
+        thinkingLevels = normalized;
+        if (typeof m.defaultThinking === "string" && normalized.some((l) => l.id === m.defaultThinking)) {
+          defaultThinking = m.defaultThinking;
+        } else {
+          defaultThinking = normalized.find((l) => l.isDefault === true)?.id;
+        }
+      }
+    }
+
+    out.push({
+      slug,
+      ...(name ? { name } : {}),
+      ...(shortName ? { shortName } : {}),
+      ...(m.isDefault === true ? { isDefault: true } : {}),
+      ...(thinkingLevels ? { thinkingLevels } : {}),
+      ...(defaultThinking ? { defaultThinking } : {}),
+    });
+  }
+  return out;
+}
+
 export function mapServerProviderToCompanionStatus(
   provider: any,
   settingsInstance?: any,
@@ -313,6 +391,7 @@ export function mapServerProviderToCompanionStatus(
   const installed = typeof provider.installed === "boolean" ? provider.installed : undefined;
 
   const reportedModels: ReadonlyArray<any> = Array.isArray(provider.models) ? provider.models : [];
+  const projectedModels = extractProviderModelStatuses(reportedModels);
   const reportedDefaultModel =
     typeof provider.defaultModel === "string" && provider.defaultModel.trim().length > 0
       ? provider.defaultModel.trim()
@@ -331,6 +410,7 @@ export function mapServerProviderToCompanionStatus(
     ...(accountLabel !== undefined ? { accountLabel } : {}),
     ...(enabled && provider.message ? { message: String(provider.message) } : {}),
     ...(reportedDefaultModel ? { defaultModel: reportedDefaultModel } : {}),
+    ...(projectedModels.length > 0 ? { models: projectedModels } : {}),
     ...(provider.auth?.subscriptionSharing !== undefined
       ? { subscriptionSharing: provider.auth.subscriptionSharing }
       : provider.subscriptionSharing !== undefined
@@ -473,9 +553,12 @@ export function createT3ProviderAdmin(options: {
         for (const m of provider.models) {
           if (typeof m?.slug === "string" && m.slug.trim().length > 0) {
             const control = m.capabilities?.optionDescriptors?.find(isReasoningSelect);
+            const selectableLevels = control
+              ? selectableProviderOptionChoices(control).map((choice) => choice.id)
+              : [];
             models.push({
-              ...(control
-                ? { thinking: { id: control.id, levels: control.options.map((choice) => choice.id) } }
+              ...(control && selectableLevels.length > 0
+                ? { thinking: { id: control.id, levels: selectableLevels } }
                 : {}),
               slug: m.slug.trim(),
               ...(m.isDefault === true ? { isDefault: true } : {}),
