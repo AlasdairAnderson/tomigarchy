@@ -129,6 +129,21 @@ export type CompanionProviderStatusKind =
   | "error";
 export type CompanionAuthMethod = "cli" | "oauth" | "api_key" | "chatgpt";
 
+export interface CompanionProviderThinkingLevel {
+  readonly id: string;
+  readonly label: string;
+  readonly isDefault?: boolean;
+}
+
+export interface CompanionProviderModelStatus {
+  readonly slug: string;
+  readonly name?: string;
+  readonly shortName?: string;
+  readonly isDefault?: boolean;
+  readonly thinkingLevels?: ReadonlyArray<CompanionProviderThinkingLevel>;
+  readonly defaultThinking?: string;
+}
+
 export interface CompanionProviderStatus {
   readonly instanceId: string;
   readonly providerId: string;
@@ -143,6 +158,7 @@ export interface CompanionProviderStatus {
   readonly message?: string;
   readonly rateLimitResetAt?: string;
   readonly defaultModel?: string;
+  readonly models?: ReadonlyArray<CompanionProviderModelStatus>;
   readonly subscriptionSharing?: boolean;
 }
 
@@ -339,6 +355,7 @@ export interface HandoffThreadInput {
   readonly providerInstanceId: string;
   readonly providerId?: string;
   readonly model?: string;
+  readonly thinking?: string;
 }
 
 export interface PromoteScratchInput {

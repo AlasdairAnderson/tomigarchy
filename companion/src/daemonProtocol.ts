@@ -314,12 +314,14 @@ function decodeHandoffRequest(req: Record<string, unknown>): HandoffThreadInput 
   }
   const providerId = readTrimmedString(req.providerId);
   const model = readTrimmedString(req.model);
+  const thinking = readTrimmedString(req.thinking);
   return {
     subjectKey,
     prompt,
     providerInstanceId,
     ...(providerId ? { providerId } : {}),
     ...(model ? { model } : {}),
+    ...(thinking ? { thinking } : {}),
   };
 }
 

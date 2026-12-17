@@ -862,6 +862,9 @@ QtObject {
     var cleanModel = targetObj.model !== undefined && targetObj.model !== null
       ? String(targetObj.model).trim()
       : ""
+    var cleanThinking = targetObj.thinking !== undefined && targetObj.thinking !== null
+      ? String(targetObj.thinking).trim()
+      : ""
     if (!subjectId || !cleanPrompt || !cleanInstance) {
       if (typeof onResult === "function") onResult(false, "Cannot continue without a message and ready account.", null)
       return
@@ -872,6 +875,9 @@ QtObject {
     }
     if (cleanModel !== "") {
       args.push("--model=" + cleanModel)
+    }
+    if (cleanThinking !== "") {
+      args.push("--thinking=" + cleanThinking)
     }
     store.dispatchAction({
       subjectId: subjectId,
@@ -892,10 +898,9 @@ QtObject {
           if (nextSubjectId !== "") {
             store.openChat(nextSubjectId)
           }
-          store.refreshSnapshotNow()
         } else {
           // Preserve original chat and draft on failure; refresh snapshot to reflect any stale target status.
-          store.refreshSnapshotNow()
+          store.snapshotReloadRequested()
         }
         if (typeof onResult === "function") {
           onResult(ok, errMsg, parsed)
