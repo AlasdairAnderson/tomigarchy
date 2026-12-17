@@ -378,19 +378,22 @@ ShellRoot {
       fail("Clicking Wait for reset did not dispatch expected dismiss-remediation command");
     }
 
-    // 3b. Verify drill-down Single-Chat Conversation View also renders provider badge + inline acceptForSession / remediation countdown
+    // 3b. Verify drill-down Single-Chat Conversation View renders provider badge + Context handoff countdown (avoiding duplicate remediation card)
     widget.selectSubject(claudeWorkId);
     var detailProviderBadge = findByObjectName(tray, "detailSessionSubtitle");
     if (!detailProviderBadge || !hasVisibleText(detailProviderBadge, "Claude (Work)")) {
       fail("Conversation detail view must display Claude (Work) provider badge");
     }
-    var inlineCountdown = findByObjectName(tray, "inlineAttentionRateLimitCountdown_req-rl-1");
-    if (!inlineCountdown || !inlineCountdown.visible || inlineCountdown.text.indexOf("Resets in ") === -1) {
-      fail("Conversation detail inline remediation card must display live rate-limit countdown");
+    var handoffReason = findByObjectName(tray, "handoffReasonText");
+    if (!handoffReason || !handoffReason.visible || handoffReason.text.indexOf("Resets in ") === -1) {
+      fail("Conversation detail Context handoff must display live rate-limit countdown");
     }
-    var inlineForkBtn = findByObjectName(tray, "inlineAttentionChoiceBtn_fork:claude:personal");
-    if (!inlineForkBtn || !inlineForkBtn.visible) {
-      fail("Conversation detail inline remediation card must render fork button");
+    var handoffRoute = findByObjectName(tray, "handoffRouteRow");
+    if (!handoffRoute || !handoffRoute.visible) {
+      fail("Conversation detail Context handoff must render destination route row");
+    }
+    if (findByObjectName(tray, "inlineAttentionCard_req-rl-1") !== null) {
+      fail("Conversation detail view must not render duplicate inline remediation card alongside Context handoff");
     }
     widget.clearSelectedSubject();
 

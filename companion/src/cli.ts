@@ -804,6 +804,46 @@ export async function runCli(args: string[]): Promise<void> {
       break;
     }
 
+    case "handoff": {
+      const handoffUsage =
+        "Usage: tomigarchy [companion] handoff <subjectId> <prompt> --instance=ID [--provider=ID] [--model=SLUG]";
+      const subjectId = requireCliSubjectId(args[1], handoffUsage);
+      let instanceId: string | undefined;
+      let providerId: string | undefined;
+      let model: string | undefined;
+      const promptParts: string[] = [];
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (!arg) continue;
+        if (arg.startsWith("--instance=") || arg.startsWith("--instance-id=")) {
+          const val = arg.slice(arg.indexOf("=") + 1).trim();
+          if (val) instanceId = val;
+        } else if (arg.startsWith("--provider=") || arg.startsWith("--provider-id=")) {
+          const val = arg.slice(arg.indexOf("=") + 1).trim();
+          if (val) providerId = val;
+        } else if (arg.startsWith("--model=")) {
+          const val = arg.slice("--model=".length).trim();
+          if (val) model = val;
+        } else {
+          promptParts.push(arg);
+        }
+      }
+      const prompt = promptParts.join(" ").trim();
+      if (!prompt || !instanceId) {
+        console.error(handoffUsage);
+        process.exit(1);
+      }
+      await executeSocketCommand(paths.socketPath, {
+        command: "handoff",
+        subjectId,
+        prompt,
+        instanceId,
+        ...(providerId !== undefined ? { providerId } : {}),
+        ...(model !== undefined ? { model } : {}),
+      });
+      break;
+    }
+
     case "promote": {
       const subjectId = requireCliSubjectId(
         args[1],
@@ -921,6 +961,7 @@ Commands:
   answer <subjectId> <reqId> <turnId> <answer> [--question-id=ID] Answer a user question
   resume <subjectId> [message]            Resume an imported historical chat
   fork <subjectId> [--instance=ID] [--provider=ID] [--title=TEXT] Fork a chat to another account
+  handoff <subjectId> <prompt> --instance=ID [--provider=ID] [--model=SLUG] Continue an unavailable session on a ready account
   promote <subjectId> [--name=TEXT] [--destination=DIR] Turn a Scratch session into a project
   workspace <subjectId>                   Resolve the verified workspace directory for a chat
   historical [--query=TEXT] [--limit=N]   Search recent historical chats by title or workspace

@@ -206,3 +206,185 @@ function formatRateLimitCountdown(resetAtIso, nowMs) {
   }
   return "Resets in " + seconds + "s";
 }
+
+function providerIconGlyph(providerId) {
+  var name = formatProviderName(providerId || "");
+  return name ? name.charAt(0).toUpperCase() : "•";
+}
+
+function providerIconSvgDataUri(providerId, tintColor) {
+  var name = formatProviderName(providerId || "");
+  var color = String(tintColor || "currentColor");
+  var viewBox = "0 0 24 24";
+  var body = "";
+
+  if (name === "Claude") {
+    // Claude starburst mark
+    body = '<path fill="' + color + '" d="M12 1.75c.55 0 1 .45 1 1v5.62l3.98-3.98a1 1 0 1 1 1.41 1.41L14.41 9.78l5.42-1.45a1 1 0 1 1 .52 1.93L14.93 11.7l5.42 1.45a1 1 0 1 1-.52 1.93l-5.42-1.45 3.98 3.98a1 1 0 1 1-1.41 1.41L13 15.04v5.62a1 1 0 1 1-2 0v-5.62l-3.98 3.98a1 1 0 1 1-1.41-1.41l3.98-3.98-5.42 1.45a1 1 0 1 1-.52-1.93L9.07 11.7 3.65 10.26a1 1 0 1 1 .52-1.93l5.42 1.45-3.98-3.98a1 1 0 1 1 1.41-1.41L11 8.37V2.75c0-.55.45-1 1-1Z"/>';
+  } else if (name === "Codex") {
+    // OpenAI / Codex hexagonal knot mark
+    body = '<path fill="' + color + '" d="M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.98 5.98 0 0 0-4 2.9 6.05 6.05 0 0 0 .74 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9A5.98 5.98 0 0 0 13.26 24a6.06 6.06 0 0 0 5.77-4.21 5.99 5.99 0 0 0 4-2.9 6.06 6.06 0 0 0-.75-7.07Zm-9.02 12.61a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.8.8 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.49 4.5Zm-9.66-4.13a4.47 4.47 0 0 1-.53-3.01l.14.09 4.78 2.76a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06l-4.84 2.79a4.5 4.5 0 0 1-6.14-1.65ZM2.34 7.9a4.49 4.49 0 0 1 2.37-1.97V11.6a.77.77 0 0 0 .39.68l5.81 3.35-2.02 1.17a.08.08 0 0 1-.07 0L3.99 14a4.5 4.5 0 0 1-1.65-6.1Zm16.6 3.86-5.83-3.39L15.12 7.2a.08.08 0 0 1 .07 0l4.83 2.79a4.49 4.49 0 0 1-.68 8.1v-5.68a.79.79 0 0 0-.4-.65Zm2.01-3.02-.14-.09-4.77-2.78a.78.78 0 0 0-.79 0L9.41 9.23V6.9a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.68 4.66ZM8.31 12.86 6.29 11.7a.08.08 0 0 1-.04-.06V6.07a4.5 4.5 0 0 1 7.38-3.45l-.14.08L8.7 5.46a.8.8 0 0 0-.39.68v6.72Zm1.1-2.36 2.6-1.5 2.6 1.5v3l-2.6 1.5-2.6-1.5v-3Z"/>';
+  } else if (name === "Antigravity") {
+    // 4-point Antigravity / Gemini sparkle mark
+    body = '<path fill="' + color + '" d="M12 1.5c.6 5.4 5.1 9.9 10.5 10.5-5.4.6-9.9 5.1-10.5 10.5-.6-5.4-5.1-9.9-10.5-10.5C6.9 11.4 11.4 6.9 12 1.5Z"/>';
+  } else if (name === "Cursor") {
+    viewBox = "0 0 466.73 532.09";
+    body = '<path fill="' + color + '" d="M457.43,125.94L244.42,2.96c-6.84-3.95-15.28-3.95-22.12,0L9.3,125.94c-5.75,3.32-9.3,9.46-9.3,16.11v247.99c0,6.65,3.55,12.79,9.3,16.11l213.01,122.98c6.84,3.95,15.28,3.95,22.12,0l213.01-122.98c5.75-3.32,9.3-9.46,9.3-16.11v-247.99c0-6.65-3.55-12.79-9.3-16.11h-.01ZM444.05,151.99l-205.63,356.16c-1.39,2.4-5.06,1.42-5.06-1.36v-233.21c0-4.66-2.49-8.97-6.53-11.31L24.87,145.67c-2.4-1.39-1.42-5.06,1.36-5.06h411.26c5.84,0,9.49,6.33,6.57,11.39h-.01Z"/>';
+  } else if (name === "Opencode") {
+    viewBox = "0 0 32 40";
+    body = '<path fill="' + color + '" d="M24 8H8V32H24V8ZM32 40H0V0H32V40Z"/>';
+  } else {
+    return "";
+  }
+
+  var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + viewBox + '">' + body + '</svg>';
+  return "data:image/svg+xml;utf8," + encodeURIComponent(svg);
+}
+
+function formatShortModelName(modelSlug, providerId) {
+  var raw = String(modelSlug || "").trim();
+  if (!raw) {
+    return formatProviderName(providerId || "Model") || "Model";
+  }
+  var slashIdx = raw.lastIndexOf("/");
+  if (slashIdx >= 0 && slashIdx < raw.length - 1) {
+    raw = raw.slice(slashIdx + 1);
+  }
+  // Strip YYYYMMDD date stamps (e.g. claude-sonnet-4-5-20250929 -> claude-sonnet-4-5)
+  raw = raw.replace(/-\d{8}(?=-|$)/g, "");
+  // Strip redundant provider prefix when the provider icon already denotes the provider
+  var provName = formatProviderName(providerId || "");
+  if (provName === "Claude" && /^claude[- ]/i.test(raw)) {
+    raw = raw.slice(7);
+    var m = raw.match(/^([a-z]+)-(\d+)-(\d+)(?:-(.+))?$/i);
+    if (m) {
+      raw = capitalizeWord(m[1]) + " " + m[2] + "." + m[3] + (m[4] ? (" " + m[4]) : "");
+    }
+  } else if (provName === "Codex" && /^gpt-/i.test(raw)) {
+    raw = "GPT-" + raw.slice(4);
+  }
+  return raw;
+}
+
+function defaultModelForProvider(provider) {
+  if (!provider || typeof provider !== "object") return "";
+  if (typeof provider.defaultModel === "string" && provider.defaultModel.trim() !== "") {
+    return provider.defaultModel.trim();
+  }
+  return "";
+}
+
+function resolveHandoffState(subject, providers, defaultProviderInstanceId) {
+  var empty = {
+    active: false,
+    reason: "",
+    reasonText: "",
+    rateLimitResetAt: "",
+    sourceProviderId: "",
+    sourceModelLabel: "",
+    suggestedTarget: null,
+    blocked: false,
+    blockedReason: "",
+    offerOpenSettings: false
+  };
+  if (!subject || !subject.key || !providers || typeof providers.length !== "number" || providers.length === 0) {
+    return empty;
+  }
+
+  var boundInstanceId = String(subject.key.providerInstanceId || "").trim();
+  if (!boundInstanceId) return empty;
+
+  var boundProvider = null;
+  var enabledCount = 0;
+  var readyCandidates = [];
+  for (var i = 0; i < providers.length; i++) {
+    var p = providers[i];
+    if (!p || typeof p !== "object") continue;
+    if (p.instanceId === boundInstanceId) {
+      boundProvider = p;
+    }
+    if (isEnabled(p)) {
+      enabledCount += 1;
+      if (
+        String(p.status || "").toLowerCase() === "ready" &&
+        p.instanceId !== boundInstanceId
+      ) {
+        readyCandidates.push(p);
+      }
+    }
+  }
+
+  if (!boundProvider) return empty;
+
+  var reason = "";
+  if (!isEnabled(boundProvider)) {
+    reason = "disabled";
+  } else if (String(boundProvider.status || "").toLowerCase() === "rate_limited") {
+    reason = "rate_limited";
+  } else {
+    return empty;
+  }
+
+  var sourceProviderId = String(subject.key.providerId || boundProvider.providerId || "").trim();
+  var sourceModel = subject.model ? String(subject.model).trim() : defaultModelForProvider(boundProvider);
+  var sourceModelLabel = formatShortModelName(sourceModel, sourceProviderId);
+  var defaultId = typeof defaultProviderInstanceId === "string" ? defaultProviderInstanceId.trim() : "";
+
+  var chosen = null;
+  if (defaultId !== "") {
+    for (var d = 0; d < readyCandidates.length; d++) {
+      if (readyCandidates[d].instanceId === defaultId) {
+        chosen = readyCandidates[d];
+        break;
+      }
+    }
+  }
+  if (!chosen && readyCandidates.length > 0) {
+    readyCandidates.sort(function(a, b) {
+      var aSame = a.providerId === sourceProviderId ? 0 : 1;
+      var bSame = b.providerId === sourceProviderId ? 0 : 1;
+      if (aSame !== bSame) return aSame - bSame;
+      return formatProviderDisplayLabel(a).localeCompare(formatProviderDisplayLabel(b));
+    });
+    chosen = readyCandidates[0];
+  }
+
+  var suggestedTarget = null;
+  if (chosen) {
+    var destModel = defaultModelForProvider(chosen);
+    suggestedTarget = {
+      instanceId: String(chosen.instanceId || ""),
+      providerId: String(chosen.providerId || ""),
+      label: formatProviderDisplayLabel(chosen),
+      model: destModel,
+      modelLabel: formatShortModelName(destModel, chosen.providerId)
+    };
+  }
+
+  var blocked = suggestedTarget === null;
+  var blockedReason = "";
+  if (blocked) {
+    if (enabledCount === 0) {
+      blockedReason = "No enabled accounts. Enable an account in Settings to continue.";
+    } else if (reason === "rate_limited") {
+      blockedReason = "No ready account available while waiting on this usage limit.";
+    } else {
+      blockedReason = "No ready account available. Check Settings to continue.";
+    }
+  }
+
+  return {
+    active: true,
+    reason: reason,
+    reasonText: reason === "disabled" ? "Account disabled" : "Usage limit reached",
+    rateLimitResetAt: reason === "rate_limited" && boundProvider.rateLimitResetAt
+      ? String(boundProvider.rateLimitResetAt)
+      : "",
+    sourceProviderId: sourceProviderId,
+    sourceModelLabel: sourceModelLabel,
+    suggestedTarget: suggestedTarget,
+    blocked: blocked,
+    blockedReason: blockedReason,
+    offerOpenSettings: blocked
+  };
+}

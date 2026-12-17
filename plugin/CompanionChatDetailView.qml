@@ -3,6 +3,7 @@ import QtQuick.Controls
 import qs.Ui
 import qs.Commons as Commons
 import "AvatarLoader.js" as Helpers
+import "ProviderHelpers.js" as ProviderHelpers
 
 FocusScope {
   id: root
@@ -29,6 +30,7 @@ FocusScope {
   readonly property string backButtonText: "← Back to Sessions"
   signal backRequested()
   signal closeRequested()
+  signal openSettingsRequested()
   signal promoteRequested(var subject)
   function triggerBack() { root.backRequested() }
   implicitHeight: Commons.Style.space(500)
@@ -676,6 +678,8 @@ FocusScope {
     for (var j = 0; j < root.selectedSubject.attention.length; j++) {
       var att = root.selectedSubject.attention[j]
       if (att && att.live === true && (!att.requestId || !renderedLiveIds[att.requestId])) {
+        // Avoid duplicate limit prompts when Context handoff is active for this chat
+        if (singleChatView.handoffActive && att.kind === "remediation") continue
         out.push(att)
       }
     }
@@ -771,6 +775,16 @@ FocusScope {
   }
 
   function submitPrompt(subjectId, text, deliveryMode) {
+    if (singleChatView.handoffActive) {
+      if (singleChatView.handoffBlocked || !singleChatView.handoffState || !singleChatView.handoffState.suggestedTarget) {
+        return
+      }
+      var target = singleChatView.handoffState.suggestedTarget
+      if (controller && typeof controller.handoffSubject === "function") {
+        controller.handoffSubject(subjectId, text, target)
+      }
+      return
+    }
     if (singleChatView.composeViaResume) {
       if (controller && typeof controller.resumeSubject === "function") {
         controller.resumeSubject(subjectId, text)
@@ -930,8 +944,20 @@ FocusScope {
     property bool isHistoric: Helpers.isHistoricSession(root.selectedSubject)
     property bool hasPrompt: Helpers.hasCapability(root.selectedSubject, "prompt")
     property bool canCompose: hasPrompt || hasResume
+    readonly property string defaultProviderInstanceId: root.snapshot && root.snapshot.settings && root.snapshot.settings.defaultProviderInstanceId
+      ? String(root.snapshot.settings.defaultProviderInstanceId)
+      : ""
+    readonly property var handoffState: ProviderHelpers.resolveHandoffState(
+      root.selectedSubject,
+      root.providersList,
+      singleChatView.defaultProviderInstanceId
+    )
+    readonly property bool handoffActive: Boolean(singleChatView.handoffState && singleChatView.handoffState.active === true)
+    readonly property bool handoffBlocked: Boolean(singleChatView.handoffState && singleChatView.handoffState.blocked === true)
     readonly property bool composeViaResume: !hasPrompt && hasResume
-    readonly property string composerActionKey: composeViaResume ? "resume" : "prompt"
+    readonly property string composerActionKey: singleChatView.handoffActive
+      ? "handoff"
+      : (composeViaResume ? "resume" : "prompt")
     property bool isRunning: Boolean(root.selectedSubject && root.selectedSubject.execution === "running")
     readonly property var stopPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "stop")
     readonly property var settlePending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "settle")
@@ -1476,6 +1502,14 @@ FocusScope {
       anchors.bottom: parent.bottom
       spacing: Commons.Style.space(4)
 
+      CompanionContextHandoffBar {
+        id: contextHandoffBar
+        width: parent.width
+        handoffState: singleChatView.handoffState
+        uiFont: root.uiFont
+        onOpenSettingsRequested: root.openSettingsRequested()
+      }
+
       Rectangle {
         id: composerInlineErrorBanner
         objectName: "composerInlineError"
@@ -1560,13 +1594,19 @@ FocusScope {
             }
 
             Text {
-              text: singleChatView.isRunning
-                ? "Steer (Enter) or Queue (Shift+Enter)..."
-                : (singleChatView.isHistoric ? "Reply to restore & continue..." : "Prompt...")
+              text: singleChatView.handoffActive
+                ? (singleChatView.handoffBlocked
+                    ? "Draft saved — enable a ready account to continue..."
+                    : "Message to continue on " + (singleChatView.handoffState && singleChatView.handoffState.suggestedTarget ? singleChatView.handoffState.suggestedTarget.modelLabel : "ready account") + "...")
+                : (singleChatView.isRunning
+                    ? "Steer (Enter) or Queue (Shift+Enter)..."
+                    : (singleChatView.isHistoric ? "Reply to restore & continue..." : "Prompt..."))
               color: Commons.Color.muted
               visible: !chatPromptInput.text && !chatPromptInput.activeFocus
               font.family: root.uiFont
               font.pixelSize: Commons.Style.font.caption
+              elide: Text.ElideRight
+              width: parent.width
               anchors.verticalCenter: parent.verticalCenter
             }
 
@@ -1583,24 +1623,25 @@ FocusScope {
 
             function submitMode(deliveryMode) {
               if (singleChatView.promptPending !== null) return
+              if (singleChatView.handoffActive && singleChatView.handoffBlocked) return
               var trimmed = chatPromptInput.text.trim()
               if (trimmed !== "" && root.effectiveSelectedChatId !== "") {
-                chatPromptInput.flashActionButton(deliveryMode || "")
-                root.submitPrompt(root.effectiveSelectedChatId, trimmed, deliveryMode)
+                chatPromptInput.flashActionButton(singleChatView.handoffActive ? "" : (deliveryMode || ""))
+                root.submitPrompt(root.effectiveSelectedChatId, trimmed, singleChatView.handoffActive ? undefined : deliveryMode)
                 // Draft is preserved until controller clears it on ok: true.
               }
             }
 
             Keys.onPressed: function(event) {
               if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                var mode = singleChatView.isRunning ? ((event.modifiers & Qt.ShiftModifier) ? "queue" : "steer") : undefined
+                var mode = (singleChatView.isRunning && !singleChatView.handoffActive) ? ((event.modifiers & Qt.ShiftModifier) ? "queue" : "steer") : undefined
                 chatPromptInput.submitMode(mode)
                 event.accepted = true
               }
             }
 
             onAccepted: {
-              chatPromptInput.submitMode(singleChatView.isRunning ? "steer" : undefined)
+              chatPromptInput.submitMode((singleChatView.isRunning && !singleChatView.handoffActive) ? "steer" : undefined)
             }
           }
         }
@@ -1611,13 +1652,13 @@ FocusScope {
 
           Repeater {
             id: composerButtonsRepeater
-            model: singleChatView.isRunning
+            model: (singleChatView.isRunning && !singleChatView.handoffActive)
               ? [
                   { label: "Steer ↵", mode: "steer", accent: true, busyLabel: "Steering..." },
                   { label: "Queue ⇧↵", mode: "queue", accent: false, busyLabel: "Queueing..." }
                 ]
               : [
-                  { label: "Send", mode: "", accent: true, busyLabel: "Sending..." }
+                  { label: "Send", mode: "", accent: true, busyLabel: singleChatView.handoffActive ? "Continuing..." : "Sending..." }
                 ]
 
             delegate: CompanionButton {
@@ -1638,7 +1679,8 @@ FocusScope {
               busyText: singleChatView.promptPending && singleChatView.promptPending.label
                 ? singleChatView.promptPending.label
                 : composerActionBtn.modelData.busyLabel
-              disabled: singleChatView.promptPending !== null && !composerActionBtn.isPendingThisMode
+              disabled: (singleChatView.promptPending !== null && !composerActionBtn.isPendingThisMode)
+                || (singleChatView.handoffActive && singleChatView.handoffBlocked)
               variant: "subtle"
               active: Boolean(composerActionBtn.modelData.accent)
               compact: true

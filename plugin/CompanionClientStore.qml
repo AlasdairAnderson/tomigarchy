@@ -850,6 +850,60 @@ QtObject {
     })
   }
 
+  function handoffSubject(subjectId, promptText, target, onResult) {
+    var cleanPrompt = promptText !== undefined && promptText !== null ? String(promptText).trim() : ""
+    var targetObj = target && typeof target === "object" ? target : ({})
+    var cleanInstance = targetObj.instanceId !== undefined && targetObj.instanceId !== null
+      ? String(targetObj.instanceId).trim()
+      : ""
+    var cleanProvider = targetObj.providerId !== undefined && targetObj.providerId !== null
+      ? String(targetObj.providerId).trim()
+      : ""
+    var cleanModel = targetObj.model !== undefined && targetObj.model !== null
+      ? String(targetObj.model).trim()
+      : ""
+    if (!subjectId || !cleanPrompt || !cleanInstance) {
+      if (typeof onResult === "function") onResult(false, "Cannot continue without a message and ready account.", null)
+      return
+    }
+    var args = ["handoff", String(subjectId), cleanPrompt, "--instance=" + cleanInstance]
+    if (cleanProvider !== "") {
+      args.push("--provider=" + cleanProvider)
+    }
+    if (cleanModel !== "") {
+      args.push("--model=" + cleanModel)
+    }
+    store.dispatchAction({
+      subjectId: subjectId,
+      actionKey: "handoff",
+      tag: "handoff",
+      args: args,
+      label: "Continuing...",
+      meta: { deliveryMode: "send" },
+      inlineErrorScope: "handoff",
+      fallbackError: "Could not continue session on selected account",
+      successToast: "Continued session",
+      onDone: function(ok, errMsg, parsed) {
+        if (ok) {
+          var nextSubjectId = parsed && parsed.result && parsed.result.subjectId
+            ? String(parsed.result.subjectId)
+            : ""
+          store.clearDraft(subjectId)
+          if (nextSubjectId !== "") {
+            store.openChat(nextSubjectId)
+          }
+          store.refreshSnapshotNow()
+        } else {
+          // Preserve original chat and draft on failure; refresh snapshot to reflect any stale target status.
+          store.refreshSnapshotNow()
+        }
+        if (typeof onResult === "function") {
+          onResult(ok, errMsg, parsed)
+        }
+      }
+    })
+  }
+
   function promoteSubject(subjectId, name, destinationDir, onResult) {
     if (!subjectId) {
       if (typeof onResult === "function") onResult(false, "Session unavailable.")

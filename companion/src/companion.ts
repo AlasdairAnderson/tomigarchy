@@ -2046,25 +2046,29 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         return { type: "resumed", subjectId };
       }
 
-      if (command.type === "fork") {
+      const assertCopyableSubject = (verb: string, objectLabel: string) => {
         if (!engineStatus.connected) {
           throw new CompanionCommandError(
             "engine_unavailable",
-            "Cannot fork thread while the Tomigarchy engine is disconnected.",
+            `Cannot ${verb} ${objectLabel} while the Tomigarchy engine is disconnected.`,
           );
         }
         if (subject.freshness === "stale") {
           throw new CompanionCommandError(
             "capability_unavailable",
-            "Cannot fork a stale subject until fresh state is restored.",
+            `Cannot ${verb} a stale subject until fresh state is restored.`,
           );
         }
         if (subject.coverage === "observed") {
           throw new CompanionCommandError(
             "ownership_rejected",
-            "Cannot fork an externally observed subject without lifecycle ownership.",
+            `Cannot ${verb} an externally observed subject without lifecycle ownership.`,
           );
         }
+      };
+
+      if (command.type === "fork") {
+        assertCopyableSubject("fork", "thread");
         const targetId = command.providerInstanceId?.trim() || command.providerId?.trim() || subject.key.providerInstanceId;
         rejectDisabledInstance(targetId);
         const forkHandler = handlersBySource.get(sourceId)?.fork;
@@ -2082,6 +2086,85 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         const forkedKey = await forkHandler(forkInput);
         const forkedSubjectId = formatSubjectKey(forkedKey);
         return { type: "forked", subjectId: forkedSubjectId, subjectKey: forkedKey };
+      }
+
+      if (command.type === "handoff") {
+        assertCopyableSubject("continue", "session");
+        const trimmedPrompt = command.prompt.trim();
+        if (!trimmedPrompt) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            "Cannot hand off an empty message.",
+          );
+        }
+        const targetId = command.providerInstanceId.trim();
+        if (!targetId) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            "A ready destination account is required for handoff.",
+          );
+        }
+        const reportedProviders = engineStatus.providers ?? [];
+        const targetProvider = reportedProviders.find((p) => p.instanceId === targetId);
+        if (!targetProvider) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            `Selected handoff account "${targetId}" is not available.`,
+          );
+        }
+        const targetLabel = sanitizeDisplayLabel(providerDisplayLabel(targetProvider), targetId);
+        if (!isProviderEnabled(targetProvider)) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            `Selected handoff account "${targetLabel}" is disabled.`,
+          );
+        }
+        if (targetProvider.status !== "ready") {
+          const statusReason =
+            targetProvider.status === "rate_limited"
+              ? "at its usage limit"
+              : targetProvider.status === "unauthenticated"
+                ? "signed out"
+                : targetProvider.status === "unconfigured"
+                  ? "not configured"
+                  : "unavailable";
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            `Selected handoff account "${targetLabel}" is ${statusReason}.`,
+          );
+        }
+        if (command.providerId && command.providerId.trim() !== "" && targetProvider.providerId !== command.providerId.trim()) {
+          throw new CompanionCommandError(
+            "identity_mismatch",
+            `Selected handoff account "${targetLabel}" uses provider "${targetProvider.providerId}", not "${command.providerId.trim()}".`,
+          );
+        }
+
+        const handoffHandler = handlersBySource.get(sourceId)?.handoff;
+        if (!handoffHandler) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            "Source adapter does not support handoff continuation.",
+          );
+        }
+        emitLog("info", "Routing handoff continuation to subject", {
+          subjectId,
+          providerInstanceId: targetId,
+          ...(command.model ? { model: command.model } : {}),
+        });
+        const { type: _handoffType, ...handoffInput } = command;
+        const forkedKey = await handoffHandler({
+          ...handoffInput,
+          prompt: trimmedPrompt,
+          providerInstanceId: targetId,
+        });
+        const forkedSubjectId = formatSubjectKey(forkedKey);
+        return {
+          type: "handed_off",
+          subjectId: forkedSubjectId,
+          subjectKey: forkedKey,
+          sourceSubjectId: subjectId,
+        };
       }
 
       if (command.type === "promote") {

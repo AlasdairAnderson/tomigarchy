@@ -1116,6 +1116,61 @@ export async function startCompanionRuntime(
     }
   };
 
+  const forkAndSwitchThread = async (input: {
+    readonly sourceThread: OrchestrationV2ThreadShell;
+    readonly title?: string;
+    readonly switchSelection?: {
+      readonly instanceId: ProviderInstanceId;
+      readonly model: string;
+      readonly options?: { id: string; value: string }[];
+    };
+  }): Promise<ThreadId> => {
+    const targetThreadId = ThreadId.make(NodeCrypto.randomUUID());
+    const forkTitle =
+      typeof input.title === "string" && input.title.trim().length > 0
+        ? sanitizeDisplayLabel(input.title, input.sourceThread.title)
+        : undefined;
+    try {
+      await Effect.runPromise(
+        rpcClient["orchestration.dispatchCommand"]({
+          type: "thread.fork",
+          createdBy: "user",
+          creationSource: "server",
+          commandId: CommandId.make(NodeCrypto.randomUUID()),
+          sourceThreadId: input.sourceThread.id,
+          targetThreadId,
+          sourcePoint: { type: "latest_stable" },
+          ...(forkTitle !== undefined ? { title: forkTitle } : {}),
+        }),
+      );
+    } catch (err: any) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        `Failed to fork session: ${redactSecrets(err?.message || String(err))}`,
+      );
+    }
+
+    if (input.switchSelection) {
+      try {
+        await Effect.runPromise(
+          rpcClient["orchestration.dispatchCommand"]({
+            type: "provider.switch",
+            commandId: CommandId.make(NodeCrypto.randomUUID()),
+            threadId: targetThreadId,
+            modelSelection: input.switchSelection,
+          }),
+        );
+      } catch (err: any) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Failed to switch copied session account: ${redactSecrets(err?.message || String(err))}`,
+        );
+      }
+    }
+
+    return targetThreadId;
+  };
+
   const unregisterHandlers = companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
     getScratchWorkspaceDir: () => rootKnown ? scratchWorkspaceDir : "",
     start: async (input) => {
@@ -1830,47 +1885,64 @@ export async function startCompanionRuntime(
         }
       }
 
-      const targetThreadId = ThreadId.make(NodeCrypto.randomUUID());
-      const forkTitle =
-        typeof input.title === "string" && input.title.trim().length > 0
-          ? sanitizeDisplayLabel(input.title, sourceThread.title)
-          : undefined;
+      const targetThreadId = await forkAndSwitchThread({
+        sourceThread,
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(switchSelection !== undefined ? { switchSelection } : {}),
+      });
+
+      return {
+        environmentId,
+        kind: "agent-thread",
+        providerId: targetProviderId,
+        providerInstanceId: targetInstanceId,
+        nativeId: String(targetThreadId),
+      };
+    },
+
+    handoff: async (input) => {
+      const sourceThread = requireManagedThread(input.subjectKey);
+      await checkThreadFolder(sourceThread);
+      const trimmedPrompt = input.prompt.trim();
+      const requestedInstance = input.providerInstanceId.trim();
+      const requestedProvider = input.providerId?.trim() || "";
+
+      // Validate target provider, instance, and model BEFORE dispatching thread.fork so stale targets never leave orphaned threads.
+      const resolved = providerAdmin.resolveValidatedProviderTarget({
+        providerId: requestedProvider || input.subjectKey.providerId,
+        instanceId: requestedInstance,
+        validateRequestedProvider: requestedProvider !== "",
+      });
+      const targetProviderId = resolved.effectiveProviderId;
+      const targetInstanceId = resolved.resolvedInstanceId;
+
+      const requestedModel = input.model?.trim();
+      providerAdmin.assertModelAvailable(targetInstanceId, requestedModel);
+
+      const launchModel = await providerAdmin.resolveLaunchModel(
+        targetProviderId,
+        targetInstanceId,
+        requestedModel ? { model: requestedModel } : {},
+      );
+      const switchSelection = {
+        instanceId: resolved.instanceId,
+        ...launchModel,
+      };
+
+      // Steps 1 & 2: Fork with history, then switch the copy to the validated destination account and model
+      const targetThreadId = await forkAndSwitchThread({
+        sourceThread,
+        switchSelection,
+      });
+
+      // Step 3: Send once to the switched copy (no retries, no silent rerouting)
       try {
-        await Effect.runPromise(
-          rpcClient["orchestration.dispatchCommand"]({
-            type: "thread.fork",
-            createdBy: "user",
-            creationSource: "server",
-            commandId: CommandId.make(NodeCrypto.randomUUID()),
-            sourceThreadId: sourceThread.id,
-            targetThreadId,
-            sourcePoint: { type: "latest_stable" },
-            ...(forkTitle !== undefined ? { title: forkTitle } : {}),
-          }),
-        );
+        await dispatchMessage(targetThreadId, trimmedPrompt, { type: "start_immediately" });
       } catch (err: any) {
         throw new CompanionCommandError(
           "capability_unavailable",
-          `Failed to fork thread: ${redactSecrets(err?.message || String(err))}`,
+          `Failed to send message to copied session: ${redactSecrets(err?.message || String(err))}`,
         );
-      }
-
-      if (switchSelection) {
-        try {
-          await Effect.runPromise(
-            rpcClient["orchestration.dispatchCommand"]({
-              type: "provider.switch",
-              commandId: CommandId.make(NodeCrypto.randomUUID()),
-              threadId: targetThreadId,
-              modelSelection: switchSelection,
-            }),
-          );
-        } catch (err: any) {
-          throw new CompanionCommandError(
-            "capability_unavailable",
-            `Failed to switch forked thread account: ${redactSecrets(err?.message || String(err))}`,
-          );
-        }
       }
 
       return {

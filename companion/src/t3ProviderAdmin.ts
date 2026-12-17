@@ -140,12 +140,33 @@ export interface T3ProviderAdmin extends Required<ProviderAdminCommandHandlers> 
     instanceId: string,
     selection: Pick<LaunchSelection, "model" | "thinking">,
   ): Promise<{ model: string; options?: { id: string; value: string }[] }>;
+  assertModelAvailable(instanceId: string, requestedModel?: string): void;
   resolveModel(input: {
     readonly providerId: string;
     readonly instanceId?: string;
     readonly requestedModel?: string;
   }): string;
   dispose(): void;
+}
+
+function findCatalogDefaultModel(
+  providerId: string,
+  reportedModels?: ReadonlyArray<{ readonly slug?: unknown; readonly isDefault?: unknown }>,
+): string | undefined {
+  const reportedDefault = reportedModels?.find(
+    (m) => m?.isDefault && typeof m.slug === "string" && m.slug.trim().length > 0,
+  )?.slug;
+  if (typeof reportedDefault === "string") {
+    return reportedDefault.trim();
+  }
+  const driverDefault = DEFAULT_MODEL_BY_PROVIDER[providerId as ProviderDriverKind];
+  if (driverDefault) {
+    return driverDefault;
+  }
+  const firstReported = reportedModels?.find(
+    (m) => typeof m?.slug === "string" && m.slug.trim().length > 0,
+  )?.slug;
+  return typeof firstReported === "string" ? firstReported.trim() : undefined;
 }
 
 export function resolveDefaultModelForProvider(input: {
@@ -160,19 +181,7 @@ export function resolveDefaultModelForProvider(input: {
   }
   const instanceKey = input.instanceId ?? input.providerId;
   const reportedModels = input.providerModelsByInstanceId?.get(instanceKey);
-  const reportedDefault = reportedModels?.find((m) => m.isDefault && m.slug.trim().length > 0)?.slug;
-  if (reportedDefault) {
-    return reportedDefault;
-  }
-  const driverDefault = DEFAULT_MODEL_BY_PROVIDER[input.providerId as ProviderDriverKind];
-  if (driverDefault) {
-    return driverDefault;
-  }
-  const firstReported = reportedModels?.find((m) => m.slug.trim().length > 0)?.slug;
-  if (firstReported) {
-    return firstReported;
-  }
-  return DEFAULT_MODEL;
+  return findCatalogDefaultModel(input.providerId, reportedModels) ?? DEFAULT_MODEL;
 }
 
 function resolveTargetInstance(input: ProviderTarget): {
@@ -303,6 +312,12 @@ export function mapServerProviderToCompanionStatus(
 
   const installed = typeof provider.installed === "boolean" ? provider.installed : undefined;
 
+  const reportedModels: ReadonlyArray<any> = Array.isArray(provider.models) ? provider.models : [];
+  const reportedDefaultModel =
+    typeof provider.defaultModel === "string" && provider.defaultModel.trim().length > 0
+      ? provider.defaultModel.trim()
+      : findCatalogDefaultModel(providerId, reportedModels);
+
   return {
     instanceId,
     providerId,
@@ -315,6 +330,7 @@ export function mapServerProviderToCompanionStatus(
     ...(authMethod !== undefined ? { authMethod } : {}),
     ...(accountLabel !== undefined ? { accountLabel } : {}),
     ...(enabled && provider.message ? { message: String(provider.message) } : {}),
+    ...(reportedDefaultModel ? { defaultModel: reportedDefaultModel } : {}),
     ...(provider.auth?.subscriptionSharing !== undefined
       ? { subscriptionSharing: provider.auth.subscriptionSharing }
       : provider.subscriptionSharing !== undefined
@@ -1010,6 +1026,17 @@ export function createT3ProviderAdmin(options: {
       });
       const option = resolveThinkingOption(providerModelsByInstanceId.get(instanceId), model, selection.thinking);
       return option ? { model, options: [option] } : { model };
+    },
+    assertModelAvailable: (instanceId: string, requestedModel?: string) => {
+      const slug = requestedModel?.trim();
+      if (!slug) return;
+      const reportedModels = providerModelsByInstanceId.get(instanceId);
+      if (reportedModels && reportedModels.length > 0 && !reportedModels.some((m) => m.slug === slug)) {
+        throw new CompanionCommandError(
+          "capability_unavailable",
+          `Selected model "${slug}" is no longer available on "${instanceId}".`,
+        );
+      }
     },
     resolveModel: (input) =>
       resolveDefaultModelForProvider({
