@@ -66,6 +66,119 @@ function savedDefaultThinking(defaultThinkingByModel, instanceId, modelSlug) {
   return typeof val === "string" ? val.trim() : "";
 }
 
+function hasWorkspaceFavouriteOverride(workspaceEntry) {
+  return Boolean(workspaceEntry && isList(workspaceEntry.favouriteModelsOverride));
+}
+
+function workspaceThinkingOverride(workspaceEntry) {
+  if (!workspaceEntry || typeof workspaceEntry.thinkingLevelOverride !== "string") return "";
+  return workspaceEntry.thinkingLevelOverride.trim();
+}
+
+function effectiveFavouriteModels(workspaceEntry, globalFavourites) {
+  if (hasWorkspaceFavouriteOverride(workspaceEntry)) {
+    var list = workspaceEntry.favouriteModelsOverride;
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i]) out.push(list[i]);
+    }
+    return out;
+  }
+  return isList(globalFavourites) ? globalFavourites : [];
+}
+
+function isThinkingLevelSupported(modelEntry, thinkingId) {
+  var clean = String(thinkingId || "").trim();
+  if (!clean || !modelEntry || !isList(modelEntry.thinkingLevels)) return false;
+  for (var i = 0; i < modelEntry.thinkingLevels.length; i++) {
+    if (modelEntry.thinkingLevels[i] && modelEntry.thinkingLevels[i].id === clean) return true;
+  }
+  return false;
+}
+
+function availableThinkingLevelsAcrossProviders(providers, extraLevelId) {
+  var seen = {};
+  var out = [];
+  var list = isList(providers) ? providers : [];
+  for (var i = 0; i < list.length; i++) {
+    var prov = list[i];
+    if (!isPickerVisibleProvider(prov)) continue;
+    var models = modelsForProvider(prov);
+    for (var m = 0; m < models.length; m++) {
+      var levels = models[m] && isList(models[m].thinkingLevels) ? models[m].thinkingLevels : [];
+      for (var t = 0; t < levels.length; t++) {
+        var lvl = levels[t];
+        if (!lvl || !lvl.id || seen[lvl.id]) continue;
+        seen[lvl.id] = true;
+        out.push({ id: lvl.id, label: lvl.label || capitalizeWord(lvl.id) });
+      }
+    }
+  }
+  var extra = String(extraLevelId || "").trim();
+  if (extra && !seen[extra]) {
+    seen[extra] = true;
+    out.push({ id: extra, label: formatThinkingLabel(extra, out) });
+  }
+  return out;
+}
+
+function availableModelOptionsAcrossProviders(providers) {
+  var out = [];
+  var list = isList(providers) ? providers : [];
+  for (var i = 0; i < list.length; i++) {
+    var prov = list[i];
+    if (!isPickerVisibleProvider(prov)) continue;
+    var models = modelsForProvider(prov);
+    var provLabel = formatProviderDisplayLabel(prov);
+    for (var m = 0; m < models.length; m++) {
+      var item = models[m];
+      if (!item || !item.slug) continue;
+      out.push({
+        instanceId: String(prov.instanceId || ""),
+        providerId: String(prov.providerId || ""),
+        providerLabel: provLabel,
+        slug: item.slug,
+        label: item.label,
+        name: item.name
+      });
+    }
+  }
+  return out;
+}
+
+function resolveThinkingForModelEntry(entry, instanceId, requestedThinking, defaultThinkingByModel, wsThinkingOverride) {
+  if (!entry) return "";
+  var levels = isList(entry.thinkingLevels) ? entry.thinkingLevels : [];
+  if (levels.length === 0) return "";
+  var reqThinking = typeof requestedThinking === "string" ? requestedThinking.trim() : "";
+  if (reqThinking !== "" && isThinkingLevelSupported(entry, reqThinking)) {
+    return reqThinking;
+  }
+  var wsOverride = typeof wsThinkingOverride === "string" ? wsThinkingOverride.trim() : "";
+  if (wsOverride !== "") {
+    if (isThinkingLevelSupported(entry, wsOverride)) {
+      return wsOverride;
+    }
+    return entry.defaultThinking || "";
+  }
+  var saved = savedDefaultThinking(defaultThinkingByModel, instanceId, entry.slug);
+  if (saved !== "" && isThinkingLevelSupported(entry, saved)) {
+    return saved;
+  }
+  return entry.defaultThinking || "";
+}
+
+function resolveEffectiveThinkingForModel(provider, modelSlug, defaultThinkingByModel, wsThinkingOverride) {
+  if (!provider || typeof provider !== "object") return "";
+  return resolveThinkingForModelEntry(
+    findModelEntry(provider, modelSlug),
+    provider.instanceId,
+    "",
+    defaultThinkingByModel,
+    wsThinkingOverride
+  );
+}
+
 function isInstanceDisabled(providers, instanceId) {
   return !!instanceId && Array.isArray(providers) && providers.some(function(provider) {
     return provider && provider.instanceId === instanceId && !isEnabled(provider);
@@ -456,7 +569,7 @@ function formatDestinationModelLabel(modelEntry, fallbackModelSlug, providerId, 
   return base;
 }
 
-function buildHandoffTarget(provider, requestedModel, requestedThinking, defaultThinkingByModel) {
+function buildHandoffTarget(provider, requestedModel, requestedThinking, defaultThinkingByModel, wsThinkingOverride) {
   if (!provider || typeof provider !== "object") return null;
   var providerId = String(provider.providerId || "");
   var models = modelsForProvider(provider);
@@ -483,30 +596,13 @@ function buildHandoffTarget(provider, requestedModel, requestedThinking, default
 
   var resolvedModel = chosenModelEntry ? chosenModelEntry.slug : (reqModel || defaultModelForProvider(provider));
   var levels = chosenModelEntry ? chosenModelEntry.thinkingLevels : [];
-  var resolvedThinking = "";
-  var reqThinking = typeof requestedThinking === "string" ? requestedThinking.trim() : "";
-  if (reqThinking !== "" && levels.length > 0) {
-    for (var k = 0; k < levels.length; k++) {
-      if (levels[k].id === reqThinking) {
-        resolvedThinking = levels[k].id;
-        break;
-      }
-    }
-  }
-  if (resolvedThinking === "" && levels.length > 0 && defaultThinkingByModel) {
-    var saved = savedDefaultThinking(defaultThinkingByModel, provider.instanceId, resolvedModel);
-    if (saved !== "") {
-      for (var s = 0; s < levels.length; s++) {
-        if (levels[s].id === saved) {
-          resolvedThinking = levels[s].id;
-          break;
-        }
-      }
-    }
-  }
-  if (resolvedThinking === "" && chosenModelEntry && chosenModelEntry.defaultThinking) {
-    resolvedThinking = chosenModelEntry.defaultThinking;
-  }
+  var resolvedThinking = resolveThinkingForModelEntry(
+    chosenModelEntry,
+    provider.instanceId,
+    requestedThinking,
+    defaultThinkingByModel,
+    wsThinkingOverride
+  );
 
   return {
     instanceId: String(provider.instanceId || ""),

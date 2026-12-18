@@ -965,7 +965,8 @@ function normalizeNewSessionDraft(raw) {
     workspaceName: typeof raw.workspaceName === "string" ? raw.workspaceName.trim() : "",
     providerInstanceId: typeof raw.providerInstanceId === "string" ? raw.providerInstanceId.trim() : "",
     model: typeof raw.model === "string" ? raw.model.trim() : "",
-    thinking: typeof raw.thinking === "string" ? raw.thinking.trim() : ""
+    thinking: typeof raw.thinking === "string" ? raw.thinking.trim() : "",
+    explicitModelSelection: raw.explicitModelSelection === true
   };
 }
 

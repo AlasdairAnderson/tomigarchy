@@ -20,6 +20,7 @@ Rectangle {
   property bool showFavourites: false
   property var favouriteModels: []
   property var defaultThinkingByModel: ({})
+  property string workspaceThinkingOverride: ""
   property bool showProviderErrors: false
   property bool allowSettingsShortcut: false
 
@@ -273,7 +274,8 @@ Rectangle {
       provider,
       requestedModel,
       requestedThinking,
-      picker.defaultThinkingByModel
+      picker.defaultThinkingByModel,
+      picker.workspaceThinkingOverride
     )
     if (!target) return
     picker.selectionChanged(target)
@@ -286,13 +288,19 @@ Rectangle {
     Qt.callLater(picker.revealSelection)
   }
 
+  function _requestedThinkingForSwitch(instanceId, modelSlug, sameModel) {
+    if (sameModel) return picker.selectedThinking
+    if (picker.workspaceThinkingOverride.trim() !== "") return ""
+    if (ProviderHelpers.savedDefaultThinking(picker.defaultThinkingByModel, instanceId, modelSlug) !== "") return ""
+    return picker.selectedThinking
+  }
+
   function selectProvider(provider) {
     if (!provider) return
     picker.favouritesSelected = false
     picker.modelSearchQuery = ""
     var defSlug = ProviderHelpers.defaultModelForProvider(provider)
-    var hasSaved = ProviderHelpers.savedDefaultThinking(picker.defaultThinkingByModel, provider.instanceId, defSlug) !== ""
-    picker.emitTarget(provider, "", hasSaved ? "" : picker.selectedThinking)
+    picker.emitTarget(provider, "", picker._requestedThinkingForSwitch(provider.instanceId, defSlug, false))
   }
 
   function selectModel(modelEntry) {
@@ -300,8 +308,7 @@ Rectangle {
     var prov = modelEntry.provider || picker.activeProvider
     if (!prov) return
     var sameModel = prov.instanceId === picker.selectedInstanceId && modelEntry.slug === picker.selectedModel
-    var hasSaved = !sameModel && ProviderHelpers.savedDefaultThinking(picker.defaultThinkingByModel, prov.instanceId, modelEntry.slug) !== ""
-    picker.emitTarget(prov, modelEntry.slug, hasSaved ? "" : picker.selectedThinking)
+    picker.emitTarget(prov, modelEntry.slug, picker._requestedThinkingForSwitch(prov.instanceId, modelEntry.slug, sameModel))
   }
 
   function selectThinking(levelId) {

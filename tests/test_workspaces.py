@@ -88,3 +88,82 @@ class WorkspaceTests(unittest.TestCase):
                 sibling.mkdir()
                 self.assertIn("error", self.run_command("add", path=str(sibling)))
         self.assertEqual(self.run_command()["entries"], [])
+
+    def test_model_preference_overrides_persist_revert_and_survive_rename_and_move(self):
+        ws_a = self.run_command("add", path=str(self.project))["selected"]
+        other_dir = self.home / "ws-b"
+        other_dir.mkdir()
+        ws_b = self.run_command("add", path=str(other_dir))["selected"]
+
+        # AC1: Default each preference to Use global (None / "")
+        self.assertIsNone(ws_a["favouriteModelsOverride"])
+        self.assertEqual(ws_a["thinkingLevelOverride"], "")
+        self.assertIsNone(ws_b["favouriteModelsOverride"])
+        self.assertEqual(ws_b["thinkingLevelOverride"], "")
+
+        # Override favourites and thinking independently on ws_a
+        favs = [
+            {"instanceId": "codex:main", "model": "gpt-5.4"},
+            {"instanceId": "codex:main", "model": "gpt-5.4"},  # duplicate deduped
+            {"instanceId": "claude:work", "model": "claude-sonnet-4-6"},
+        ]
+        saved_a = self.run_command(
+            "save",
+            **dict(ws_a, favouriteModelsOverride=favs, thinkingLevelOverride=" high "),
+        )["selected"]
+        self.assertEqual(
+            saved_a["favouriteModelsOverride"],
+            [
+                {"instanceId": "codex:main", "model": "gpt-5.4"},
+                {"instanceId": "claude:work", "model": "claude-sonnet-4-6"},
+            ],
+        )
+        self.assertEqual(saved_a["thinkingLevelOverride"], "high")
+
+        # Verify persistence across fresh read and non-interference with ws_b
+        reloaded = {e["id"]: e for e in self.run_command()["entries"]}
+        self.assertEqual(reloaded[ws_a["id"]]["favouriteModelsOverride"], saved_a["favouriteModelsOverride"])
+        self.assertEqual(reloaded[ws_a["id"]]["thinkingLevelOverride"], "high")
+        self.assertIsNone(reloaded[ws_b["id"]]["favouriteModelsOverride"])
+        self.assertEqual(reloaded[ws_b["id"]]["thinkingLevelOverride"], "")
+
+        # AC3: Retain overrides through display name and folder changes (even when omitted in save payload)
+        moved_dir = self.home / "ws-a-moved"
+        moved_dir.mkdir()
+        minimal_edit = {
+            "id": ws_a["id"],
+            "name": "Renamed Project",
+            "path": str(moved_dir),
+            "icon": "",
+            "colour": "accent",
+        }
+        after_move = self.run_command("save", **minimal_edit)["selected"]
+        self.assertEqual(after_move["name"], "Renamed Project")
+        self.assertEqual(after_move["path"], str(moved_dir))
+        self.assertEqual(after_move["favouriteModelsOverride"], saved_a["favouriteModelsOverride"])
+        self.assertEqual(after_move["thinkingLevelOverride"], "high")
+
+        # set-favourites updates only favourites without touching thinkingLevelOverride
+        after_fav = self.run_command(
+            "set-favourites",
+            id=ws_a["id"],
+            favouriteModelsOverride=[{"instanceId": "codex:main", "model": "gpt-5.3-codex"}],
+        )["selected"]
+        self.assertEqual(after_fav["favouriteModelsOverride"], [{"instanceId": "codex:main", "model": "gpt-5.3-codex"}])
+        self.assertEqual(after_fav["thinkingLevelOverride"], "high")
+
+        # AC2: Revert thinking to Use global while keeping favourites override
+        after_revert_thinking = self.run_command(
+            "save",
+            **dict(after_fav, thinkingLevelOverride=""),
+        )["selected"]
+        self.assertEqual(after_revert_thinking["thinkingLevelOverride"], "")
+        self.assertEqual(after_revert_thinking["favouriteModelsOverride"], [{"instanceId": "codex:main", "model": "gpt-5.3-codex"}])
+
+        # Revert favourites to Use global (None)
+        after_revert_favs = self.run_command(
+            "save",
+            **dict(after_revert_thinking, favouriteModelsOverride=None),
+        )["selected"]
+        self.assertIsNone(after_revert_favs["favouriteModelsOverride"])
+        self.assertEqual(after_revert_favs["thinkingLevelOverride"], "")

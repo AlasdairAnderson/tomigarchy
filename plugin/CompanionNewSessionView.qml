@@ -25,6 +25,7 @@ FocusScope {
   property string selectedModel: ""
   property string selectedThinking: ""
   property bool _userTouched: false
+  property bool _explicitModelSelection: false
   property bool _syncingPrompt: false
   property bool launching: false
   property string launchError: ""
@@ -116,6 +117,13 @@ FocusScope {
     }
     return null
   }
+
+  readonly property bool workspaceOverridesFavourites: ProviderHelpers.hasWorkspaceFavouriteOverride(root.matchedWorkspaceEntry)
+  readonly property string workspaceThinkingOverride: ProviderHelpers.workspaceThinkingOverride(root.matchedWorkspaceEntry)
+  readonly property var effectiveFavouriteModels: ProviderHelpers.effectiveFavouriteModels(
+    root.matchedWorkspaceEntry,
+    root.favouriteModelsList
+  )
 
   readonly property bool workspaceMissing: {
     var p = root.workspacePath.trim()
@@ -286,9 +294,27 @@ FocusScope {
     }
   }
 
+  function syncEffectiveThinkingIfUnset() {
+    if (root._explicitModelSelection) return
+    var prov = root.selectedProviderObj
+    if (!prov || !ProviderHelpers.isPickerVisibleProvider(prov)) return
+    var slug = root.selectedModel.trim()
+    if (!slug) return
+    var nextThinking = ProviderHelpers.resolveEffectiveThinkingForModel(
+      prov,
+      slug,
+      root.defaultThinkingMap,
+      root.workspaceThinkingOverride
+    )
+    if (root.selectedThinking !== nextThinking) {
+      root.selectedThinking = nextThinking
+    }
+  }
+
   function _applyDraft(draft) {
     if (!draft) return
     root._userTouched = true
+    root._explicitModelSelection = draft.explicitModelSelection === true
     root.pendingLaunch = null
     root.workspaceId = draft.workspaceId || ""
     root.workspacePath = draft.workspacePath || ""
@@ -298,6 +324,7 @@ FocusScope {
     root.selectedThinking = draft.thinking || ""
     root._setPromptInternal(draft.prompt || "")
     root.syncWorkspaceSelection()
+    root.syncEffectiveThinkingIfUnset()
   }
 
   function persistDraft(immediate) {
@@ -309,16 +336,19 @@ FocusScope {
       workspaceName: root.workspaceName.trim(),
       providerInstanceId: root.selectedInstanceId.trim(),
       model: root.selectedModel.trim(),
-      thinking: root.selectedThinking.trim()
+      thinking: root.selectedThinking.trim(),
+      explicitModelSelection: root._explicitModelSelection
     }, immediate === true)
   }
 
   function prefillFromLastLaunch() {
     if (root._userTouched || root.hasSavedDraft) return
+    root._explicitModelSelection = false
     var cfg = root.lastLaunchConfig
     root.workspaceId = (cfg && cfg.workspaceId) ? cfg.workspaceId : ""
     root.workspacePath = (cfg && cfg.cwd) ? cfg.cwd : ""
     root.workspaceName = (cfg && cfg.projectTitle) ? cfg.projectTitle : ""
+    root.syncWorkspaceSelection()
     var instId = (cfg && cfg.providerInstanceId)
       ? cfg.providerInstanceId
       : root.resolveDefaultInstanceId()
@@ -327,9 +357,21 @@ FocusScope {
     var reqThinking = (cfg && cfg.thinking) ? cfg.thinking : ""
     var prov = root.findProviderByInstanceId(instId)
     if (prov && ProviderHelpers.isPickerVisibleProvider(prov)) {
-      var target = ProviderHelpers.buildHandoffTarget(prov, reqModel, reqThinking, root.defaultThinkingMap)
+      var candidateModel = reqModel !== "" ? reqModel : ProviderHelpers.defaultModelForProvider(prov)
+      var useWsOverride = root.workspaceThinkingOverride !== ""
+      var hasGlobalDefault = !useWsOverride && ProviderHelpers.savedDefaultThinking(root.defaultThinkingMap, instId, candidateModel) !== ""
+      var preferConfigured = useWsOverride || hasGlobalDefault
+      var target = ProviderHelpers.buildHandoffTarget(
+        prov,
+        reqModel,
+        preferConfigured ? "" : reqThinking,
+        root.defaultThinkingMap,
+        root.workspaceThinkingOverride
+      )
       root.selectedModel = reqModel !== "" ? reqModel : (target && target.model ? target.model : "")
-      root.selectedThinking = reqThinking !== "" ? reqThinking : (target && target.thinking ? target.thinking : "")
+      root.selectedThinking = preferConfigured
+        ? (target && target.thinking ? target.thinking : "")
+        : (reqThinking !== "" ? reqThinking : (target && target.thinking ? target.thinking : ""))
     } else {
       root.selectedModel = reqModel
       root.selectedThinking = reqThinking
@@ -350,6 +392,7 @@ FocusScope {
       root._applyDraft(draft)
     } else {
       root._userTouched = false
+      root._explicitModelSelection = false
       root.prefillFromLastLaunch()
     }
   }
@@ -362,6 +405,8 @@ FocusScope {
     root.workspaceName = name || ""
     root.launchError = ""
     root.workspaceMenuOpen = false
+    root.syncWorkspaceSelection()
+    root.syncEffectiveThinkingIfUnset()
     root.persistDraft(true)
   }
 
@@ -371,6 +416,7 @@ FocusScope {
     root.launchError = ""
     root.pendingLaunch = null
     root._userTouched = true
+    root._explicitModelSelection = false
     root.workspaceId = ""
     root.workspacePath = ""
     root.workspaceName = ""
@@ -378,7 +424,7 @@ FocusScope {
     root.selectedInstanceId = defId
     var defProv = root.findProviderByInstanceId(defId)
     if (defProv && ProviderHelpers.isPickerVisibleProvider(defProv)) {
-      var target = ProviderHelpers.buildHandoffTarget(defProv, "", "", root.defaultThinkingMap)
+      var target = ProviderHelpers.buildHandoffTarget(defProv, "", "", root.defaultThinkingMap, "")
       root.selectedModel = target && target.model ? target.model : ""
       root.selectedThinking = target && target.thinking ? target.thinking : ""
     } else {
@@ -396,6 +442,7 @@ FocusScope {
       if (ok) {
         root.launchError = ""
         root._userTouched = false
+        root._explicitModelSelection = false
         root._setPromptInternal("")
       } else {
         root.launchError = errMsg || "Could not start session."
@@ -417,13 +464,17 @@ FocusScope {
     root.launchError = ""
 
     var ws = root.workspacePath.trim()
+    var safeThinking = root.selectedThinking.trim()
+    if (safeThinking !== "" && root.selectedModelEntry && !ProviderHelpers.isThinkingLevelSupported(root.selectedModelEntry, safeThinking)) {
+      safeThinking = ""
+    }
     var payload = {
       mode: ws === "" ? "blank" : "custom",
       workspace: ws,
       workspaceId: ws === "" ? "" : root.workspaceId.trim(),
       providerInstanceId: root.selectedInstanceId.trim(),
       model: root.selectedModel.trim(),
-      thinking: root.selectedThinking.trim(),
+      thinking: safeThinking,
       prompt: trimmedPrompt
     }
 
@@ -471,6 +522,26 @@ FocusScope {
   onDefaultThinkingMapChanged: {
     if (root.open && !root._userTouched && !root.hasSavedDraft) {
       root.prefillFromLastLaunch()
+    } else if (root.open && root.workspaceThinkingOverride === "") {
+      root.syncEffectiveThinkingIfUnset()
+    }
+  }
+
+  onWorkspaceThinkingOverrideChanged: {
+    if (root.open) {
+      root.syncEffectiveThinkingIfUnset()
+    }
+  }
+
+  property bool _notifyingWorkspacesChange: false
+
+  Connections {
+    target: root.controller
+    ignoreUnknownSignals: true
+    function onWorkspacesRevisionChanged() {
+      if (root.open && !root._notifyingWorkspacesChange) {
+        workspaces.request("list")
+      }
     }
   }
 
@@ -492,6 +563,9 @@ FocusScope {
     onLoadedChanged: {
       if (!loaded) return
       root.syncWorkspaceSelection()
+      if (root.open) {
+        root.syncEffectiveThinkingIfUnset()
+      }
       if (root.pendingLaunch) {
         var queued = root.pendingLaunch
         root.pendingLaunch = null
@@ -505,6 +579,13 @@ FocusScope {
     onSelected: function(entry) {
       if (!entry) return
       root.selectWorkspace(entry.path, entry.name, entry.id)
+    }
+    onSaved: {
+      if (root.controller && typeof root.controller.notifyWorkspacesChanged === "function") {
+        root._notifyingWorkspacesChange = true
+        root.controller.notifyWorkspacesChanged()
+        root._notifyingWorkspacesChange = false
+      }
     }
     onErrorChanged: {
       if (error) {
@@ -952,14 +1033,16 @@ FocusScope {
         selectedModel: root.selectedModel
         selectedThinking: root.selectedThinking
         showFavourites: true
-        favouriteModels: root.favouriteModelsList
+        favouriteModels: root.effectiveFavouriteModels
         defaultThinkingByModel: root.defaultThinkingMap
+        workspaceThinkingOverride: root.workspaceThinkingOverride
         showProviderErrors: true
         allowSettingsShortcut: true
         uiFont: root.uiFont
         onSelectionChanged: function(target) {
           if (!target) return
           root._userTouched = true
+          root._explicitModelSelection = true
           root.pendingLaunch = null
           root.selectedInstanceId = target.instanceId || ""
           root.selectedModel = target.model || ""
@@ -968,11 +1051,20 @@ FocusScope {
           root.persistDraft(true)
         }
         onThinkingSelected: function(instanceId, modelSlug, thinkingId) {
+          if (root.workspaceThinkingOverride !== "") return
           if (root.controller && typeof root.controller.setDefaultThinkingForModel === "function") {
             root.controller.setDefaultThinkingForModel(instanceId, modelSlug, thinkingId)
           }
         }
         onFavouriteToggled: function(instanceId, modelSlug) {
+          if (root.workspaceOverridesFavourites && root.matchedWorkspaceEntry) {
+            var nextFavs = Helpers.withToggledFavouriteModel(root.effectiveFavouriteModels, instanceId, modelSlug)
+            workspaces.request("set-favourites", {
+              id: root.matchedWorkspaceEntry.id,
+              favouriteModelsOverride: nextFavs
+            })
+            return
+          }
           if (root.controller && typeof root.controller.toggleFavouriteModel === "function") {
             root.controller.toggleFavouriteModel(instanceId, modelSlug)
           }

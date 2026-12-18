@@ -131,6 +131,7 @@ Panel {
   property alias defaultThinkingByModel: clientStore.defaultThinkingByModel
   readonly property var globalModelPreferences: clientStore.globalModelPreferences
   property alias pendingWorkspaceEditId: clientStore.pendingWorkspaceEditId
+  property alias workspacesRevision: clientStore.workspacesRevision
   property alias defaultProviderInstanceId: clientStore.defaultProviderInstanceId
   readonly property string effectiveDefaultProviderInstanceId: clientStore.effectiveDefaultProviderInstanceId
   property alias draftsBySubjectId: clientStore.draftsBySubjectId
@@ -532,6 +533,7 @@ Panel {
   function setDefaultThinkingForModel(instanceId, modelSlug, thinkingId) { clientStore.setDefaultThinkingForModel(instanceId, modelSlug, thinkingId) }
   function requestWorkspaceEdit(workspaceId) { clientStore.requestWorkspaceEdit(workspaceId) }
   function clearPendingWorkspaceEdit() { clientStore.clearPendingWorkspaceEdit() }
+  function notifyWorkspacesChanged() { clientStore.notifyWorkspacesChanged() }
   function openWorkspaceSettings(workspaceId) {
     clientStore.requestWorkspaceEdit(workspaceId || "")
     root.openSettingsTab()

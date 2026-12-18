@@ -83,7 +83,7 @@ Item {
       root.loaded = true
       if (root.operation === "add") root.selected(result.selected)
       if (root.operation === "preview") root.previewed(result.selected)
-      if (root.operation === "save" || root.operation === "remove") root.saved()
+      if (root.operation === "save" || root.operation === "remove" || root.operation === "set-favourites") root.saved()
       if (root._pendingList) {
         root._pendingList = false
         Qt.callLater(function() { root.request("list") })

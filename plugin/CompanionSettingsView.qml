@@ -568,8 +568,10 @@ Item {
 
     WorkspaceSettings {
       id: workspaces
+      objectName: "workspaceSettings"
       width: parent.width
       controller: root.controller
+      providersList: root.providersList
     }
 
     // ---------------------------------- Scratch Folder Cleanup (Scratch-only retention)
