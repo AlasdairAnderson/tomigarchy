@@ -311,8 +311,8 @@ Item {
     modelMouse.clicked(null);
     for (var detached of [false, true]) {
       ctrl.detached = detached;
-      if (findByObjectName(tray, "launchProviderChip_codex:off") ||
-          !findByObjectName(tray, "launchProviderChip_ready-inst"))
+      if (findByObjectName(tray, "modelPickerProvider_codex:off") ||
+          !findByObjectName(tray, "modelPickerProvider_ready-inst"))
         fail("New Session must show only enabled accounts on both surfaces");
     }
     ctrl.newSessionOpen = false;

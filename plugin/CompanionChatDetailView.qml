@@ -960,6 +960,14 @@ FocusScope {
     uiFont: root.uiFont
     onBackRequested: root.backRequested()
     onCloseRequested: root.closeRequested()
+    onOpenSettingsRequested: root.openSettingsRequested()
+    onOpenWorkspaceSettingsRequested: function(workspaceId) {
+      if (root.controller && typeof root.controller.openWorkspaceSettings === "function") {
+        root.controller.openWorkspaceSettings(workspaceId)
+      } else {
+        root.openSettingsRequested()
+      }
+    }
   }
 
   // ========================================================= SINGLE-CHAT VIEW

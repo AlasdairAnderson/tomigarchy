@@ -969,6 +969,75 @@ function normalizeNewSessionDraft(raw) {
   };
 }
 
+function modelPreferenceKey(instanceId, modelSlug) {
+  return ProviderHelpers.modelPreferenceKey(instanceId, modelSlug);
+}
+
+function normalizeFavouriteModels(raw) {
+  if (!Array.isArray(raw)) return [];
+  var seen = {};
+  var out = [];
+  for (var i = 0; i < raw.length; i++) {
+    var entry = raw[i];
+    if (!entry || typeof entry !== "object") continue;
+    var inst = typeof entry.instanceId === "string" ? entry.instanceId.trim() : "";
+    var model = typeof entry.model === "string" ? entry.model.trim() : "";
+    if (!inst || !model) continue;
+    var key = inst + "::" + model;
+    if (seen[key]) continue;
+    seen[key] = true;
+    out.push({ instanceId: inst, model: model });
+  }
+  return out;
+}
+
+function normalizeDefaultThinkingByModel(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  var out = {};
+  for (var k in raw) {
+    if (!Object.prototype.hasOwnProperty.call(raw, k)) continue;
+    var key = String(k || "").trim();
+    var val = typeof raw[k] === "string" ? raw[k].trim() : "";
+    if (key.indexOf("::") > 0 && val !== "") {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+function withToggledFavouriteModel(list, instanceId, modelSlug) {
+  var inst = typeof instanceId === "string" ? instanceId.trim() : "";
+  var model = typeof modelSlug === "string" ? modelSlug.trim() : "";
+  var cur = normalizeFavouriteModels(list);
+  if (!inst || !model) return cur;
+  var found = false;
+  var out = [];
+  for (var i = 0; i < cur.length; i++) {
+    if (cur[i].instanceId === inst && cur[i].model === model) {
+      found = true;
+    } else {
+      out.push(cur[i]);
+    }
+  }
+  if (!found) {
+    out.push({ instanceId: inst, model: model });
+  }
+  return out;
+}
+
+function withUpdatedDefaultThinking(map, instanceId, modelSlug, thinkingId) {
+  var out = normalizeDefaultThinkingByModel(map);
+  var key = modelPreferenceKey(instanceId, modelSlug);
+  if (!key) return out;
+  var clean = typeof thinkingId === "string" ? thinkingId.trim() : "";
+  if (clean === "") {
+    delete out[key];
+  } else {
+    out[key] = clean;
+  }
+  return out;
+}
+
 function subjectIdFromStartResult(parsed) {
   if (!parsed || typeof parsed !== "object") return "";
   var res = parsed.result && typeof parsed.result === "object" ? parsed.result : parsed;

@@ -569,6 +569,7 @@ Item {
     WorkspaceSettings {
       id: workspaces
       width: parent.width
+      controller: root.controller
     }
 
     // ---------------------------------- Scratch Folder Cleanup (Scratch-only retention)

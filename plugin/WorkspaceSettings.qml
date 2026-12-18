@@ -5,6 +5,10 @@ import qs.Commons as Commons
 
 Column {
   id: root
+  property var controller: null
+  readonly property var globalModelPreferences: root.controller && root.controller.globalModelPreferences
+    ? root.controller.globalModelPreferences
+    : ({ favouriteModels: [], defaultThinkingByModel: ({}) })
   readonly property bool pickerOpen: registry.pickerOpen || iconPicker.visible
   property var draft: null
   readonly property bool editing: !!draft
@@ -66,8 +70,37 @@ Column {
     }
   }
 
+  function applyPendingWorkspaceEdit() {
+    if (!root.visible || !registry.loaded) return
+    var targetId = root.controller && typeof root.controller.pendingWorkspaceEditId === "string"
+      ? root.controller.pendingWorkspaceEditId.trim()
+      : ""
+    if (!targetId) return
+    if (typeof root.controller.clearPendingWorkspaceEdit === "function") {
+      root.controller.clearPendingWorkspaceEdit()
+    }
+    root.expanded = true
+    if (!Array.isArray(registry.entries)) return
+    for (var i = 0; i < registry.entries.length; i++) {
+      var entry = registry.entries[i]
+      if (entry && entry.id === targetId) {
+        root.edit(entry)
+        return
+      }
+    }
+  }
+
+  onVisibleChanged: if (root.visible) root.applyPendingWorkspaceEdit()
+
+  Connections {
+    target: root.controller
+    ignoreUnknownSignals: true
+    function onPendingWorkspaceEditIdChanged() { root.applyPendingWorkspaceEdit() }
+  }
+
   WorkspaceRegistry {
     id: registry
+    onLoadedChanged: if (loaded) root.applyPendingWorkspaceEdit()
     onSelected: root.expanded = true
     onSaved: root.draft = null
     onPreviewed: entry => root.draft = Object.assign({}, root.draft, entry)

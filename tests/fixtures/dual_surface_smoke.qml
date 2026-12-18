@@ -1094,7 +1094,7 @@ ShellRoot {
           console.error("SMOKE FAIL: New Session must prefill last real workspace; got: " + (wsLabel ? wsLabel.text : "<missing>"));
           harness.passed = false;
         }
-        if (!modelLabel || modelLabel.text.indexOf("claude-opus-5-5") === -1) {
+        if (!modelLabel || (modelLabel.text.indexOf("Opus 5.5") === -1 && modelLabel.text.indexOf("claude-opus-5-5") === -1) || nsView.selectedModel !== "claude-opus-5-5") {
           console.error("SMOKE FAIL: New Session must prefill last successful model; got: " + (modelLabel ? modelLabel.text : "<missing>"));
           harness.passed = false;
         }
@@ -1176,15 +1176,14 @@ ShellRoot {
         }
         var modelBtnMouse = harness.findByObjectName(harness.issue56Tray, "newSessionModelMouseArea");
         if (modelBtnMouse) modelBtnMouse.clicked(null);
-        var thinking = harness.findByObjectName(harness.issue56Tray, "newChatThinkingInput");
+        var thinkingHighMouse = harness.findByObjectName(harness.issue56Tray, "modelPickerThinkingMouse_high");
         var promptInputBlank = harness.findByObjectName(harness.issue56Tray, "newChatPromptInput");
         var launchMouseBlank = harness.findByObjectName(harness.issue56Tray, "newChatLaunchMouseArea");
-        if (!thinking || !thinking.visible) {
-          console.error("SMOKE FAIL: Model menu must allow a thinking level");
+        if (!thinkingHighMouse) {
+          console.error("SMOKE FAIL: Model picker must allow selecting a supported thinking level");
           harness.passed = false;
         } else {
-          thinking.text = "high";
-          thinking.textEdited();
+          thinkingHighMouse.clicked(null);
         }
         if (promptInputBlank && launchMouseBlank) {
           promptInputBlank.text = "Quick blank question";
