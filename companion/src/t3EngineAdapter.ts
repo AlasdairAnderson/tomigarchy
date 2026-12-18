@@ -1338,6 +1338,7 @@ export async function startCompanionRuntime(
           `Unsupported provider "${effectiveProviderId}" for starting threads.`,
         );
       }
+      providerAdmin.assertModelAvailable(resolvedInstanceId, input.model);
       const selection = await providerAdmin.resolveLaunchModel(effectiveProviderId, resolvedInstanceId, input);
       const modelSelection = { instanceId, ...selection };
       const isBlankMode = input.mode === "blank";

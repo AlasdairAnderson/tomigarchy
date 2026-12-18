@@ -11,6 +11,61 @@ function isEnabled(provider) {
   return !!provider && provider.enabled !== false && provider.status !== "disabled";
 }
 
+function isConfigured(provider) {
+  if (!provider || typeof provider !== "object") return false;
+  return String(provider.status || "").toLowerCase() !== "unconfigured";
+}
+
+function isPickerVisibleProvider(provider) {
+  return isEnabled(provider) && isConfigured(provider);
+}
+
+function isProviderErrorStatus(provider) {
+  if (!isPickerVisibleProvider(provider)) return false;
+  if (provider.installed === false) return true;
+  var st = String(provider.status || "").toLowerCase();
+  return st === "error" || st === "unauthenticated" || st === "rate_limited" || st === "unavailable";
+}
+
+function providerErrorSummary(provider) {
+  if (!provider || typeof provider !== "object") return "";
+  var st = String(provider.status || "").toLowerCase();
+  if (provider.installed === false || st === "unavailable") {
+    return provider.message ? String(provider.message).trim() : "Unavailable";
+  }
+  if (st === "unauthenticated") return "Sign in required";
+  if (st === "rate_limited") return "Usage limit reached";
+  if (st === "error") return provider.message ? String(provider.message).trim() : "Account error";
+  return "";
+}
+
+function modelPreferenceKey(instanceId, modelSlug) {
+  var inst = String(instanceId || "").trim();
+  var slug = String(modelSlug || "").trim();
+  if (!inst || !slug) return "";
+  return inst + "::" + slug;
+}
+
+function isFavouriteModel(favourites, instanceId, modelSlug) {
+  if (!isList(favourites)) return false;
+  var inst = String(instanceId || "").trim();
+  var slug = String(modelSlug || "").trim();
+  if (!inst || !slug) return false;
+  for (var i = 0; i < favourites.length; i++) {
+    var f = favourites[i];
+    if (f && f.instanceId === inst && f.model === slug) return true;
+  }
+  return false;
+}
+
+function savedDefaultThinking(defaultThinkingByModel, instanceId, modelSlug) {
+  if (!defaultThinkingByModel || typeof defaultThinkingByModel !== "object") return "";
+  var key = modelPreferenceKey(instanceId, modelSlug);
+  if (!key) return "";
+  var val = defaultThinkingByModel[key];
+  return typeof val === "string" ? val.trim() : "";
+}
+
 function isInstanceDisabled(providers, instanceId) {
   return !!instanceId && Array.isArray(providers) && providers.some(function(provider) {
     return provider && provider.instanceId === instanceId && !isEnabled(provider);
@@ -401,7 +456,7 @@ function formatDestinationModelLabel(modelEntry, fallbackModelSlug, providerId, 
   return base;
 }
 
-function buildHandoffTarget(provider, requestedModel, requestedThinking) {
+function buildHandoffTarget(provider, requestedModel, requestedThinking, defaultThinkingByModel) {
   if (!provider || typeof provider !== "object") return null;
   var providerId = String(provider.providerId || "");
   var models = modelsForProvider(provider);
@@ -435,6 +490,17 @@ function buildHandoffTarget(provider, requestedModel, requestedThinking) {
       if (levels[k].id === reqThinking) {
         resolvedThinking = levels[k].id;
         break;
+      }
+    }
+  }
+  if (resolvedThinking === "" && levels.length > 0 && defaultThinkingByModel) {
+    var saved = savedDefaultThinking(defaultThinkingByModel, provider.instanceId, resolvedModel);
+    if (saved !== "") {
+      for (var s = 0; s < levels.length; s++) {
+        if (levels[s].id === saved) {
+          resolvedThinking = levels[s].id;
+          break;
+        }
       }
     }
   }

@@ -127,6 +127,10 @@ Panel {
   property alias newSessionOpen: clientStore.newSessionOpen
   property alias newSessionDraft: clientStore.newSessionDraft
   readonly property bool hasNewSessionDraft: clientStore.hasNewSessionDraft
+  property alias favouriteModels: clientStore.favouriteModels
+  property alias defaultThinkingByModel: clientStore.defaultThinkingByModel
+  readonly property var globalModelPreferences: clientStore.globalModelPreferences
+  property alias pendingWorkspaceEditId: clientStore.pendingWorkspaceEditId
   property alias defaultProviderInstanceId: clientStore.defaultProviderInstanceId
   readonly property string effectiveDefaultProviderInstanceId: clientStore.effectiveDefaultProviderInstanceId
   property alias draftsBySubjectId: clientStore.draftsBySubjectId
@@ -522,6 +526,16 @@ Panel {
   function closeNewSession() { clientStore.closeNewSession() }
   function saveNewSessionDraft(draftObj, immediate) { clientStore.saveNewSessionDraft(draftObj, immediate) }
   function discardNewSessionDraft() { clientStore.discardNewSessionDraft() }
+  function isFavouriteModel(instanceId, modelSlug) { return clientStore.isFavouriteModel(instanceId, modelSlug) }
+  function toggleFavouriteModel(instanceId, modelSlug) { clientStore.toggleFavouriteModel(instanceId, modelSlug) }
+  function getDefaultThinkingForModel(instanceId, modelSlug) { return clientStore.getDefaultThinkingForModel(instanceId, modelSlug) }
+  function setDefaultThinkingForModel(instanceId, modelSlug, thinkingId) { clientStore.setDefaultThinkingForModel(instanceId, modelSlug, thinkingId) }
+  function requestWorkspaceEdit(workspaceId) { clientStore.requestWorkspaceEdit(workspaceId) }
+  function clearPendingWorkspaceEdit() { clientStore.clearPendingWorkspaceEdit() }
+  function openWorkspaceSettings(workspaceId) {
+    clientStore.requestWorkspaceEdit(workspaceId || "")
+    root.openSettingsTab()
+  }
   function saveSettings() { clientStore.saveSettings() }
   function performSaveSettings() { clientStore.performSaveSettings() }
 

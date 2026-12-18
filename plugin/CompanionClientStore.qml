@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import "AvatarLoader.js" as Helpers
 import "ChatListHelpers.js" as ChatHelpers
+import "ProviderHelpers.js" as ProviderHelpers
 
 // Deep daemon client, in-memory chat/draft/history/detail store, and atomic settings persistence module.
 QtObject {
@@ -26,6 +27,14 @@ QtObject {
   property var newSessionDraft: null
   readonly property bool hasNewSessionDraft: store.newSessionDraft !== null
   property bool newSessionDraftTouchedLocally: false
+  property var favouriteModels: []
+  property var defaultThinkingByModel: ({})
+  property bool modelPreferencesTouchedLocally: false
+  readonly property var globalModelPreferences: ({
+    favouriteModels: store.favouriteModels,
+    defaultThinkingByModel: store.defaultThinkingByModel
+  })
+  property string pendingWorkspaceEditId: ""
   property string defaultProviderInstanceId: ""
   readonly property string effectiveDefaultProviderInstanceId: {
     var explicit = store.defaultProviderInstanceId.trim()
@@ -109,6 +118,10 @@ QtObject {
       store.userSettings = parsed
       if (!store.newSessionDraftTouchedLocally) {
         store.newSessionDraft = Helpers.normalizeNewSessionDraft(parsed.newSessionDraft)
+      }
+      if (!store.modelPreferencesTouchedLocally) {
+        store.favouriteModels = Helpers.normalizeFavouriteModels(parsed.favouriteModels)
+        store.defaultThinkingByModel = Helpers.normalizeDefaultThinkingByModel(parsed.defaultThinkingByModel)
       }
       store.settingsLoaded(parsed)
     }
@@ -491,7 +504,7 @@ QtObject {
       store._settingsSavedSeq = store._settingsSaveSeq
       return
     }
-    if (typeof store.buildSettingsUpdatesFn !== "function" && !store.newSessionDraftTouchedLocally) {
+    if (typeof store.buildSettingsUpdatesFn !== "function" && !store.newSessionDraftTouchedLocally && !store.modelPreferencesTouchedLocally) {
       store._settingsSavedSeq = store._settingsSaveSeq
       return
     }
@@ -500,9 +513,15 @@ QtObject {
     var updates = typeof store.buildSettingsUpdatesFn === "function"
       ? store.buildSettingsUpdatesFn()
       : ({})
-    if (store.newSessionDraftTouchedLocally) {
+    if (store.newSessionDraftTouchedLocally || store.modelPreferencesTouchedLocally) {
       updates = Helpers.cloneObj(updates)
-      updates.newSessionDraft = store.newSessionDraft
+      if (store.newSessionDraftTouchedLocally) {
+        updates.newSessionDraft = store.newSessionDraft
+      }
+      if (store.modelPreferencesTouchedLocally) {
+        updates.favouriteModels = store.favouriteModels
+        updates.defaultThinkingByModel = store.defaultThinkingByModel
+      }
     }
     var merged = Helpers.mergeSettingsPayload(store.userSettings, updates, store.retiredSettingsKeys)
     store.userSettings = merged
@@ -561,6 +580,34 @@ QtObject {
     store.newSessionDraft = null
     store.newSessionDraftTouchedLocally = true
     store.performSaveSettings()
+  }
+
+  function isFavouriteModel(instanceId, modelSlug) {
+    return ProviderHelpers.isFavouriteModel(store.favouriteModels, instanceId, modelSlug)
+  }
+
+  function toggleFavouriteModel(instanceId, modelSlug) {
+    store.favouriteModels = Helpers.withToggledFavouriteModel(store.favouriteModels, instanceId, modelSlug)
+    store.modelPreferencesTouchedLocally = true
+    store.performSaveSettings()
+  }
+
+  function getDefaultThinkingForModel(instanceId, modelSlug) {
+    return ProviderHelpers.savedDefaultThinking(store.defaultThinkingByModel, instanceId, modelSlug)
+  }
+
+  function setDefaultThinkingForModel(instanceId, modelSlug, thinkingId) {
+    store.defaultThinkingByModel = Helpers.withUpdatedDefaultThinking(store.defaultThinkingByModel, instanceId, modelSlug, thinkingId)
+    store.modelPreferencesTouchedLocally = true
+    store.performSaveSettings()
+  }
+
+  function requestWorkspaceEdit(workspaceId) {
+    store.pendingWorkspaceEditId = typeof workspaceId === "string" ? workspaceId.trim() : ""
+  }
+
+  function clearPendingWorkspaceEdit() {
+    store.pendingWorkspaceEditId = ""
   }
 
   function getDraft(subjectId) {

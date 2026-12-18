@@ -33,10 +33,18 @@ FocusScope {
 
   signal backRequested()
   signal closeRequested()
+  signal openSettingsRequested()
+  signal openWorkspaceSettingsRequested(string workspaceId)
 
-  readonly property var enabledProviders: Array.isArray(root.providersList)
-    ? root.providersList.filter(ProviderHelpers.isEnabled)
+  readonly property var pickerProviders: Array.isArray(root.providersList)
+    ? root.providersList.filter(ProviderHelpers.isPickerVisibleProvider)
     : []
+  readonly property var favouriteModelsList: root.controller && Array.isArray(root.controller.favouriteModels)
+    ? root.controller.favouriteModels
+    : []
+  readonly property var defaultThinkingMap: root.controller && root.controller.defaultThinkingByModel
+    ? root.controller.defaultThinkingByModel
+    : ({})
   readonly property var lastLaunchConfig: root.controller && root.controller.lastLaunchConfig
     ? root.controller.lastLaunchConfig
     : null
@@ -54,16 +62,9 @@ FocusScope {
     return ""
   }
 
-  readonly property var selectedProviderObj: {
-    var id = root.selectedInstanceId.trim()
-    if (!id || !Array.isArray(root.providersList)) return null
-    for (var i = 0; i < root.providersList.length; i++) {
-      var p = root.providersList[i]
-      if (p && (p.instanceId === id || p.providerId === id)) return p
-    }
-    return null
-  }
+  readonly property var selectedProviderObj: root.findProviderByInstanceId(root.selectedInstanceId)
   readonly property bool selectionDisabled: ProviderHelpers.isInstanceDisabled(root.providersList, root.selectedInstanceId)
+  readonly property bool accountUnconfigured: root.selectedProviderObj !== null && !ProviderHelpers.isConfigured(root.selectedProviderObj)
   readonly property bool accountMissing: {
     var id = root.selectedInstanceId.trim()
     if (!id) return false
@@ -76,7 +77,29 @@ FocusScope {
     var st = String(root.selectedProviderObj.status || "").toLowerCase()
     return st === "unavailable"
   }
-  readonly property bool noEnabledAccounts: Array.isArray(root.providersList) && root.providersList.length > 0 && root.enabledProviders.length === 0
+  readonly property bool accountErrored: root.selectedProviderObj !== null && ProviderHelpers.isProviderErrorStatus(root.selectedProviderObj)
+  readonly property bool noEnabledAccounts: Array.isArray(root.providersList) && root.providersList.length > 0 && root.pickerProviders.length === 0
+  readonly property var selectedModelEntry: root.selectedProviderObj
+    ? ProviderHelpers.findModelEntry(root.selectedProviderObj, root.selectedModel)
+    : null
+  readonly property bool modelUnsupported: {
+    if (!root.selectedProviderObj || root.selectionDisabled || root.accountUnconfigured) return false
+    var slug = root.selectedModel.trim()
+    if (!slug) return false
+    var rawModels = ProviderHelpers.isList(root.selectedProviderObj.models) ? root.selectedProviderObj.models : []
+    if (rawModels.length === 0) return false
+    return root.selectedModelEntry === null
+  }
+  readonly property bool thinkingUnsupported: {
+    if (!root.selectedModelEntry) return false
+    var t = root.selectedThinking.trim()
+    if (!t) return false
+    var levels = root.selectedModelEntry.thinkingLevels || []
+    for (var i = 0; i < levels.length; i++) {
+      if (levels[i] && levels[i].id === t) return false
+    }
+    return true
+  }
 
   readonly property var matchedWorkspaceEntry: {
     if (!Array.isArray(workspaces.entries)) return null
@@ -130,8 +153,18 @@ FocusScope {
   readonly property string modelSummaryLabel: {
     var parts = []
     if (root.selectedAccountDisplayName !== "") parts.push(root.selectedAccountDisplayName)
-    if (root.selectedModel.trim() !== "") parts.push(root.selectedModel.trim())
-    if (root.selectedThinking.trim() !== "") parts.push(root.selectedThinking.trim())
+    var rawModel = root.selectedModel.trim()
+    if (rawModel !== "") {
+      var modelText = root.selectedModelEntry && root.selectedModelEntry.label
+        ? String(root.selectedModelEntry.label)
+        : ProviderHelpers.formatShortModelName(rawModel, root.selectedProviderObj ? root.selectedProviderObj.providerId : "")
+      parts.push(modelText)
+    }
+    var rawThinking = root.selectedThinking.trim()
+    if (rawThinking !== "") {
+      var levels = root.selectedModelEntry && root.selectedModelEntry.thinkingLevels ? root.selectedModelEntry.thinkingLevels : []
+      parts.push(ProviderHelpers.formatThinkingLabel(rawThinking, levels))
+    }
     return parts.length > 0 ? parts.join(" · ") : "Default"
   }
 
@@ -139,20 +172,36 @@ FocusScope {
     if (root.selectionDisabled) {
       return "Account '" + (root.selectedAccountDisplayName || root.selectedInstanceId) + "' is disabled. Choose an enabled account or Reset."
     }
+    if (root.accountUnconfigured) {
+      return "Account '" + (root.selectedAccountDisplayName || root.selectedInstanceId) + "' is unconfigured. Open Settings, choose another account, or Reset."
+    }
     if (root.accountMissing) {
       return "Saved account '" + root.selectedInstanceId + "' is unavailable. Choose an enabled account or Reset."
     }
     if (root.accountUnavailable) {
-      return "Account '" + (root.selectedAccountDisplayName || root.selectedInstanceId) + "' is unavailable. Choose another account or Reset."
+      return "Account '" + (root.selectedAccountDisplayName || root.selectedInstanceId) + "' is unavailable. Open Settings, choose another account, or Reset."
+    }
+    if (root.accountErrored) {
+      var summary = ProviderHelpers.providerErrorSummary(root.selectedProviderObj)
+      return "Account '" + (root.selectedAccountDisplayName || root.selectedInstanceId) + "' cannot launch" + (summary ? (" (" + summary + ")") : "") + ". Open Settings, choose another account, or Reset."
     }
     if (root.noEnabledAccounts) {
-      return "No enabled provider accounts are available. Enable an account in Settings."
+      return "No enabled, configured provider accounts are available. Open Settings to configure an account."
+    }
+    if (root.modelUnsupported) {
+      return "Model '" + root.selectedModel + "' is not available on '" + (root.selectedAccountDisplayName || root.selectedInstanceId) + "'. Choose another model or Reset."
+    }
+    if (root.thinkingUnsupported) {
+      return "Thinking level '" + root.selectedThinking + "' is not supported by this model. Choose a supported level or Reset."
     }
     if (root.workspaceMissing) {
-      return "Workspace folder '" + root.workspaceDisplayName + "' is missing. Choose another workspace, Change folder in Settings, or Reset."
+      return "Workspace folder '" + root.workspaceDisplayName + "' is missing. Choose another workspace, Change folder, or Reset."
     }
     return ""
   }
+
+  readonly property bool showBannerSettingsAction: root.selectionDisabled || root.accountUnconfigured || root.accountUnavailable || root.accountErrored || root.noEnabledAccounts
+  readonly property bool showBannerChangeFolderAction: !root.showBannerSettingsAction && root.workspaceMissing
 
   readonly property bool hasPromptText: root.promptText.trim().length > 0
   readonly property bool workspaceCheckPending: {
@@ -172,10 +221,20 @@ FocusScope {
     return true
   }
 
+  function findProviderByInstanceId(instanceId) {
+    var id = String(instanceId || "").trim()
+    if (!id || !Array.isArray(root.providersList)) return null
+    for (var i = 0; i < root.providersList.length; i++) {
+      var p = root.providersList[i]
+      if (p && (p.instanceId === id || p.providerId === id)) return p
+    }
+    return null
+  }
+
   function resolveDefaultInstanceId() {
     if (root.configuredDefaultInstanceId !== "") return root.configuredDefaultInstanceId
-    if (root.enabledProviders.length > 0) {
-      var first = root.enabledProviders[0]
+    if (root.pickerProviders.length > 0) {
+      var first = root.pickerProviders[0]
       return first ? (first.instanceId || first.providerId || "") : ""
     }
     return ""
@@ -260,11 +319,21 @@ FocusScope {
     root.workspaceId = (cfg && cfg.workspaceId) ? cfg.workspaceId : ""
     root.workspacePath = (cfg && cfg.cwd) ? cfg.cwd : ""
     root.workspaceName = (cfg && cfg.projectTitle) ? cfg.projectTitle : ""
-    root.selectedInstanceId = (cfg && cfg.providerInstanceId)
+    var instId = (cfg && cfg.providerInstanceId)
       ? cfg.providerInstanceId
       : root.resolveDefaultInstanceId()
-    root.selectedModel = (cfg && cfg.model) ? cfg.model : ""
-    root.selectedThinking = (cfg && cfg.thinking) ? cfg.thinking : ""
+    root.selectedInstanceId = instId
+    var reqModel = (cfg && cfg.model) ? cfg.model : ""
+    var reqThinking = (cfg && cfg.thinking) ? cfg.thinking : ""
+    var prov = root.findProviderByInstanceId(instId)
+    if (prov && ProviderHelpers.isPickerVisibleProvider(prov)) {
+      var target = ProviderHelpers.buildHandoffTarget(prov, reqModel, reqThinking, root.defaultThinkingMap)
+      root.selectedModel = reqModel !== "" ? reqModel : (target && target.model ? target.model : "")
+      root.selectedThinking = reqThinking !== "" ? reqThinking : (target && target.thinking ? target.thinking : "")
+    } else {
+      root.selectedModel = reqModel
+      root.selectedThinking = reqThinking
+    }
     root._setPromptInternal("")
     root.syncWorkspaceSelection()
   }
@@ -305,9 +374,17 @@ FocusScope {
     root.workspaceId = ""
     root.workspacePath = ""
     root.workspaceName = ""
-    root.selectedInstanceId = root.resolveDefaultInstanceId()
-    root.selectedModel = ""
-    root.selectedThinking = ""
+    var defId = root.resolveDefaultInstanceId()
+    root.selectedInstanceId = defId
+    var defProv = root.findProviderByInstanceId(defId)
+    if (defProv && ProviderHelpers.isPickerVisibleProvider(defProv)) {
+      var target = ProviderHelpers.buildHandoffTarget(defProv, "", "", root.defaultThinkingMap)
+      root.selectedModel = target && target.model ? target.model : ""
+      root.selectedThinking = target && target.thinking ? target.thinking : ""
+    } else {
+      root.selectedModel = ""
+      root.selectedThinking = ""
+    }
     root.persistDraft(true)
   }
 
@@ -391,6 +468,12 @@ FocusScope {
     }
   }
 
+  onDefaultThinkingMapChanged: {
+    if (root.open && !root._userTouched && !root.hasSavedDraft) {
+      root.prefillFromLastLaunch()
+    }
+  }
+
   Keys.onEscapePressed: function(event) {
     if (root.workspaceMenuOpen || root.modelMenuOpen) {
       root.workspaceMenuOpen = false
@@ -405,14 +488,14 @@ FocusScope {
   WorkspaceRegistry {
     id: workspaces
     visible: root.open
-    checkPath: root.workspacePath.trim()
+    checkPath: root.matchedWorkspaceEntry ? "" : root.workspacePath.trim()
     onLoadedChanged: {
       if (!loaded) return
       root.syncWorkspaceSelection()
       if (root.pendingLaunch) {
         var queued = root.pendingLaunch
         root.pendingLaunch = null
-        if (root.isCurrentWorkspaceAvailable() && !root.selectionDisabled && !root.accountMissing && !root.accountUnavailable && !root.noEnabledAccounts && root.workspacePath.trim() !== "") {
+        if (root.isCurrentWorkspaceAvailable() && root.blockingReason === "" && root.workspacePath.trim() !== "") {
           queued.workspace = root.workspacePath.trim()
           queued.workspaceId = root.workspaceId.trim()
           root._dispatchLaunch(queued)
@@ -628,7 +711,8 @@ FocusScope {
           id: modelBtn
           objectName: "newSessionModelButton"
           mouseAreaObjectName: "newSessionModelMouseArea"
-          readonly property bool invalidAccount: root.selectionDisabled || root.accountMissing || root.accountUnavailable || root.noEnabledAccounts
+          readonly property bool invalidAccount: root.selectionDisabled || root.accountUnconfigured || root.accountMissing || root.accountUnavailable || root.accountErrored || root.noEnabledAccounts || root.modelUnsupported || root.thinkingUnsupported
+          readonly property string selectedProviderIconId: root.selectedProviderObj && root.selectedProviderObj.providerId ? String(root.selectedProviderObj.providerId) : ""
           width: parent.width
           menuOpen: root.modelMenuOpen
           invalid: modelBtn.invalidAccount
@@ -644,10 +728,18 @@ FocusScope {
             anchors.rightMargin: Commons.Style.space(8)
             spacing: Commons.Style.space(6)
 
+            CompanionProviderIcon {
+              visible: modelBtn.selectedProviderIconId !== ""
+              providerId: modelBtn.selectedProviderIconId
+              tintColor: modelBtn.invalidAccount ? Commons.Color.urgent : Commons.Color.accent
+              iconSize: Commons.Style.space(12)
+              anchors.verticalCenter: parent.verticalCenter
+            }
+
             Text {
               objectName: "newSessionModelLabel"
               anchors.verticalCenter: parent.verticalCenter
-              width: Math.max(0, parent.width - Commons.Style.space(16))
+              width: Math.max(0, parent.width - Commons.Style.space(16) - (modelBtn.selectedProviderIconId !== "" ? (Commons.Style.space(12) + Commons.Style.space(6)) : 0))
               text: root.modelSummaryLabel
               color: modelBtn.invalidAccount ? Commons.Color.urgent : Commons.Color.foreground
               font.family: root.uiFont
@@ -667,179 +759,277 @@ FocusScope {
       }
     }
 
-    // Workspace dropdown panel (opens below Workspace control)
+    // Workspace dropdown panel (opens below Workspace control; icon + name only, no paths)
     Rectangle {
       id: workspaceMenu
       objectName: "newSessionWorkspaceMenu"
       visible: root.workspaceMenuOpen
-      width: Math.max(workspaceCol.width, Math.min(parent.width, Commons.Style.space(220)))
-      implicitHeight: visible ? (workspaceMenuCol.implicitHeight + Commons.Style.space(12)) : 0
+      width: Math.max(workspaceCol.width, Math.min(parent.width, Commons.Style.space(260)))
+      readonly property real maxListHeight: Commons.Style.space(220)
+      implicitHeight: visible ? (Math.min(maxListHeight, workspaceMenuCol.implicitHeight) + Commons.Style.space(12)) : 0
       radius: Commons.Style.space(6)
       color: Commons.Color.popups ? Commons.Color.popups.background : Commons.Color.background
       border.width: 1
       border.color: Commons.Color.popups ? Commons.Color.popups.border : Commons.Util.alpha(Commons.Color.foreground, 0.2)
+      clip: true
 
-      Column {
-        id: workspaceMenuCol
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
+      Flickable {
+        anchors.fill: parent
         anchors.margins: Commons.Style.space(6)
-        spacing: Commons.Style.space(4)
+        contentWidth: width
+        contentHeight: workspaceMenuCol.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
 
-        CompanionButton {
-          objectName: "newSessionAddWorkspaceBtn"
-          mouseAreaObjectName: "newSessionAddWorkspaceMouseArea"
+        Column {
+          id: workspaceMenuCol
           width: parent.width
-          text: "+ Add Workspace"
-          variant: "subtle"
-          compact: true
-          disabled: workspaces.busy
-          uiFont: root.uiFont
-          onClicked: workspaces.choose(false)
-        }
-
-        CompanionButton {
-          objectName: "newSessionNoProjectBtn"
-          mouseAreaObjectName: "newSessionNoProjectMouseArea"
-          width: parent.width
-          text: "No project"
-          variant: "subtle"
-          active: root.workspacePath.trim() === ""
-          compact: true
-          uiFont: root.uiFont
-          onClicked: root.selectWorkspace("", "")
-        }
-
-        Repeater {
-          model: workspaces.entries
+          spacing: Commons.Style.space(4)
 
           CompanionButton {
-            required property var modelData
-            objectName: "newSessionWorkspaceOption_" + (modelData.id || modelData.name)
+            objectName: "newSessionAddWorkspaceBtn"
+            mouseAreaObjectName: "newSessionAddWorkspaceMouseArea"
             width: parent.width
-            text: modelData.name + (modelData.available ? "" : " · Unavailable")
+            text: "+ Add Workspace"
             variant: "subtle"
-            active: root.workspacePath.trim() === modelData.path
-            disabled: !modelData.available
             compact: true
-            elideMode: Text.ElideRight
+            disabled: workspaces.busy
             uiFont: root.uiFont
-            onClicked: {
-              if (!modelData.available) return
-              root.selectWorkspace(modelData.path, modelData.name, modelData.id)
+            onClicked: workspaces.choose(false)
+          }
+
+          // No project (Scratch) entry with doodle-page icon and name only
+          Rectangle {
+            objectName: "newSessionNoProjectBtn"
+            readonly property bool isSelected: root.workspacePath.trim() === ""
+            width: parent.width
+            height: Commons.Style.space(26)
+            radius: Commons.Style.space(4)
+            color: isSelected
+              ? Commons.Util.alpha(Commons.Color.accent, 0.18)
+              : (noProjectMouse.containsMouse ? Commons.Util.alpha(Commons.Color.foreground, 0.08) : "transparent")
+
+            Row {
+              anchors.fill: parent
+              anchors.leftMargin: Commons.Style.space(8)
+              anchors.rightMargin: Commons.Style.space(8)
+              spacing: Commons.Style.space(6)
+
+              Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "\uf040"
+                color: parent.parent.isSelected ? Commons.Color.accent : Commons.Color.muted
+                font.family: root.uiFont
+                font.pixelSize: Commons.Style.font.caption
+              }
+
+              Text {
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(0, parent.width - Commons.Style.space(20))
+                text: "No project"
+                color: parent.parent.isSelected ? Commons.Color.foreground : Commons.Color.muted
+                font.family: root.uiFont
+                font.pixelSize: Commons.Style.font.caption
+                font.bold: parent.parent.isSelected
+                elide: Text.ElideRight
+              }
+            }
+
+            MouseArea {
+              id: noProjectMouse
+              objectName: "newSessionNoProjectMouseArea"
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.selectWorkspace("", "")
+            }
+          }
+
+          Repeater {
+            model: workspaces.entries
+
+            Rectangle {
+              id: wsOptRow
+              required property var modelData
+              readonly property bool isAvailable: Boolean(modelData && modelData.available)
+              readonly property bool isSelected: modelData && (root.workspaceId === modelData.id || root.workspacePath.trim() === modelData.path)
+              objectName: "newSessionWorkspaceOption_" + (modelData.id || modelData.name)
+              width: parent.width
+              height: Commons.Style.space(28)
+              radius: Commons.Style.space(4)
+              color: wsOptRow.isSelected
+                ? Commons.Util.alpha(wsOptRow.isAvailable ? Commons.Color.accent : Commons.Color.urgent, 0.18)
+                : (wsOptMouse.containsMouse && wsOptRow.isAvailable ? Commons.Util.alpha(Commons.Color.foreground, 0.08) : "transparent")
+
+              MouseArea {
+                id: wsOptMouse
+                objectName: "newSessionWorkspaceOptionMouse_" + (wsOptRow.modelData.id || wsOptRow.modelData.name)
+                anchors.fill: parent
+                hoverEnabled: true
+                enabled: wsOptRow.isAvailable
+                cursorShape: wsOptRow.isAvailable ? Qt.PointingHandCursor : Qt.ArrowCursor
+                onClicked: {
+                  if (!wsOptRow.isAvailable) return
+                  root.selectWorkspace(wsOptRow.modelData.path, wsOptRow.modelData.name, wsOptRow.modelData.id)
+                }
+              }
+
+              Row {
+                anchors.left: parent.left
+                anchors.right: wsChangeFolderBtn.visible ? wsChangeFolderBtn.left : parent.right
+                anchors.leftMargin: Commons.Style.space(8)
+                anchors.rightMargin: Commons.Style.space(6)
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Commons.Style.space(6)
+
+                WorkspaceIcon {
+                  entry: wsOptRow.modelData
+                  width: Commons.Style.space(16)
+                  height: Commons.Style.space(16)
+                  anchors.verticalCenter: parent.verticalCenter
+                  opacity: wsOptRow.isAvailable ? 1.0 : 0.65
+                }
+
+                Text {
+                  objectName: "newSessionWorkspaceOptionLabel_" + (wsOptRow.modelData.id || wsOptRow.modelData.name)
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: Math.max(0, parent.width - Commons.Style.space(22))
+                  text: wsOptRow.modelData.name
+                  color: !wsOptRow.isAvailable
+                    ? Commons.Color.urgent
+                    : (wsOptRow.isSelected ? Commons.Color.foreground : Commons.Color.muted)
+                  font.family: root.uiFont
+                  font.pixelSize: Commons.Style.font.caption
+                  font.bold: wsOptRow.isSelected
+                  elide: Text.ElideRight
+                  maximumLineCount: 1
+                }
+              }
+
+              CompanionButton {
+                id: wsChangeFolderBtn
+                objectName: "newSessionWorkspaceChangeFolder_" + (wsOptRow.modelData.id || wsOptRow.modelData.name)
+                mouseAreaObjectName: "newSessionWorkspaceChangeFolderMouse_" + (wsOptRow.modelData.id || wsOptRow.modelData.name)
+                visible: !wsOptRow.isAvailable
+                anchors.right: parent.right
+                anchors.rightMargin: Commons.Style.space(4)
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Change folder"
+                variant: "subtle"
+                compact: true
+                buttonHeight: Commons.Style.space(20)
+                horizontalPadding: Commons.Style.space(6)
+                buttonRadius: Commons.Style.space(4)
+                uiFont: root.uiFont
+                onClicked: {
+                  root.workspaceMenuOpen = false
+                  root.openWorkspaceSettingsRequested(wsOptRow.modelData.id || "")
+                }
+              }
             }
           }
         }
       }
     }
 
-    // Model dropdown panel (full width below both controls; #127 replaces internals with shared picker)
-    Rectangle {
+    // Model dropdown panel (full width below both controls; shared CompanionModelPicker)
+    Item {
       id: modelMenu
       objectName: "newSessionModelMenu"
       visible: root.modelMenuOpen
       width: parent.width
-      implicitHeight: visible ? (modelMenuCol.implicitHeight + Commons.Style.space(12)) : 0
-      radius: Commons.Style.space(6)
-      color: Commons.Color.popups ? Commons.Color.popups.background : Commons.Color.background
-      border.width: 1
-      border.color: Commons.Color.popups ? Commons.Color.popups.border : Commons.Util.alpha(Commons.Color.foreground, 0.2)
+      implicitHeight: visible
+        ? (root.pickerProviders.length > 0 ? sharedModelPicker.implicitHeight : noAccountsPanel.implicitHeight)
+        : 0
 
-      Column {
-        id: modelMenuCol
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.margins: Commons.Style.space(6)
-        spacing: Commons.Style.space(6)
-
-        Text {
-          text: "ACCOUNT"
-          color: Commons.Color.muted
-          font.family: root.uiFont
-          font.pixelSize: Commons.Style.font.caption
-          font.bold: true
+      CompanionModelPicker {
+        id: sharedModelPicker
+        objectName: "newSessionModelPicker"
+        visible: root.modelMenuOpen && root.pickerProviders.length > 0
+        width: parent.width
+        providers: root.pickerProviders
+        selectedInstanceId: root.selectedInstanceId
+        selectedModel: root.selectedModel
+        selectedThinking: root.selectedThinking
+        showFavourites: true
+        favouriteModels: root.favouriteModelsList
+        defaultThinkingByModel: root.defaultThinkingMap
+        showProviderErrors: true
+        allowSettingsShortcut: true
+        uiFont: root.uiFont
+        onSelectionChanged: function(target) {
+          if (!target) return
+          root._userTouched = true
+          root.pendingLaunch = null
+          root.selectedInstanceId = target.instanceId || ""
+          root.selectedModel = target.model || ""
+          root.selectedThinking = target.thinking || ""
+          root.launchError = ""
+          root.persistDraft(true)
         }
+        onThinkingSelected: function(instanceId, modelSlug, thinkingId) {
+          if (root.controller && typeof root.controller.setDefaultThinkingForModel === "function") {
+            root.controller.setDefaultThinkingForModel(instanceId, modelSlug, thinkingId)
+          }
+        }
+        onFavouriteToggled: function(instanceId, modelSlug) {
+          if (root.controller && typeof root.controller.toggleFavouriteModel === "function") {
+            root.controller.toggleFavouriteModel(instanceId, modelSlug)
+          }
+        }
+        onOpenSettingsRequested: {
+          root.modelMenuOpen = false
+          root.openSettingsRequested()
+        }
+      }
 
-        Flow {
-          visible: root.enabledProviders.length > 0
-          width: parent.width
-          spacing: Commons.Style.space(4)
+      Rectangle {
+        id: noAccountsPanel
+        objectName: "newSessionNoAccountsPanel"
+        visible: root.modelMenuOpen && root.pickerProviders.length === 0
+        width: parent.width
+        implicitHeight: noAccountsRow.implicitHeight + Commons.Style.space(12)
+        radius: Commons.Style.space(6)
+        color: Commons.Color.popups ? Commons.Color.popups.background : Commons.Color.background
+        border.width: 1
+        border.color: Commons.Color.popups ? Commons.Color.popups.border : Commons.Util.alpha(Commons.Color.foreground, 0.2)
 
-          Repeater {
-            model: root.enabledProviders
+        Row {
+          id: noAccountsRow
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          anchors.margins: Commons.Style.space(6)
+          spacing: Commons.Style.space(8)
 
-            CompanionButton {
-              required property var modelData
-              readonly property string instId: modelData.instanceId || modelData.providerId || ""
-              text: modelData.label || ProviderHelpers.formatProviderBadge(modelData.providerId, modelData.instanceId)
-              variant: "subtle"
-              active: root.selectedInstanceId === instId
-              bold: root.selectedInstanceId === instId
-              compact: true
-              buttonHeight: Commons.Style.space(22)
-              horizontalPadding: Commons.Style.space(10)
-              buttonRadius: Commons.Style.space(4)
-              uiFont: root.uiFont
-              mouseAreaObjectName: "launchProviderChip_" + instId
-              onClicked: {
-                var prevInst = root.selectedInstanceId
-                root._userTouched = true
-                root.selectedInstanceId = instId
-                if (prevInst !== instId) {
-                  root.selectedThinking = ""
-                  if (root.lastLaunchConfig && root.selectedModel === root.lastLaunchConfig.model) {
-                    root.selectedModel = ""
-                  }
-                }
-                root.launchError = ""
-                root.persistDraft(true)
-              }
+          Text {
+            width: Math.max(0, parent.width - noAccountsSettingsBtn.width - parent.spacing)
+            anchors.verticalCenter: parent.verticalCenter
+            text: "No enabled, configured provider accounts."
+            color: Commons.Color.muted
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+
+          CompanionButton {
+            id: noAccountsSettingsBtn
+            objectName: "newSessionNoAccountsSettingsBtn"
+            mouseAreaObjectName: "newSessionNoAccountsSettingsMouseArea"
+            anchors.verticalCenter: parent.verticalCenter
+            text: "Open Settings"
+            variant: "subtle"
+            active: true
+            compact: true
+            buttonHeight: Commons.Style.space(22)
+            horizontalPadding: Commons.Style.space(8)
+            buttonRadius: Commons.Style.space(4)
+            uiFont: root.uiFont
+            onClicked: {
+              root.modelMenuOpen = false
+              root.openSettingsRequested()
             }
           }
-        }
-
-        Text {
-          visible: root.enabledProviders.length === 0
-          text: "No enabled provider accounts."
-          color: Commons.Color.muted
-          font.family: root.uiFont
-          font.pixelSize: Commons.Style.font.caption
-        }
-
-        CompanionTextInput {
-          id: modelInput
-          objectName: "newChatModelInput"
-          width: parent.width
-          uiFont: root.uiFont
-          syncExternalText: true
-          externalText: root.selectedModel
-          placeholder: "Model (provider default)"
-          onTextEdited: {
-            root._userTouched = true
-            root.selectedModel = text
-            root.launchError = ""
-            root.persistDraft(false)
-          }
-          onSubmitted: root.submitNewSession()
-        }
-
-        CompanionTextInput {
-          id: thinkingInput
-          objectName: "newChatThinkingInput"
-          width: parent.width
-          uiFont: root.uiFont
-          syncExternalText: true
-          externalText: root.selectedThinking
-          placeholder: "Thinking level (model default)"
-          onTextEdited: {
-            root._userTouched = true
-            root.selectedThinking = text
-            root.launchError = ""
-            root.persistDraft(false)
-          }
-          onSubmitted: root.submitNewSession()
         }
       }
     }
@@ -966,7 +1156,7 @@ FocusScope {
       readonly property string activeMessage: root.blockingReason !== "" ? root.blockingReason : root.launchError
       visible: activeMessage !== ""
       width: parent.width
-      implicitHeight: visible ? (errorText.implicitHeight + Commons.Style.space(12)) : 0
+      implicitHeight: visible ? (Math.max(errorText.implicitHeight, bannerActionBtn.visible ? bannerActionBtn.height : 0) + Commons.Style.space(12)) : 0
       radius: Commons.Style.space(4)
       color: Commons.Util.alpha(Commons.Color.urgent, 0.14)
       border.width: 1
@@ -976,7 +1166,7 @@ FocusScope {
         id: errorText
         objectName: "newChatErrorText"
         anchors.left: parent.left
-        anchors.right: parent.right
+        anchors.right: bannerActionBtn.visible ? bannerActionBtn.left : parent.right
         anchors.verticalCenter: parent.verticalCenter
         anchors.margins: Commons.Style.space(6)
         wrapMode: Text.WordWrap
@@ -984,6 +1174,31 @@ FocusScope {
         color: Commons.Color.urgent
         font.family: root.uiFont
         font.pixelSize: Commons.Style.font.caption
+      }
+
+      CompanionButton {
+        id: bannerActionBtn
+        objectName: root.showBannerChangeFolderAction ? "newSessionBannerChangeFolderBtn" : "newSessionBannerOpenSettingsBtn"
+        mouseAreaObjectName: root.showBannerChangeFolderAction ? "newSessionBannerChangeFolderMouseArea" : "newSessionBannerOpenSettingsMouseArea"
+        visible: root.blockingReason !== "" && (root.showBannerChangeFolderAction || root.showBannerSettingsAction)
+        anchors.right: parent.right
+        anchors.rightMargin: Commons.Style.space(6)
+        anchors.verticalCenter: parent.verticalCenter
+        text: root.showBannerChangeFolderAction ? "Change folder" : "Open Settings"
+        variant: "subtle"
+        active: true
+        compact: true
+        buttonHeight: Commons.Style.space(22)
+        horizontalPadding: Commons.Style.space(8)
+        buttonRadius: Commons.Style.space(4)
+        uiFont: root.uiFont
+        onClicked: {
+          if (root.showBannerChangeFolderAction) {
+            root.openWorkspaceSettingsRequested(root.matchedWorkspaceEntry ? root.matchedWorkspaceEntry.id : "")
+          } else {
+            root.openSettingsRequested()
+          }
+        }
       }
     }
   }
