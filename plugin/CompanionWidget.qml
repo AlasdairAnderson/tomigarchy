@@ -702,6 +702,9 @@ Panel {
   function handoffSubject(subjectId, promptText, target, onResult) {
     clientStore.handoffSubject(subjectId, promptText, target, onResult)
   }
+  function promoteSubject(subjectId, name, destinationDir, onResult) {
+    clientStore.promoteSubject(subjectId, name, destinationDir, onResult)
+  }
   function dismissRemediation(subjectId, requestId) { clientStore.dismissRemediation(subjectId, requestId) }
   function acknowledgeSubject(subjectId) { clientStore.acknowledgeSubject(subjectId) }
   function promptSubject(subjectId, text, deliveryMode, onResult) { clientStore.promptSubject(subjectId, text, deliveryMode, onResult) }

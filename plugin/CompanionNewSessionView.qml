@@ -2,6 +2,7 @@ import QtQuick
 import qs.Commons as Commons
 import "AvatarLoader.js" as Helpers
 import "ProviderHelpers.js" as ProviderHelpers
+import "SessionPresentation.js" as Presentation
 
 FocusScope {
   id: root
@@ -733,7 +734,7 @@ FocusScope {
             Text {
               visible: root.workspacePath.trim() === "" || !root.matchedWorkspaceEntry
               anchors.verticalCenter: parent.verticalCenter
-              text: root.workspacePath.trim() === "" ? "\uf040" : "\uf07b"
+              text: root.workspacePath.trim() === "" ? Presentation.SCRATCH_ICON : "\uf07b"
               color: root.workspaceMissing ? Commons.Color.urgent : Commons.Color.accent
               font.family: root.uiFont
               font.pixelSize: Commons.Style.font.caption
@@ -898,7 +899,7 @@ FocusScope {
 
               Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: "\uf040"
+                text: Presentation.SCRATCH_ICON
                 color: parent.parent.isSelected ? Commons.Color.accent : Commons.Color.muted
                 font.family: root.uiFont
                 font.pixelSize: Commons.Style.font.caption

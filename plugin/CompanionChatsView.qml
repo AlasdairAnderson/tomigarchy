@@ -197,9 +197,21 @@ Item {
         root.filterPopoverOpen ? (root.filterMenuY + filterPopover.implicitHeight + Commons.Style.space(8)) : 0
       )
 
+  property bool _notifyingWorkspacesChange: false
+
   WorkspaceRegistry {
     id: workspaceRegistry
     visible: root.visible
+  }
+
+  Connections {
+    target: root.controller
+    ignoreUnknownSignals: true
+    function onWorkspacesRevisionChanged() {
+      if (root.visible && !root._notifyingWorkspacesChange) {
+        workspaceRegistry.request("list")
+      }
+    }
   }
 
   // =========================================================================
@@ -1125,6 +1137,13 @@ Item {
     controller: root.controller
     scratchWorkspaceDir: root.scratchWorkspaceDir
     uiFont: root.uiFont
-    onPromoted: workspaceRegistry.request("list")
+    onPromoted: {
+      workspaceRegistry.request("list")
+      if (root.controller && typeof root.controller.notifyWorkspacesChanged === "function") {
+        root._notifyingWorkspacesChange = true
+        root.controller.notifyWorkspacesChanged()
+        root._notifyingWorkspacesChange = false
+      }
+    }
   }
 }

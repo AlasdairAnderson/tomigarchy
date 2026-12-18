@@ -42,6 +42,9 @@ ShellRoot {
       property var activeChats: []
       property bool nextPromoteShouldFail: false
       property string nextPromoteError: "Destination already exists: /tmp/projects/Occupied"
+      property int notifyWorkspacesChangedCount: 0
+
+      function notifyWorkspacesChanged() { notifyWorkspacesChangedCount += 1 }
 
       function openNewSession() { newSessionOpen = true }
       function closeNewSession() { newSessionOpen = false }
@@ -278,6 +281,9 @@ ShellRoot {
     if (!lastCall || lastCall.name !== "Scratch Promoted" || lastCall.destinationDir !== "") {
       fail("Unexpected in-place promote call payload: " + JSON.stringify(lastCall))
     }
+    if (ctrl.notifyWorkspacesChangedCount < 1) {
+      fail("Expected CompanionChatsView to call controller.notifyWorkspacesChanged() after promotion")
+    }
 
     // 7. After promotion, even with workspaceDir still under scratch root, isScratchSession MUST be false
     var updatedSnap = makeSnapshot(true)
@@ -304,10 +310,41 @@ ShellRoot {
       fail("Promoted session must no longer expose Turn into project in its menu")
     }
 
-    if (harness.passed) {
-      console.log("COMPANION PLUGIN DUAL-SURFACE SMOKE PASS (ISSUE 160 VERIFIED)")
+    // 8. Verify real CompanionClientStore.promoteSubject invokes onResult and emits snapshotReloadRequested
+    var storeComp = Qt.createComponent("CompanionClientStore.qml")
+    if (storeComp.status !== Component.Ready) {
+      fail("CompanionClientStore failed to load: " + storeComp.errorString())
+      Qt.exit(1)
+      return
     }
-    Qt.quit()
+    var realStore = storeComp.createObject(harness)
+    var storeReloadCount = 0
+    realStore.snapshotReloadRequested.connect(function() { storeReloadCount += 1 })
+    var storeCallbackFired = false
+    realStore.promoteSubject("env:agent-thread:codex:codex:default:scratch-1", "Store Promoted", "", function(ok, errMsg) {
+      storeCallbackFired = true
+      if (!ok) {
+        fail("Expected real CompanionClientStore.promoteSubject to succeed, got error: " + errMsg)
+      }
+      if (storeReloadCount < 1) {
+        fail("Expected real CompanionClientStore.promoteSubject to emit snapshotReloadRequested")
+      }
+      realStore.destroy()
+      if (harness.passed) {
+        console.log("COMPANION PLUGIN DUAL-SURFACE SMOKE PASS (ISSUE 160 VERIFIED)")
+        Qt.quit()
+      } else {
+        Qt.exit(1)
+      }
+    })
+    var storeTimeout = Qt.createQmlObject('import QtQuick; Timer { interval: 4000; repeat: false }', harness)
+    storeTimeout.triggered.connect(function() {
+      if (!storeCallbackFired) {
+        fail("Timed out waiting for real CompanionClientStore.promoteSubject callback")
+        Qt.exit(1)
+      }
+    })
+    storeTimeout.start()
   }
 
   Component.onCompleted: Qt.callLater(runChecks)
