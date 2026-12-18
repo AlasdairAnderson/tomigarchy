@@ -243,12 +243,41 @@ ShellRoot {
 
       detailView.destroy()
 
-      if (harness.passed) {
-        console.log("COMPANION PLUGIN DUAL-SURFACE SMOKE PASS (ISSUE 161 VERIFIED)")
-        Qt.quit()
-      } else {
+      // 5. Verify real CompanionClientStore.setScratchCleanup invokes onResult without throwing and emits snapshotReloadRequested
+      var storeComp = Qt.createComponent("CompanionClientStore.qml")
+      if (storeComp.status !== Component.Ready) {
+        harness.fail("CompanionClientStore failed to load: " + storeComp.errorString())
         Qt.exit(1)
+        return
       }
+      var realStore = storeComp.createObject(harness)
+      var storeReloadCount = 0
+      realStore.snapshotReloadRequested.connect(function() { storeReloadCount += 1 })
+      var storeCallbackFired = false
+      realStore.setScratchCleanup(30, true, function(ok, errMsg) {
+        storeCallbackFired = true
+        if (!ok) {
+          harness.fail("Expected real CompanionClientStore.setScratchCleanup to succeed, got error: " + errMsg)
+        }
+        if (storeReloadCount < 1) {
+          harness.fail("Expected real CompanionClientStore.setScratchCleanup to emit snapshotReloadRequested")
+        }
+        realStore.destroy()
+        if (harness.passed) {
+          console.log("COMPANION PLUGIN DUAL-SURFACE SMOKE PASS (ISSUE 161 VERIFIED)")
+          Qt.quit()
+        } else {
+          Qt.exit(1)
+        }
+      })
+      var storeTimeout = Qt.createQmlObject('import QtQuick; Timer { interval: 4000; repeat: false }', harness)
+      storeTimeout.triggered.connect(function() {
+        if (!storeCallbackFired) {
+          harness.fail("Timed out waiting for real CompanionClientStore.setScratchCleanup callback")
+          Qt.exit(1)
+        }
+      })
+      storeTimeout.start()
     }
   }
 }

@@ -71,6 +71,14 @@ ShellRoot {
       console.error("SMOKE FAIL: promptSubject must be a function on CompanionWidget");
       harness.passed = false;
     }
+    if (typeof instance1.promoteSubject !== "function") {
+      console.error("SMOKE FAIL: promoteSubject must be a function on CompanionWidget");
+      harness.passed = false;
+    }
+    if (typeof instance1.setScratchCleanup !== "function") {
+      console.error("SMOKE FAIL: setScratchCleanup must be a function on CompanionWidget");
+      harness.passed = false;
+    }
 
     // --- Test Detach to Desktop Pet Mode ---
     console.log("Cycle 1: Testing detach to desktop mode...");

@@ -998,10 +998,7 @@ QtObject {
       fallbackError: "Could not turn Scratch session into a project.",
       successToast: cleanName !== "" ? ("Turned into project \"" + cleanName + "\"") : "Turned into project",
       suppressErrorToast: true,
-      onResult: function(ok, errMsg, parsed) {
-        if (ok) {
-          store.refreshSnapshotNow()
-        }
+      onDone: function(ok, errMsg, parsed) {
         if (typeof onResult === "function") {
           onResult(ok, errMsg, parsed)
         }
@@ -1443,9 +1440,6 @@ QtObject {
       fallbackError: "Could not save Scratch cleanup settings",
       suppressSuccessToast: true,
       onDone: function(ok, errMsg, parsed) {
-        if (ok) {
-          store.refreshSnapshotNow()
-        }
         if (typeof onResult === "function") {
           onResult(ok, errMsg, parsed)
         }
