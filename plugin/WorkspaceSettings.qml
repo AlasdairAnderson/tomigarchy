@@ -2,10 +2,13 @@ import QtQuick
 import QtQuick.Dialogs
 import Quickshell
 import qs.Commons as Commons
+import "AvatarLoader.js" as Helpers
+import "ProviderHelpers.js" as ProviderHelpers
 
 Column {
   id: root
   property var controller: null
+  property var providersList: []
   readonly property var globalModelPreferences: root.controller && root.controller.globalModelPreferences
     ? root.controller.globalModelPreferences
     : ({ favouriteModels: [], defaultThinkingByModel: ({}) })
@@ -20,6 +23,15 @@ Column {
   property bool removing: false
   property int iconIndex: 0
   property int colourIndex: 0
+  property bool overrideFavourites: false
+  property var draftFavourites: []
+  property string draftThinkingOverride: ""
+  property string openMenu: ""
+  readonly property var availableModelOptions: ProviderHelpers.availableModelOptionsAcrossProviders(root.providersList)
+  readonly property var availableThinkingLevels: ProviderHelpers.availableThinkingLevelsAcrossProviders(
+    root.providersList,
+    root.draftThinkingOverride
+  )
   readonly property string uiFont: Commons.Style.font.family
   // The shell exposes yellow and red directly, but green and violet only in its theme file.
   readonly property var colours: {
@@ -34,12 +46,57 @@ Column {
     name: nameField.text,
     iconFile: iconMode === WorkspaceSettings.File ? iconFile : "",
     icon: custom ? (icons[iconIndex] || draft?.icon || icons[0]) : "",
-    colour: colours[colourIndex] || draft?.colour || "accent"
+    colour: colours[colourIndex] || draft?.colour || "accent",
+    favouriteModelsOverride: root.overrideFavourites ? root.draftFavourites : null,
+    thinkingLevelOverride: root.draftThinkingOverride
   })
 
   function displayPath(path) {
     var home = Quickshell.env("HOME")
     return home && path.startsWith(home + "/") ? "~" + path.slice(home.length) : path
+  }
+
+  function favouriteChipLabel(fav) {
+    if (!fav) return ""
+    var inst = String(fav.instanceId || "").trim()
+    var slug = String(fav.model || "").trim()
+    var matched = null
+    var sameLabelCount = 0
+    for (var i = 0; i < root.availableModelOptions.length; i++) {
+      var opt = root.availableModelOptions[i]
+      if (opt && opt.instanceId === inst && opt.slug === slug) {
+        matched = opt
+        break
+      }
+    }
+    var baseLabel = matched ? matched.label : ProviderHelpers.formatShortModelName(slug, "")
+    if (matched) {
+      for (var j = 0; j < root.availableModelOptions.length; j++) {
+        var other = root.availableModelOptions[j]
+        if (other && other.label === baseLabel && other.instanceId !== inst) {
+          sameLabelCount += 1
+          break
+        }
+      }
+    }
+    if (matched && sameLabelCount > 0 && matched.providerLabel) {
+      return baseLabel + " (" + matched.providerLabel + ")"
+    }
+    return baseLabel || slug
+  }
+
+  function thinkingLevelDisplayLabel(levelId) {
+    var clean = String(levelId || "").trim()
+    if (!clean) return "Use global"
+    return ProviderHelpers.formatThinkingLabel(clean, root.availableThinkingLevels)
+  }
+
+  function toggleDraftFavourite(instanceId, modelSlug) {
+    root.draftFavourites = Helpers.withToggledFavouriteModel(root.draftFavourites, instanceId, modelSlug)
+  }
+
+  function toggleMenu(name) {
+    root.openMenu = root.openMenu === name ? "" : name
   }
 
   function edit(entry) {
@@ -49,6 +106,10 @@ Column {
     iconMode = iconFile ? WorkspaceSettings.File : entry.icon ? WorkspaceSettings.Custom : WorkspaceSettings.Auto
     iconIndex = entry.icon ? icons.indexOf(entry.icon) : 0;
     colourIndex = colours.indexOf(entry.colour);
+    overrideFavourites = ProviderHelpers.hasWorkspaceFavouriteOverride(entry)
+    draftFavourites = overrideFavourites ? Helpers.normalizeFavouriteModels(entry.favouriteModelsOverride) : []
+    draftThinkingOverride = ProviderHelpers.workspaceThinkingOverride(entry)
+    openMenu = ""
     removing = false;
     registry.error = "";
   }
@@ -102,7 +163,12 @@ Column {
     id: registry
     onLoadedChanged: if (loaded) root.applyPendingWorkspaceEdit()
     onSelected: root.expanded = true
-    onSaved: root.draft = null
+    onSaved: {
+      root.draft = null
+      if (root.controller && typeof root.controller.notifyWorkspacesChanged === "function") {
+        root.controller.notifyWorkspacesChanged()
+      }
+    }
     onPreviewed: entry => root.draft = Object.assign({}, root.draft, entry)
   }
   readonly property var icons: ["\uf07b", "\uf1b2", "\uf121", "\uf0ac", "\uf005", "\uf135"]
@@ -142,6 +208,13 @@ Column {
     compact: true
     horizontalPadding: 14
     buttonHeight: 24
+  }
+  component MenuPopup: Rectangle {
+    width: parent.width
+    radius: 6
+    color: Commons.Color.popups ? Commons.Color.popups.background : Commons.Color.background
+    border.width: 1
+    border.color: Commons.Color.popups ? Commons.Color.popups.border : Commons.Util.alpha(Commons.Color.foreground, .18)
   }
   Hint {
     visible: !!registry.error
@@ -332,6 +405,200 @@ Column {
             font.bold: true
           }
           onClicked: root.colourIndex = index
+        }
+      }
+    }
+    Rectangle {
+      width: parent.width
+      height: 1
+      color: Commons.Util.alpha(Commons.Color.foreground, .13)
+    }
+    Hint {
+      text: "MODEL PREFERENCES"
+      color: Commons.Color.accent
+    }
+    Item {
+      width: parent.width
+      height: Math.max(favouritesRowLabel.implicitHeight, favouritesModeBtn.height)
+      Label {
+        id: favouritesRowLabel
+        text: "Favourites"
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+      }
+      ActionButton {
+        id: favouritesModeBtn
+        objectName: "workspaceFavouritesModeBtn"
+        mouseAreaObjectName: "workspaceFavouritesModeMouseArea"
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        text: (root.overrideFavourites ? "Workspace" : "Use global") + " ▾"
+        active: root.overrideFavourites || root.openMenu === "favouritesMode"
+        onClicked: root.toggleMenu("favouritesMode")
+      }
+    }
+    MenuPopup {
+      id: favouritesModeMenu
+      objectName: "workspaceFavouritesModeMenu"
+      visible: root.openMenu === "favouritesMode"
+      implicitHeight: visible ? (favModeCol.implicitHeight + 8) : 0
+      Column {
+        id: favModeCol
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: 4
+        spacing: 2
+        ActionButton {
+          objectName: "workspaceFavouritesUseGlobalOpt"
+          mouseAreaObjectName: "workspaceFavouritesUseGlobalMouseArea"
+          width: parent.width
+          text: "Use global"
+          active: !root.overrideFavourites
+          onClicked: {
+            root.overrideFavourites = false
+            root.openMenu = ""
+          }
+        }
+        ActionButton {
+          objectName: "workspaceFavouritesWorkspaceOpt"
+          mouseAreaObjectName: "workspaceFavouritesWorkspaceMouseArea"
+          width: parent.width
+          text: "Workspace"
+          active: root.overrideFavourites
+          onClicked: {
+            root.overrideFavourites = true
+            root.openMenu = ""
+          }
+        }
+      }
+    }
+    Flow {
+      id: favouritesChipsFlow
+      objectName: "workspaceFavouritesChipsFlow"
+      visible: root.overrideFavourites
+      width: parent.width
+      spacing: 6
+      Repeater {
+        model: root.overrideFavourites ? root.draftFavourites : []
+        ActionButton {
+          required property int index
+          required property var modelData
+          objectName: "workspaceFavChip_" + index
+          mouseAreaObjectName: "workspaceFavChipMouseArea_" + index
+          text: "★ " + root.favouriteChipLabel(modelData)
+          active: true
+          horizontalPadding: 10
+          onClicked: root.toggleDraftFavourite(modelData.instanceId, modelData.model)
+        }
+      }
+      ActionButton {
+        id: addFavouriteBtn
+        objectName: "workspaceAddFavouriteBtn"
+        mouseAreaObjectName: "workspaceAddFavouriteMouseArea"
+        text: "+ Add"
+        active: root.openMenu === "addFavourite"
+        horizontalPadding: 10
+        onClicked: root.toggleMenu("addFavourite")
+      }
+    }
+    MenuPopup {
+      id: addFavouriteMenu
+      objectName: "workspaceAddFavouriteMenu"
+      visible: root.overrideFavourites && root.openMenu === "addFavourite"
+      readonly property real maxListHeight: 168
+      implicitHeight: visible ? (Math.min(maxListHeight, addFavListCol.implicitHeight) + 8) : 0
+      clip: true
+      Flickable {
+        anchors.fill: parent
+        anchors.margins: 4
+        contentWidth: width
+        contentHeight: addFavListCol.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        Column {
+          id: addFavListCol
+          width: parent.width
+          spacing: 2
+          Hint {
+            visible: root.availableModelOptions.length === 0
+            width: parent.width
+            text: "No models available from enabled accounts."
+            wrapMode: Text.WordWrap
+          }
+          Repeater {
+            model: root.overrideFavourites && root.openMenu === "addFavourite" ? root.availableModelOptions : []
+            ActionButton {
+              required property var modelData
+              readonly property bool isFav: ProviderHelpers.isFavouriteModel(root.draftFavourites, modelData.instanceId, modelData.slug)
+              objectName: "workspaceAddFavOpt_" + modelData.instanceId + "_" + modelData.slug
+              mouseAreaObjectName: "workspaceAddFavOptMouse_" + modelData.instanceId + "_" + modelData.slug
+              width: parent.width
+              active: isFav
+              text: (isFav ? "★ " : "☆ ") + modelData.label + (modelData.providerLabel ? (" · " + modelData.providerLabel) : "")
+              onClicked: root.toggleDraftFavourite(modelData.instanceId, modelData.slug)
+            }
+          }
+        }
+      }
+    }
+    Item {
+      width: parent.width
+      height: Math.max(thinkingRowLabel.implicitHeight, thinkingModeBtn.height)
+      Label {
+        id: thinkingRowLabel
+        text: "Thinking level"
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+      }
+      ActionButton {
+        id: thinkingModeBtn
+        objectName: "workspaceThinkingModeBtn"
+        mouseAreaObjectName: "workspaceThinkingModeMouseArea"
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        text: root.thinkingLevelDisplayLabel(root.draftThinkingOverride) + " ▾"
+        active: root.draftThinkingOverride !== "" || root.openMenu === "thinking"
+        onClicked: root.toggleMenu("thinking")
+      }
+    }
+    MenuPopup {
+      id: thinkingMenu
+      objectName: "workspaceThinkingMenu"
+      visible: root.openMenu === "thinking"
+      implicitHeight: visible ? (thinkingCol.implicitHeight + 8) : 0
+      Column {
+        id: thinkingCol
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: 4
+        spacing: 2
+        ActionButton {
+          objectName: "workspaceThinkingOpt_global"
+          mouseAreaObjectName: "workspaceThinkingOptMouse_global"
+          width: parent.width
+          text: "Use global"
+          active: root.draftThinkingOverride === ""
+          onClicked: {
+            root.draftThinkingOverride = ""
+            root.openMenu = ""
+          }
+        }
+        Repeater {
+          model: root.openMenu === "thinking" ? root.availableThinkingLevels : []
+          ActionButton {
+            required property var modelData
+            objectName: "workspaceThinkingOpt_" + modelData.id
+            mouseAreaObjectName: "workspaceThinkingOptMouse_" + modelData.id
+            width: parent.width
+            text: modelData.label
+            active: root.draftThinkingOverride === modelData.id
+            onClicked: {
+              root.draftThinkingOverride = modelData.id
+              root.openMenu = ""
+            }
+          }
         }
       }
     }

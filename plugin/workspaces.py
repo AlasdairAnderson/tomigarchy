@@ -10,6 +10,36 @@ import uuid
 from urllib.parse import unquote, urlsplit
 
 
+def normalize_favourite_models(raw):
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        raise ValueError("Invalid favourite models override.")
+    seen = set()
+    out = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        inst = str(item.get("instanceId") or "").strip()
+        model = str(item.get("model") or "").strip()
+        if not inst or not model:
+            continue
+        key = (inst, model)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"instanceId": inst, "model": model})
+    return out
+
+
+def normalize_thinking_override(raw):
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise ValueError("Invalid thinking level override.")
+    return raw.strip()
+
+
 def describe(entry):
     folder = Path(entry["path"])
     favicon = ""
@@ -21,19 +51,40 @@ def describe(entry):
                 break
         if favicon:
             break
-    return dict(entry, available=folder.is_dir(), favicon=favicon)
+    raw_favs = entry.get("favouriteModelsOverride")
+    favs = normalize_favourite_models(raw_favs) if isinstance(raw_favs, list) else None
+    raw_thinking = entry.get("thinkingLevelOverride")
+    thinking = raw_thinking.strip() if isinstance(raw_thinking, str) else ""
+    return dict(
+        entry,
+        available=folder.is_dir(),
+        favicon=favicon,
+        favouriteModelsOverride=favs,
+        thinkingLevelOverride=thinking,
+    )
+
+
+def apply_favourite_models_override(entry, raw):
+    favs = normalize_favourite_models(raw)
+    if favs is None:
+        entry.pop("favouriteModelsOverride", None)
+    else:
+        entry["favouriteModelsOverride"] = favs
 
 
 def update(action, data, entries):
     if action == "list":
         return None
-    if action in ("save", "remove"):
+    if action in ("save", "remove", "set-favourites"):
         entry = next((e for e in entries if e["id"] == data["id"]), None)
         if not entry:
             raise ValueError("Workspace no longer exists.")
         if action == "remove":
             entries.remove(entry)
             return None
+        if action == "set-favourites":
+            apply_favourite_models_override(entry, data.get("favouriteModelsOverride"))
+            return entry
     folder = Path(data["path"])
     # Match ECMAScript trim() in QML and the CLI, including the byte order mark.
     last = str(folder)[-1]
@@ -61,6 +112,14 @@ def update(action, data, entries):
             entry["iconFile"] = image.as_uri()
         else:
             entry.pop("iconFile", None)
+        if "favouriteModelsOverride" in data:
+            apply_favourite_models_override(entry, data.get("favouriteModelsOverride"))
+        if "thinkingLevelOverride" in data:
+            thinking = normalize_thinking_override(data.get("thinkingLevelOverride"))
+            if thinking:
+                entry["thinkingLevelOverride"] = thinking
+            else:
+                entry.pop("thinkingLevelOverride", None)
         entry.update(name=name, path=str(folder), icon=data["icon"], colour=data["colour"])
         return entry
     if action != "add":

@@ -35,6 +35,7 @@ QtObject {
     defaultThinkingByModel: store.defaultThinkingByModel
   })
   property string pendingWorkspaceEditId: ""
+  property int workspacesRevision: 0
   property string defaultProviderInstanceId: ""
   readonly property string effectiveDefaultProviderInstanceId: {
     var explicit = store.defaultProviderInstanceId.trim()
@@ -65,7 +66,9 @@ QtObject {
   property var buildSettingsUpdatesFn: null
   property int _settingsSaveSeq: 0
   property int _settingsSavedSeq: 0
-  readonly property bool settingsSaveInFlight: settingsSaveDebounceTimer.running || _settingsSaveSeq > _settingsSavedSeq
+  property bool _settingsSaveActive: false
+  property bool _settingsSaveQueued: false
+  readonly property bool settingsSaveInFlight: settingsSaveDebounceTimer.running || _settingsSaveActive || _settingsSaveQueued || _settingsSaveSeq > _settingsSavedSeq
 
   // Action lifecycle, inline errors, and overlay toast state (Issue #104 / #106)
   property var pendingActions: ({})
@@ -508,6 +511,12 @@ QtObject {
       store._settingsSavedSeq = store._settingsSaveSeq
       return
     }
+    if (store._settingsSaveActive) {
+      store._settingsSaveQueued = true
+      return
+    }
+    store._settingsSaveActive = true
+    store._settingsSaveQueued = false
     store._settingsSaveSeq += 1
     var saveSeq = store._settingsSaveSeq
     var updates = typeof store.buildSettingsUpdatesFn === "function"
@@ -536,8 +545,14 @@ QtObject {
     proc.command = ["bash", "-c", script, store.settingsPath, updatesPayload, retiredPayload, fallbackPayload]
     proc.onExited.connect(function(code) {
       proc.destroy()
+      store._settingsSaveActive = false
       if (saveSeq > store._settingsSavedSeq) {
         store._settingsSavedSeq = saveSeq
+      }
+      if (store._settingsSaveQueued) {
+        store._settingsSaveQueued = false
+        store.performSaveSettings()
+        return
       }
       if (!settingsSaveDebounceTimer.running && store._settingsSaveSeq <= store._settingsSavedSeq) {
         store.reloadSettings()
@@ -608,6 +623,10 @@ QtObject {
 
   function clearPendingWorkspaceEdit() {
     store.pendingWorkspaceEditId = ""
+  }
+
+  function notifyWorkspacesChanged() {
+    store.workspacesRevision += 1
   }
 
   function getDraft(subjectId) {
@@ -1252,8 +1271,8 @@ QtObject {
     if (prompt !== "") args.push("--prompt=" + prompt)
     if (opts.providerId) args.push("--provider=" + String(opts.providerId).trim())
     if (opts.providerInstanceId) args.push("--instance=" + String(opts.providerInstanceId).trim())
-    if (typeof opts.model === "string") args.push("--model=" + opts.model.trim())
-    if (typeof opts.thinking === "string") args.push("--thinking=" + opts.thinking.trim())
+    if (typeof opts.model === "string" && opts.model.trim() !== "") args.push("--model=" + opts.model.trim())
+    if (typeof opts.thinking === "string" && opts.thinking.trim() !== "") args.push("--thinking=" + opts.thinking.trim())
 
     var hasCallback = typeof onResult === "function"
     var dispatched = store.dispatchAction({
