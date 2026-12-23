@@ -1124,6 +1124,23 @@ QtObject {
     })
   }
 
+  function markSnoozeDelivered(subjectId, snoozeId, onResult) {
+    if (!subjectId) {
+      if (typeof onResult === "function") onResult(false)
+      return
+    }
+    var args = ["snooze-delivered", String(subjectId)]
+    if (snoozeId && String(snoozeId).trim() !== "") {
+      args.push("--id=" + String(snoozeId).trim())
+    }
+    store.runCliJson("snooze-delivered", args, function(code, parsed) {
+      var ok = code === 0 && parsed && parsed.ok === true
+      if (typeof onResult === "function") {
+        onResult(ok, parsed)
+      }
+    })
+  }
+
   function acknowledgeSubject(subjectId) {
     if (!subjectId) return
     store.dispatchAction({

@@ -78,6 +78,7 @@ QtObject {
   signal openNewChatRequested()
   signal closeOverlayRequested()
   signal outcomesArrived()
+  signal snoozeReminderDelivered(string subjectId, string snoozeId)
 
   property Timer _bubbleExpiryTimer: Timer {
     interval: 250
@@ -543,8 +544,21 @@ QtObject {
       router._knownLiveAttentionIds = nextAttentionIds
       router._knownUnreadOutcomeKeys = nextOutcomeKeys
       router._knownNotifiedSnoozeIds = nextNotifiedSnoozeIds
-      if (onFocusedDetached) {
-        router.syncLiveAttentionBubbles(data)
+      var initialNow = Date.now()
+      var initialExtraBubbles = {}
+      for (var is = 0; is < notifiedSnoozeEvents.length; is++) {
+        var initSnoozeEv = notifiedSnoozeEvents[is]
+        var initRoute = Router.resolveNotificationRoute("reminder", onFocusedDetached, dnd)
+        if (initRoute.showBubble && !router.isBubbleDismissed(initSnoozeEv.key)) {
+          initialExtraBubbles[initSnoozeEv.key] = router.makeBubbleRecord(initSnoozeEv, initialNow + router.failedBubbleDurationMs)
+        }
+        if (initRoute.sendDesktopNotification) {
+          router.sendDesktopNotification("reminder", initSnoozeEv)
+        }
+        router.snoozeReminderDelivered(initSnoozeEv.subjectId, initSnoozeEv.snoozeId)
+      }
+      if (onFocusedDetached || Object.keys(initialExtraBubbles).length > 0) {
+        router.reconcileAndCommitBubbles(liveAttentionEvents, unreadOutcomeByKey, initialExtraBubbles, onFocusedDetached, initialNow)
       }
       return
     }
@@ -611,6 +625,7 @@ QtObject {
       if (snoozeRoute.sendDesktopNotification) {
         router.sendDesktopNotification("reminder", snoozeEv)
       }
+      router.snoozeReminderDelivered(snoozeEv.subjectId, snoozeEv.snoozeId)
     }
 
     router.reconcileAndCommitBubbles(liveAttentionEvents, unreadOutcomeByKey, extraBubblesByKey, onFocusedDetached, now)

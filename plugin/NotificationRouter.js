@@ -393,6 +393,7 @@ function collectNotifiedSnoozeEvents(snapshot) {
     var subj = subjects[i];
     if (!subj.id || !subj.snooze || typeof subj.snooze !== "object") continue;
     if (subj.snooze.status !== "notified" || subj.snooze.mode !== "remind" || !subj.snooze.id) continue;
+    if (subj.snooze.reminderDelivered === true) continue;
     var snoozeId = String(subj.snooze.id);
     var instanceId = subj.snooze.providerInstanceId ? String(subj.snooze.providerInstanceId) : "";
     var providerLabel = instanceId || "Your account";

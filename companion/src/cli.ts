@@ -1020,6 +1020,28 @@ export async function runCli(args: string[]): Promise<void> {
       break;
     }
 
+    case "snooze-delivered": {
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy [companion] snooze-delivered <subjectId> [--id=ID]",
+      );
+      let snoozeId: string | undefined;
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (!arg) continue;
+        if (arg.startsWith("--id=")) {
+          const val = arg.slice("--id=".length).trim();
+          if (val) snoozeId = val;
+        }
+      }
+      await executeSocketCommand(paths.socketPath, {
+        command: "markSnoozeDelivered",
+        subjectId,
+        ...(snoozeId !== undefined ? { snoozeId } : {}),
+      });
+      break;
+    }
+
     case "auth": {
       const parsed = parseAuthCliArgs(args[1] || "status", args.slice(2));
       if (!parsed.ok) {

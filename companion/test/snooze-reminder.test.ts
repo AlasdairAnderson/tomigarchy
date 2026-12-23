@@ -550,4 +550,127 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
       await companion.dispose();
     }
   });
+
+  it("deactivates active snooze while preserving draft when provider becomes disabled, and persists markSnoozeDelivered across restarts", async () => {
+    const dir = makeTempDir("tomigarchy-snooze-disable-delivered-");
+    const stateFile = Path.join(dir, "companion.json");
+    const notifications: CompanionReminderNotification[] = [];
+    const companion = createCompanion({
+      stateFile,
+      onNotification: (n) => notifications.push(n),
+    });
+
+    try {
+      companion.setEngineStatus({
+        connected: true,
+        providers: [
+          {
+            instanceId: "claude:work",
+            providerId: "claudeAgent",
+            label: "Claude Work",
+            setupMode: "existing",
+            enabled: true,
+            status: "rate_limited",
+          },
+        ],
+      });
+      seedSubjects(companion);
+      const chatAId = formatSubjectKey(chatAKey);
+
+      await companion.dispatch({
+        type: "snooze",
+        subjectKey: chatAKey,
+        mode: "remind",
+        draft: "Keep me safe on disable",
+      });
+
+      // Disabling the provider deactivates the snooze while retaining the draft
+      companion.setEngineStatus({
+        providers: [
+          {
+            instanceId: "claude:work",
+            providerId: "claudeAgent",
+            label: "Claude Work",
+            setupMode: "existing",
+            enabled: false,
+            status: "disabled",
+          },
+        ],
+      });
+      expect(companion.getSnapshot().subjects.find((s) => s.id === chatAId)?.snooze?.status).toBe(
+        "cancelled",
+      );
+      expect(companion.getSnoozeDraft(chatAKey)?.draft).toBe("Keep me safe on disable");
+
+      // Re-enabling as ready MUST NOT fire a stale reminder
+      companion.setEngineStatus({
+        providers: [
+          {
+            instanceId: "claude:work",
+            providerId: "claudeAgent",
+            label: "Claude Work",
+            setupMode: "existing",
+            enabled: true,
+            status: "ready",
+          },
+        ],
+      });
+      expect(notifications).toHaveLength(0);
+
+      // Re-snooze -> recover -> markSnoozeDelivered persists across restart
+      companion.setEngineStatus({
+        providers: [
+          {
+            instanceId: "claude:work",
+            providerId: "claudeAgent",
+            label: "Claude Work",
+            setupMode: "existing",
+            enabled: true,
+            status: "rate_limited",
+          },
+        ],
+      });
+      const snoozed = await companion.dispatch({
+        type: "snooze",
+        subjectKey: chatAKey,
+        mode: "remind",
+        draft: "Draft for reboot delivery",
+      });
+      expect(snoozed.type).toBe("snoozed");
+      if (snoozed.type !== "snoozed") return;
+
+      companion.setEngineStatus({
+        providers: [
+          {
+            instanceId: "claude:work",
+            providerId: "claudeAgent",
+            label: "Claude Work",
+            setupMode: "existing",
+            enabled: true,
+            status: "ready",
+          },
+        ],
+      });
+      expect(notifications).toHaveLength(1);
+      expect(
+        companion.getSnapshot().subjects.find((s) => s.id === chatAId)?.snooze?.reminderDelivered,
+      ).toBeUndefined();
+
+      const deliveredResp = await handleDaemonRequest(companion, {
+        command: "markSnoozeDelivered",
+        subjectId: chatAId,
+        snoozeId: snoozed.snooze.id,
+      });
+      expect(deliveredResp.ok).toBe(true);
+      await companion.dispose();
+
+      const reopened = createCompanion({ stateFile });
+      expect(
+        reopened.getSnapshot().subjects.find((s) => s.id === chatAId)?.snooze?.reminderDelivered,
+      ).toBe(true);
+      await reopened.dispose();
+    } finally {
+      await companion.dispose();
+    }
+  });
 });

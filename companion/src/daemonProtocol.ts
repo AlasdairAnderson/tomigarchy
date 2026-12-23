@@ -746,6 +746,16 @@ const DAEMON_COMMAND_HANDLERS: Readonly<Record<string, DaemonCommandHandler>> = 
       const decoded = decodeSubjectKeyRequest(req);
       return companion.dispatch({ type: "cancelSnooze", ...decoded });
     }),
+  markSnoozeDelivered: (companion, req) =>
+    wrapDispatch(() => {
+      const subjectKey = parseSubjectKeyFromRequest(req);
+      const snoozeId = readTrimmedString(req.snoozeId);
+      return companion.dispatch({
+        type: "markSnoozeDelivered",
+        subjectKey,
+        ...(snoozeId ? { snoozeId } : {}),
+      });
+    }),
   getSnoozeDraft: (companion, req) => {
     const decoded = decodeSubjectKeyRequest(req);
     const result = companion.getSnoozeDraft(decoded.subjectKey);

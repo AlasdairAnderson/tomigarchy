@@ -312,7 +312,7 @@ ShellRoot {
       if (router.desktopNotificationCount !== 1) {
         fail("Duplicate notified snapshot must not repeat notification")
       }
-      // Fresh router (app restart) seeing already-notified snooze fires 0 notifications
+      // Fresh router (app restart AFTER delivery) seeing reminderDelivered:true fires 0 notifications
       var restartedRouter = routerComp.createObject(harness, {
         isPrimaryNotificationOwner: true,
         detached: false,
@@ -322,14 +322,33 @@ ShellRoot {
       restartedRouter.snapshot = makeSnapshot({
         revision: 13,
         workReady: true,
-        snooze: { id: "snz-rec-1", mode: "remind", status: "notified", providerInstanceId: "claude:work", hasDraft: true }
+        snooze: { id: "snz-rec-1", mode: "remind", status: "notified", reminderDelivered: true, providerInstanceId: "claude:work", hasDraft: true }
       })
       if (restartedRouter.desktopNotificationCount !== 0) {
-        fail("Restarted router must not re-notify an already completed reminder")
+        fail("Restarted router must not re-notify an already delivered reminder")
+      }
+      // Fresh router (reboot recovery BEFORE app connected) seeing undelivered notified snooze fires ONCE
+      var rebootDeliveredCalls = []
+      var rebootRouter = routerComp.createObject(harness, {
+        isPrimaryNotificationOwner: true,
+        detached: false,
+        isDetachedOnFocusedMonitor: false,
+        dndOverride: false
+      })
+      rebootRouter.snoozeReminderDelivered.connect(function(sid, snzId) {
+        rebootDeliveredCalls.push({ sid: sid, snzId: snzId })
+      })
+      rebootRouter.snapshot = makeSnapshot({
+        revision: 14,
+        workReady: true,
+        snooze: { id: "snz-reboot-1", mode: "remind", status: "notified", providerInstanceId: "claude:work", hasDraft: true }
+      })
+      if (rebootRouter.desktopNotificationCount !== 1 || rebootDeliveredCalls.length !== 1) {
+        fail("Expected offline/reboot recovery reminder to notify once and emit snoozeReminderDelivered")
       }
     }
 
-    // 7. Real CompanionClientStore wiring verification (CODING_STANDARDS.md)
+    // 7. Real CompanionClientStore & CompanionWidget wiring verification (CODING_STANDARDS.md)
     var storeComp = Qt.createComponent("CompanionClientStore.qml")
     if (storeComp.status !== Component.Ready) {
       fail("CompanionClientStore failed to load: " + storeComp.errorString())
@@ -349,12 +368,27 @@ ShellRoot {
       realStore.updateSnoozeDraft(subjId, "Real store edited draft")
       realStore.cancelSnooze(subjId)
       realStore.loadSnoozeDraft(subjId, "snz-1")
+      realStore.markSnoozeDelivered(subjId, "snz-1")
       if (realStore.getDraft(subjId) !== "Hydrated after restart") {
         fail("Real CompanionClientStore.loadSnoozeDraft failed to hydrate draft")
       }
-      if (realCliCalls.length !== 4) {
-        fail("Expected 4 CLI calls from real CompanionClientStore, got " + realCliCalls.length)
+      if (realCliCalls.length !== 5) {
+        fail("Expected 5 CLI calls from real CompanionClientStore, got " + realCliCalls.length)
       }
+    }
+
+    var widgetComp = Qt.createComponent("CompanionWidget.qml")
+    if (widgetComp.status !== Component.Ready) {
+      fail("CompanionWidget failed to load: " + widgetComp.errorString())
+    } else {
+      var widget = widgetComp.createObject(scene, { width: 44, height: 32 })
+      var widgetMethods = ["snoozeSubject", "updateSnoozeDraft", "cancelSnooze", "loadSnoozeDraft", "markSnoozeDelivered"]
+      for (var wm = 0; wm < widgetMethods.length; wm++) {
+        if (typeof widget[widgetMethods[wm]] !== "function") {
+          fail("CompanionWidget missing forwarding method: " + widgetMethods[wm])
+        }
+      }
+      widget.destroy()
     }
 
     if (harness.passed) {

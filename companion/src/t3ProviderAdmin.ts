@@ -478,6 +478,7 @@ export function createT3ProviderAdmin(options: {
   let providerConfig: ProviderConfigSnapshot | undefined;
   let providerConfigVersion = 0;
   let quotaResetTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastPublishedSource: "confirmed" | "clock" | undefined;
   let disposed = false;
 
   const stopSubscription = (map: Map<string, () => void>, instanceKey: string): void => {
@@ -515,7 +516,12 @@ export function createT3ProviderAdmin(options: {
             return overlay !== undefined ? { ...provider, message: overlay } : provider;
           });
     const currentProviders = getPublishedProviders();
-    if (!currentProviders || JSON.stringify(providers) !== JSON.stringify(currentProviders)) {
+    const shouldPublish =
+      !currentProviders ||
+      JSON.stringify(providers) !== JSON.stringify(currentProviders) ||
+      (source === "confirmed" && lastPublishedSource !== "confirmed");
+    if (shouldPublish) {
+      lastPublishedSource = source;
       publishProviders(providers, { providerStatusSource: source });
     }
     // Re-evaluate cached windows at their reset boundary even if the engine emits no event.

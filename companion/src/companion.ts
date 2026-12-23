@@ -616,6 +616,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     readonly updatedAt: string;
     readonly notifiedAt?: string;
     readonly cancelledAt?: string;
+    readonly reminderDelivered?: boolean;
   }
 
   const snoozes = new Map<string, StoredSnoozeRecord>();
@@ -632,6 +633,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     updatedAt: record.updatedAt,
     ...(record.notifiedAt !== undefined ? { notifiedAt: record.notifiedAt } : {}),
     ...(record.cancelledAt !== undefined ? { cancelledAt: record.cancelledAt } : {}),
+    ...(record.reminderDelivered === true ? { reminderDelivered: true } : {}),
     hasDraft: record.draft.length > 0,
   });
 
@@ -689,6 +691,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       typeof candidate.cancelledAt === "string" && candidate.cancelledAt.trim().length > 0
         ? candidate.cancelledAt.trim()
         : undefined;
+    const reminderDelivered = candidate.reminderDelivered === true ? true : undefined;
     const draft = typeof candidate.draft === "string" ? candidate.draft : "";
     return {
       id,
@@ -703,6 +706,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       updatedAt,
       ...(notifiedAt !== undefined ? { notifiedAt } : {}),
       ...(cancelledAt !== undefined ? { cancelledAt } : {}),
+      ...(reminderDelivered !== undefined ? { reminderDelivered } : {}),
     };
   };
 
@@ -1597,6 +1601,16 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
             (p) => p.instanceId === record.providerInstanceId,
           );
           if (!provider) continue;
+          if (!isProviderEnabled(provider) || provider.status === "disabled") {
+            const { rateLimitResetAt: _oldReset, ...rest } = record;
+            snoozes.set(subjectId, {
+              ...rest,
+              status: "cancelled",
+              cancelledAt: nowIso,
+              updatedAt: nowIso,
+            });
+            continue;
+          }
           if (provider.status === "rate_limited") {
             if (provider.rateLimitResetAt !== record.rateLimitResetAt) {
               const { rateLimitResetAt: _oldReset, ...rest } = record;
@@ -1686,6 +1700,22 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         incomingIds.add(id);
         const existing = records.get(id);
         records.set(id, projectSubject(input.sourceId, obs, existing));
+        const activeSnooze = snoozes.get(id);
+        if (
+          activeSnooze &&
+          activeSnooze.status === "active" &&
+          (obs.settled === true || obs.key.providerInstanceId !== activeSnooze.providerInstanceId)
+        ) {
+          const nowIso = now().toISOString();
+          const { rateLimitResetAt: _oldReset, ...rest } = activeSnooze;
+          snoozes.set(id, {
+            ...rest,
+            status: "cancelled",
+            cancelledAt: nowIso,
+            updatedAt: nowIso,
+          });
+          scheduleSnoozeRechecks();
+        }
       }
 
       for (const [id, record] of records.entries()) {
@@ -2801,6 +2831,45 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           type: "snooze_cancelled",
           subjectId,
           snooze: toSubjectSnoozeSummary(cancelled),
+        };
+      }
+
+      if (command.type === "markSnoozeDelivered") {
+        const existing = snoozes.get(subjectId);
+        if (!existing || existing.status !== "notified") {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            `No notified snooze matches subject ${subjectId}.`,
+          );
+        }
+        if (
+          command.snoozeId !== undefined &&
+          command.snoozeId.trim() !== "" &&
+          existing.id !== command.snoozeId.trim()
+        ) {
+          throw new CompanionCommandError(
+            "expired_attention_handle",
+            `Snooze identifier mismatch for subject ${subjectId}.`,
+          );
+        }
+        if (existing.reminderDelivered === true) {
+          return {
+            type: "snooze_delivered",
+            subjectId,
+            snooze: toSubjectSnoozeSummary(existing),
+          };
+        }
+        const delivered: StoredSnoozeRecord = {
+          ...existing,
+          reminderDelivered: true,
+          updatedAt: now().toISOString(),
+        };
+        snoozes.set(subjectId, delivered);
+        publish();
+        return {
+          type: "snooze_delivered",
+          subjectId,
+          snooze: toSubjectSnoozeSummary(delivered),
         };
       }
 

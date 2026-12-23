@@ -89,6 +89,7 @@ export interface SubjectSnoozeSummary {
   readonly updatedAt: string;
   readonly notifiedAt?: string;
   readonly cancelledAt?: string;
+  readonly reminderDelivered?: boolean;
   readonly hasDraft: boolean;
 }
 
@@ -480,6 +481,11 @@ export type SubjectCommand =
   | {
       readonly type: "cancelSnooze";
       readonly subjectKey: SubjectKey;
+    }
+  | {
+      readonly type: "markSnoozeDelivered";
+      readonly subjectKey: SubjectKey;
+      readonly snoozeId?: string;
     };
 
 export interface ProviderTarget {
@@ -587,6 +593,11 @@ export type CompanionCommandResult =
     }
   | {
       readonly type: "snooze_cancelled";
+      readonly subjectId: string;
+      readonly snooze: SubjectSnoozeSummary;
+    }
+  | {
+      readonly type: "snooze_delivered";
       readonly subjectId: string;
       readonly snooze: SubjectSnoozeSummary;
     }
