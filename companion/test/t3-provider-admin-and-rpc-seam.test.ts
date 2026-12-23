@@ -713,4 +713,178 @@ describe("t3ProviderAdmin over in-memory Engine RPC seam", () => {
 
     admin.dispose();
   });
+
+  it("enables and disables accounts without opening auth, logging out, or altering sibling profiles (Issue #148 AC1/AC2)", async () => {
+    const initialSnapshot: ProviderConfigSnapshot = {
+      providers: [
+        {
+          instanceId: "codex-work" as any,
+          driver: "codex" as any,
+          displayName: "Codex Work",
+          installed: true,
+          enabled: false,
+          status: "disabled",
+          auth: { status: "authenticated", type: "chatgpt", label: "work@example.com" },
+        } as any,
+        {
+          instanceId: "codex-personal" as any,
+          driver: "codex" as any,
+          displayName: "Codex Personal",
+          installed: true,
+          enabled: true,
+          status: "ready",
+          auth: { status: "authenticated", type: "chatgpt", label: "personal@example.com" },
+        } as any,
+        {
+          instanceId: "claude-signedout" as any,
+          driver: "claudeAgent" as any,
+          displayName: "Claude Signed Out",
+          installed: true,
+          enabled: false,
+          status: "disabled",
+          auth: { status: "unauthenticated", type: "oauth" },
+        } as any,
+      ],
+      settings: {
+        providerInstances: {
+          "codex-work": {
+            driver: "codex",
+            displayName: "Codex Work",
+            enabled: false,
+            environment: [{ name: "WORK_TOKEN", value: "redacted-marker", sensitive: true }],
+            config: { homePath: "/tmp/codex-work" },
+          },
+          "codex-personal": {
+            driver: "codex",
+            displayName: "Codex Personal",
+            enabled: true,
+            config: { homePath: "/tmp/codex-personal" },
+          },
+          "claude-signedout": {
+            driver: "claudeAgent",
+            displayName: "Claude Signed Out",
+            enabled: false,
+            config: {},
+          },
+        },
+      } as any,
+    };
+
+    const fake = makeFakeProviderRpc(initialSnapshot);
+    const launchedUrls: string[] = [];
+    const publishedHistory: Array<ReadonlyArray<CompanionProviderStatus>> = [];
+
+    const rpc: T3ProviderAdminRpc = {
+      ...fake.rpc,
+      refreshProviders: async (input) => {
+        const res = await fake.rpc.refreshProviders(input);
+        const cur = fake.getState();
+        fake.setState({
+          ...cur,
+          providers: cur.providers.map((p: any) => {
+            const inst = (cur.settings.providerInstances as Record<string, any>)[p.instanceId];
+            const isEnabled = inst?.enabled !== false;
+            if (!isEnabled) {
+              return { ...p, enabled: false, status: "disabled" };
+            }
+            if (p.auth?.status === "authenticated") {
+              return { ...p, enabled: true, status: "ready" };
+            }
+            return { ...p, enabled: true, status: "unauthenticated" };
+          }),
+        });
+        return res;
+      },
+    };
+
+    const admin = createT3ProviderAdmin({
+      rpc,
+      getPublishedProviders: () => publishedHistory[publishedHistory.length - 1],
+      publishProviders: (next) => {
+        publishedHistory.push(next);
+      },
+      launchBrowser: (url) => {
+        launchedUrls.push(url);
+      },
+    });
+
+    await admin.refreshProviderStatus();
+
+    // AC1: Enable signed-in account -> becomes ready immediately without authStart or browser launch
+    await admin.mutateProviderInstance!({
+      operation: "upsert",
+      instanceId: "codex-work",
+      providerId: "codex",
+      enabled: true,
+    });
+    let latest = publishedHistory[publishedHistory.length - 1]!;
+    expect(latest.find((p) => p.instanceId === "codex-work")).toMatchObject({
+      enabled: true,
+      status: "ready",
+    });
+    expect(fake.calls.some((c) => c.method === "authStart")).toBe(false);
+    expect(launchedUrls).toEqual([]);
+
+    // AC1: Enable signed-out account -> refreshes to unauthenticated without opening authentication
+    await admin.mutateProviderInstance!({
+      operation: "upsert",
+      instanceId: "claude-signedout",
+      providerId: "claudeAgent",
+      enabled: true,
+    });
+    latest = publishedHistory[publishedHistory.length - 1]!;
+    expect(latest.find((p) => p.instanceId === "claude-signedout")).toMatchObject({
+      enabled: true,
+      status: "unauthenticated",
+    });
+    expect(fake.calls.some((c) => c.method === "authStart")).toBe(false);
+    expect(launchedUrls).toEqual([]);
+
+    // AC2: Disable codex-work -> no authLogout, preserves credentials/env/config and sibling codex-personal
+    await admin.mutateProviderInstance!({
+      operation: "upsert",
+      instanceId: "codex-work",
+      providerId: "codex",
+      enabled: false,
+    });
+    expect(fake.calls.some((c) => c.method === "authLogout")).toBe(false);
+    const instancesAfterDisable = fake.getState().settings.providerInstances as Record<string, any>;
+    expect(instancesAfterDisable["codex-work"]).toMatchObject({
+      driver: "codex",
+      displayName: "Codex Work",
+      enabled: false,
+      environment: [{ name: "WORK_TOKEN", value: "redacted-marker", sensitive: true }],
+      config: { homePath: "/tmp/codex-work" },
+    });
+    expect(instancesAfterDisable["codex-personal"]).toMatchObject({
+      driver: "codex",
+      displayName: "Codex Personal",
+      enabled: true,
+      config: { homePath: "/tmp/codex-personal" },
+    });
+    latest = publishedHistory[publishedHistory.length - 1]!;
+    expect(latest.find((p) => p.instanceId === "codex-work")).toMatchObject({
+      enabled: false,
+      status: "disabled",
+    });
+    expect(latest.find((p) => p.instanceId === "codex-personal")).toMatchObject({
+      enabled: true,
+      status: "ready",
+    });
+
+    // Re-enable codex-work -> existing login works immediately
+    await admin.mutateProviderInstance!({
+      operation: "upsert",
+      instanceId: "codex-work",
+      providerId: "codex",
+      enabled: true,
+    });
+    latest = publishedHistory[publishedHistory.length - 1]!;
+    expect(latest.find((p) => p.instanceId === "codex-work")).toMatchObject({
+      enabled: true,
+      status: "ready",
+    });
+
+    admin.dispose();
+  });
 });

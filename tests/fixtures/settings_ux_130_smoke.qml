@@ -77,6 +77,11 @@ Item {
       '  property var newSessionDraft: null\n' +
       '  readonly property bool hasNewSessionDraft: newSessionDraft !== null\n' +
       '  property string defaultProviderInstanceId: ""\n' +
+      '  readonly property string effectiveDefaultProviderInstanceId: snapshot && snapshot.settings && typeof snapshot.settings.defaultProviderInstanceId === "string" ? snapshot.settings.defaultProviderInstanceId : defaultProviderInstanceId\n' +
+      '  property var lastLaunchConfig: null\n' +
+      '  property var toggleCalls: []\n' +
+      '  property var authLoginCalls: []\n' +
+      '  property var authLogoutCalls: []\n' +
       '  property string companionActivityHint: ""\n' +
       '  property string pendingFocusIntent: ""\n' +
       '  property string pendingFocusRequestId: ""\n' +
@@ -91,6 +96,9 @@ Item {
       '  function closeNewSession() { newSessionOpen = false }\n' +
       '  function saveNewSessionDraft(d) { newSessionDraft = d }\n' +
       '  function discardNewSessionDraft() { newSessionDraft = null }\n' +
+      '  function setProviderEnabled(inst, prov, en) { toggleCalls = toggleCalls.concat([{ instanceId: inst, providerId: prov, enabled: en }]) }\n' +
+      '  function authLogin(inst, prov) { authLoginCalls = authLoginCalls.concat([{ instanceId: inst, providerId: prov }]) }\n' +
+      '  function authLogout(inst, prov) { authLogoutCalls = authLogoutCalls.concat([{ instanceId: inst, providerId: prov }]) }\n' +
       '  function clearPendingFocus() { pendingFocusIntent = ""; pendingFocusRequestId = "" }\n' +
       '}',
       testRoot,
@@ -266,8 +274,18 @@ Item {
       fail("Disabled account should start collapsed and quiet");
     more.clicked();
     var quiet = findByObjectName(tray, "disabledProvider_codex:off");
-    if (!quiet || !quiet.visible || quiet.text !== "Quiet account" || findByObjectName(tray, "providerSignInBtn_codex:off"))
-      fail("Expanded section should show only the account name");
+    var enableOffBtn = findByObjectName(tray, "providerEnableBtn_codex:off");
+    if (!quiet || !quiet.visible || quiet.text !== "Quiet account" || findByObjectName(tray, "providerSignInBtn_codex:off") || !enableOffBtn || !enableOffBtn.visible)
+      fail("Expanded More providers row should show account name and Enable button without Sign In");
+    enableOffBtn.clicked();
+    if (ctrl.toggleCalls.length !== 1 || ctrl.toggleCalls[0].instanceId !== "codex:off" || ctrl.toggleCalls[0].enabled !== true || ctrl.authLoginCalls.length !== 0)
+      fail("Clicking Enable must dispatch setProviderEnabled(..., true) without opening authentication");
+    var disableReadyBtn = findByObjectName(tray, "providerDisableBtn_ready-inst");
+    if (!disableReadyBtn || !disableReadyBtn.visible || disableReadyBtn.text !== "Disable")
+      fail("Enabled card must show subtle bottom-right Disable button");
+    disableReadyBtn.clicked();
+    if (ctrl.toggleCalls.length !== 2 || ctrl.toggleCalls[1].instanceId !== "ready-inst" || ctrl.toggleCalls[1].enabled !== false || ctrl.authLogoutCalls.length !== 0)
+      fail("Clicking Disable must dispatch setProviderEnabled(..., false) immediately without logout");
     var cards = [];
     findAllCardsInOrder(providersContainer, cards);
     if (cards.length !== expectedOrder.length) {
@@ -384,6 +402,58 @@ Item {
     if (unknownBadge && unknownBadge.visible) {
       fail("providerInstalledBadge must stay hidden when installed flag is unknown/omitted");
     }
+
+    // 9. Issue #148 AC3: Zero enabled accounts clears default, points to More providers, and recovers in New Session on re-enable
+    ctrl.lastLaunchConfig = { cwd: "", providerId: "codex", providerInstanceId: "ready-inst", model: "gpt-5" };
+    ctrl.snapshot = {
+      schemaVersion: 1,
+      revision: 3,
+      generatedAt: "2026-12-03T21:32:00Z",
+      engine: {
+        mode: "managed-headless",
+        connected: true,
+        providers: [
+          { instanceId: "ready-inst", providerId: "codex", label: "Codex", enabled: false, status: "disabled", installed: true },
+          { instanceId: "unknown-inst", providerId: "claudeAgent", label: "Claude", enabled: false, status: "disabled", installed: true }
+        ]
+      },
+      aggregate: ctrl.snapshot.aggregate,
+      subjects: [],
+      settings: {}
+    };
+    var emptyStateText = findByObjectName(tray, "providersEmptyStateText");
+    if (!emptyStateText || !emptyStateText.visible || emptyStateText.text.indexOf("More providers") === -1) {
+      fail("Empty enabled list must point to More providers when disabled accounts exist");
+    }
+    var moreAtZero = findByObjectName(tray, "moreProvidersToggle");
+    if (!moreAtZero || !moreAtZero.visible || moreAtZero.text.indexOf("More providers (2)") === -1) {
+      fail("More providers toggle must show all 2 disabled accounts at zero enabled");
+    }
+
+    // Recover by enabling unknown-inst as the new default, then open New Session -> restores selection to unknown-inst
+    ctrl.snapshot = {
+      schemaVersion: 1,
+      revision: 4,
+      generatedAt: "2026-12-03T21:33:00Z",
+      engine: {
+        mode: "managed-headless",
+        connected: true,
+        providers: [
+          { instanceId: "ready-inst", providerId: "codex", label: "Codex", enabled: false, status: "disabled", installed: true },
+          { instanceId: "unknown-inst", providerId: "claudeAgent", label: "Claude", enabled: true, status: "ready", installed: true, defaultModel: "claude-sonnet-4-5" }
+        ]
+      },
+      aggregate: ctrl.snapshot.aggregate,
+      subjects: [],
+      settings: { defaultProviderInstanceId: "unknown-inst" }
+    };
+    ctrl.activeTab = "chats";
+    ctrl.newSessionOpen = true;
+    var recoveredNewSession = findByObjectName(tray, "newSessionView");
+    if (!recoveredNewSession || recoveredNewSession.selectedInstanceId !== "unknown-inst" || recoveredNewSession.selectionDisabled) {
+      fail("Opening New Session after recovering an account must restore selection to the new enabled default, got: " + (recoveredNewSession ? recoveredNewSession.selectedInstanceId : "null"));
+    }
+    ctrl.newSessionOpen = false;
 
     if (failures === 0) {
       console.log("COMPANION PLUGIN DUAL-SURFACE SMOKE PASS (SETTINGS UX ISSUE #130 VERIFIED)");

@@ -699,6 +699,11 @@ export function createT3ProviderAdmin(options: {
         },
       });
       providerIdByInstanceId.set(trimmedInstanceId, driver);
+      if (input.enabled === false) {
+        stopSubscription(authSubscriptionsByInstance, trimmedInstanceId);
+        stopSubscription(installSubscriptionsByInstance, trimmedInstanceId);
+        transientMessageByInstance.delete(trimmedInstanceId);
+      }
       try {
         await rpc.refreshProviders({
           instanceId,

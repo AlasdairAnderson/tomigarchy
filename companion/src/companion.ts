@@ -602,6 +602,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     connected: true,
   };
   let companionSettings: CompanionSettings = {};
+  let hadZeroEnabledProviders = false;
   let lastLaunchConfig: LastLaunchConfig | undefined;
   let revision = 0;
 
@@ -1317,6 +1318,47 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
             ? { providers: engineStatus.providers }
             : {}),
       };
+      if (status.providers !== undefined && engineStatus.providers !== undefined) {
+        const providers = engineStatus.providers;
+        if (providers.length > 0) {
+          const enabled = providers.filter(isProviderEnabled);
+          const currentDefault = companionSettings.defaultProviderInstanceId;
+          const currentProvider = currentDefault
+            ? providers.find((p) => p.instanceId === currentDefault)
+            : undefined;
+
+          if (currentDefault && currentProvider && isProviderEnabled(currentProvider)) {
+            hadZeroEnabledProviders = false;
+          } else if (enabled.length === 0) {
+            hadZeroEnabledProviders = true;
+            if (currentDefault !== undefined) {
+              companionSettings = normalizeCompanionSettings({
+                ...companionSettings,
+                defaultProviderInstanceId: undefined,
+              });
+              persistSettings();
+            }
+          } else {
+            const shouldReplaceDisabled =
+              currentDefault !== undefined &&
+              currentProvider !== undefined &&
+              !isProviderEnabled(currentProvider);
+            const shouldRecoverFromZero =
+              currentDefault === undefined && hadZeroEnabledProviders;
+            hadZeroEnabledProviders = false;
+            if (shouldReplaceDisabled || shouldRecoverFromZero) {
+              const replacement = enabled.find((p) => p.status === "ready") ?? enabled[0];
+              if (replacement && replacement.instanceId !== currentDefault) {
+                companionSettings = normalizeCompanionSettings({
+                  ...companionSettings,
+                  defaultProviderInstanceId: replacement.instanceId,
+                });
+                persistSettings();
+              }
+            }
+          }
+        }
+      }
       if (status.providers !== undefined && dismissedRateLimitWindows.size > 0) {
         const activeRateLimitedInstances = new Set(
           (engineStatus.providers ?? [])
@@ -1478,6 +1520,12 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         return handler as NonNullable<SubjectSourceCommandHandlers[K]>;
       };
 
+      const rejectDisabledInstance = (instanceId: string) => {
+        if (engineStatus.providers?.some((p) => p.instanceId === instanceId && !isProviderEnabled(p))) {
+          throw new CompanionCommandError("capability_unavailable", "Choose an enabled provider.");
+        }
+      };
+
       if (command.type === "setDefaultProviderInstance") {
         const rawId = command.providerInstanceId;
         if (typeof rawId === "string" && rawId.length > 0 && rawId.trim().length === 0) {
@@ -1487,6 +1535,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           );
         }
         const trimmed = typeof rawId === "string" ? rawId.trim() : "";
+        if (trimmed) {
+          rejectDisabledInstance(trimmed);
+        }
         companionSettings = normalizeCompanionSettings({
           ...companionSettings,
           defaultProviderInstanceId: trimmed || undefined,
@@ -1553,12 +1604,6 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         };
       }
 
-      const rejectDisabledInstance = (instanceId: string) => {
-        if (engineStatus.providers?.some((p) => p.instanceId === instanceId && !isProviderEnabled(p))) {
-          throw new CompanionCommandError("capability_unavailable", "Choose an enabled provider.");
-        }
-      };
-
       const selectPreferredOrHealthyInstance = (
         candidates: ReadonlyArray<{ readonly instanceId: string; readonly providerId: string; readonly status: string }>,
         defaultId: string | undefined,
@@ -1566,11 +1611,10 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         const defaultEntry = defaultId
           ? candidates.find((p) => p.instanceId === defaultId)
           : undefined;
-        const firstHealthy = candidates.find((p) => p.status === "ready");
-        if (defaultEntry && (defaultEntry.status === "ready" || !firstHealthy)) {
+        if (defaultEntry && defaultEntry.status === "ready") {
           return defaultEntry;
         }
-        return firstHealthy;
+        return candidates.find((p) => p.status === "ready");
       };
 
       const resolveStartTarget = (
@@ -1622,11 +1666,17 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
 
         if (requestedProviderId) {
           const matchingProviders = providers.filter((p) => p.providerId === requestedProviderId);
-          const selected =
-            selectPreferredOrHealthyInstance(matchingProviders, defaultId) ?? matchingProviders[0];
-          return selected
-            ? { providerId: requestedProviderId, providerInstanceId: selected.instanceId }
-            : { providerId: requestedProviderId };
+          const selected = selectPreferredOrHealthyInstance(matchingProviders, defaultId);
+          if (selected) {
+            return { providerId: requestedProviderId, providerInstanceId: selected.instanceId };
+          }
+          if (matchingProviders.length > 0) {
+            throw new CompanionCommandError(
+              "capability_unavailable",
+              "No ready provider account available. Open Settings to finish setup.",
+            );
+          }
+          return { providerId: requestedProviderId };
         }
 
         const selected = selectPreferredOrHealthyInstance(providers, defaultId);
@@ -1645,11 +1695,10 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         }
 
         if (providers.length > 0) {
-          const codexFallback = providers.find((p) => p.providerId === "codex") ?? providers[0]!;
-          return {
-            providerId: codexFallback.providerId,
-            providerInstanceId: codexFallback.instanceId,
-          };
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            "No ready provider account available. Open Settings to finish setup.",
+          );
         }
 
         return {
@@ -1698,7 +1747,15 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
             typeof command.providerInstanceId === "string" &&
             command.providerInstanceId.trim().length > 0;
 
-          if (!explicitProvider && !explicitInstance && lastLaunch) {
+          const skipDisabledLastInstance =
+            startMode === "blank" &&
+            Boolean(
+              lastLaunch?.providerInstanceId &&
+                engineStatus.providers?.some(
+                  (p) => p.instanceId === lastLaunch.providerInstanceId && !isProviderEnabled(p),
+                ),
+            );
+          if (!explicitProvider && !explicitInstance && lastLaunch && !skipDisabledLastInstance) {
             effectiveProviderId = lastLaunch.providerId;
             if (lastLaunch.providerInstanceId !== undefined) {
               effectiveProviderInstanceId = lastLaunch.providerInstanceId;
