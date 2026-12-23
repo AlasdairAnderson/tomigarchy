@@ -60,6 +60,94 @@ if (violations.length > 0) {
 console.log(`Theme token compliance verified across ${qmlFiles.length} QML files (0 hardcoded RGB literals).`);
 RGB_CHECK
 
+echo "=== 1c. Verifying QML controller forwarding and CompanionClientStore contracts ==="
+node - <<'CONTRACT_CHECK'
+const fs = require('node:fs');
+const path = require('node:path');
+
+const pluginDir = path.join(process.cwd(), 'plugin');
+const storeSrc = fs.readFileSync(path.join(pluginDir, 'CompanionClientStore.qml'), 'utf8');
+const widgetSrc = fs.readFileSync(path.join(pluginDir, 'CompanionWidget.qml'), 'utf8');
+
+const collectMembers = (src) => {
+  const names = new Set();
+  for (const m of src.matchAll(/^\s*(?:function|signal)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/gm)) {
+    names.add(m[1]);
+  }
+  for (const m of src.matchAll(/^\s*(?:readonly\s+)?property\s+var\s+([A-Za-z_][A-Za-z0-9_]*)\b/gm)) {
+    names.add(m[1]);
+  }
+  return names;
+};
+
+const storeMembers = collectMembers(storeSrc);
+const widgetMembers = collectMembers(widgetSrc);
+const errors = [];
+
+// 1. Every store.<method>() call in CompanionClientStore.qml must resolve to a declared function or signal.
+for (const m of storeSrc.matchAll(/\bstore\.([A-Za-z_][A-Za-z0-9_]*)\s*\(/g)) {
+  const name = m[1];
+  if (!storeMembers.has(name)) {
+    errors.push(`CompanionClientStore.qml calls undeclared store.${name}()`);
+  }
+}
+
+// 2. Every store.dispatchAction({ ... }) call must only pass known option keys.
+const allowedDispatchKeys = new Set([
+  'subjectId', 'actionKey', 'tag', 'args', 'label', 'confirmedLabel', 'meta',
+  'timeoutMs', 'timeoutError', 'fallbackError', 'inlineErrorScope',
+  'holdUntilSnapshot', 'reloadSnapshot', 'successToast', 'suppressSuccessToast',
+  'suppressErrorToast', 'toastSurface', 'onDone'
+]);
+const dispatchRe = /store\.dispatchAction\s*\(\s*\{/g;
+let match;
+while ((match = dispatchRe.exec(storeSrc)) !== null) {
+  let i = match.index + match[0].length;
+  let depth = 1;
+  let block = '';
+  while (i < storeSrc.length && depth > 0) {
+    const ch = storeSrc[i];
+    if (ch === '{') depth += 1;
+    else if (ch === '}') depth -= 1;
+    if (depth > 0) block += ch;
+    i += 1;
+  }
+  // Check top-level keys (depth === 0 inside the object literal)
+  let innerDepth = 0;
+  for (const line of block.split(/\r?\n/)) {
+    const trimmed = line.replace(/\/\/.*$/, '').trim();
+    if (innerDepth === 0) {
+      const keyMatch = trimmed.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:/);
+      if (keyMatch && !allowedDispatchKeys.has(keyMatch[1])) {
+        errors.push(`CompanionClientStore.qml passes unknown dispatchAction option "${keyMatch[1]}"`);
+      }
+    }
+    for (const ch of trimmed) {
+      if (ch === '{' || ch === '[' || ch === '(') innerDepth += 1;
+      else if (ch === '}' || ch === ']' || ch === ')') innerDepth = Math.max(0, innerDepth - 1);
+    }
+  }
+}
+
+// 3. Every controller.<method>() called from plugin/*.qml that exists on CompanionClientStore must be forwarded by CompanionWidget.
+const qmlFiles = fs.readdirSync(pluginDir).filter((f) => f.endsWith('.qml') && f !== 'CompanionWidget.qml' && f !== 'CompanionClientStore.qml');
+for (const file of qmlFiles) {
+  const src = fs.readFileSync(path.join(pluginDir, file), 'utf8');
+  for (const m of src.matchAll(/\bcontroller\.([A-Za-z_][A-Za-z0-9_]*)\s*\(/g)) {
+    const name = m[1];
+    if (storeMembers.has(name) && !widgetMembers.has(name)) {
+      errors.push(`${file} calls controller.${name}(), which exists on CompanionClientStore.qml but is not forwarded by CompanionWidget.qml`);
+    }
+  }
+}
+
+if (errors.length > 0) {
+  console.error("QML contract check failed:\n- " + [...new Set(errors)].join("\n- "));
+  process.exit(1);
+}
+console.log(`QML controller forwarding & CompanionClientStore contracts verified (${storeMembers.size} store members).`);
+CONTRACT_CHECK
+
 echo "=== 2. Testing Quickshell dual-surface compilation, instantiation, and transitions ==="
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf -- "$TEST_DIR"' EXIT
@@ -491,7 +579,18 @@ ln -s "$OMARCHY_PATH/shell/Commons" "$TEST_DIR/Commons"
 ln -s "$OMARCHY_PATH/shell/Ui" "$TEST_DIR/Ui"
 cp -r "$REPO_DIR/plugin"/* "$TEST_DIR/"
 
-for fixture in dual_surface_smoke.qml dual_surface_65_smoke.qml issue_66_smoke.qml chat_urgency_shortcuts_67_smoke.qml pet_physics_73_smoke.qml speech_bubbles_62_smoke.qml choreographer_72_smoke.qml global_hotkey_63_smoke.qml avatars_gallery_68_smoke.qml avatar_builder_69_smoke.qml starter_fallback_74_smoke.qml multi_account_59_smoke.qml docked_bar_sizing_101_smoke.qml ui_interaction_feedback_104_smoke.qml settings_ux_130_smoke.qml workspace_launch_smoke.qml new_session_128_smoke.qml new_session_pickers_127_smoke.qml workspace_model_overrides_159_smoke.qml developer_tools_132_smoke.qml session_status_hover_157_smoke.qml session_filter_sort_158_smoke.qml promote_scratch_160_smoke.qml scratch_cleanup_161_smoke.qml handoff_149_smoke.qml handoff_150_smoke.qml; do
+ALL_FIXTURES=(dual_surface_smoke.qml dual_surface_65_smoke.qml issue_66_smoke.qml chat_urgency_shortcuts_67_smoke.qml pet_physics_73_smoke.qml speech_bubbles_62_smoke.qml choreographer_72_smoke.qml global_hotkey_63_smoke.qml avatars_gallery_68_smoke.qml avatar_builder_69_smoke.qml starter_fallback_74_smoke.qml multi_account_59_smoke.qml docked_bar_sizing_101_smoke.qml ui_interaction_feedback_104_smoke.qml settings_ux_130_smoke.qml workspace_launch_smoke.qml new_session_128_smoke.qml new_session_pickers_127_smoke.qml workspace_model_overrides_159_smoke.qml developer_tools_132_smoke.qml session_status_hover_157_smoke.qml session_filter_sort_158_smoke.qml promote_scratch_160_smoke.qml scratch_cleanup_161_smoke.qml handoff_149_smoke.qml handoff_150_smoke.qml)
+if [[ $# -gt 0 ]]; then
+  FIXTURES=("$@")
+else
+  FIXTURES=("${ALL_FIXTURES[@]}")
+fi
+
+for fixture in "${FIXTURES[@]}"; do
+if [[ ! -f "$REPO_DIR/tests/fixtures/$fixture" ]]; then
+  echo "FAIL: Unknown smoke fixture: $fixture"
+  exit 1
+fi
 cp "$REPO_DIR/tests/fixtures/$fixture" "$TEST_DIR/shell.qml"
 rm -f "$TEST_DIR/home/.config/tomigarchy/settings.json" "$TEST_DIR/home/.config/tomigarchy/companion-settings.json" "$TEST_DIR/home/.config/tomigarchy/workspaces.json"
 rm -f "$TEST_DIR/cli_calls.log" "$TEST_DIR/pw_play_calls.log"
