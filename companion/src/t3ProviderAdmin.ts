@@ -118,6 +118,7 @@ export interface T3ProviderAdmin extends Required<ProviderAdminCommandHandlers> 
   readonly providerModelsByInstanceId: ReadonlyMap<string, ReadonlyArray<ProviderModelDescriptor>>;
   isKnownDriver(driver: string): boolean;
   registerInstanceDriver(instanceId: string, driver: string): void;
+  refreshProvider(instanceId: string): Promise<void>;
   updateProviderConfig(config: ProviderConfigSnapshot): void;
   applyServerConfigEvent(event: {
     readonly type: string;
@@ -457,7 +458,10 @@ function buildProviderConfigObject(
 export function createT3ProviderAdmin(options: {
   readonly rpc: T3ProviderAdminRpc;
   readonly getPublishedProviders: () => ReadonlyArray<CompanionProviderStatus> | undefined;
-  readonly publishProviders: (providers: ReadonlyArray<CompanionProviderStatus>) => void;
+  readonly publishProviders: (
+    providers: ReadonlyArray<CompanionProviderStatus>,
+    statusOptions?: { readonly providerStatusSource?: "confirmed" | "clock" },
+  ) => void;
   readonly launchBrowser?: (url: string) => void;
 }): T3ProviderAdmin {
   const { rpc, getPublishedProviders, publishProviders } = options;
@@ -494,7 +498,7 @@ export function createT3ProviderAdmin(options: {
     }
   };
 
-  const publishProviderStatus = (): void => {
+  const publishProviderStatus = (source: "confirmed" | "clock" = "confirmed"): void => {
     if (quotaResetTimer) clearTimeout(quotaResetTimer);
     quotaResetTimer = undefined;
     if (disposed || !providerConfig) return;
@@ -512,16 +516,17 @@ export function createT3ProviderAdmin(options: {
           });
     const currentProviders = getPublishedProviders();
     if (!currentProviders || JSON.stringify(providers) !== JSON.stringify(currentProviders)) {
-      publishProviders(providers);
+      publishProviders(providers, { providerStatusSource: source });
     }
     // Re-evaluate cached windows at their reset boundary even if the engine emits no event.
+    // Mark timer-only updates as "clock" so snooze recovery waits for confirmed readiness.
     const resets = providers.flatMap((provider) => {
       const at = provider.rateLimitResetAt ? Date.parse(provider.rateLimitResetAt) : NaN;
       return Number.isFinite(at) ? [at] : [];
     });
     if (resets.length > 0) {
       const delay = Math.max(1, Math.min(Math.min(...resets) - Date.now(), 2_147_483_647));
-      quotaResetTimer = setTimeout(publishProviderStatus, delay);
+      quotaResetTimer = setTimeout(() => publishProviderStatus("clock"), delay);
       quotaResetTimer.unref();
     }
   };
@@ -1101,6 +1106,14 @@ export function createT3ProviderAdmin(options: {
       }
     },
     refreshProviderStatus,
+    async refreshProvider(instanceId: string): Promise<void> {
+      const trimmed = instanceId.trim();
+      if (!trimmed || disposed) return;
+      await rpc.refreshProviders({
+        instanceId: ProviderInstanceId.make(trimmed),
+        fresh: true,
+      });
+    },
     resolveValidatedProviderTarget,
     async resolveLaunchModel(providerId, instanceId, selection) {
       if (selection.thinking && !providerModelsByInstanceId.has(instanceId)) {

@@ -129,6 +129,10 @@ function outcomeEventKey(subjectId, turnId, result) {
   return "outcome:" + String(subjectId || "") + ":" + String(turnId || "") + ":" + String(result || "completed");
 }
 
+function snoozeEventKey(subjectId, snoozeId) {
+  return "snooze:" + String(subjectId || "") + ":" + String(snoozeId || "");
+}
+
 function collectSnapshotUnresolvedEntries(snapshot) {
   var entries = [];
   var seenKeys = {};
@@ -379,11 +383,49 @@ function collectUnreadOutcomeEvents(snapshot) {
   return events;
 }
 
+function collectNotifiedSnoozeEvents(snapshot) {
+  var events = [];
+  var subjects = notificationSubjects(snapshot);
+  var providers = snapshot && snapshot.engine && Array.isArray(snapshot.engine.providers)
+    ? snapshot.engine.providers
+    : [];
+  for (var i = 0; i < subjects.length; i++) {
+    var subj = subjects[i];
+    if (!subj.id || !subj.snooze || typeof subj.snooze !== "object") continue;
+    if (subj.snooze.status !== "notified" || subj.snooze.mode !== "remind" || !subj.snooze.id) continue;
+    var snoozeId = String(subj.snooze.id);
+    var instanceId = subj.snooze.providerInstanceId ? String(subj.snooze.providerInstanceId) : "";
+    var providerLabel = instanceId || "Your account";
+    for (var p = 0; p < providers.length; p++) {
+      if (providers[p] && providers[p].instanceId === instanceId) {
+        providerLabel = ProviderHelpers.formatProviderDisplayLabel(providers[p]);
+        break;
+      }
+    }
+    var summary = subj.snooze.hasDraft === true
+      ? (providerLabel + " is ready again. Your draft is waiting.")
+      : (providerLabel + " is ready again.");
+    events.push({
+      key: snoozeEventKey(subj.id, snoozeId),
+      tier: "reminder",
+      snoozeId: snoozeId,
+      subjectId: String(subj.id),
+      title: Helpers.normalizeOneLineSummary(subj.title, "Untitled Session"),
+      summary: Helpers.normalizeOneLineSummary(summary, "Account is ready again"),
+      choices: [
+        { id: "open_chat", label: "Open session", action: "open_chat", style: "neutral" }
+      ]
+    });
+  }
+  return events;
+}
+
 function bubbleUrgencyRank(tier) {
   if (tier === "attention") return 0;
   if (tier === "failed") return 1;
-  if (tier === "completed") return 2;
-  return 3;
+  if (tier === "reminder") return 2;
+  if (tier === "completed") return 3;
+  return 4;
 }
 
 function sortSpeechBubbles(bubbles) {
@@ -415,7 +457,7 @@ function partitionSpeechBubbles(bubbles, maxVisible) {
 function resolveNotificationRoute(tier, isDetachedOnFocusedMonitor, doNotDisturb) {
   var focusedDetached = isDetachedOnFocusedMonitor === true;
   var dnd = doNotDisturb === true;
-  if (tier === "attention" || tier === "failed") {
+  if (tier === "attention" || tier === "failed" || tier === "reminder") {
     if (focusedDetached) {
       return { showBubble: true, sendDesktopNotification: false, triggerCompletedAnimation: false };
     }
@@ -443,6 +485,13 @@ function formatDesktopNotification(tier, event) {
       urgency: "normal",
       title: prefix + titleText,
       body: summaryText !== "" ? summaryText : "Needs your attention"
+    };
+  }
+  if (tier === "reminder") {
+    return {
+      urgency: "normal",
+      title: "Tomigarchy · Account ready: " + titleText,
+      body: summaryText !== "" ? summaryText : "Account is ready again"
     };
   }
   return {

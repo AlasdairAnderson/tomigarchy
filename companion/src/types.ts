@@ -76,6 +76,39 @@ export interface ThreadWorkspace {
   readonly scratchFolderState?: ScratchFolderState;
 }
 
+export type SubjectSnoozeMode = "remind" | "auto_send";
+export type SubjectSnoozeStatus = "active" | "notified" | "cancelled";
+
+export interface SubjectSnoozeSummary {
+  readonly id: string;
+  readonly mode: SubjectSnoozeMode;
+  readonly status: SubjectSnoozeStatus;
+  readonly providerInstanceId: string;
+  readonly rateLimitResetAt?: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly notifiedAt?: string;
+  readonly cancelledAt?: string;
+  readonly hasDraft: boolean;
+}
+
+export interface CompanionReminderNotification {
+  readonly id: string;
+  readonly kind: "snooze_recovered";
+  readonly subjectId: string;
+  readonly subjectKey: SubjectKey;
+  readonly providerInstanceId: string;
+  readonly providerLabel: string;
+  readonly title: string;
+  readonly notifiedAt: string;
+}
+
+export interface SnoozeDraftResult {
+  readonly subjectId: string;
+  readonly draft: string;
+  readonly snooze: SubjectSnoozeSummary;
+}
+
 export interface WatchedSubject extends ThreadWorkspace {
   readonly schemaVersion: 1;
   readonly id: string;
@@ -91,6 +124,7 @@ export interface WatchedSubject extends ThreadWorkspace {
   readonly currentTurnId?: string;
   readonly attention: ReadonlyArray<AttentionRequest>;
   readonly unreadOutcome?: UnreadOutcome;
+  readonly snooze?: SubjectSnoozeSummary;
   readonly capabilities: ReadonlyArray<SubjectCapability>;
   readonly title: string;
   readonly model?: string;
@@ -431,6 +465,21 @@ export type SubjectCommand =
       readonly type: "dismissRemediation";
       readonly subjectKey: SubjectKey;
       readonly requestId?: string;
+    }
+  | {
+      readonly type: "snooze";
+      readonly subjectKey: SubjectKey;
+      readonly mode: SubjectSnoozeMode;
+      readonly draft?: string;
+    }
+  | {
+      readonly type: "updateSnoozeDraft";
+      readonly subjectKey: SubjectKey;
+      readonly draft: string;
+    }
+  | {
+      readonly type: "cancelSnooze";
+      readonly subjectKey: SubjectKey;
     };
 
 export interface ProviderTarget {
@@ -530,6 +579,17 @@ export type CompanionCommandResult =
     }
   | ({ readonly type: "promoted"; readonly subjectId: string } & PromoteScratchResult)
   | { readonly type: "remediation_dismissed"; readonly subjectId: string; readonly requestId: string }
+  | { readonly type: "snoozed"; readonly subjectId: string; readonly snooze: SubjectSnoozeSummary }
+  | {
+      readonly type: "snooze_draft_updated";
+      readonly subjectId: string;
+      readonly snooze: SubjectSnoozeSummary;
+    }
+  | {
+      readonly type: "snooze_cancelled";
+      readonly subjectId: string;
+      readonly snooze: SubjectSnoozeSummary;
+    }
   | (ProviderTarget & {
       readonly type: "provider_configured";
       readonly setupMode: CompanionProviderSetupMode;
@@ -783,6 +843,7 @@ export interface SubjectSourceCommandHandlers extends ProviderAdminCommandHandle
   readonly getHistory?: (input: GetThreadHistoryInput) => Promise<ThreadHistoryPage>;
   readonly getDetail?: (input: GetThreadDetailInput) => Promise<ThreadInspectionDetail>;
   readonly resolveWorkspaceDir?: (subjectKey: SubjectKey) => Promise<string | undefined>;
+  readonly recheckProvider?: (instanceId: string) => Promise<void> | void;
 }
 
 export interface CompanionLogEntry {
@@ -810,6 +871,11 @@ export interface CompanionOptions {
   readonly now?: () => Date;
   readonly engineMode?: CompanionEngineMode;
   readonly onLog?: (entry: CompanionLogEntry) => void;
+  readonly onNotification?: (notification: CompanionReminderNotification) => void;
+}
+
+export interface EngineStatusUpdateOptions {
+  readonly providerStatusSource?: "confirmed" | "clock";
 }
 
 export interface Companion {
@@ -817,11 +883,15 @@ export interface Companion {
   getSettings(): CompanionSettings;
   getLastLaunchConfig(): LastLaunchConfig | undefined;
   getScratchWorkspaceDir(): string;
+  getSnoozeDraft(subjectKey: SubjectKey): SnoozeDraftResult | undefined;
   searchHistoricalThreads(input?: SearchHistoricalThreadsInput): HistoricalThreadsResult;
   getNewThreadContext(input?: SearchHistoricalThreadsInput): NewThreadContext;
   subscribe(listener: (snapshot: CompanionSnapshot) => void): () => void;
   registerSourceHandlers(sourceId: string, handlers: SubjectSourceCommandHandlers): () => void;
-  setEngineStatus(status: Partial<CompanionEngineStatus>): void;
+  setEngineStatus(
+    status: Partial<CompanionEngineStatus>,
+    options?: EngineStatusUpdateOptions,
+  ): void;
   ingestSourceSnapshot(input: SourceSnapshotInput): void;
   ingestSourceEvent(input: SourceEventInput): void;
   markSourceDisconnected(

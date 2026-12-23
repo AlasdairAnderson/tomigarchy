@@ -662,7 +662,8 @@ export async function startCompanionRuntime(
         subscribeEffectStream(rpcClient["provider.install.subscribe"](input), callbacks),
     },
     getPublishedProviders: () => companion.getSnapshot().engine.providers,
-    publishProviders: (providers) => companion.setEngineStatus({ providers }),
+    publishProviders: (providers, statusOptions) =>
+      companion.setEngineStatus({ providers }, statusOptions),
   });
 
   const upsertProject = (project: OrchestrationProjectShell) => {
@@ -1325,6 +1326,9 @@ export async function startCompanionRuntime(
 
   const unregisterHandlers = companion.registerSourceHandlers(T3_ENGINE_SOURCE_ID, {
     getScratchWorkspaceDir: () => rootKnown ? scratchWorkspaceDir : "",
+    recheckProvider: async (instanceId) => {
+      await providerAdmin.refreshProvider(instanceId);
+    },
     start: async (input) => {
       requireRoot();
       const { resolvedInstanceId, instanceId, effectiveProviderId } =

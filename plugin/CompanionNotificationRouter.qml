@@ -57,6 +57,7 @@ QtObject {
   // Internal state
   property var _knownLiveAttentionIds: []
   property var _knownUnreadOutcomeKeys: []
+  property var _knownNotifiedSnoozeIds: []
   property bool _hasSeenConnectedSnapshot: false
   property int _bubbleSeq: 0
   property var _dismissedBubbleKeys: ({})
@@ -475,6 +476,8 @@ QtObject {
         var liveEv = liveAttentionByKey[existing.key]
         if (!liveEv) continue
         nextBubblesByKey[existing.key] = router.makeBubbleRecord(liveEv, 0, existing)
+      } else if (existing.tier === "reminder") {
+        nextBubblesByKey[existing.key] = existing
       } else if (!unreadOutcomeByKey || unreadOutcomeByKey[existing.key]) {
         nextBubblesByKey[existing.key] = existing
       }
@@ -514,6 +517,7 @@ QtObject {
     router.trackUnresolvedArrivalSeq(data)
     var liveAttentionEvents = Router.collectLiveAttentionEvents(data)
     var unreadOutcomeEvents = Router.collectUnreadOutcomeEvents(data)
+    var notifiedSnoozeEvents = Router.collectNotifiedSnoozeEvents(data)
 
     var nextAttentionIds = []
     for (var i = 0; i < liveAttentionEvents.length; i++) {
@@ -525,6 +529,10 @@ QtObject {
       nextOutcomeKeys.push(unreadOutcomeEvents[j].key)
       unreadOutcomeByKey[unreadOutcomeEvents[j].key] = unreadOutcomeEvents[j]
     }
+    var nextNotifiedSnoozeIds = []
+    for (var s = 0; s < notifiedSnoozeEvents.length; s++) {
+      nextNotifiedSnoozeIds.push(notifiedSnoozeEvents[s].snoozeId)
+    }
 
     var dnd = router.isDoNotDisturbActive()
     router.desktopDoNotDisturb = dnd
@@ -534,6 +542,7 @@ QtObject {
       router._hasSeenConnectedSnapshot = true
       router._knownLiveAttentionIds = nextAttentionIds
       router._knownUnreadOutcomeKeys = nextOutcomeKeys
+      router._knownNotifiedSnoozeIds = nextNotifiedSnoozeIds
       if (onFocusedDetached) {
         router.syncLiveAttentionBubbles(data)
       }
@@ -542,13 +551,17 @@ QtObject {
 
     var newAttentionIds = Router.findAddedKeys(router._knownLiveAttentionIds, nextAttentionIds)
     var newOutcomeKeys = Router.findAddedKeys(router._knownUnreadOutcomeKeys, nextOutcomeKeys)
+    var newNotifiedSnoozeIds = Router.findAddedKeys(router._knownNotifiedSnoozeIds, nextNotifiedSnoozeIds)
     router._knownLiveAttentionIds = nextAttentionIds
     router._knownUnreadOutcomeKeys = nextOutcomeKeys
+    router._knownNotifiedSnoozeIds = nextNotifiedSnoozeIds
 
     var newAttentionSet = {}
     for (var a = 0; a < newAttentionIds.length; a++) newAttentionSet[newAttentionIds[a]] = true
     var newOutcomeSet = {}
     for (var o = 0; o < newOutcomeKeys.length; o++) newOutcomeSet[newOutcomeKeys[o]] = true
+    var newSnoozeSet = {}
+    for (var sn = 0; sn < newNotifiedSnoozeIds.length; sn++) newSnoozeSet[newNotifiedSnoozeIds[sn]] = true
 
     if (Router.shouldPlayAttentionChime(router.soundEnabled, dnd, newAttentionIds.length)) {
       router.playAttentionChime()
@@ -585,6 +598,18 @@ QtObject {
       }
       if (outRoute.sendDesktopNotification) {
         router.sendDesktopNotification(outEv.tier, outEv)
+      }
+    }
+
+    for (var ns = 0; ns < notifiedSnoozeEvents.length; ns++) {
+      var snoozeEv = notifiedSnoozeEvents[ns]
+      if (newSnoozeSet[snoozeEv.snoozeId] !== true) continue
+      var snoozeRoute = Router.resolveNotificationRoute("reminder", onFocusedDetached, dnd)
+      if (snoozeRoute.showBubble && !router.isBubbleDismissed(snoozeEv.key)) {
+        extraBubblesByKey[snoozeEv.key] = router.makeBubbleRecord(snoozeEv, now + router.failedBubbleDurationMs)
+      }
+      if (snoozeRoute.sendDesktopNotification) {
+        router.sendDesktopNotification("reminder", snoozeEv)
       }
     }
 

@@ -49,8 +49,10 @@ import {
   type CompanionEngineStatus,
   type CompanionOptions,
   type CompanionPriorityState,
+  type CompanionReminderNotification,
   type CompanionSettings,
   type CompanionSnapshot,
+  type EngineStatusUpdateOptions,
   type GetThreadDetailInput,
   type GetThreadHistoryInput,
   type GetWorkspaceDirInput,
@@ -66,6 +68,7 @@ import {
   type OpenDiffResult,
   type ProviderTarget,
   type SearchHistoricalThreadsInput,
+  type SnoozeDraftResult,
   type SourceEventInput,
   type SourceSnapshotInput,
   type SourceSubjectObservation,
@@ -76,6 +79,9 @@ import {
   type SubjectExecution,
   type SubjectFreshness,
   type SubjectKey,
+  type SubjectSnoozeMode,
+  type SubjectSnoozeStatus,
+  type SubjectSnoozeSummary,
   type SubjectSourceCommandHandlers,
   type ThreadHistoryEntry,
   type ThreadHistoryPage,
@@ -597,6 +603,172 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     { readonly instanceId: string; readonly resetAt: string }
   >();
 
+  interface StoredSnoozeRecord {
+    readonly id: string;
+    readonly subjectId: string;
+    readonly subjectKey: SubjectKey;
+    readonly mode: SubjectSnoozeMode;
+    readonly status: SubjectSnoozeStatus;
+    readonly providerInstanceId: string;
+    readonly rateLimitResetAt?: string;
+    readonly draft: string;
+    readonly createdAt: string;
+    readonly updatedAt: string;
+    readonly notifiedAt?: string;
+    readonly cancelledAt?: string;
+  }
+
+  const snoozes = new Map<string, StoredSnoozeRecord>();
+  let snoozeRecheckTimer: ReturnType<typeof setTimeout> | undefined;
+  let snoozeRecheckScheduledForMs: number | undefined;
+
+  const toSubjectSnoozeSummary = (record: StoredSnoozeRecord): SubjectSnoozeSummary => ({
+    id: record.id,
+    mode: record.mode,
+    status: record.status,
+    providerInstanceId: record.providerInstanceId,
+    ...(record.rateLimitResetAt !== undefined ? { rateLimitResetAt: record.rateLimitResetAt } : {}),
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+    ...(record.notifiedAt !== undefined ? { notifiedAt: record.notifiedAt } : {}),
+    ...(record.cancelledAt !== undefined ? { cancelledAt: record.cancelledAt } : {}),
+    hasDraft: record.draft.length > 0,
+  });
+
+  const normalizeStoredSnoozeRecord = (raw: unknown): StoredSnoozeRecord | undefined => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+    const candidate = raw as Record<string, unknown>;
+    const id = typeof candidate.id === "string" ? candidate.id.trim() : "";
+    const mode = candidate.mode === "remind" || candidate.mode === "auto_send" ? candidate.mode : undefined;
+    const status =
+      candidate.status === "active" || candidate.status === "notified" || candidate.status === "cancelled"
+        ? candidate.status
+        : undefined;
+    const providerInstanceId =
+      typeof candidate.providerInstanceId === "string" ? candidate.providerInstanceId.trim() : "";
+    const rawKey = candidate.subjectKey as Partial<SubjectKey> | undefined;
+    if (
+      !id ||
+      !mode ||
+      !status ||
+      !providerInstanceId ||
+      !rawKey ||
+      typeof rawKey.environmentId !== "string" ||
+      typeof rawKey.kind !== "string" ||
+      typeof rawKey.providerId !== "string" ||
+      typeof rawKey.providerInstanceId !== "string" ||
+      typeof rawKey.nativeId !== "string"
+    ) {
+      return undefined;
+    }
+    const subjectKey: SubjectKey = {
+      environmentId: rawKey.environmentId,
+      kind: rawKey.kind === "application" ? "application" : "agent-thread",
+      providerId: rawKey.providerId,
+      providerInstanceId: rawKey.providerInstanceId,
+      nativeId: rawKey.nativeId,
+    };
+    const subjectId = formatSubjectKey(subjectKey);
+    const createdAt =
+      typeof candidate.createdAt === "string" && candidate.createdAt.trim().length > 0
+        ? candidate.createdAt.trim()
+        : now().toISOString();
+    const updatedAt =
+      typeof candidate.updatedAt === "string" && candidate.updatedAt.trim().length > 0
+        ? candidate.updatedAt.trim()
+        : createdAt;
+    const rateLimitResetAt =
+      typeof candidate.rateLimitResetAt === "string" && candidate.rateLimitResetAt.trim().length > 0
+        ? candidate.rateLimitResetAt.trim()
+        : undefined;
+    const notifiedAt =
+      typeof candidate.notifiedAt === "string" && candidate.notifiedAt.trim().length > 0
+        ? candidate.notifiedAt.trim()
+        : undefined;
+    const cancelledAt =
+      typeof candidate.cancelledAt === "string" && candidate.cancelledAt.trim().length > 0
+        ? candidate.cancelledAt.trim()
+        : undefined;
+    const draft = typeof candidate.draft === "string" ? candidate.draft : "";
+    return {
+      id,
+      subjectId,
+      subjectKey,
+      mode,
+      status,
+      providerInstanceId,
+      ...(rateLimitResetAt !== undefined ? { rateLimitResetAt } : {}),
+      draft,
+      createdAt,
+      updatedAt,
+      ...(notifiedAt !== undefined ? { notifiedAt } : {}),
+      ...(cancelledAt !== undefined ? { cancelledAt } : {}),
+    };
+  };
+
+  const triggerProviderRechecks = (instanceIds: ReadonlySet<string>) => {
+    if (instanceIds.size === 0) return;
+    for (const handlers of handlersBySource.values()) {
+      if (!handlers.recheckProvider) continue;
+      for (const instanceId of instanceIds) {
+        try {
+          void Promise.resolve(handlers.recheckProvider(instanceId)).catch(() => {});
+        } catch {
+          // Best-effort recheck
+        }
+      }
+    }
+  };
+
+  const scheduleSnoozeRechecks = () => {
+    if (snoozeRecheckTimer) {
+      clearTimeout(snoozeRecheckTimer);
+      snoozeRecheckTimer = undefined;
+      snoozeRecheckScheduledForMs = undefined;
+    }
+    const nowMs = now().getTime();
+    let earliestFutureMs: number | undefined;
+    for (const record of snoozes.values()) {
+      if (record.status !== "active" || !record.rateLimitResetAt) continue;
+      const resetMs = Date.parse(record.rateLimitResetAt);
+      if (!Number.isFinite(resetMs)) continue;
+      if (resetMs > nowMs && (earliestFutureMs === undefined || resetMs < earliestFutureMs)) {
+        earliestFutureMs = resetMs;
+      }
+    }
+    if (earliestFutureMs === undefined) return;
+    const delay = Math.max(1, Math.min(earliestFutureMs - nowMs, 2_147_483_647));
+    snoozeRecheckScheduledForMs = earliestFutureMs;
+    snoozeRecheckTimer = setTimeout(() => {
+      snoozeRecheckTimer = undefined;
+      const firedTargetMs = snoozeRecheckScheduledForMs ?? now().getTime();
+      snoozeRecheckScheduledForMs = undefined;
+      const dueInstances = new Set<string>();
+      for (const record of snoozes.values()) {
+        if (record.status !== "active" || !record.rateLimitResetAt) continue;
+        const resetMs = Date.parse(record.rateLimitResetAt);
+        if (Number.isFinite(resetMs) && resetMs <= Math.max(now().getTime(), firedTargetMs)) {
+          dueInstances.add(record.providerInstanceId);
+        }
+      }
+      triggerProviderRechecks(dueInstances);
+      scheduleSnoozeRechecks();
+    }, delay);
+    snoozeRecheckTimer.unref();
+  };
+
+  const recheckActiveSnoozes = () => {
+    if (!engineStatus.connected) return;
+    const activeInstances = new Set<string>();
+    for (const record of snoozes.values()) {
+      if (record.status === "active") {
+        activeInstances.add(record.providerInstanceId);
+      }
+    }
+    triggerProviderRechecks(activeInstances);
+    scheduleSnoozeRechecks();
+  };
+
   let engineStatus: CompanionEngineStatus = {
     mode: options.engineMode ?? "custom",
     connected: true,
@@ -709,6 +881,15 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     const boundProvider = providers.find((p) => p.instanceId === subject.key.providerInstanceId);
     if (!boundProvider || boundProvider.status !== "rate_limited") return undefined;
 
+    const activeSnooze = snoozes.get(subject.id);
+    if (
+      activeSnooze &&
+      activeSnooze.status === "active" &&
+      activeSnooze.providerInstanceId === boundProvider.instanceId
+    ) {
+      return undefined;
+    }
+
     const window = {
       instanceId: boundProvider.instanceId,
       resetAt: boundProvider.rateLimitResetAt ?? "active",
@@ -796,14 +977,18 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
 
   const buildSnapshot = (nextRevision: number): CompanionSnapshot => {
     const subjects = Array.from(records.values(), (entry) => {
-      const remediation = resolveRateLimitRemediation(entry.subject);
-      if (!remediation) return entry.subject;
-      if (entry.subject.attention.some((item) => item.requestId === remediation.request.requestId)) {
-        return entry.subject;
+      const snoozeRecord = snoozes.get(entry.subject.id);
+      const subjectWithSnooze = snoozeRecord
+        ? { ...entry.subject, snooze: toSubjectSnoozeSummary(snoozeRecord) }
+        : entry.subject;
+      const remediation = resolveRateLimitRemediation(subjectWithSnooze);
+      if (!remediation) return subjectWithSnooze;
+      if (subjectWithSnooze.attention.some((item) => item.requestId === remediation.request.requestId)) {
+        return subjectWithSnooze;
       }
       return {
-        ...entry.subject,
-        attention: [...entry.subject.attention, remediation.request],
+        ...subjectWithSnooze,
+        attention: [...subjectWithSnooze.attention, remediation.request],
       };
     });
     const hasSettings =
@@ -893,6 +1078,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           ...record,
           completedTurnIds: Array.from(record.completedTurnIds),
         })),
+        snoozes: Array.from(snoozes.values()),
         sources: Array.from(sources, ([sourceId, source]) => ({
           sourceId,
           epoch: source.epoch,
@@ -1068,6 +1254,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         records: Array<
           Omit<StoredSubjectRecord, "completedTurnIds"> & { completedTurnIds: string[] }
         >;
+        snoozes?: unknown[];
         sources: Array<{ sourceId: string; epoch: number; lastSequence: number }>;
       };
       if (saved.schemaVersion !== 1 || !Number.isSafeInteger(saved.revision)) {
@@ -1078,6 +1265,14 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           ...record,
           completedTurnIds: new Set(record.completedTurnIds),
         });
+      }
+      if (Array.isArray(saved.snoozes)) {
+        for (const rawSnooze of saved.snoozes) {
+          const restoredSnooze = normalizeStoredSnoozeRecord(rawSnooze);
+          if (restoredSnooze) {
+            snoozes.set(restoredSnooze.subjectId, restoredSnooze);
+          }
+        }
       }
       for (const source of saved.sources) {
         sources.set(source.sourceId, {
@@ -1248,6 +1443,17 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
 
     getScratchWorkspaceDir,
 
+    getSnoozeDraft(subjectKey: SubjectKey): SnoozeDraftResult | undefined {
+      const subjectId = formatSubjectKey(subjectKey);
+      const record = snoozes.get(subjectId);
+      if (!record) return undefined;
+      return {
+        subjectId,
+        draft: record.draft,
+        snooze: toSubjectSnoozeSummary(record),
+      };
+    },
+
     searchHistoricalThreads(input) {
       return searchHistoricalThreadsImpl(input);
     },
@@ -1278,6 +1484,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
 
     registerSourceHandlers(sourceId, handlers) {
       handlersBySource.set(sourceId, handlers);
+      if (handlers.recheckProvider && engineStatus.connected) {
+        recheckActiveSnoozes();
+      }
       return () => {
         if (handlersBySource.get(sourceId) === handlers) {
           handlersBySource.delete(sourceId);
@@ -1285,7 +1494,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       };
     },
 
-    setEngineStatus(status) {
+    setEngineStatus(status, statusOptions?: EngineStatusUpdateOptions) {
+      const wasConnected = engineStatus.connected;
+      const providerStatusSource = statusOptions?.providerStatusSource ?? "confirmed";
       const diagnostic =
         status.diagnostic !== undefined
           ? sanitizeOptionalLabel(status.diagnostic)
@@ -1371,7 +1582,80 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           }
         }
       }
+
+      const pendingNotifications: CompanionReminderNotification[] = [];
+      if (
+        providerStatusSource === "confirmed" &&
+        engineStatus.connected &&
+        engineStatus.providers &&
+        snoozes.size > 0
+      ) {
+        const nowIso = now().toISOString();
+        for (const [subjectId, record] of snoozes.entries()) {
+          if (record.status !== "active") continue;
+          const provider = engineStatus.providers.find(
+            (p) => p.instanceId === record.providerInstanceId,
+          );
+          if (!provider) continue;
+          if (provider.status === "rate_limited") {
+            if (provider.rateLimitResetAt !== record.rateLimitResetAt) {
+              const { rateLimitResetAt: _oldReset, ...rest } = record;
+              snoozes.set(subjectId, {
+                ...rest,
+                ...(provider.rateLimitResetAt !== undefined
+                  ? { rateLimitResetAt: provider.rateLimitResetAt }
+                  : {}),
+                updatedAt: nowIso,
+              });
+            }
+            continue;
+          }
+          if (isProviderEnabled(provider) && provider.status === "ready") {
+            if (record.mode === "remind") {
+              const { rateLimitResetAt: _oldReset, ...rest } = record;
+              snoozes.set(subjectId, {
+                ...rest,
+                status: "notified",
+                notifiedAt: nowIso,
+                updatedAt: nowIso,
+              });
+              const subjectRecord = records.get(subjectId);
+              pendingNotifications.push({
+                id: record.id,
+                kind: "snooze_recovered",
+                subjectId,
+                subjectKey: record.subjectKey,
+                providerInstanceId: record.providerInstanceId,
+                providerLabel: sanitizeDisplayLabel(
+                  providerDisplayLabel(provider),
+                  record.providerInstanceId,
+                ),
+                title: sanitizeDisplayLabel(
+                  subjectRecord?.subject.title ?? "Session",
+                  "Session",
+                ),
+                notifiedAt: nowIso,
+              });
+            }
+          }
+        }
+      }
+
+      scheduleSnoozeRechecks();
       publish();
+
+      for (const notification of pendingNotifications) {
+        emitLog("info", "Snooze recovery reminder triggered", {
+          subjectId: notification.subjectId,
+          snoozeId: notification.id,
+          providerInstanceId: notification.providerInstanceId,
+        });
+        options.onNotification?.(notification);
+      }
+
+      if (!wasConnected && engineStatus.connected) {
+        recheckActiveSnoozes();
+      }
     },
 
     ingestSourceSnapshot(input: SourceSnapshotInput) {
@@ -2135,6 +2419,15 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           ? { deliveryMode: command.deliveryMode }
           : undefined;
         const promptResult = await promptHandler(command.subjectKey, command.text, promptOptions);
+        const existingSnooze = snoozes.get(subjectId);
+        if (existingSnooze && existingSnooze.status !== "active" && existingSnooze.draft.length > 0) {
+          snoozes.set(subjectId, {
+            ...existingSnooze,
+            draft: "",
+            updatedAt: now().toISOString(),
+          });
+          publish();
+        }
         return {
           type: "prompted",
           subjectId,
@@ -2398,6 +2691,119 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         };
       }
 
+      if (command.type === "snooze") {
+        if (command.mode !== "remind") {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            `Unsupported snooze mode: ${command.mode}.`,
+          );
+        }
+        if (record.sourceId === "t3-engine" && !engineStatus.connected) {
+          throw new CompanionCommandError(
+            "engine_unavailable",
+            "Cannot snooze while the engine is disconnected.",
+          );
+        }
+        const boundProvider = (engineStatus.providers ?? []).find(
+          (p) => p.instanceId === subject.key.providerInstanceId,
+        );
+        if (!boundProvider || !isProviderEnabled(boundProvider)) {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            "Cannot snooze a disabled provider account.",
+          );
+        }
+        if (boundProvider.status !== "rate_limited") {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            "Snooze is only available while the account is rate-limited.",
+          );
+        }
+        const nowIso = now().toISOString();
+        const previous = snoozes.get(subjectId);
+        const draft = command.draft !== undefined ? command.draft : (previous?.draft ?? "");
+        const nextRecord: StoredSnoozeRecord = {
+          id: randomUUID(),
+          subjectId,
+          subjectKey: subject.key,
+          mode: "remind",
+          status: "active",
+          providerInstanceId: boundProvider.instanceId,
+          ...(boundProvider.rateLimitResetAt !== undefined
+            ? { rateLimitResetAt: boundProvider.rateLimitResetAt }
+            : {}),
+          draft,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        snoozes.set(subjectId, nextRecord);
+        emitLog("info", "Snoozed usage limit for subject", {
+          subjectId,
+          snoozeId: nextRecord.id,
+          mode: nextRecord.mode,
+          providerInstanceId: nextRecord.providerInstanceId,
+        });
+        scheduleSnoozeRechecks();
+        publish();
+        return {
+          type: "snoozed",
+          subjectId,
+          snooze: toSubjectSnoozeSummary(nextRecord),
+        };
+      }
+
+      if (command.type === "updateSnoozeDraft") {
+        const existing = snoozes.get(subjectId);
+        if (!existing || existing.status !== "active") {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            `No active snooze matches subject ${subjectId}.`,
+          );
+        }
+        const updated: StoredSnoozeRecord = {
+          ...existing,
+          draft: command.draft,
+          updatedAt: now().toISOString(),
+        };
+        snoozes.set(subjectId, updated);
+        publish();
+        return {
+          type: "snooze_draft_updated",
+          subjectId,
+          snooze: toSubjectSnoozeSummary(updated),
+        };
+      }
+
+      if (command.type === "cancelSnooze") {
+        const existing = snoozes.get(subjectId);
+        if (!existing || existing.status !== "active") {
+          throw new CompanionCommandError(
+            "capability_unavailable",
+            `No active snooze matches subject ${subjectId}.`,
+          );
+        }
+        const nowIso = now().toISOString();
+        const cancelled: StoredSnoozeRecord = {
+          ...existing,
+          status: "cancelled",
+          cancelledAt: nowIso,
+          updatedAt: nowIso,
+        };
+        snoozes.set(subjectId, cancelled);
+        emitLog("info", "Cancelled snooze for subject", {
+          subjectId,
+          snoozeId: cancelled.id,
+          providerInstanceId: cancelled.providerInstanceId,
+        });
+        scheduleSnoozeRechecks();
+        publish();
+        return {
+          type: "snooze_cancelled",
+          subjectId,
+          snooze: toSubjectSnoozeSummary(cancelled),
+        };
+      }
+
       const exhaustive: never = command;
       throw new Error(`Unhandled command: ${JSON.stringify(exhaustive)}`);
     },
@@ -2525,6 +2931,11 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     },
 
     async dispose() {
+      if (snoozeRecheckTimer) {
+        clearTimeout(snoozeRecheckTimer);
+        snoozeRecheckTimer = undefined;
+        snoozeRecheckScheduledForMs = undefined;
+      }
       listeners.clear();
       handlersBySource.clear();
       while (disposers.length > 0) {

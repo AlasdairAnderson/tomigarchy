@@ -955,6 +955,71 @@ export async function runCli(args: string[]): Promise<void> {
       break;
     }
 
+    case "snooze": {
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy [companion] snooze <subjectId> [--mode=remind] [--draft=TEXT]",
+      );
+      let mode = "remind";
+      let draft: string | undefined;
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (!arg) continue;
+        if (arg.startsWith("--mode=")) {
+          mode = arg.slice("--mode=".length).trim() || "remind";
+        } else if (arg.startsWith("--draft=")) {
+          draft = arg.slice("--draft=".length);
+        }
+      }
+      await executeSocketCommand(paths.socketPath, {
+        command: "snooze",
+        subjectId,
+        mode,
+        ...(draft !== undefined ? { draft } : {}),
+      });
+      break;
+    }
+
+    case "snooze-draft": {
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy [companion] snooze-draft <subjectId> [--text=TEXT]",
+      );
+      let text: string | undefined;
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i];
+        if (!arg) continue;
+        if (arg.startsWith("--text=")) {
+          text = arg.slice("--text=".length);
+        }
+      }
+      if (text !== undefined) {
+        await executeSocketCommand(paths.socketPath, {
+          command: "updateSnoozeDraft",
+          subjectId,
+          draft: text,
+        });
+      } else {
+        await executeSocketCommand(paths.socketPath, {
+          command: "getSnoozeDraft",
+          subjectId,
+        });
+      }
+      break;
+    }
+
+    case "cancel-snooze": {
+      const subjectId = requireCliSubjectId(
+        args[1],
+        "Usage: tomigarchy [companion] cancel-snooze <subjectId>",
+      );
+      await executeSocketCommand(paths.socketPath, {
+        command: "cancelSnooze",
+        subjectId,
+      });
+      break;
+    }
+
     case "auth": {
       const parsed = parseAuthCliArgs(args[1] || "status", args.slice(2));
       if (!parsed.ok) {
