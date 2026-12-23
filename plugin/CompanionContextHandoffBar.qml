@@ -117,13 +117,13 @@ Item {
     objectName: "handoffSnoozeMenu"
     visible: root.showSnoozeControl && root.snoozeMenuOpen
     z: 55
-    width: Math.min(parent.width, Math.max(Commons.Style.space(136), snoozeMenuCol.implicitWidth + Commons.Style.space(12)))
+    width: Math.min(parent.width, Commons.Style.space(144))
     height: snoozeMenuCol.implicitHeight + Commons.Style.space(8)
     x: Math.max(0, Math.min(parent.width - width, reasonCluster.x + reasonCluster.width - width))
     anchors.bottom: barCol.top
     anchors.bottomMargin: Commons.Style.space(4)
     radius: Commons.Style.space(6)
-    color: Commons.Color.surface
+    color: Commons.Color.background
     border.width: 1
     border.color: Commons.Util.alpha(Commons.Color.foreground, 0.22)
 
