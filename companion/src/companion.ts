@@ -641,7 +641,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
     const candidate = raw as Record<string, unknown>;
     const id = typeof candidate.id === "string" ? candidate.id.trim() : "";
-    const mode = candidate.mode === "remind" || candidate.mode === "auto_send" ? candidate.mode : undefined;
+    const mode = candidate.mode === "remind" ? candidate.mode : undefined;
     const status =
       candidate.status === "active" || candidate.status === "notified" || candidate.status === "cancelled"
         ? candidate.status
@@ -773,19 +773,34 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     scheduleSnoozeRechecks();
   };
 
-  const deactivateSnoozeIfActive = (subjectId: string): boolean => {
+  const deactivateSnoozeIfActive = (subjectId: string): StoredSnoozeRecord | undefined => {
     const activeSnooze = snoozes.get(subjectId);
-    if (!activeSnooze || activeSnooze.status !== "active") return false;
+    if (!activeSnooze || activeSnooze.status !== "active") return undefined;
     const nowIso = now().toISOString();
     const { rateLimitResetAt: _oldReset, ...rest } = activeSnooze;
-    snoozes.set(subjectId, {
+    const cancelled: StoredSnoozeRecord = {
       ...rest,
       status: "cancelled",
       cancelledAt: nowIso,
       updatedAt: nowIso,
-    });
+    };
+    snoozes.set(subjectId, cancelled);
     scheduleSnoozeRechecks();
-    return true;
+    return cancelled;
+  };
+
+  const deactivateSnoozeIfObservationChanged = (
+    subjectId: string,
+    obs: SourceSubjectObservation,
+  ): void => {
+    const activeSnooze = snoozes.get(subjectId);
+    if (
+      activeSnooze &&
+      activeSnooze.status === "active" &&
+      (obs.settled === true || obs.key.providerInstanceId !== activeSnooze.providerInstanceId)
+    ) {
+      deactivateSnoozeIfActive(subjectId);
+    }
   };
 
   let engineStatus: CompanionEngineStatus = {
@@ -1617,13 +1632,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           );
           if (!provider) continue;
           if (!isProviderEnabled(provider) || provider.status === "disabled") {
-            const { rateLimitResetAt: _oldReset, ...rest } = record;
-            snoozes.set(subjectId, {
-              ...rest,
-              status: "cancelled",
-              cancelledAt: nowIso,
-              updatedAt: nowIso,
-            });
+            deactivateSnoozeIfActive(subjectId);
             continue;
           }
           if (provider.status === "rate_limited") {
@@ -1715,14 +1724,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         incomingIds.add(id);
         const existing = records.get(id);
         records.set(id, projectSubject(input.sourceId, obs, existing));
-        const activeSnooze = snoozes.get(id);
-        if (
-          activeSnooze &&
-          activeSnooze.status === "active" &&
-          (obs.settled === true || obs.key.providerInstanceId !== activeSnooze.providerInstanceId)
-        ) {
-          deactivateSnoozeIfActive(id);
-        }
+        deactivateSnoozeIfObservationChanged(id, obs);
       }
 
       for (const [id, record] of records.entries()) {
@@ -1793,7 +1795,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       if (input.kind === "subject.remove") {
         const id = formatSubjectKey(input.subjectKey);
         const removed = records.delete(id);
-        const deactivated = deactivateSnoozeIfActive(id);
+        const deactivated = deactivateSnoozeIfActive(id) !== undefined;
         if (removed || deactivated) {
           publish();
         }
@@ -1803,15 +1805,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       const id = formatSubjectKey(input.subject.key);
       const existing = records.get(id);
       records.set(id, projectSubject(input.sourceId, input.subject, existing));
-      const activeSnooze = snoozes.get(id);
-      if (
-        activeSnooze &&
-        activeSnooze.status === "active" &&
-        (input.subject.settled === true ||
-          input.subject.key.providerInstanceId !== activeSnooze.providerInstanceId)
-      ) {
-        deactivateSnoozeIfActive(id);
-      }
+      deactivateSnoozeIfObservationChanged(id, input.subject);
       publish();
     },
 
@@ -2741,10 +2735,10 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       }
 
       if (command.type === "snooze") {
-        if (command.mode !== "remind") {
+        if ((command.mode as string) !== "remind") {
           throw new CompanionCommandError(
             "capability_unavailable",
-            `Unsupported snooze mode: ${command.mode}.`,
+            `Unsupported snooze mode: ${String(command.mode)}.`,
           );
         }
         if (record.sourceId === "t3-engine" && !engineStatus.connected) {
@@ -2824,27 +2818,18 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       }
 
       if (command.type === "cancelSnooze") {
-        const existing = snoozes.get(subjectId);
-        if (!existing || existing.status !== "active") {
+        const cancelled = deactivateSnoozeIfActive(subjectId);
+        if (!cancelled) {
           throw new CompanionCommandError(
             "capability_unavailable",
             `No active snooze matches subject ${subjectId}.`,
           );
         }
-        const nowIso = now().toISOString();
-        const cancelled: StoredSnoozeRecord = {
-          ...existing,
-          status: "cancelled",
-          cancelledAt: nowIso,
-          updatedAt: nowIso,
-        };
-        snoozes.set(subjectId, cancelled);
         emitLog("info", "Cancelled snooze for subject", {
           subjectId,
           snoozeId: cancelled.id,
           providerInstanceId: cancelled.providerInstanceId,
         });
-        scheduleSnoozeRechecks();
         publish();
         return {
           type: "snooze_cancelled",

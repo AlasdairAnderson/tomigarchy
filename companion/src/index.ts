@@ -146,6 +146,7 @@ export {
   type ProviderInstanceEnvironmentEntry,
   type ProviderInstanceLaunchConfig,
   type ProviderInstanceMutationOperation,
+  type ProviderStatusSource,
   type ProviderTarget,
   type ScratchCleanupFailedItem,
   type ScratchCleanupPolicy,

@@ -76,8 +76,9 @@ export interface ThreadWorkspace {
   readonly scratchFolderState?: ScratchFolderState;
 }
 
-export type SubjectSnoozeMode = "remind" | "auto_send";
+export type SubjectSnoozeMode = "remind";
 export type SubjectSnoozeStatus = "active" | "notified" | "cancelled";
+export type ProviderStatusSource = "confirmed" | "clock";
 
 export interface SubjectSnoozeSummary {
   readonly id: string;
@@ -886,7 +887,7 @@ export interface CompanionOptions {
 }
 
 export interface EngineStatusUpdateOptions {
-  readonly providerStatusSource?: "confirmed" | "clock";
+  readonly providerStatusSource?: ProviderStatusSource;
 }
 
 export interface Companion {

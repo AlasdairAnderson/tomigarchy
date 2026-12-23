@@ -1012,12 +1012,9 @@ FocusScope {
     readonly property var snoozeState: root.selectedSubject && root.selectedSubject.snooze
       ? root.selectedSubject.snooze
       : null
-    readonly property bool snoozeActive: Boolean(
-      singleChatView.handoffState &&
-      singleChatView.handoffState.reason === "rate_limited" &&
-      singleChatView.snoozeState &&
-      singleChatView.snoozeState.status === "active" &&
-      singleChatView.snoozeState.mode === "remind"
+    readonly property bool snoozeActive: ProviderHelpers.isActiveRemindSnooze(
+      singleChatView.snoozeState,
+      singleChatView.handoffState
     )
     readonly property var snoozePending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "snooze")
     readonly property var cancelSnoozePending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "cancel-snooze")

@@ -25,9 +25,9 @@ Item {
   readonly property string reasonKind: root.handoffState && root.handoffState.reason ? String(root.handoffState.reason) : ""
   readonly property string reasonText: root.handoffState && root.handoffState.reasonText ? String(root.handoffState.reasonText) : ""
   readonly property string rateLimitResetAt: root.handoffState && root.handoffState.rateLimitResetAt ? String(root.handoffState.rateLimitResetAt) : ""
-  readonly property bool isSnoozedRemind: root.reasonKind === "rate_limited"
-    && Boolean(root.snoozeState && root.snoozeState.status === "active" && root.snoozeState.mode === "remind")
+  readonly property bool isSnoozedRemind: ProviderHelpers.isActiveRemindSnooze(root.snoozeState, root.handoffState)
   readonly property bool showSnoozeControl: root.isActive && root.reasonKind === "rate_limited" && !root.isSnoozedRemind
+  readonly property bool barVisible: root.isActive || root.isSnoozedRemind
   readonly property var eligibleProviders: root.handoffState && ProviderHelpers.isList(root.handoffState.eligibleProviders)
     ? root.handoffState.eligibleProviders
     : []
@@ -39,9 +39,9 @@ Item {
   readonly property string countdownText: root.reasonKind === "rate_limited" && root.rateLimitResetAt !== ""
     ? ProviderHelpers.formatRateLimitCountdown(root.rateLimitResetAt, root.nowMs)
     : ""
-  readonly property string fullReasonLine: root.countdownText !== ""
-    ? (root.reasonText + " · " + root.countdownText)
-    : root.reasonText
+  readonly property string fullReasonLine: root.reasonText !== ""
+    ? (root.countdownText !== "" ? (root.reasonText + " · " + root.countdownText) : root.reasonText)
+    : (root.isSnoozedRemind ? "Waiting to confirm account recovery" : "")
 
   readonly property string sourceProviderId: root.handoffState && root.handoffState.sourceProviderId
     ? String(root.handoffState.sourceProviderId)
@@ -57,9 +57,9 @@ Item {
     : ""
   readonly property bool canOpenPicker: root.isActive && !root.isBlocked && !root.isSnoozedRemind && root.eligibleProviders.length > 0
 
-  visible: root.isActive
+  visible: root.barVisible
   width: parent ? parent.width : 0
-  implicitHeight: root.isActive ? barCol.implicitHeight : 0
+  implicitHeight: root.barVisible ? barCol.implicitHeight : 0
   height: implicitHeight
 
   onIsActiveChanged: {

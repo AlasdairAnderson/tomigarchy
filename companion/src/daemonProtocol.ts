@@ -345,7 +345,7 @@ function decodeSnoozeRequest(req: Record<string, unknown>): {
 } {
   const subjectKey = parseSubjectKeyFromRequest(req);
   const rawMode = readTrimmedString(req.mode || "remind");
-  if (rawMode !== "remind" && rawMode !== "auto_send") {
+  if (rawMode !== "remind") {
     throw new Error("invalid_snooze_mode");
   }
   const hasDraft = req.draft !== undefined && req.draft !== null;

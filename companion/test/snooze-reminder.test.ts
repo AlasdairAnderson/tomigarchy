@@ -6,11 +6,14 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import {
   CompanionCommandError,
   createCompanion,
+  createT3ProviderAdmin,
   formatSubjectKey,
   handleDaemonRequest,
   T3_ENGINE_SOURCE_ID,
   type CompanionLogEntry,
+  type CompanionProviderStatus,
   type CompanionReminderNotification,
+  type ProviderStatusSource,
   type SubjectKey,
 } from "../src/index.ts";
 
@@ -30,21 +33,21 @@ afterEach(() => {
 });
 
 describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
-  const chatAKey: SubjectKey = {
+  const threadAKey: SubjectKey = {
     environmentId: "env-local",
     kind: "agent-thread",
     providerId: "claudeAgent",
     providerInstanceId: "claude:work",
     nativeId: "thread-a",
   };
-  const chatBKey: SubjectKey = {
+  const threadBKey: SubjectKey = {
     environmentId: "env-local",
     kind: "agent-thread",
     providerId: "claudeAgent",
     providerInstanceId: "claude:work",
     nativeId: "thread-b",
   };
-  const disabledChatKey: SubjectKey = {
+  const disabledThreadKey: SubjectKey = {
     environmentId: "env-local",
     kind: "agent-thread",
     providerId: "codex",
@@ -62,7 +65,7 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
       sequence: 1,
       subjects: [
         {
-          key: chatAKey,
+          key: threadAKey,
           coverage: "managed",
           freshness: "current",
           execution: "running",
@@ -77,32 +80,32 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
             },
           ],
           capabilities: ["prompt", "stop", "approve"],
-          title: "Primary work chat",
+          title: "Primary work thread",
         },
         {
-          key: chatBKey,
+          key: threadBKey,
           coverage: "managed",
           freshness: "current",
           execution: "running",
           currentTurnId: "turn-2",
           attention: [],
           capabilities: ["prompt", "stop"],
-          title: "Second work chat",
+          title: "Second work thread",
         },
         {
-          key: disabledChatKey,
+          key: disabledThreadKey,
           coverage: "managed",
           freshness: "current",
           execution: "idle",
           attention: [],
           capabilities: ["prompt"],
-          title: "Disabled account chat",
+          title: "Disabled account thread",
         },
       ],
     });
   }
 
-  it("AC1: allows snooze without alternatives, rejects disablement, suppresses repeat limit prompts for this chat only, keeps draft editable and private, and supports Undo", async () => {
+  it("AC1: allows snooze without alternatives, rejects disablement, suppresses repeat limit prompts for this thread only, keeps draft editable and private, and supports Undo", async () => {
     const dir = makeTempDir("tomigarchy-snooze-ac1-");
     const stateFile = Path.join(dir, "companion.json");
     const snapshotFile = Path.join(dir, "snapshot.json");
@@ -144,17 +147,17 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
       await expect(
         companion.dispatch({
           type: "snooze",
-          subjectKey: disabledChatKey,
+          subjectKey: disabledThreadKey,
           mode: "remind",
           draft: "Should not snooze",
         }),
       ).rejects.toThrow(CompanionCommandError);
 
       // Both chatA and chatB initially have rate-limit remediation prompts
-      const chatAId = formatSubjectKey(chatAKey);
-      const chatBId = formatSubjectKey(chatBKey);
-      const beforeA = companion.getSnapshot().subjects.find((s) => s.id === chatAId)!;
-      const beforeB = companion.getSnapshot().subjects.find((s) => s.id === chatBId)!;
+      const threadAId = formatSubjectKey(threadAKey);
+      const threadBId = formatSubjectKey(threadBKey);
+      const beforeA = companion.getSnapshot().subjects.find((s) => s.id === threadAId)!;
+      const beforeB = companion.getSnapshot().subjects.find((s) => s.id === threadBId)!;
       expect(beforeA.attention.some((a) => a.kind === "remediation")).toBe(true);
       expect(beforeB.attention.some((a) => a.kind === "remediation")).toBe(true);
 
@@ -162,15 +165,15 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
       const secretDraft = "SUPER_SECRET_DRAFT_TOKEN_12345";
       const snoozeRes = await companion.dispatch({
         type: "snooze",
-        subjectKey: chatAKey,
+        subjectKey: threadAKey,
         mode: "remind",
         draft: secretDraft,
       });
       expect(snoozeRes.type).toBe("snoozed");
 
       // Suppress repeat limit prompts for chatA only; unrelated approval on chatA and limit prompt on chatB remain visible
-      const afterA = companion.getSnapshot().subjects.find((s) => s.id === chatAId)!;
-      const afterB = companion.getSnapshot().subjects.find((s) => s.id === chatBId)!;
+      const afterA = companion.getSnapshot().subjects.find((s) => s.id === threadAId)!;
+      const afterB = companion.getSnapshot().subjects.find((s) => s.id === threadBId)!;
       expect(afterA.snooze).toMatchObject({
         mode: "remind",
         status: "active",
@@ -186,10 +189,10 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
       const updatedDraft = "EDITED_PRIVATE_DRAFT_67890";
       await companion.dispatch({
         type: "updateSnoozeDraft",
-        subjectKey: chatAKey,
+        subjectKey: threadAKey,
         draft: updatedDraft,
       });
-      expect(companion.getSnoozeDraft(chatAKey)?.draft).toBe(updatedDraft);
+      expect(companion.getSnoozeDraft(threadAKey)?.draft).toBe(updatedDraft);
 
       const snapshotRaw = FS.readFileSync(snapshotFile, "utf8");
       expect(snapshotRaw).not.toContain(secretDraft);
@@ -201,13 +204,13 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
       // Undo (cancelSnooze) restores rate-limit remediation and preserves the draft
       const cancelRes = await companion.dispatch({
         type: "cancelSnooze",
-        subjectKey: chatAKey,
+        subjectKey: threadAKey,
       });
       expect(cancelRes.type).toBe("snooze_cancelled");
-      const afterCancelA = companion.getSnapshot().subjects.find((s) => s.id === chatAId)!;
+      const afterCancelA = companion.getSnapshot().subjects.find((s) => s.id === threadAId)!;
       expect(afterCancelA.snooze?.status).toBe("cancelled");
       expect(afterCancelA.attention.some((a) => a.kind === "remediation")).toBe(true);
-      expect(companion.getSnoozeDraft(chatAKey)?.draft).toBe(updatedDraft);
+      expect(companion.getSnoozeDraft(threadAKey)?.draft).toBe(updatedDraft);
     } finally {
       await companion.dispose();
     }
@@ -230,11 +233,11 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
         },
         handoff: async () => {
           handoffCalls += 1;
-          return chatAKey;
+          return threadAKey;
         },
         fork: async () => {
           forkCalls += 1;
-          return chatAKey;
+          return threadAKey;
         },
       });
 
@@ -256,7 +259,7 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
 
       await companion.dispatch({
         type: "snooze",
-        subjectKey: chatAKey,
+        subjectKey: threadAKey,
         mode: "remind",
         draft: "Continue refactor after reset",
       });
@@ -277,8 +280,8 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
         ],
       });
       expect(notifications).toHaveLength(0);
-      const chatAId = formatSubjectKey(chatAKey);
-      expect(companion.getSnapshot().subjects.find((s) => s.id === chatAId)?.snooze).toMatchObject({
+      const threadAId = formatSubjectKey(threadAKey);
+      expect(companion.getSnapshot().subjects.find((s) => s.id === threadAId)?.snooze).toMatchObject({
         status: "active",
         rateLimitResetAt: extendedReset,
       });
@@ -300,7 +303,7 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
         { providerStatusSource: "clock" },
       );
       expect(notifications).toHaveLength(0);
-      expect(companion.getSnapshot().subjects.find((s) => s.id === chatAId)?.snooze?.status).toBe(
+      expect(companion.getSnapshot().subjects.find((s) => s.id === threadAId)?.snooze?.status).toBe(
         "active",
       );
 
@@ -323,7 +326,7 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
       expect(notifications).toHaveLength(1);
       expect(notifications[0]).toMatchObject({
         kind: "snooze_recovered",
-        subjectId: chatAId,
+        subjectId: threadAId,
         providerInstanceId: "claude:work",
       });
 
@@ -349,11 +352,11 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
     }
   });
 
-  it("AC3: preserves reminder, latest draft and original chat across restarts, rechecks at startup, and keeps cancelled/completed reminders inactive", async () => {
+  it("AC3: preserves reminder, latest draft and original thread across restarts, rechecks at startup, and keeps cancelled/completed reminders inactive", async () => {
     const dir = makeTempDir("tomigarchy-snooze-ac3-");
     const stateFile = Path.join(dir, "companion.json");
-    const chatAId = formatSubjectKey(chatAKey);
-    const chatBId = formatSubjectKey(chatBKey);
+    const threadAId = formatSubjectKey(threadAKey);
+    const threadBId = formatSubjectKey(threadBKey);
 
     // Process 1: snooze chatA (active) and chatB (cancelled)
     const first = createCompanion({ stateFile });
@@ -375,24 +378,24 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
 
     await first.dispatch({
       type: "snooze",
-      subjectKey: chatAKey,
+      subjectKey: threadAKey,
       mode: "remind",
       draft: "Initial draft A",
     });
     await first.dispatch({
       type: "updateSnoozeDraft",
-      subjectKey: chatAKey,
+      subjectKey: threadAKey,
       draft: "Latest edited draft A",
     });
     await first.dispatch({
       type: "snooze",
-      subjectKey: chatBKey,
+      subjectKey: threadBKey,
       mode: "remind",
       draft: "Draft B",
     });
     await first.dispatch({
       type: "cancelSnooze",
-      subjectKey: chatBKey,
+      subjectKey: threadBKey,
     });
     await first.dispose();
 
@@ -410,11 +413,11 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
     });
 
     // Draft and snooze status restored immediately from disk
-    expect(second.getSnoozeDraft(chatAKey)?.draft).toBe("Latest edited draft A");
-    expect(second.getSnapshot().subjects.find((s) => s.id === chatAId)?.snooze?.status).toBe(
+    expect(second.getSnoozeDraft(threadAKey)?.draft).toBe("Latest edited draft A");
+    expect(second.getSnapshot().subjects.find((s) => s.id === threadAId)?.snooze?.status).toBe(
       "active",
     );
-    expect(second.getSnapshot().subjects.find((s) => s.id === chatBId)?.snooze?.status).toBe(
+    expect(second.getSnapshot().subjects.find((s) => s.id === threadBId)?.snooze?.status).toBe(
       "cancelled",
     );
 
@@ -450,11 +453,11 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
       ],
     });
     expect(notificationsProcess2).toHaveLength(1);
-    expect(notificationsProcess2[0]?.subjectId).toBe(chatAId);
-    expect(second.getSnapshot().subjects.find((s) => s.id === chatAId)?.snooze?.status).toBe(
+    expect(notificationsProcess2[0]?.subjectId).toBe(threadAId);
+    expect(second.getSnapshot().subjects.find((s) => s.id === threadAId)?.snooze?.status).toBe(
       "notified",
     );
-    expect(second.getSnapshot().subjects.find((s) => s.id === chatBId)?.snooze?.status).toBe(
+    expect(second.getSnapshot().subjects.find((s) => s.id === threadBId)?.snooze?.status).toBe(
       "cancelled",
     );
     await second.dispose();
@@ -487,11 +490,11 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
 
     expect(recheckedProcess3).toEqual([]);
     expect(notificationsProcess3).toHaveLength(0);
-    expect(third.getSnoozeDraft(chatAKey)?.draft).toBe("Latest edited draft A");
-    expect(third.getSnapshot().subjects.find((s) => s.id === chatAId)?.snooze?.status).toBe(
+    expect(third.getSnoozeDraft(threadAKey)?.draft).toBe("Latest edited draft A");
+    expect(third.getSnapshot().subjects.find((s) => s.id === threadAId)?.snooze?.status).toBe(
       "notified",
     );
-    expect(third.getSnapshot().subjects.find((s) => s.id === chatBId)?.snooze?.status).toBe(
+    expect(third.getSnapshot().subjects.find((s) => s.id === threadBId)?.snooze?.status).toBe(
       "cancelled",
     );
     await third.dispose();
@@ -514,11 +517,11 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
         ],
       });
       seedSubjects(companion);
-      const chatAId = formatSubjectKey(chatAKey);
+      const threadAId = formatSubjectKey(threadAKey);
 
       const snoozeResp = await handleDaemonRequest(companion, {
         command: "snooze",
-        subjectId: chatAId,
+        subjectId: threadAId,
         mode: "remind",
         draft: "Hello via socket",
       });
@@ -526,24 +529,24 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
 
       const updateResp = await handleDaemonRequest(companion, {
         command: "updateSnoozeDraft",
-        subjectId: chatAId,
+        subjectId: threadAId,
         draft: "Updated via socket",
       });
       expect(updateResp.ok).toBe(true);
 
       const draftResp = await handleDaemonRequest(companion, {
         command: "getSnoozeDraft",
-        subjectId: chatAId,
+        subjectId: threadAId,
       });
       expect(draftResp).toMatchObject({
         ok: true,
-        subjectId: chatAId,
+        subjectId: threadAId,
         draft: "Updated via socket",
       });
 
       const cancelResp = await handleDaemonRequest(companion, {
         command: "cancelSnooze",
-        subjectId: chatAId,
+        subjectId: threadAId,
       });
       expect(cancelResp.ok).toBe(true);
     } finally {
@@ -575,11 +578,11 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
         ],
       });
       seedSubjects(companion);
-      const chatAId = formatSubjectKey(chatAKey);
+      const threadAId = formatSubjectKey(threadAKey);
 
       await companion.dispatch({
         type: "snooze",
-        subjectKey: chatAKey,
+        subjectKey: threadAKey,
         mode: "remind",
         draft: "Keep me safe on disable",
       });
@@ -597,10 +600,10 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
           },
         ],
       });
-      expect(companion.getSnapshot().subjects.find((s) => s.id === chatAId)?.snooze?.status).toBe(
+      expect(companion.getSnapshot().subjects.find((s) => s.id === threadAId)?.snooze?.status).toBe(
         "cancelled",
       );
-      expect(companion.getSnoozeDraft(chatAKey)?.draft).toBe("Keep me safe on disable");
+      expect(companion.getSnoozeDraft(threadAKey)?.draft).toBe("Keep me safe on disable");
 
       // Re-enabling as ready MUST NOT fire a stale reminder
       companion.setEngineStatus({
@@ -632,7 +635,7 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
       });
       const snoozed = await companion.dispatch({
         type: "snooze",
-        subjectKey: chatAKey,
+        subjectKey: threadAKey,
         mode: "remind",
         draft: "Draft for reboot delivery",
       });
@@ -653,12 +656,12 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
       });
       expect(notifications).toHaveLength(1);
       expect(
-        companion.getSnapshot().subjects.find((s) => s.id === chatAId)?.snooze?.reminderDelivered,
+        companion.getSnapshot().subjects.find((s) => s.id === threadAId)?.snooze?.reminderDelivered,
       ).toBeUndefined();
 
       const deliveredResp = await handleDaemonRequest(companion, {
         command: "markSnoozeDelivered",
-        subjectId: chatAId,
+        subjectId: threadAId,
         snoozeId: snoozed.snooze.id,
       });
       expect(deliveredResp.ok).toBe(true);
@@ -666,11 +669,109 @@ describe("Issue #151: Snooze usage limit and remind me after recovery", () => {
 
       const reopened = createCompanion({ stateFile });
       expect(
-        reopened.getSnapshot().subjects.find((s) => s.id === chatAId)?.snooze?.reminderDelivered,
+        reopened.getSnapshot().subjects.find((s) => s.id === threadAId)?.snooze?.reminderDelivered,
       ).toBe(true);
       await reopened.dispose();
     } finally {
       await companion.dispose();
+    }
+  });
+
+  it("t3ProviderAdmin marks settingsUpdated as clock-only and still republishes confirmed recovery after a clock-only ready transition", () => {
+    const published: Array<{
+      readonly providers: ReadonlyArray<CompanionProviderStatus>;
+      readonly source?: ProviderStatusSource | undefined;
+    }> = [];
+    let currentProviders: ReadonlyArray<CompanionProviderStatus> | undefined;
+
+    const admin = createT3ProviderAdmin({
+      rpc: {
+        getServerConfig: async () => ({ providers: [], settings: { providerInstances: {} } }) as any,
+        updateSettings: async () => ({}),
+        refreshProviders: async () => ({}),
+        authStart: async () => ({}),
+        authCancel: async () => ({}),
+        authLogout: async () => ({}),
+      },
+      getPublishedProviders: () => currentProviders,
+      publishProviders: (providers, statusOptions) => {
+        currentProviders = providers;
+        published.push({ providers, source: statusOptions?.providerStatusSource });
+      },
+    });
+
+    try {
+      const baseProvider = {
+        instanceId: "claude:work",
+        driver: "claudeAgent",
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated", type: "oauth" },
+      };
+      const elapsedWindow = {
+        checkedAt: new Date(Date.now() - 10_000).toISOString(),
+        windows: [
+          {
+            id: "session",
+            kind: "session",
+            label: "Session",
+            usedPercent: 100,
+            resetsAt: new Date(Date.now() - 1_000).toISOString(),
+          },
+        ],
+      };
+
+      // Initial snapshot with future reset -> confirmed rate_limited
+      admin.applyServerConfigEvent({
+        type: "snapshot",
+        config: {
+          providers: [
+            {
+              ...baseProvider,
+              usageLimits: {
+                checkedAt: new Date().toISOString(),
+                windows: [
+                  {
+                    id: "session",
+                    kind: "session",
+                    label: "Session",
+                    usedPercent: 100,
+                    resetsAt: new Date(Date.now() + 60_000).toISOString(),
+                  },
+                ],
+              },
+            },
+          ],
+          settings: { providerInstances: { "claude:work": { driver: "claudeAgent", enabled: true } } },
+        } as any,
+      });
+      expect(published[published.length - 1]?.source).toBe("confirmed");
+
+      // settingsUpdated re-evaluating cached providers must publish with "clock", never "confirmed"
+      admin.applyServerConfigEvent({
+        type: "settingsUpdated",
+        payload: {
+          settings: {
+            providerInstances: {
+              "claude:work": { driver: "claudeAgent", enabled: true, displayName: "Claude Work Renamed" },
+            },
+          },
+        } as any,
+      });
+      expect(published[published.length - 1]?.source).toBe("clock");
+
+      // Subsequent confirmed providerStatuses with identical ready payload MUST still republish as "confirmed"
+      admin.applyServerConfigEvent({
+        type: "providerStatuses",
+        payload: {
+          providers: [{ ...baseProvider, usageLimits: elapsedWindow }],
+        } as any,
+      });
+      expect(published[published.length - 1]?.source).toBe("confirmed");
+      expect(published[published.length - 1]?.providers[0]?.status).toBe("ready");
+    } finally {
+      admin.dispose();
     }
   });
 });

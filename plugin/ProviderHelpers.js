@@ -773,3 +773,10 @@ function resolveEffectiveHandoffTarget(handoffState, customTarget) {
     isInvalidated: false
   };
 }
+
+function isActiveRemindSnooze(snoozeState, handoffState) {
+  if (!snoozeState || typeof snoozeState !== "object") return false;
+  if (snoozeState.status !== "active" || snoozeState.mode !== "remind") return false;
+  if (handoffState && handoffState.reason === "disabled") return false;
+  return true;
+}

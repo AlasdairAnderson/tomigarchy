@@ -266,6 +266,25 @@ ShellRoot {
       fail("Unrelated approval attention request must remain visible while snoozed")
     }
 
+    // 5b. Clock-only ready transition MUST keep snoozed bar, Undo, editable draft, and send-disable guard active until snooze transitions to notified
+    ctrl.snapshot = makeSnapshot({
+      revision: 5,
+      workReady: true,
+      withAlternative: true,
+      snooze: {
+        id: "snz-1",
+        mode: "remind",
+        status: "active",
+        providerInstanceId: "claude:work",
+        createdAt: "2026-12-23T16:00:00.000Z",
+        updatedAt: "2026-12-23T16:00:00.000Z",
+        hasDraft: true
+      }
+    })
+    if (!snoozedRow || !snoozedRow.visible) fail("Snoozed row must stay visible on clock-only ready before confirmation")
+    if (!undoBtn || !undoBtn.visible) fail("Undo button must stay visible on clock-only ready before confirmation")
+    if (!sendBtn || !sendBtn.disabled) fail("Send button must stay disabled while snooze is still active")
+
     // Edit draft while snoozed and click Undo -> flushes draft sync and dispatches cancelSnooze
     promptInput.text = "Updated draft while snoozed"
     var undoMouse = findByObjectName(detail, "snoozeUndoMouse")

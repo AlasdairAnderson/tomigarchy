@@ -24,6 +24,7 @@ import {
   type MutateProviderInstanceInput,
   type ProviderAdminCommandHandlers,
   type ProviderInstanceLaunchConfig,
+  type ProviderStatusSource,
   type ProviderTarget,
 } from "./types.ts";
 
@@ -460,7 +461,7 @@ export function createT3ProviderAdmin(options: {
   readonly getPublishedProviders: () => ReadonlyArray<CompanionProviderStatus> | undefined;
   readonly publishProviders: (
     providers: ReadonlyArray<CompanionProviderStatus>,
-    statusOptions?: { readonly providerStatusSource?: "confirmed" | "clock" },
+    statusOptions?: { readonly providerStatusSource?: ProviderStatusSource },
   ) => void;
   readonly launchBrowser?: (url: string) => void;
 }): T3ProviderAdmin {
@@ -478,7 +479,7 @@ export function createT3ProviderAdmin(options: {
   let providerConfig: ProviderConfigSnapshot | undefined;
   let providerConfigVersion = 0;
   let quotaResetTimer: ReturnType<typeof setTimeout> | undefined;
-  let lastPublishedSource: "confirmed" | "clock" | undefined;
+  let lastPublishedSource: ProviderStatusSource | undefined;
   let disposed = false;
 
   const stopSubscription = (map: Map<string, () => void>, instanceKey: string): void => {
@@ -499,7 +500,7 @@ export function createT3ProviderAdmin(options: {
     }
   };
 
-  const publishProviderStatus = (source: "confirmed" | "clock" = "confirmed"): void => {
+  const publishProviderStatus = (source: ProviderStatusSource): void => {
     if (quotaResetTimer) clearTimeout(quotaResetTimer);
     quotaResetTimer = undefined;
     if (disposed || !providerConfig) return;
@@ -543,10 +544,13 @@ export function createT3ProviderAdmin(options: {
     } else {
       transientMessageByInstance.delete(instanceKey);
     }
-    publishProviderStatus();
+    publishProviderStatus("clock");
   };
 
-  const updateProviderConfig = (config: ProviderConfigSnapshot): void => {
+  const updateProviderConfig = (
+    config: ProviderConfigSnapshot,
+    source: ProviderStatusSource = "confirmed",
+  ): void => {
     providerConfig = config;
     providerConfigVersion += 1;
     providerIdByInstanceId.clear();
@@ -581,7 +585,7 @@ export function createT3ProviderAdmin(options: {
         }
       }
     }
-    publishProviderStatus();
+    publishProviderStatus(source);
   };
 
   const refreshProviderStatus = async (): Promise<void> => {
@@ -1104,11 +1108,11 @@ export function createT3ProviderAdmin(options: {
     updateProviderConfig,
     applyServerConfigEvent: (event) => {
       if (event.type === "snapshot" && event.config) {
-        updateProviderConfig(event.config);
+        updateProviderConfig(event.config, "confirmed");
       } else if (event.type === "providerStatuses" && providerConfig && event.payload?.providers) {
-        updateProviderConfig({ ...providerConfig, providers: event.payload.providers });
+        updateProviderConfig({ ...providerConfig, providers: event.payload.providers }, "confirmed");
       } else if (event.type === "settingsUpdated" && providerConfig && event.payload?.settings) {
-        updateProviderConfig({ ...providerConfig, settings: event.payload.settings });
+        updateProviderConfig({ ...providerConfig, settings: event.payload.settings }, "clock");
       }
     },
     refreshProviderStatus,
