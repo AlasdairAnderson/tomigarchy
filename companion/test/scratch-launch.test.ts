@@ -1,6 +1,7 @@
 import * as FS from "node:fs/promises";
 import * as OS from "node:os";
 import * as Path from "node:path";
+import { fileURLToPath } from "node:url";
 import type {
   OrchestrationV2ThreadLaunchInput,
   OrchestrationV2ThreadLaunchResult,
@@ -9,6 +10,9 @@ import type {
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { startCompanionRuntime } from "../src/index.ts";
+
+const REPO_ROOT = Path.resolve(Path.dirname(fileURLToPath(import.meta.url)), "../..");
+const FAKE_CODEX_BIN = Path.join(REPO_ROOT, "scripts/sandbox/fake-codex");
 
 // Keep the engine and transport real. Control the two responses that are
 // otherwise dependent on a transient lookup failure or stream timing.
@@ -58,11 +62,39 @@ vi.mock("effect/rpc/RpcClient", async (importOriginal) => {
 
 it("rejects root aliases and incomplete allocation, then refreshes idle threads on late root discovery", async () => {
   const homeDir = await FS.mkdtemp(Path.join(OS.tmpdir(), "scratch-launch-"));
+  await FS.mkdir(Path.join(homeDir, ".config/tomigarchy"), { recursive: true });
+  await FS.writeFile(
+    Path.join(homeDir, ".config/tomigarchy/settings.json"),
+    JSON.stringify({
+      providerInstances: {
+        codex: {
+          driver: "codex",
+          displayName: "Codex",
+          enabled: true,
+          config: { binaryPath: FAKE_CODEX_BIN },
+        },
+        claudeAgent: {
+          driver: "claudeAgent",
+          enabled: false,
+          config: { binaryPath: "/bin/false" },
+        },
+      },
+    }),
+  );
   const boot = () => startCompanionRuntime({ engine: { homeDir, cwd: homeDir } });
   const gate = Promise.withResolvers<void>();
   let runtime = await boot();
   try {
     const companion = runtime.companion;
+    await vi.waitFor(
+      () =>
+        expect(
+          companion
+            .getSnapshot()
+            .engine.providers?.some((p) => p.instanceId === "codex" && p.status === "ready"),
+        ).toBe(true),
+      { timeout: 10000 },
+    );
     const root = companion.getScratchWorkspaceDir();
     const started = await companion.dispatch({ type: "start", mode: "blank", prompt: "first" });
     if (started.type !== "started") throw new Error("Expected a Scratch thread");
@@ -79,9 +111,10 @@ it("rejects root aliases and incomplete allocation, then refreshes idle threads 
         await expect(companion.dispatch({ type: "start", cwd, prompt })).rejects.toThrow(/Blank/);
       }
     }
+    expect(defaults?.thinking).not.toBe("high");
     missingFolder = true;
     await expect(companion.dispatch({
-      type: "start", mode: "blank", prompt: "must not run", model: "different",
+      type: "start", mode: "blank", prompt: "must not run", thinking: "high",
     })).rejects.toThrow(/folder is unavailable/);
     expect(messages).toEqual(["first"]);
     expect(companion.getLastLaunchConfig()).toEqual(defaults);
