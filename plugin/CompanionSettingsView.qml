@@ -12,7 +12,7 @@ Item {
   property var snapshot: null
   property int providerIssueCount: 0
   property string uiFont: Commons.Style.font.family
-  property bool providersExpanded: providerIssueCount > 0
+  property bool providersExpanded: providerIssueCount > 0 || (sortedEnabledProviders.length === 0 && disabledProviders.length > 0)
   property bool notificationsExpanded: false
   property bool scratchCleanupExpanded: true
   property string openToolDropdownKey: ""
@@ -290,8 +290,13 @@ Item {
         spacing: Commons.Style.space(6)
 
         Text {
+          objectName: "providersEmptyStateText"
           visible: root.sortedEnabledProviders.length === 0
-          text: root.disabledProviders.length ? "No enabled accounts." : "No provider instances reported by Tomigarchy Daemon."
+          width: parent.width
+          wrapMode: Text.WordWrap
+          text: root.disabledProviders.length > 0
+            ? "No enabled accounts. Open More providers below to enable an account."
+            : "No provider instances reported by Tomigarchy Daemon."
           color: Commons.Color.muted
           font.family: root.uiFont
           font.pixelSize: Commons.Style.font.body
@@ -494,44 +499,71 @@ Item {
             }
 
             // Provider interactive actions
-            Flow {
+            Item {
               id: providerActionsRow
               width: parent.width
-              spacing: Commons.Style.space(6)
+              implicitHeight: Math.max(providerPrimaryActions.implicitHeight, providerDisableBtn.implicitHeight)
               visible: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
               readonly property string targetInstanceId: modelData.instanceId || modelData.providerId || ""
               readonly property string targetProviderId: modelData.providerId || "codex"
 
-              CompanionButton {
-                objectName: "providerSignInBtn_" + providerActionsRow.targetInstanceId
-                visible: provCard.canSignIn
-                text: "Sign In"
-                variant: "accent"
-                compact: true
-                buttonHeight: Commons.Style.space(22)
-                horizontalPadding: Commons.Style.space(12)
-                buttonRadius: Commons.Style.space(4)
-                uiFont: root.uiFont
-                onClicked: {
-                  if (root.controller && typeof root.controller.authLogin === "function") {
-                    root.controller.authLogin(providerActionsRow.targetInstanceId, providerActionsRow.targetProviderId)
+              Row {
+                id: providerPrimaryActions
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Commons.Style.space(6)
+
+                CompanionButton {
+                  objectName: "providerSignInBtn_" + providerActionsRow.targetInstanceId
+                  visible: provCard.canSignIn
+                  text: "Sign In"
+                  variant: "accent"
+                  compact: true
+                  buttonHeight: Commons.Style.space(22)
+                  horizontalPadding: Commons.Style.space(12)
+                  buttonRadius: Commons.Style.space(4)
+                  uiFont: root.uiFont
+                  onClicked: {
+                    if (root.controller && typeof root.controller.authLogin === "function") {
+                      root.controller.authLogin(providerActionsRow.targetInstanceId, providerActionsRow.targetProviderId)
+                    }
+                  }
+                }
+
+                CompanionButton {
+                  objectName: "providerSignOutBtn_" + providerActionsRow.targetInstanceId
+                  visible: provCard.canSignOut
+                  text: "Sign Out"
+                  variant: "urgent"
+                  compact: true
+                  buttonHeight: Commons.Style.space(22)
+                  horizontalPadding: Commons.Style.space(12)
+                  buttonRadius: Commons.Style.space(4)
+                  uiFont: root.uiFont
+                  onClicked: {
+                    if (root.controller && typeof root.controller.authLogout === "function") {
+                      root.controller.authLogout(providerActionsRow.targetInstanceId, providerActionsRow.targetProviderId)
+                    }
                   }
                 }
               }
 
               CompanionButton {
-                objectName: "providerSignOutBtn_" + providerActionsRow.targetInstanceId
-                visible: provCard.canSignOut
-                text: "Sign Out"
-                variant: "urgent"
+                id: providerDisableBtn
+                objectName: "providerDisableBtn_" + providerActionsRow.targetInstanceId
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Disable"
+                variant: "ghost"
+                bold: false
                 compact: true
                 buttonHeight: Commons.Style.space(22)
-                horizontalPadding: Commons.Style.space(12)
+                horizontalPadding: Commons.Style.space(8)
                 buttonRadius: Commons.Style.space(4)
                 uiFont: root.uiFont
                 onClicked: {
-                  if (root.controller && typeof root.controller.authLogout === "function") {
-                    root.controller.authLogout(providerActionsRow.targetInstanceId, providerActionsRow.targetProviderId)
+                  if (root.controller && typeof root.controller.setProviderEnabled === "function") {
+                    root.controller.setProviderEnabled(providerActionsRow.targetInstanceId, providerActionsRow.targetProviderId, false)
                   }
                 }
               }
@@ -551,16 +583,48 @@ Item {
 
         Repeater {
           model: root.moreProvidersExpanded ? root.disabledProviders : []
-          Text {
+          Item {
+            id: disabledRow
             required property var modelData
-            objectName: "disabledProvider_" + modelData.instanceId
+            objectName: "disabledProviderRow_" + modelData.instanceId
+            readonly property string targetInstanceId: modelData.instanceId || modelData.providerId || ""
+            readonly property string targetProviderId: modelData.providerId || "codex"
             width: parent.width
-            text: modelData.label || ProviderHelpers.formatProviderBadge(modelData.providerId, modelData.instanceId)
-            textFormat: Text.PlainText
-            elide: Text.ElideRight
-            color: Commons.Color.muted
-            font.family: root.uiFont
-            font.pixelSize: Commons.Style.font.body
+            implicitHeight: Math.max(disabledLabel.implicitHeight, providerEnableBtn.implicitHeight) + Commons.Style.space(4)
+
+            Text {
+              id: disabledLabel
+              objectName: "disabledProvider_" + disabledRow.modelData.instanceId
+              anchors.left: parent.left
+              anchors.verticalCenter: parent.verticalCenter
+              width: Math.max(0, parent.width - (providerEnableBtn.visible ? providerEnableBtn.width + Commons.Style.space(8) : 0))
+              text: disabledRow.modelData.label || ProviderHelpers.formatProviderBadge(disabledRow.modelData.providerId, disabledRow.modelData.instanceId)
+              textFormat: Text.PlainText
+              elide: Text.ElideRight
+              color: Commons.Color.muted
+              font.family: root.uiFont
+              font.pixelSize: Commons.Style.font.body
+            }
+
+            CompanionButton {
+              id: providerEnableBtn
+              objectName: "providerEnableBtn_" + disabledRow.targetInstanceId
+              visible: !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              text: "Enable"
+              variant: "subtle"
+              compact: true
+              buttonHeight: Commons.Style.space(22)
+              horizontalPadding: Commons.Style.space(10)
+              buttonRadius: Commons.Style.space(4)
+              uiFont: root.uiFont
+              onClicked: {
+                if (root.controller && typeof root.controller.setProviderEnabled === "function") {
+                  root.controller.setProviderEnabled(disabledRow.targetInstanceId, disabledRow.targetProviderId, true)
+                }
+              }
+            }
           }
         }
       }

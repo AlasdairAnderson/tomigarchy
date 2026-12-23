@@ -305,6 +305,9 @@ Panel {
     function configureProviderInstance(setupMode: string, instanceId: string, providerId: string): void { root.configureProvider(setupMode, instanceId, providerId) }
     function authLoginInstance(instanceId: string, providerId: string): void { root.authLogin(instanceId, providerId) }
     function authLogoutInstance(instanceId: string, providerId: string): void { root.authLogout(instanceId, providerId) }
+    function setProviderEnabled(instanceId: string, providerId: string, enabled: string): void {
+      root.setProviderEnabled(instanceId, providerId, enabled === "true" || enabled === "1")
+    }
     function openArtifact(subjectId: string, path: string): void { root.openArtifact(subjectId, path) }
     function openDiff(subjectId: string): void { root.openDiff(subjectId) }
     function fork(subjectId: string, instanceId: string, providerId: string): void { root.forkSubject(subjectId, instanceId, providerId) }
@@ -724,6 +727,9 @@ Panel {
   function setScratchCleanup(retention, deleteNonEmpty, onResult) { clientStore.setScratchCleanup(retention, deleteNonEmpty, onResult) }
   function authLogin(instanceId, providerId) { clientStore.authLogin(instanceId, providerId) }
   function authLogout(instanceId, providerId) { clientStore.authLogout(instanceId, providerId) }
+  function setProviderEnabled(instanceId, providerId, enabled, onResult) {
+    return clientStore.setProviderEnabled(instanceId, providerId, enabled, onResult)
+  }
 
   Component.onCompleted: {
     scanUserPacks()

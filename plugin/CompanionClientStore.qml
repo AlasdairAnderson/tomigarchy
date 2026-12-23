@@ -100,6 +100,11 @@ QtObject {
   }
 
   onSnapshotChanged: {
+    if (store.snapshot) {
+      store.defaultProviderInstanceId = (store.snapshot.settings && typeof store.snapshot.settings.defaultProviderInstanceId === "string")
+        ? store.snapshot.settings.defaultProviderInstanceId.trim()
+        : ""
+    }
     store.reconcileConfirmedActionsFromSnapshot()
     store.autoAcknowledgeIfViewingSelectedChat()
   }
@@ -1457,5 +1462,29 @@ QtObject {
 
   function authLogout(instanceId, providerId) {
     store.dispatchProviderAuth(["logout"], instanceId, providerId)
+  }
+
+  function setProviderEnabled(instanceId, providerId, enabled, onResult) {
+    var inst = typeof instanceId === "string" ? instanceId.trim() : ""
+    var prov = typeof providerId === "string" ? providerId.trim() : ""
+    if (!inst || !prov) {
+      if (typeof onResult === "function") onResult(false, "Missing account identity.")
+      return false
+    }
+    var wantEnabled = enabled === true
+    var flag = wantEnabled ? "--enabled" : "--disabled"
+    return store.dispatchAction({
+      subjectId: "global",
+      actionKey: "provider-toggle:" + inst,
+      tag: wantEnabled ? "provider-enable" : "provider-disable",
+      args: ["provider", "upsert", inst, "--provider=" + prov, flag],
+      label: wantEnabled ? "Enabling..." : "Disabling...",
+      fallbackError: wantEnabled ? "Could not enable account" : "Could not disable account",
+      onDone: function(ok, errMsg, parsed) {
+        if (typeof onResult === "function") {
+          onResult(ok, errMsg, parsed)
+        }
+      }
+    })
   }
 }

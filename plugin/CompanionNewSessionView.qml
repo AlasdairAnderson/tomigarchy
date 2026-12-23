@@ -350,12 +350,12 @@ FocusScope {
     root.workspacePath = (cfg && cfg.cwd) ? cfg.cwd : ""
     root.workspaceName = (cfg && cfg.projectTitle) ? cfg.projectTitle : ""
     root.syncWorkspaceSelection()
-    var instId = (cfg && cfg.providerInstanceId)
-      ? cfg.providerInstanceId
-      : root.resolveDefaultInstanceId()
+    var lastInstId = (cfg && cfg.providerInstanceId) ? String(cfg.providerInstanceId).trim() : ""
+    var useLastInst = lastInstId !== "" && !ProviderHelpers.isInstanceDisabled(root.providersList, lastInstId)
+    var instId = useLastInst ? lastInstId : root.resolveDefaultInstanceId()
     root.selectedInstanceId = instId
-    var reqModel = (cfg && cfg.model) ? cfg.model : ""
-    var reqThinking = (cfg && cfg.thinking) ? cfg.thinking : ""
+    var reqModel = (useLastInst && cfg && cfg.model) ? cfg.model : ""
+    var reqThinking = (useLastInst && cfg && cfg.thinking) ? cfg.thinking : ""
     var prov = root.findProviderByInstanceId(instId)
     if (prov && ProviderHelpers.isPickerVisibleProvider(prov)) {
       var candidateModel = reqModel !== "" ? reqModel : ProviderHelpers.defaultModelForProvider(prov)
@@ -515,7 +515,7 @@ FocusScope {
   }
 
   onProvidersListChanged: {
-    if (root.open && !root._userTouched && !root.hasSavedDraft && root.selectedInstanceId === "") {
+    if (root.open && !root._userTouched && !root.hasSavedDraft && (root.selectedInstanceId === "" || root.selectionDisabled)) {
       root.prefillFromLastLaunch()
     }
   }

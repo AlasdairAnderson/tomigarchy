@@ -1041,5 +1041,177 @@ describe("Companion WatchedSubject normalization and priority reduction", () => 
     expect(snap.aggregate.priority).toBe("idle");
     expect(snap.aggregate.activityHint).toBeUndefined();
   });
+
+  it("keeps enabled defaults, replaces disabled defaults preferring ready, clears at zero, recovers on re-enable, and keeps running threads/history intact (Issue #148 AC2/AC3)", async () => {
+    const startCalls: Array<Record<string, unknown>> = [];
+    const companion = createCompanion();
+    companion.registerSourceHandlers("t3-engine", {
+      async start(cmd) {
+        startCalls.push(cmd as unknown as Record<string, unknown>);
+        return {
+          environmentId: "env-local",
+          kind: "agent-thread",
+          providerId: cmd.providerId ?? "codex",
+          providerInstanceId: cmd.providerInstanceId ?? "codex:work",
+          nativeId: `t-${startCalls.length}`,
+        };
+      },
+      async getHistory(input) {
+        return {
+          subjectId: formatSubjectKey(input.subjectKey),
+          entries: [{ id: "m1", kind: "assistant_message", summary: "Preserved reply", markdown: "Preserved reply" }],
+          nextCursor: null,
+          hasMore: false,
+        };
+      },
+      async mutateProviderInstance(input) {
+        return {
+          operation: input.operation,
+          instanceId: input.instanceId,
+          ...(input.operation !== "remove" ? { providerId: input.providerId } : {}),
+        };
+      },
+    });
+
+    const runningKey: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex:work",
+      nativeId: "t-running",
+    };
+    companion.ingestSourceSnapshot({
+      sourceId: "t3-engine",
+      epoch: 1,
+      sequence: 1,
+      subjects: [
+        {
+          key: runningKey,
+          coverage: "managed",
+          freshness: "current",
+          execution: "running",
+          attention: [],
+          capabilities: ["prompt", "stop"],
+          title: "Active work thread",
+        },
+      ],
+    });
+
+    companion.setEngineStatus({
+      connected: true,
+      providers: [
+        { instanceId: "codex:work", providerId: "codex", enabled: true, setupMode: "existing", status: "ready" },
+        { instanceId: "claude:unauth", providerId: "claudeAgent", enabled: true, setupMode: "existing", status: "unauthenticated" },
+        { instanceId: "codex:personal", providerId: "codex", enabled: true, setupMode: "existing", status: "ready" },
+      ],
+    });
+
+    await companion.dispatch({ type: "setDefaultProviderInstance", providerInstanceId: "codex:work" });
+    expect(companion.getSettings().defaultProviderInstanceId).toBe("codex:work");
+
+    // 1. Disabling a non-default account keeps the enabled default unchanged
+    companion.setEngineStatus({
+      connected: true,
+      providers: [
+        { instanceId: "codex:work", providerId: "codex", enabled: true, setupMode: "existing", status: "ready" },
+        { instanceId: "claude:unauth", providerId: "claudeAgent", enabled: true, setupMode: "existing", status: "unauthenticated" },
+        { instanceId: "codex:personal", providerId: "codex", enabled: false, setupMode: "existing", status: "disabled" },
+      ],
+    });
+    expect(companion.getSettings().defaultProviderInstanceId).toBe("codex:work");
+
+    // Setting default to a disabled account is rejected
+    await expect(
+      companion.dispatch({ type: "setDefaultProviderInstance", providerInstanceId: "codex:personal" }),
+    ).rejects.toMatchObject({ code: "capability_unavailable" });
+
+    // Re-enable codex:personal (ready), then disable codex:work (default with a running thread)
+    companion.setEngineStatus({
+      connected: true,
+      providers: [
+        { instanceId: "codex:work", providerId: "codex", enabled: true, setupMode: "existing", status: "ready" },
+        { instanceId: "claude:unauth", providerId: "claudeAgent", enabled: true, setupMode: "existing", status: "unauthenticated" },
+        { instanceId: "codex:personal", providerId: "codex", enabled: true, setupMode: "existing", status: "ready" },
+      ],
+    });
+    // AC2: Running thread does not block disabling
+    await expect(
+      companion.dispatch({
+        type: "mutateProviderInstance",
+        operation: "upsert",
+        providerId: "codex",
+        instanceId: "codex:work",
+        enabled: false,
+      }),
+    ).resolves.toMatchObject({ type: "provider_instance_mutated", instanceId: "codex:work" });
+
+    // 2. Disabling default replaces it with an enabled account, preferring ready (codex:personal over claude:unauth)
+    // First launch on codex:work so lastLaunch points to codex:work before disabling it
+    await companion.dispatch({ type: "start", mode: "blank", prompt: "Seed lastLaunch on codex:work" });
+    expect(startCalls.at(-1)?.providerInstanceId).toBe("codex:work");
+
+    companion.setEngineStatus({
+      connected: true,
+      providers: [
+        { instanceId: "codex:work", providerId: "codex", enabled: false, setupMode: "existing", status: "disabled" },
+        { instanceId: "claude:unauth", providerId: "claudeAgent", enabled: true, setupMode: "existing", status: "unauthenticated" },
+        { instanceId: "codex:personal", providerId: "codex", enabled: true, setupMode: "existing", status: "ready" },
+      ],
+    });
+    expect(companion.getSettings().defaultProviderInstanceId).toBe("codex:personal");
+    expect(companion.getSnapshot().settings?.defaultProviderInstanceId).toBe("codex:personal");
+
+    // Blank start skips disabled lastLaunch (codex:work) and uses the reassigned enabled default (codex:personal)
+    await companion.dispatch({ type: "start", mode: "blank", prompt: "Use reassigned default" });
+    expect(startCalls.at(-1)?.providerInstanceId).toBe("codex:personal");
+    const callsBeforeUnready = startCalls.length;
+
+    // AC2: Running thread identity stays unchanged and history remains accessible
+    const runningSubject = companion.getSnapshot().subjects[0]!;
+    expect(runningSubject.key.providerInstanceId).toBe("codex:work");
+    expect(runningSubject.execution).toBe("running");
+    const history = await companion.getHistory({ subjectKey: runningSubject.key });
+    expect(history.entries[0]?.summary).toBe("Preserved reply");
+
+    // 3. Disabling codex:personal leaves only unauthenticated claude:unauth -> default becomes claude:unauth,
+    //    and start refuses to send to an unready fallback.
+    companion.setEngineStatus({
+      connected: true,
+      providers: [
+        { instanceId: "codex:work", providerId: "codex", enabled: false, setupMode: "existing", status: "disabled" },
+        { instanceId: "claude:unauth", providerId: "claudeAgent", enabled: true, setupMode: "existing", status: "unauthenticated" },
+        { instanceId: "codex:personal", providerId: "codex", enabled: false, setupMode: "existing", status: "disabled" },
+      ],
+    });
+    expect(companion.getSettings().defaultProviderInstanceId).toBe("claude:unauth");
+    await expect(
+      companion.dispatch({ type: "start", cwd: "/tmp/ws", prompt: "Should not send to unready fallback" }),
+    ).rejects.toMatchObject({ code: "capability_unavailable" });
+    expect(startCalls).toHaveLength(callsBeforeUnready);
+
+    // 4. Disabling the last enabled account clears the default
+    companion.setEngineStatus({
+      connected: true,
+      providers: [
+        { instanceId: "codex:work", providerId: "codex", enabled: false, setupMode: "existing", status: "disabled" },
+        { instanceId: "claude:unauth", providerId: "claudeAgent", enabled: false, setupMode: "existing", status: "disabled" },
+        { instanceId: "codex:personal", providerId: "codex", enabled: false, setupMode: "existing", status: "disabled" },
+      ],
+    });
+    expect(companion.getSettings().defaultProviderInstanceId).toBeUndefined();
+    expect(companion.getSnapshot().settings?.defaultProviderInstanceId).toBeUndefined();
+
+    // 5. Re-enabling an account recovers the default
+    companion.setEngineStatus({
+      connected: true,
+      providers: [
+        { instanceId: "codex:work", providerId: "codex", enabled: true, setupMode: "existing", status: "ready" },
+        { instanceId: "claude:unauth", providerId: "claudeAgent", enabled: false, setupMode: "existing", status: "disabled" },
+        { instanceId: "codex:personal", providerId: "codex", enabled: false, setupMode: "existing", status: "disabled" },
+      ],
+    });
+    expect(companion.getSettings().defaultProviderInstanceId).toBe("codex:work");
+    expect(companion.getSnapshot().settings?.defaultProviderInstanceId).toBe("codex:work");
+  });
 });
 
