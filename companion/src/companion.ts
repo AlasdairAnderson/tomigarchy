@@ -773,6 +773,21 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
     scheduleSnoozeRechecks();
   };
 
+  const deactivateSnoozeIfActive = (subjectId: string): boolean => {
+    const activeSnooze = snoozes.get(subjectId);
+    if (!activeSnooze || activeSnooze.status !== "active") return false;
+    const nowIso = now().toISOString();
+    const { rateLimitResetAt: _oldReset, ...rest } = activeSnooze;
+    snoozes.set(subjectId, {
+      ...rest,
+      status: "cancelled",
+      cancelledAt: nowIso,
+      updatedAt: nowIso,
+    });
+    scheduleSnoozeRechecks();
+    return true;
+  };
+
   let engineStatus: CompanionEngineStatus = {
     mode: options.engineMode ?? "custom",
     connected: true,
@@ -1706,21 +1721,14 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
           activeSnooze.status === "active" &&
           (obs.settled === true || obs.key.providerInstanceId !== activeSnooze.providerInstanceId)
         ) {
-          const nowIso = now().toISOString();
-          const { rateLimitResetAt: _oldReset, ...rest } = activeSnooze;
-          snoozes.set(id, {
-            ...rest,
-            status: "cancelled",
-            cancelledAt: nowIso,
-            updatedAt: nowIso,
-          });
-          scheduleSnoozeRechecks();
+          deactivateSnoozeIfActive(id);
         }
       }
 
       for (const [id, record] of records.entries()) {
         if (record.sourceId === input.sourceId && !incomingIds.has(id)) {
           records.delete(id);
+          deactivateSnoozeIfActive(id);
         }
       }
 
@@ -1784,7 +1792,9 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
 
       if (input.kind === "subject.remove") {
         const id = formatSubjectKey(input.subjectKey);
-        if (records.delete(id)) {
+        const removed = records.delete(id);
+        const deactivated = deactivateSnoozeIfActive(id);
+        if (removed || deactivated) {
           publish();
         }
         return;
@@ -1793,6 +1803,15 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       const id = formatSubjectKey(input.subject.key);
       const existing = records.get(id);
       records.set(id, projectSubject(input.sourceId, input.subject, existing));
+      const activeSnooze = snoozes.get(id);
+      if (
+        activeSnooze &&
+        activeSnooze.status === "active" &&
+        (input.subject.settled === true ||
+          input.subject.key.providerInstanceId !== activeSnooze.providerInstanceId)
+      ) {
+        deactivateSnoozeIfActive(id);
+      }
       publish();
     },
 
