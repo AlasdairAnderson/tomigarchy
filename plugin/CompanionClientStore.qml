@@ -48,6 +48,7 @@ QtObject {
 
   // Strictly in-memory chat drafts, paginated history, inspection details, and New chat / historical state
   property var draftsBySubjectId: ({})
+  property var _loadedSnoozeDraftBySubjectId: ({})
   property var historyBySubjectId: ({})
   property var pendingHistoryRefreshBySubject: ({})
   property var detailsByKey: ({})
@@ -1026,6 +1027,117 @@ QtObject {
       label: "Dismissing...",
       fallbackError: "Could not dismiss notice",
       holdUntilSnapshot: true
+    })
+  }
+
+  function snoozeSubject(subjectId, mode, draft, onResult) {
+    if (!subjectId) {
+      if (typeof onResult === "function") onResult(false, "Session unavailable.")
+      return
+    }
+    var cleanMode = mode && String(mode).trim() !== "" ? String(mode).trim() : "remind"
+    var draftText = draft !== undefined && draft !== null ? String(draft) : store.getDraft(subjectId)
+    var args = ["snooze", String(subjectId), "--mode=" + cleanMode, "--draft=" + draftText]
+    store.dispatchAction({
+      subjectId: subjectId,
+      actionKey: "snooze",
+      tag: "snooze",
+      args: args,
+      label: "Snoozing...",
+      fallbackError: "Could not snooze usage limit",
+      successToast: "",
+      suppressErrorToast: true,
+      holdUntilSnapshot: true,
+      onDone: function(ok, errMsg, parsed) {
+        if (typeof onResult === "function") {
+          onResult(ok, errMsg, parsed)
+        }
+      }
+    })
+  }
+
+  function updateSnoozeDraft(subjectId, draft, onResult) {
+    if (!subjectId) {
+      if (typeof onResult === "function") onResult(false)
+      return
+    }
+    var draftText = draft !== undefined && draft !== null ? String(draft) : ""
+    store.runCliJson("snooze-draft", ["snooze-draft", String(subjectId), "--text=" + draftText], function(code, parsed) {
+      var ok = code === 0 && parsed && parsed.ok === true
+      if (typeof onResult === "function") {
+        onResult(ok, parsed)
+      }
+    })
+  }
+
+  function cancelSnooze(subjectId, onResult) {
+    if (!subjectId) {
+      if (typeof onResult === "function") onResult(false, "Session unavailable.")
+      return
+    }
+    store.dispatchAction({
+      subjectId: subjectId,
+      actionKey: "cancel-snooze",
+      tag: "cancel-snooze",
+      args: ["cancel-snooze", String(subjectId)],
+      label: "Undoing...",
+      fallbackError: "Could not undo reminder",
+      successToast: "",
+      suppressErrorToast: true,
+      holdUntilSnapshot: true,
+      onDone: function(ok, errMsg, parsed) {
+        if (typeof onResult === "function") {
+          onResult(ok, errMsg, parsed)
+        }
+      }
+    })
+  }
+
+  function loadSnoozeDraft(subjectId, snoozeId, onResult) {
+    if (!subjectId) {
+      if (typeof onResult === "function") onResult(false, "")
+      return
+    }
+    var key = String(subjectId)
+    var token = snoozeId ? String(snoozeId) : "default"
+    if (store._loadedSnoozeDraftBySubjectId && store._loadedSnoozeDraftBySubjectId[key] === token) {
+      if (typeof onResult === "function") onResult(true, store.getDraft(key))
+      return
+    }
+    var nextLoaded = Helpers.cloneObj(store._loadedSnoozeDraftBySubjectId)
+    nextLoaded[key] = token
+    store._loadedSnoozeDraftBySubjectId = nextLoaded
+    store.runCliJson("snooze-draft", ["snooze-draft", key], function(code, parsed) {
+      var ok = code === 0 && parsed && parsed.ok === true
+      if (ok && typeof parsed.draft === "string" && parsed.draft !== "") {
+        if (store.getDraft(key) === "") {
+          store.setDraft(key, parsed.draft)
+        }
+      } else if (!ok) {
+        var rollback = Helpers.cloneObj(store._loadedSnoozeDraftBySubjectId)
+        delete rollback[key]
+        store._loadedSnoozeDraftBySubjectId = rollback
+      }
+      if (typeof onResult === "function") {
+        onResult(ok, ok && typeof parsed.draft === "string" ? parsed.draft : "")
+      }
+    })
+  }
+
+  function markSnoozeDelivered(subjectId, snoozeId, onResult) {
+    if (!subjectId) {
+      if (typeof onResult === "function") onResult(false)
+      return
+    }
+    var args = ["snooze-delivered", String(subjectId)]
+    if (snoozeId && String(snoozeId).trim() !== "") {
+      args.push("--id=" + String(snoozeId).trim())
+    }
+    store.runCliJson("snooze-delivered", args, function(code, parsed) {
+      var ok = code === 0 && parsed && parsed.ok === true
+      if (typeof onResult === "function") {
+        onResult(ok, parsed)
+      }
     })
   }
 

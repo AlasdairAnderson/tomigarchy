@@ -44,6 +44,7 @@ import {
   type StartThreadInput,
   type StartThreadMode,
   type SubjectKey,
+  type SubjectSnoozeMode,
 } from "./types.ts";
 
 export function parseApprovalDecision(value: unknown): ApprovalDecision | undefined {
@@ -334,6 +335,41 @@ function decodeDismissRemediationRequest(req: Record<string, unknown>): {
   return {
     subjectKey,
     ...(requestId ? { requestId } : {}),
+  };
+}
+
+function decodeSnoozeRequest(req: Record<string, unknown>): {
+  readonly subjectKey: SubjectKey;
+  readonly mode: SubjectSnoozeMode;
+  readonly draft?: string;
+} {
+  const subjectKey = parseSubjectKeyFromRequest(req);
+  const rawMode = readTrimmedString(req.mode || "remind");
+  if (rawMode !== "remind") {
+    throw new Error("invalid_snooze_mode");
+  }
+  const hasDraft = req.draft !== undefined && req.draft !== null;
+  if (hasDraft && typeof req.draft !== "string") {
+    throw new Error("invalid_snooze_draft");
+  }
+  return {
+    subjectKey,
+    mode: rawMode,
+    ...(hasDraft ? { draft: req.draft as string } : {}),
+  };
+}
+
+function decodeUpdateSnoozeDraftRequest(req: Record<string, unknown>): {
+  readonly subjectKey: SubjectKey;
+  readonly draft: string;
+} {
+  const subjectKey = parseSubjectKeyFromRequest(req);
+  if (typeof req.draft !== "string") {
+    throw new Error("invalid_snooze_draft");
+  }
+  return {
+    subjectKey,
+    draft: req.draft,
   };
 }
 
@@ -695,6 +731,41 @@ const DAEMON_COMMAND_HANDLERS: Readonly<Record<string, DaemonCommandHandler>> = 
       const decoded = decodeDismissRemediationRequest(req);
       return companion.dispatch({ type: "dismissRemediation", ...decoded });
     }),
+  snooze: (companion, req) =>
+    wrapDispatch(() => {
+      const decoded = decodeSnoozeRequest(req);
+      return companion.dispatch({ type: "snooze", ...decoded });
+    }),
+  updateSnoozeDraft: (companion, req) =>
+    wrapDispatch(() => {
+      const decoded = decodeUpdateSnoozeDraftRequest(req);
+      return companion.dispatch({ type: "updateSnoozeDraft", ...decoded });
+    }),
+  cancelSnooze: (companion, req) =>
+    wrapDispatch(() => {
+      const decoded = decodeSubjectKeyRequest(req);
+      return companion.dispatch({ type: "cancelSnooze", ...decoded });
+    }),
+  markSnoozeDelivered: (companion, req) =>
+    wrapDispatch(() => {
+      const subjectKey = parseSubjectKeyFromRequest(req);
+      const snoozeId = readTrimmedString(req.snoozeId);
+      return companion.dispatch({
+        type: "markSnoozeDelivered",
+        subjectKey,
+        ...(snoozeId ? { snoozeId } : {}),
+      });
+    }),
+  getSnoozeDraft: (companion, req) => {
+    const decoded = decodeSubjectKeyRequest(req);
+    const result = companion.getSnoozeDraft(decoded.subjectKey);
+    return {
+      ok: true,
+      subjectId: result?.subjectId ?? String(req.subjectId || ""),
+      draft: result ? result.draft : null,
+      snooze: result ? result.snooze : null,
+    };
+  },
   avatarGenerate: (companion, req) =>
     wrapDispatch(() => {
       const decoded = decodeAvatarGenerateRequest(req);

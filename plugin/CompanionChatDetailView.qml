@@ -795,6 +795,9 @@ FocusScope {
   }
 
   function submitPrompt(subjectId, text, deliveryMode) {
+    if (singleChatView.snoozeActive) {
+      return
+    }
     if (singleChatView.handoffActive) {
       contextHandoffBar.pickerOpen = false
       if (singleChatView.handoffBlocked || !singleChatView.activeHandoffTarget) {
@@ -902,9 +905,10 @@ FocusScope {
     var hasCtrl = (modifiers & Qt.ControlModifier) !== 0
     var hasShift = (modifiers & Qt.ShiftModifier) !== 0
 
-    // Escape closes an open handoff picker even while the composer input has focus
-    if (key === Qt.Key_Escape && contextHandoffBar.pickerOpen) {
+    // Escape closes an open handoff picker or snooze menu even while the composer input has focus
+    if (key === Qt.Key_Escape && (contextHandoffBar.pickerOpen || contextHandoffBar.snoozeMenuOpen)) {
       contextHandoffBar.pickerOpen = false
+      contextHandoffBar.snoozeMenuOpen = false
       return true
     }
 
@@ -1005,11 +1009,67 @@ FocusScope {
       singleChatView.effectiveHandoffSelection && singleChatView.effectiveHandoffSelection.isInvalidated === true
     )
     readonly property bool handoffActive: Boolean(singleChatView.handoffState && singleChatView.handoffState.active === true)
+    readonly property var snoozeState: root.selectedSubject && root.selectedSubject.snooze
+      ? root.selectedSubject.snooze
+      : null
+    readonly property bool snoozeActive: ProviderHelpers.isActiveRemindSnooze(
+      singleChatView.snoozeState,
+      singleChatView.handoffState
+    )
+    readonly property var snoozePending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "snooze")
+    readonly property var cancelSnoozePending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "cancel-snooze")
     onHandoffActiveChanged: {
       if (!singleChatView.handoffActive && root.effectiveSelectedChatId !== "") {
         root.clearPendingHandoffTarget(root.effectiveSelectedChatId)
       }
     }
+    function hydrateSnoozeDraftIfNeeded() {
+      if (
+        root.effectiveSelectedChatId !== "" &&
+        singleChatView.snoozeState &&
+        singleChatView.snoozeState.hasDraft === true &&
+        root.controller &&
+        typeof root.controller.loadSnoozeDraft === "function"
+      ) {
+        root.controller.loadSnoozeDraft(
+          root.effectiveSelectedChatId,
+          singleChatView.snoozeState.id || ""
+        )
+      }
+    }
+    onSnoozeStateChanged: singleChatView.hydrateSnoozeDraftIfNeeded()
+    Connections {
+      target: root
+      function onEffectiveSelectedChatIdChanged() {
+        singleChatView.hydrateSnoozeDraftIfNeeded()
+      }
+    }
+    Component.onCompleted: singleChatView.hydrateSnoozeDraftIfNeeded()
+
+    property string _pendingSnoozeDraftSubjectId: ""
+    property string _pendingSnoozeDraftText: ""
+    function flushSnoozeDraftSync() {
+      if (snoozeDraftSyncTimer.running) {
+        snoozeDraftSyncTimer.stop()
+      }
+      if (
+        singleChatView._pendingSnoozeDraftSubjectId !== "" &&
+        root.controller &&
+        typeof root.controller.updateSnoozeDraft === "function"
+      ) {
+        var sid = singleChatView._pendingSnoozeDraftSubjectId
+        var txt = singleChatView._pendingSnoozeDraftText
+        singleChatView._pendingSnoozeDraftSubjectId = ""
+        root.controller.updateSnoozeDraft(sid, txt)
+      }
+    }
+    Timer {
+      id: snoozeDraftSyncTimer
+      interval: 250
+      repeat: false
+      onTriggered: singleChatView.flushSnoozeDraftSync()
+    }
+    Component.onDestruction: singleChatView.flushSnoozeDraftSync()
     readonly property bool handoffBlocked: Boolean(singleChatView.handoffState && singleChatView.handoffState.blocked === true)
     readonly property bool composeViaResume: !hasPrompt && hasResume
     readonly property string composerActionKey: singleChatView.handoffActive
@@ -1023,6 +1083,8 @@ FocusScope {
     readonly property var diffPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "open-diff")
     readonly property var promptPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, singleChatView.composerActionKey)
     readonly property string composerErrorText: Helpers.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, singleChatView.composerActionKey)
+      || Helpers.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, "snooze")
+      || Helpers.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, "cancel-snooze")
 
     Row {
       id: surfaceActions
@@ -1606,6 +1668,9 @@ FocusScope {
         width: parent.width
         handoffState: singleChatView.handoffState
         selectedTarget: singleChatView.activeHandoffTarget
+        snoozeState: singleChatView.snoozeState
+        snoozePending: singleChatView.snoozePending !== null
+        cancelSnoozePending: singleChatView.cancelSnoozePending !== null
         targetInvalidated: singleChatView.handoffTargetInvalidated
         uiFont: root.uiFont
         onOpenSettingsRequested: root.openSettingsRequested()
@@ -1613,6 +1678,21 @@ FocusScope {
           root.setPendingHandoffTarget(root.effectiveSelectedChatId, target)
           if (root.controller && typeof root.controller.clearInlineError === "function" && root.effectiveSelectedChatId !== "") {
             root.controller.clearInlineError(root.effectiveSelectedChatId, "handoff")
+          }
+        }
+        onRemindMeRequested: {
+          if (root.effectiveSelectedChatId !== "" && root.controller && typeof root.controller.snoozeSubject === "function") {
+            root.controller.snoozeSubject(
+              root.effectiveSelectedChatId,
+              "remind",
+              root.getDraft(root.effectiveSelectedChatId)
+            )
+          }
+        }
+        onUndoSnoozeRequested: {
+          singleChatView.flushSnoozeDraftSync()
+          if (root.effectiveSelectedChatId !== "" && root.controller && typeof root.controller.cancelSnooze === "function") {
+            root.controller.cancelSnooze(root.effectiveSelectedChatId)
           }
         }
       }
@@ -1687,13 +1767,23 @@ FocusScope {
 
             onSavedDraftChanged: syncFromController()
             Component.onCompleted: syncFromController()
-            onActiveFocusChanged: root.setInputFocused(chatPromptInput, activeFocus)
+            onActiveFocusChanged: {
+              root.setInputFocused(chatPromptInput, activeFocus)
+              if (!activeFocus && singleChatView.snoozeActive) {
+                singleChatView.flushSnoozeDraftSync()
+              }
+            }
             onVisibleChanged: if (!visible) root.setInputFocused(chatPromptInput, false)
             Component.onDestruction: root.setInputFocused(chatPromptInput, false)
 
             onTextChanged: {
               if (!syncingDraft && root.effectiveSelectedChatId !== "") {
                 root.setDraft(root.effectiveSelectedChatId, text)
+                if (singleChatView.snoozeActive) {
+                  singleChatView._pendingSnoozeDraftSubjectId = root.effectiveSelectedChatId
+                  singleChatView._pendingSnoozeDraftText = text
+                  snoozeDraftSyncTimer.restart()
+                }
                 if (root.controller && typeof root.controller.clearInlineError === "function") {
                   root.controller.clearInlineError(root.effectiveSelectedChatId, singleChatView.composerActionKey)
                 }
@@ -1701,13 +1791,15 @@ FocusScope {
             }
 
             Text {
-              text: singleChatView.handoffActive
-                ? (singleChatView.handoffBlocked
-                    ? "Draft saved — enable a ready account to continue..."
-                    : "Message to continue on " + (singleChatView.activeHandoffTarget ? singleChatView.activeHandoffTarget.modelLabel : "ready account") + "...")
-                : (singleChatView.isRunning
-                    ? "Steer (Enter) or Queue (Shift+Enter)..."
-                    : (singleChatView.isHistoric ? "Reply to restore & continue..." : "Prompt..."))
+              text: singleChatView.snoozeActive
+                ? "Draft saved — we'll remind you when ready..."
+                : (singleChatView.handoffActive
+                    ? (singleChatView.handoffBlocked
+                        ? "Draft saved — enable a ready account to continue..."
+                        : "Message to continue on " + (singleChatView.activeHandoffTarget ? singleChatView.activeHandoffTarget.modelLabel : "ready account") + "...")
+                    : (singleChatView.isRunning
+                        ? "Steer (Enter) or Queue (Shift+Enter)..."
+                        : (singleChatView.isHistoric ? "Reply to restore & continue..." : "Prompt...")))
               color: Commons.Color.muted
               visible: !chatPromptInput.text && !chatPromptInput.activeFocus
               font.family: root.uiFont
@@ -1730,6 +1822,7 @@ FocusScope {
 
             function submitMode(deliveryMode) {
               if (singleChatView.promptPending !== null) return
+              if (singleChatView.snoozeActive) return
               if (singleChatView.handoffActive && singleChatView.handoffBlocked) return
               var trimmed = chatPromptInput.text.trim()
               if (trimmed !== "" && root.effectiveSelectedChatId !== "") {
@@ -1787,6 +1880,7 @@ FocusScope {
                 ? singleChatView.promptPending.label
                 : composerActionBtn.modelData.busyLabel
               disabled: (singleChatView.promptPending !== null && !composerActionBtn.isPendingThisMode)
+                || singleChatView.snoozeActive
                 || (singleChatView.handoffActive && singleChatView.handoffBlocked)
               variant: "subtle"
               active: Boolean(composerActionBtn.modelData.accent)

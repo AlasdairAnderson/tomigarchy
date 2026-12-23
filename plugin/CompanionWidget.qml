@@ -103,6 +103,9 @@ Panel {
     onCompletedTurnAnimationTriggered: function(subjectId) {
       root.completedTurnAnimationTriggered(subjectId)
     }
+    onSnoozeReminderDelivered: function(subjectId, snoozeId) {
+      clientStore.markSnoozeDelivered(subjectId, snoozeId)
+    }
     onOpenChatRequested: function(subjectId, requestId) {
       if (subjectId) {
         root.activeTab = "chats"
@@ -709,6 +712,11 @@ Panel {
     clientStore.promoteSubject(subjectId, name, destinationDir, onResult)
   }
   function dismissRemediation(subjectId, requestId) { clientStore.dismissRemediation(subjectId, requestId) }
+  function snoozeSubject(subjectId, mode, draft, onResult) { clientStore.snoozeSubject(subjectId, mode, draft, onResult) }
+  function updateSnoozeDraft(subjectId, draft, onResult) { clientStore.updateSnoozeDraft(subjectId, draft, onResult) }
+  function cancelSnooze(subjectId, onResult) { clientStore.cancelSnooze(subjectId, onResult) }
+  function loadSnoozeDraft(subjectId, snoozeId, onResult) { clientStore.loadSnoozeDraft(subjectId, snoozeId, onResult) }
+  function markSnoozeDelivered(subjectId, snoozeId, onResult) { clientStore.markSnoozeDelivered(subjectId, snoozeId, onResult) }
   function acknowledgeSubject(subjectId) { clientStore.acknowledgeSubject(subjectId) }
   function promptSubject(subjectId, text, deliveryMode, onResult) { clientStore.promptSubject(subjectId, text, deliveryMode, onResult) }
   function stopSubject(subjectId) { clientStore.stopSubject(subjectId) }
