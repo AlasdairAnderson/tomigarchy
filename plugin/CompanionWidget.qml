@@ -314,8 +314,8 @@ Panel {
     function openArtifact(subjectId: string, path: string): void { root.openArtifact(subjectId, path) }
     function openDiff(subjectId: string): void { root.openDiff(subjectId) }
     function fork(subjectId: string, instanceId: string, providerId: string): void { root.forkSubject(subjectId, instanceId, providerId) }
-    function handoff(subjectId: string, text: string, instanceId: string, providerId: string, model: string): void {
-      root.handoffSubject(subjectId, text, { instanceId: instanceId, providerId: providerId, model: model })
+    function handoff(subjectId: string, text: string, instanceId: string, providerId: string, model: string, thinking: string): void {
+      root.handoffSubject(subjectId, text, { instanceId: instanceId, providerId: providerId, model: model, thinking: thinking })
     }
   }
 

@@ -1,6 +1,7 @@
 import * as NodeFS from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { fileURLToPath } from "node:url";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -33,6 +34,30 @@ import {
 
 const tempDirs: string[] = [];
 const activeDisposers: Array<() => Promise<void>> = [];
+const REPO_ROOT = NodePath.resolve(NodePath.dirname(fileURLToPath(import.meta.url)), "../..");
+const FAKE_CODEX_BIN = NodePath.join(REPO_ROOT, "scripts/sandbox/fake-codex");
+
+async function seedIsolatedFakeCodexSettings(settingsPath: string): Promise<void> {
+  await NodeFS.mkdir(NodePath.dirname(settingsPath), { recursive: true });
+  await NodeFS.writeFile(
+    settingsPath,
+    JSON.stringify({
+      providerInstances: {
+        codex: {
+          driver: "codex",
+          displayName: "Codex",
+          enabled: true,
+          config: { binaryPath: FAKE_CODEX_BIN },
+        },
+        claudeAgent: {
+          driver: "claudeAgent",
+          enabled: false,
+          config: { binaryPath: "/bin/false" },
+        },
+      },
+    }),
+  );
+}
 
 async function makeTempDir(prefix: string): Promise<string> {
   const dir = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), prefix));
@@ -98,6 +123,7 @@ describe("Live headless T3 engine and external-local companion integration", () 
     const workspaceDir = NodePath.join(root, "workspace");
     await NodeFS.mkdir(homeDir, { recursive: true });
     await NodeFS.mkdir(workspaceDir, { recursive: true });
+    await seedIsolatedFakeCodexSettings(NodePath.join(homeDir, ".config", "tomigarchy", "settings.json"));
 
     const runtime = await startCompanionRuntime({
       engine: {
@@ -123,7 +149,7 @@ describe("Live headless T3 engine and external-local companion integration", () 
         s.engine.connected &&
         Boolean(s.engine.environmentId) &&
         Array.isArray(s.engine.providers) &&
-        s.engine.providers.length > 0,
+        s.engine.providers.some((p) => p.instanceId === "codex" && p.status === "ready"),
     );
     expect(connectedSnap.engine.mode).toBe("managed-headless");
     expect(connectedSnap.engine.environmentId).toBe(runtime.environmentId);
@@ -297,6 +323,7 @@ describe("Live headless T3 engine and external-local companion integration", () 
       ...resolvedExternalConfig,
       desktopBootstrapToken: externalBootstrapToken,
     };
+    await seedIsolatedFakeCodexSettings(serverConfig.settingsPath);
 
     const serverFiber = Effect.runFork(
       runServer.pipe(
@@ -340,6 +367,14 @@ describe("Live headless T3 engine and external-local companion integration", () 
       },
     });
     activeDisposers.push(() => runtime.dispose());
+
+    await waitForSnapshot(
+      runtime,
+      (s) =>
+        s.engine.mode === "external-local" &&
+        s.engine.connected &&
+        Boolean(s.engine.providers?.some((p) => p.instanceId === "codex" && p.status === "ready")),
+    );
 
     // Seed a project and thread via companion start command against the external server
     const started = await runtime.companion.dispatch({
@@ -426,6 +461,7 @@ let activeTurn = null;
 let turnCount = 0;
 
 const rl = readline.createInterface({ input: process.stdin });
+rl.on("close", () => process.exit(0));
 rl.on("line", (line) => {
   let msg;
   try { msg = JSON.parse(line); } catch { return; }
@@ -721,6 +757,7 @@ if (args.includes("--help")) {
   process.exit(0);
 }
 const rl = readline.createInterface({ input: process.stdin });
+rl.on("close", () => process.exit(0));
 rl.on("line", (line) => {
   let msg;
   try { msg = JSON.parse(line); } catch { return; }
@@ -790,6 +827,26 @@ rl.on("line", (line) => {
 
     const logs: string[] = [];
     const secretApiKey = "sk-ant-live-secret-987654321";
+    const engineSettingsPath = NodePath.join(root, "engine", "config", "settings.json");
+    await NodeFS.mkdir(NodePath.dirname(engineSettingsPath), { recursive: true });
+    await NodeFS.writeFile(
+      engineSettingsPath,
+      JSON.stringify({
+        providerInstances: {
+          codex: {
+            driver: "codex",
+            displayName: "Codex",
+            enabled: true,
+            config: { binaryPath: "/bin/false" },
+          },
+          claudeAgent: {
+            driver: "claudeAgent",
+            enabled: false,
+            config: { binaryPath: "/bin/false" },
+          },
+        },
+      }),
+    );
 
     const bootRuntime = async () => {
       const rt = await startCompanionRuntime({
@@ -836,7 +893,6 @@ rl.on("line", (line) => {
       instanceId: "codex-work",
     });
 
-    const engineSettingsPath = NodePath.join(root, "engine", "config", "settings.json");
     const readWorkProfile = async () =>
       JSON.parse(await NodeFS.readFile(engineSettingsPath, "utf8")).providerInstances["codex-work"];
     const originalWorkProfile = await readWorkProfile();
@@ -891,6 +947,7 @@ rl.on("line", (line) => {
       providerId: "claudeAgent",
       instanceId: "claude-work",
       displayName: "Claude Work",
+      binaryPath: "/bin/false",
       environment: [
         { name: "ANTHROPIC_API_KEY", value: secretApiKey, sensitive: true },
       ],

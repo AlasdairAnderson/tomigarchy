@@ -2,6 +2,7 @@ import Quickshell
 import QtQuick
 import QtQuick.Window
 import qs.Commons as Commons
+import "AvatarLoader.js" as Helpers
 
 ShellRoot {
   id: harness
@@ -433,6 +434,25 @@ ShellRoot {
       realStore.snapshot = snapSent
       if (realStore.getDraft(snapSent.subjects[0].id) !== "") {
         harness.fail("Real CompanionClientStore must clear local draft when Auto-send reaches status=sent")
+      }
+
+      // Regression: snoozeSubject and cancelSnooze failures must surface in inlineErrors under "snooze" / "cancel-snooze"
+      realStore.pendingActions = ({})
+      realStore.cliJsonOverride = function(tag, args, onDone) {
+        if (typeof onDone === "function") {
+          onDone(0, { ok: false, error: tag + " failed on daemon" })
+        }
+        return null
+      }
+      realStore.snoozeSubject(snapQueued.subjects[0].id, "auto_send", "Draft")
+      realStore.cancelSnooze(snapQueued.subjects[0].id)
+      var snoozeErr = Helpers.findInlineError(realStore.inlineErrors, snapQueued.subjects[0].id, "snooze")
+      var cancelErr = Helpers.findInlineError(realStore.inlineErrors, snapQueued.subjects[0].id, "cancel-snooze")
+      if (snoozeErr !== "snooze failed on daemon") {
+        harness.fail("Real CompanionClientStore.snoozeSubject must populate inline error under 'snooze'; got: " + snoozeErr)
+      }
+      if (cancelErr !== "cancel-snooze failed on daemon") {
+        harness.fail("Real CompanionClientStore.cancelSnooze must populate inline error under 'cancel-snooze'; got: " + cancelErr)
       }
 
       if (harness.passed) {

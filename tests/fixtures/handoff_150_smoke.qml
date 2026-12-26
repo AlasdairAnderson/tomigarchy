@@ -498,6 +498,18 @@ ShellRoot {
       if (realStore.getDraft(chatId) !== "fail-prompt") {
         fail("CompanionClientStore.handoffSubject must preserve draft on failure")
       }
+      realStore.destroy()
+    }
+
+    var widgetComp = Qt.createComponent("CompanionWidget.qml")
+    if (widgetComp.status !== Component.Ready) {
+      fail("Failed to load CompanionWidget.qml: " + widgetComp.errorString())
+    } else {
+      var realWidget = widgetComp.createObject(harness, { width: 44, height: 32 })
+      if (typeof realWidget.handoffSubject !== "function") {
+        fail("CompanionWidget missing forwarding method: handoffSubject")
+      }
+      realWidget.destroy()
     }
 
     if (harness.passed) {

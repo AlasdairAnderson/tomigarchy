@@ -455,6 +455,39 @@ Item {
     }
     ctrl.newSessionOpen = false;
 
+    // 10. Real wiring check (CODING_STANDARDS.md): CompanionClientStore + CompanionWidget setProviderEnabled
+    var storeComp = Qt.createComponent("CompanionClientStore.qml");
+    if (storeComp.status !== Component.Ready) {
+      fail("Failed to load CompanionClientStore.qml: " + storeComp.errorString());
+    } else {
+      var enableCliCalls = [];
+      var realStore = storeComp.createObject(testRoot, {
+        cliJsonOverride: function(tag, args, cb) {
+          enableCliCalls.push({ tag: tag, args: args });
+          if (typeof cb === "function") cb(0, { ok: true, result: { type: "provider_instance_mutated" } });
+        }
+      });
+      realStore.setProviderEnabled("ready-inst", "codex", false);
+      realStore.setProviderEnabled("ready-inst", "codex", true);
+      if (enableCliCalls.length !== 2 ||
+          enableCliCalls[0].args.indexOf("--disabled") === -1 ||
+          enableCliCalls[1].args.indexOf("--enabled") === -1) {
+        fail("Real CompanionClientStore.setProviderEnabled must dispatch --disabled/--enabled; got " + JSON.stringify(enableCliCalls));
+      }
+      realStore.destroy();
+    }
+
+    var widgetComp = Qt.createComponent("CompanionWidget.qml");
+    if (widgetComp.status !== Component.Ready) {
+      fail("Failed to load CompanionWidget.qml: " + widgetComp.errorString());
+    } else {
+      var realWidget = widgetComp.createObject(testRoot, { width: 44, height: 32 });
+      if (typeof realWidget.setProviderEnabled !== "function") {
+        fail("CompanionWidget missing forwarding method: setProviderEnabled");
+      }
+      realWidget.destroy();
+    }
+
     if (failures === 0) {
       console.log("COMPANION PLUGIN DUAL-SURFACE SMOKE PASS (SETTINGS UX ISSUE #130 VERIFIED)");
     } else {

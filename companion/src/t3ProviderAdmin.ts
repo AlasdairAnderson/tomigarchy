@@ -500,7 +500,7 @@ export function createT3ProviderAdmin(options: {
     }
   };
 
-  const publishProviderStatus = (source: ProviderStatusSource): void => {
+  const publishProviderStatus = (source: ProviderStatusSource, force = false): void => {
     if (quotaResetTimer) clearTimeout(quotaResetTimer);
     quotaResetTimer = undefined;
     if (disposed || !providerConfig) return;
@@ -518,6 +518,7 @@ export function createT3ProviderAdmin(options: {
           });
     const currentProviders = getPublishedProviders();
     const shouldPublish =
+      force ||
       !currentProviders ||
       JSON.stringify(providers) !== JSON.stringify(currentProviders) ||
       (source === "confirmed" && lastPublishedSource !== "confirmed");
@@ -550,6 +551,7 @@ export function createT3ProviderAdmin(options: {
   const updateProviderConfig = (
     config: ProviderConfigSnapshot,
     source: ProviderStatusSource = "confirmed",
+    force = false,
   ): void => {
     providerConfig = config;
     providerConfigVersion += 1;
@@ -585,15 +587,20 @@ export function createT3ProviderAdmin(options: {
         }
       }
     }
-    publishProviderStatus(source);
+    publishProviderStatus(source, force);
   };
 
-  const refreshProviderStatus = async (): Promise<void> => {
+  const refreshProviderStatus = async (force = false): Promise<void> => {
     const version = providerConfigVersion;
     try {
       const config = await rpc.getServerConfig();
       // An in-flight admin refresh must not replace a newer stream update or revive disposal.
-      if (!disposed && version === providerConfigVersion) updateProviderConfig(config);
+      if (disposed) return;
+      if (version === providerConfigVersion) {
+        updateProviderConfig(config, "confirmed", force);
+      } else if (force) {
+        publishProviderStatus("confirmed", true);
+      }
     } catch {
       // Keep the last observed providers; the engine streams own connection state.
     }
@@ -1123,6 +1130,7 @@ export function createT3ProviderAdmin(options: {
         instanceId: ProviderInstanceId.make(trimmed),
         fresh: true,
       });
+      await refreshProviderStatus(true);
     },
     resolveValidatedProviderTarget,
     async resolveLaunchModel(providerId, instanceId, selection) {
