@@ -1012,10 +1012,15 @@ FocusScope {
     readonly property var snoozeState: root.selectedSubject && root.selectedSubject.snooze
       ? root.selectedSubject.snooze
       : null
-    readonly property bool snoozeActive: ProviderHelpers.isActiveRemindSnooze(
+    readonly property bool isRemindSnooze: ProviderHelpers.isActiveRemindSnooze(
       singleChatView.snoozeState,
       singleChatView.handoffState
     )
+    readonly property bool isAutoSendSnooze: ProviderHelpers.isActiveAutoSendSnooze(
+      singleChatView.snoozeState,
+      singleChatView.handoffState
+    )
+    readonly property bool snoozeActive: singleChatView.isRemindSnooze || singleChatView.isAutoSendSnooze
     readonly property var snoozePending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "snooze")
     readonly property var cancelSnoozePending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "cancel-snooze")
     onHandoffActiveChanged: {
@@ -1643,14 +1648,17 @@ FocusScope {
       }
     }
 
-    // Click-outside dismiss scrim while the handoff picker popover is open
+    // Click-outside dismiss scrim while the handoff picker or snooze menu popover is open
     MouseArea {
       id: handoffPickerDismissScrim
       objectName: "handoffPickerDismissScrim"
-      visible: contextHandoffBar.pickerOpen
+      visible: contextHandoffBar.pickerOpen || contextHandoffBar.snoozeMenuOpen
       anchors.fill: parent
       z: 15
-      onClicked: contextHandoffBar.pickerOpen = false
+      onClicked: {
+        contextHandoffBar.pickerOpen = false
+        contextHandoffBar.snoozeMenuOpen = false
+      }
     }
 
     // Composer Footer (draft preserved in-memory across navigation & surfaces; cleared only on ok: true)
@@ -1669,6 +1677,7 @@ FocusScope {
         handoffState: singleChatView.handoffState
         selectedTarget: singleChatView.activeHandoffTarget
         snoozeState: singleChatView.snoozeState
+        draftText: chatPromptInput.text
         snoozePending: singleChatView.snoozePending !== null
         cancelSnoozePending: singleChatView.cancelSnoozePending !== null
         targetInvalidated: singleChatView.handoffTargetInvalidated
@@ -1689,10 +1698,36 @@ FocusScope {
             )
           }
         }
-        onUndoSnoozeRequested: {
-          singleChatView.flushSnoozeDraftSync()
+        onAutoSendRequested: {
+          var currentDraft = chatPromptInput.text
+          if (
+            root.effectiveSelectedChatId !== "" &&
+            currentDraft.trim() !== "" &&
+            root.controller &&
+            typeof root.controller.snoozeSubject === "function"
+          ) {
+            root.controller.snoozeSubject(
+              root.effectiveSelectedChatId,
+              "auto_send",
+              currentDraft
+            )
+          }
+        }
+        onCancelSnoozeRequested: {
+          var wasAutoSend = singleChatView.isAutoSendSnooze
+          if (singleChatView.isRemindSnooze) {
+            singleChatView.flushSnoozeDraftSync()
+          }
           if (root.effectiveSelectedChatId !== "" && root.controller && typeof root.controller.cancelSnooze === "function") {
-            root.controller.cancelSnooze(root.effectiveSelectedChatId)
+            root.controller.cancelSnooze(root.effectiveSelectedChatId, function(ok) {
+              if (ok && wasAutoSend && chatPromptInput.visible) {
+                Qt.callLater(function() {
+                  if (chatPromptInput.enabled) {
+                    chatPromptInput.forceActiveFocus()
+                  }
+                })
+              }
+            })
           }
         }
       }
@@ -1732,7 +1767,7 @@ FocusScope {
           width: parent.width - composerButtonsRow.width - Commons.Style.space(6)
           height: Commons.Style.space(28)
           radius: Commons.Style.space(4)
-          opacity: singleChatView.promptPending !== null ? 0.65 : 1.0
+          opacity: (singleChatView.promptPending !== null || singleChatView.isAutoSendSnooze) ? 0.65 : 1.0
           color: Commons.Util.alpha(Commons.Color.background, 0.45)
           border.width: chatPromptInput.activeFocus ? 2 : 1
           border.color: chatPromptInput.activeFocus
@@ -1753,7 +1788,7 @@ FocusScope {
             font.family: root.uiFont
             font.pixelSize: Commons.Style.font.caption
             clip: true
-            enabled: singleChatView.promptPending === null
+            enabled: singleChatView.promptPending === null && !singleChatView.isAutoSendSnooze
 
             property bool syncingDraft: false
             readonly property string savedDraft: root.getDraft(root.effectiveSelectedChatId)
@@ -1769,7 +1804,7 @@ FocusScope {
             Component.onCompleted: syncFromController()
             onActiveFocusChanged: {
               root.setInputFocused(chatPromptInput, activeFocus)
-              if (!activeFocus && singleChatView.snoozeActive) {
+              if (!activeFocus && singleChatView.isRemindSnooze) {
                 singleChatView.flushSnoozeDraftSync()
               }
             }
@@ -1779,7 +1814,7 @@ FocusScope {
             onTextChanged: {
               if (!syncingDraft && root.effectiveSelectedChatId !== "") {
                 root.setDraft(root.effectiveSelectedChatId, text)
-                if (singleChatView.snoozeActive) {
+                if (singleChatView.isRemindSnooze) {
                   singleChatView._pendingSnoozeDraftSubjectId = root.effectiveSelectedChatId
                   singleChatView._pendingSnoozeDraftText = text
                   snoozeDraftSyncTimer.restart()
@@ -1791,15 +1826,17 @@ FocusScope {
             }
 
             Text {
-              text: singleChatView.snoozeActive
-                ? "Draft saved — we'll remind you when ready..."
-                : (singleChatView.handoffActive
-                    ? (singleChatView.handoffBlocked
-                        ? "Draft saved — enable a ready account to continue..."
-                        : "Message to continue on " + (singleChatView.activeHandoffTarget ? singleChatView.activeHandoffTarget.modelLabel : "ready account") + "...")
-                    : (singleChatView.isRunning
-                        ? "Steer (Enter) or Queue (Shift+Enter)..."
-                        : (singleChatView.isHistoric ? "Reply to restore & continue..." : "Prompt...")))
+              text: singleChatView.isAutoSendSnooze
+                ? "Auto-send queued — cancel send to edit..."
+                : (singleChatView.isRemindSnooze
+                    ? "Draft saved — we'll remind you when ready..."
+                    : (singleChatView.handoffActive
+                        ? (singleChatView.handoffBlocked
+                            ? "Draft saved — enable a ready account to continue..."
+                            : "Message to continue on " + (singleChatView.activeHandoffTarget ? singleChatView.activeHandoffTarget.modelLabel : "ready account") + "...")
+                        : (singleChatView.isRunning
+                            ? "Steer (Enter) or Queue (Shift+Enter)..."
+                            : (singleChatView.isHistoric ? "Reply to restore & continue..." : "Prompt..."))))
               color: Commons.Color.muted
               visible: !chatPromptInput.text && !chatPromptInput.activeFocus
               font.family: root.uiFont

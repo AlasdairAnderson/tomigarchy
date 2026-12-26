@@ -170,6 +170,7 @@ export {
   type SubjectExecution,
   type SubjectFreshness,
   type SubjectKey,
+  type SubjectSnoozeCancelReason,
   type SubjectSnoozeMode,
   type SubjectSnoozeStatus,
   type SubjectSnoozeSummary,
