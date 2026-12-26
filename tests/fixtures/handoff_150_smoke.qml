@@ -460,8 +460,10 @@ ShellRoot {
     } else {
       var reloadCount = 0
       var results = []
+      var dispatchedArgs = []
       var realStore = storeComp.createObject(harness, {
         cliJsonOverride: function(tag, args, cb) {
+          dispatchedArgs.push(args)
           var shouldFail = args.indexOf("fail-prompt") >= 0
           if (shouldFail) {
             cb(0, { ok: false, error: "Selected handoff account is disabled." })
@@ -480,6 +482,9 @@ ShellRoot {
       }, function(ok) {
         results.push({ kind: "ok", ok: ok })
       })
+      if (dispatchedArgs.length < 1 || dispatchedArgs[0][0] !== "handoff" || dispatchedArgs[0].indexOf("--thinking=high") === -1) {
+        fail("CompanionClientStore.handoffSubject must pass --thinking=high; got " + JSON.stringify(dispatchedArgs))
+      }
       realStore.setDraft(chatId, "fail-prompt")
       realStore.handoffSubject(chatId, "fail-prompt", {
         instanceId: "claude:personal",

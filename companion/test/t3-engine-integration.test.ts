@@ -37,7 +37,10 @@ const activeDisposers: Array<() => Promise<void>> = [];
 const REPO_ROOT = NodePath.resolve(NodePath.dirname(fileURLToPath(import.meta.url)), "../..");
 const FAKE_CODEX_BIN = NodePath.join(REPO_ROOT, "scripts/sandbox/fake-codex");
 
-async function seedIsolatedFakeCodexSettings(settingsPath: string): Promise<void> {
+async function seedIsolatedProviderSettings(
+  settingsPath: string,
+  codexBinaryPath = FAKE_CODEX_BIN,
+): Promise<void> {
   await NodeFS.mkdir(NodePath.dirname(settingsPath), { recursive: true });
   await NodeFS.writeFile(
     settingsPath,
@@ -47,7 +50,7 @@ async function seedIsolatedFakeCodexSettings(settingsPath: string): Promise<void
           driver: "codex",
           displayName: "Codex",
           enabled: true,
-          config: { binaryPath: FAKE_CODEX_BIN },
+          config: { binaryPath: codexBinaryPath },
         },
         claudeAgent: {
           driver: "claudeAgent",
@@ -123,7 +126,7 @@ describe("Live headless T3 engine and external-local companion integration", () 
     const workspaceDir = NodePath.join(root, "workspace");
     await NodeFS.mkdir(homeDir, { recursive: true });
     await NodeFS.mkdir(workspaceDir, { recursive: true });
-    await seedIsolatedFakeCodexSettings(NodePath.join(homeDir, ".config", "tomigarchy", "settings.json"));
+    await seedIsolatedProviderSettings(NodePath.join(homeDir, ".config", "tomigarchy", "settings.json"));
 
     const runtime = await startCompanionRuntime({
       engine: {
@@ -323,7 +326,7 @@ describe("Live headless T3 engine and external-local companion integration", () 
       ...resolvedExternalConfig,
       desktopBootstrapToken: externalBootstrapToken,
     };
-    await seedIsolatedFakeCodexSettings(serverConfig.settingsPath);
+    await seedIsolatedProviderSettings(serverConfig.settingsPath);
 
     const serverFiber = Effect.runFork(
       runServer.pipe(
@@ -828,25 +831,7 @@ rl.on("line", (line) => {
     const logs: string[] = [];
     const secretApiKey = "sk-ant-live-secret-987654321";
     const engineSettingsPath = NodePath.join(root, "engine", "config", "settings.json");
-    await NodeFS.mkdir(NodePath.dirname(engineSettingsPath), { recursive: true });
-    await NodeFS.writeFile(
-      engineSettingsPath,
-      JSON.stringify({
-        providerInstances: {
-          codex: {
-            driver: "codex",
-            displayName: "Codex",
-            enabled: true,
-            config: { binaryPath: "/bin/false" },
-          },
-          claudeAgent: {
-            driver: "claudeAgent",
-            enabled: false,
-            config: { binaryPath: "/bin/false" },
-          },
-        },
-      }),
-    );
+    await seedIsolatedProviderSettings(engineSettingsPath, "/bin/false");
 
     const bootRuntime = async () => {
       const rt = await startCompanionRuntime({
