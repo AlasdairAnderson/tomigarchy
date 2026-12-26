@@ -9,6 +9,7 @@ Item {
   property var handoffState: null
   property var selectedTarget: null
   property var snoozeState: null
+  property string draftText: ""
   property bool targetInvalidated: false
   property bool pickerOpen: false
   property bool snoozeMenuOpen: false
@@ -18,16 +19,39 @@ Item {
   signal openSettingsRequested()
   signal targetSelected(var target)
   signal remindMeRequested()
-  signal undoSnoozeRequested()
+  signal autoSendRequested()
+  signal cancelSnoozeRequested()
 
   readonly property bool isActive: Boolean(root.handoffState && root.handoffState.active === true)
   readonly property bool isBlocked: Boolean(root.handoffState && root.handoffState.blocked === true)
   readonly property string reasonKind: root.handoffState && root.handoffState.reason ? String(root.handoffState.reason) : ""
   readonly property string reasonText: root.handoffState && root.handoffState.reasonText ? String(root.handoffState.reasonText) : ""
   readonly property string rateLimitResetAt: root.handoffState && root.handoffState.rateLimitResetAt ? String(root.handoffState.rateLimitResetAt) : ""
+  readonly property bool hasNonEmptyDraft: String(root.draftText || "").trim().length > 0
   readonly property bool isSnoozedRemind: ProviderHelpers.isActiveRemindSnooze(root.snoozeState, root.handoffState)
-  readonly property bool showSnoozeControl: root.isActive && root.reasonKind === "rate_limited" && !root.isSnoozedRemind
-  readonly property bool barVisible: root.isActive || root.isSnoozedRemind
+  readonly property bool isSnoozedAutoSend: ProviderHelpers.isActiveAutoSendSnooze(root.snoozeState, root.handoffState)
+  readonly property bool isSnoozeSending: Boolean(root.isSnoozedAutoSend && root.snoozeState && root.snoozeState.status === "sending")
+  readonly property bool isSnoozed: root.isSnoozedRemind || root.isSnoozedAutoSend
+  readonly property bool isSnoozeUncertain: Boolean(
+    !root.isSnoozed &&
+    root.snoozeState &&
+    root.snoozeState.mode === "auto_send" &&
+    root.snoozeState.status === "uncertain" &&
+    root.snoozeState.hasDraft === true
+  )
+  readonly property bool isSnoozeAutoCancelled: Boolean(
+    !root.isSnoozed &&
+    root.snoozeState &&
+    root.snoozeState.mode === "auto_send" &&
+    root.snoozeState.status === "cancelled" &&
+    (root.snoozeState.cancelReason === "provider_disabled" || root.snoozeState.cancelReason === "thread_changed") &&
+    root.snoozeState.hasDraft === true
+  )
+  readonly property string autoCancelNoticeText: root.snoozeState && root.snoozeState.cancelReason === "provider_disabled"
+    ? "Auto-send was cancelled because this account was disabled. Your draft is preserved below for review."
+    : "Auto-send was cancelled because this session changed. Your draft is preserved below for review."
+  readonly property bool showSnoozeControl: root.isActive && root.reasonKind === "rate_limited" && !root.isSnoozed
+  readonly property bool barVisible: root.isActive || root.isSnoozed || root.isSnoozeUncertain || root.isSnoozeAutoCancelled
   readonly property var eligibleProviders: root.handoffState && ProviderHelpers.isList(root.handoffState.eligibleProviders)
     ? root.handoffState.eligibleProviders
     : []
@@ -41,7 +65,13 @@ Item {
     : ""
   readonly property string fullReasonLine: root.reasonText !== ""
     ? (root.countdownText !== "" ? (root.reasonText + " · " + root.countdownText) : root.reasonText)
-    : (root.isSnoozedRemind ? "Waiting to confirm account recovery" : "")
+    : (root.isSnoozeSending
+        ? "Sending queued message..."
+        : (root.isSnoozed
+            ? "Waiting to confirm account recovery"
+            : (root.isSnoozeUncertain
+                ? "Auto-send could not be confirmed"
+                : (root.isSnoozeAutoCancelled ? "Auto-send cancelled — draft preserved" : ""))))
 
   readonly property string sourceProviderId: root.handoffState && root.handoffState.sourceProviderId
     ? String(root.handoffState.sourceProviderId)
@@ -55,7 +85,7 @@ Item {
   readonly property string destModelLabel: root.effectiveTarget && root.effectiveTarget.modelLabel
     ? String(root.effectiveTarget.modelLabel)
     : ""
-  readonly property bool canOpenPicker: root.isActive && !root.isBlocked && !root.isSnoozedRemind && root.eligibleProviders.length > 0
+  readonly property bool canOpenPicker: root.isActive && !root.isBlocked && !root.isSnoozed && root.eligibleProviders.length > 0
 
   visible: root.barVisible
   width: parent ? parent.width : 0
@@ -71,8 +101,8 @@ Item {
   onIsBlockedChanged: {
     if (root.isBlocked) root.pickerOpen = false
   }
-  onIsSnoozedRemindChanged: {
-    if (root.isSnoozedRemind) {
+  onIsSnoozedChanged: {
+    if (root.isSnoozed) {
       root.pickerOpen = false
       root.snoozeMenuOpen = false
     }
@@ -186,6 +216,67 @@ Item {
           }
         }
       }
+
+      Rectangle {
+        id: snoozeMenuDivider
+        objectName: "snoozeMenuDivider"
+        width: parent.width - Commons.Style.space(8)
+        height: 1
+        anchors.horizontalCenter: parent.horizontalCenter
+        color: Commons.Util.alpha(Commons.Color.foreground, 0.14)
+      }
+
+      Rectangle {
+        id: snoozeAutoSendBtn
+        objectName: "snoozeAutoSendBtn"
+        width: parent.width
+        height: Commons.Style.space(26)
+        radius: Commons.Style.space(4)
+        opacity: root.hasNonEmptyDraft ? 1.0 : 0.45
+        color: (snoozeAutoSendMouse.enabled && snoozeAutoSendMouse.containsMouse)
+          ? Commons.Util.alpha(Commons.Color.accent, 0.16)
+          : "transparent"
+
+        Row {
+          anchors.left: parent.left
+          anchors.leftMargin: Commons.Style.space(8)
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: Commons.Style.space(6)
+
+          Text {
+            id: snoozeAutoSendPlaneIcon
+            objectName: "snoozeAutoSendPlaneIcon"
+            text: "\uf1d8"
+            color: root.hasNonEmptyDraft ? Commons.Color.accent : Commons.Color.muted
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.caption
+            anchors.verticalCenter: parent.verticalCenter
+          }
+
+          Text {
+            objectName: "snoozeAutoSendLabel"
+            text: "Auto-send"
+            color: root.hasNonEmptyDraft ? Commons.Color.foreground : Commons.Color.muted
+            font.family: root.uiFont
+            font.pixelSize: Commons.Style.font.caption
+            font.bold: true
+            anchors.verticalCenter: parent.verticalCenter
+          }
+        }
+
+        MouseArea {
+          id: snoozeAutoSendMouse
+          objectName: "snoozeAutoSendMouse"
+          anchors.fill: parent
+          hoverEnabled: true
+          enabled: !root.snoozePending && root.hasNonEmptyDraft
+          cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+          onClicked: {
+            root.snoozeMenuOpen = false
+            root.autoSendRequested()
+          }
+        }
+      }
     }
   }
 
@@ -281,7 +372,7 @@ Item {
     Item {
       id: handoffRow
       objectName: "handoffRouteRow"
-      visible: !root.isSnoozedRemind && !root.isBlocked && root.effectiveTarget !== null
+      visible: !root.isSnoozed && !root.isBlocked && root.effectiveTarget !== null
       width: parent.width
       height: visible ? Commons.Style.space(22) : 0
 
@@ -459,7 +550,7 @@ Item {
     Rectangle {
       id: blockedRow
       objectName: "handoffBlockedRow"
-      visible: !root.isSnoozedRemind && root.isBlocked
+      visible: !root.isSnoozed && root.isBlocked
       width: parent.width
       height: visible ? (Math.max(blockedReasonText.implicitHeight, openSettingsBtn.height) + Commons.Style.space(8)) : 0
       radius: Commons.Style.space(4)
@@ -556,7 +647,158 @@ Item {
         horizontalPadding: Commons.Style.space(8)
         buttonRadius: Commons.Style.space(4)
         uiFont: root.uiFont
-        onClicked: root.undoSnoozeRequested()
+        onClicked: root.cancelSnoozeRequested()
+      }
+    }
+
+    // Row 2D: Active Auto-send state showing queued draft text and Cancel send control
+    Rectangle {
+      id: autoSendSnoozedRow
+      objectName: "handoffAutoSendRow"
+      visible: root.isSnoozedAutoSend
+      width: parent.width
+      height: visible ? (autoSendCol.implicitHeight + Commons.Style.space(10)) : 0
+      radius: Commons.Style.space(4)
+      color: Commons.Util.alpha(Commons.Color.accent, 0.10)
+      border.width: 1
+      border.color: Commons.Util.alpha(Commons.Color.accent, 0.30)
+
+      Column {
+        id: autoSendCol
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.leftMargin: Commons.Style.space(8)
+        anchors.rightMargin: Commons.Style.space(6)
+        spacing: Commons.Style.space(4)
+
+        Item {
+          width: parent.width
+          height: Math.max(autoSendHeaderRow.implicitHeight, cancelSendBtn.visible ? cancelSendBtn.height : 0)
+
+          Row {
+            id: autoSendHeaderRow
+            anchors.left: parent.left
+            anchors.right: cancelSendBtn.visible ? cancelSendBtn.left : parent.right
+            anchors.rightMargin: Commons.Style.space(8)
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Commons.Style.space(6)
+
+            Text {
+              id: snoozedPlaneGlyph
+              objectName: "snoozedPlaneGlyph"
+              text: "\uf1d8"
+              color: Commons.Color.accent
+              font.family: root.uiFont
+              font.pixelSize: Commons.Style.font.caption
+              anchors.verticalCenter: parent.verticalCenter
+            }
+
+            Text {
+              id: autoSendStatusText
+              objectName: "handoffAutoSendStatusText"
+              text: root.isSnoozeSending
+                ? "Auto-sending queued message..."
+                : "Auto-send queued — will send once when available"
+              color: Commons.Color.foreground
+              font.family: root.uiFont
+              font.pixelSize: Commons.Style.font.caption
+              font.bold: true
+              elide: Text.ElideRight
+              width: Math.max(0, parent.width - snoozedPlaneGlyph.implicitWidth - parent.spacing)
+              anchors.verticalCenter: parent.verticalCenter
+            }
+          }
+
+          CompanionButton {
+            id: cancelSendBtn
+            objectName: "snoozeCancelSendBtn"
+            mouseAreaObjectName: "snoozeCancelSendMouse"
+            visible: !root.isSnoozeSending
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            text: "Cancel send"
+            busy: root.cancelSnoozePending
+            busyText: "Cancelling..."
+            variant: "subtle"
+            compact: true
+            buttonHeight: Commons.Style.space(22)
+            horizontalPadding: Commons.Style.space(8)
+            buttonRadius: Commons.Style.space(4)
+            uiFont: root.uiFont
+            onClicked: root.cancelSnoozeRequested()
+          }
+        }
+
+        Text {
+          id: queuedDraftPreview
+          objectName: "handoffSnoozedDraftText"
+          visible: root.draftText !== ""
+          width: parent.width
+          text: root.draftText
+          color: Commons.Color.muted
+          font.family: root.uiFont
+          font.pixelSize: Commons.Style.font.caption
+          wrapMode: Text.Wrap
+          maximumLineCount: 3
+          elide: Text.ElideRight
+        }
+      }
+    }
+
+    // Row 2E: Uncertain auto-send delivery notice (draft preserved for review; never retried)
+    Rectangle {
+      id: autoSendUncertainRow
+      objectName: "handoffAutoSendUncertainRow"
+      visible: root.isSnoozeUncertain
+      width: parent.width
+      height: visible ? (autoSendUncertainText.implicitHeight + Commons.Style.space(8)) : 0
+      radius: Commons.Style.space(4)
+      color: Commons.Util.alpha(Commons.Color.urgent, 0.10)
+      border.width: 1
+      border.color: Commons.Util.alpha(Commons.Color.urgent, 0.35)
+
+      Text {
+        id: autoSendUncertainText
+        objectName: "handoffAutoSendUncertainText"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.leftMargin: Commons.Style.space(8)
+        anchors.rightMargin: Commons.Style.space(8)
+        text: "Auto-send could not be confirmed and was not retried. Your draft is preserved below."
+        color: Commons.Color.urgent
+        font.family: root.uiFont
+        font.pixelSize: Commons.Style.font.caption
+        wrapMode: Text.WordWrap
+      }
+    }
+
+    // Row 2F: Auto-cancelled notice when account disabled or session changed (draft preserved for review)
+    Rectangle {
+      id: autoSendAutoCancelledRow
+      objectName: "handoffAutoSendCancelledRow"
+      visible: root.isSnoozeAutoCancelled
+      width: parent.width
+      height: visible ? (autoSendAutoCancelledText.implicitHeight + Commons.Style.space(8)) : 0
+      radius: Commons.Style.space(4)
+      color: Commons.Util.alpha(Commons.Color.foreground, 0.06)
+      border.width: 1
+      border.color: Commons.Util.alpha(Commons.Color.foreground, 0.18)
+
+      Text {
+        id: autoSendAutoCancelledText
+        objectName: "handoffAutoSendCancelledText"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.leftMargin: Commons.Style.space(8)
+        anchors.rightMargin: Commons.Style.space(8)
+        text: root.autoCancelNoticeText
+        color: Commons.Color.muted
+        font.family: root.uiFont
+        font.pixelSize: Commons.Style.font.caption
+        wrapMode: Text.WordWrap
       }
     }
   }

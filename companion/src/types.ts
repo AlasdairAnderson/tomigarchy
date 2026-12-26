@@ -76,8 +76,18 @@ export interface ThreadWorkspace {
   readonly scratchFolderState?: ScratchFolderState;
 }
 
-export type SubjectSnoozeMode = "remind";
-export type SubjectSnoozeStatus = "active" | "notified" | "cancelled";
+export type SubjectSnoozeMode = "remind" | "auto_send";
+export type SubjectSnoozeStatus =
+  | "active"
+  | "notified"
+  | "sending"
+  | "sent"
+  | "uncertain"
+  | "cancelled";
+export type SubjectSnoozeCancelReason =
+  | "user"
+  | "provider_disabled"
+  | "thread_changed";
 export type ProviderStatusSource = "confirmed" | "clock";
 
 export interface SubjectSnoozeSummary {
@@ -89,7 +99,11 @@ export interface SubjectSnoozeSummary {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly notifiedAt?: string;
+  readonly sentAt?: string;
+  readonly uncertainAt?: string;
   readonly cancelledAt?: string;
+  readonly cancelReason?: SubjectSnoozeCancelReason;
+  readonly failureReason?: string;
   readonly reminderDelivered?: boolean;
   readonly hasDraft: boolean;
 }

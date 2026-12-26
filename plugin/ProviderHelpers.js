@@ -780,3 +780,11 @@ function isActiveRemindSnooze(snoozeState, handoffState) {
   if (handoffState && handoffState.reason === "disabled") return false;
   return true;
 }
+
+function isActiveAutoSendSnooze(snoozeState, handoffState) {
+  if (!snoozeState || typeof snoozeState !== "object") return false;
+  if (snoozeState.mode !== "auto_send") return false;
+  if (snoozeState.status !== "active" && snoozeState.status !== "sending") return false;
+  if (handoffState && handoffState.reason === "disabled") return false;
+  return true;
+}

@@ -958,7 +958,7 @@ export async function runCli(args: string[]): Promise<void> {
     case "snooze": {
       const subjectId = requireCliSubjectId(
         args[1],
-        "Usage: tomigarchy [companion] snooze <subjectId> [--mode=remind] [--draft=TEXT]",
+        "Usage: tomigarchy [companion] snooze <subjectId> [--mode=remind|auto_send] [--draft=TEXT]",
       );
       let mode = "remind";
       let draft: string | undefined;

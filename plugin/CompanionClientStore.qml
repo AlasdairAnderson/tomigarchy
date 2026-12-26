@@ -49,6 +49,7 @@ QtObject {
   // Strictly in-memory chat drafts, paginated history, inspection details, and New chat / historical state
   property var draftsBySubjectId: ({})
   property var _loadedSnoozeDraftBySubjectId: ({})
+  property var _clearedSentSnoozeBySubjectId: ({})
   property var historyBySubjectId: ({})
   property var pendingHistoryRefreshBySubject: ({})
   property var detailsByKey: ({})
@@ -107,6 +108,7 @@ QtObject {
         : ""
     }
     store.reconcileConfirmedActionsFromSnapshot()
+    store.reconcileSentAutoSendFromSnapshot()
     store.autoAcknowledgeIfViewingSelectedChat()
   }
 
@@ -308,6 +310,12 @@ QtObject {
     if (ak === "resume") {
       return !Array.isArray(subj.capabilities) || subj.capabilities.indexOf("resume") === -1
     }
+    if (ak === "snooze") {
+      return Boolean(subj.snooze && (subj.snooze.status === "active" || subj.snooze.status === "sending"))
+    }
+    if (ak === "cancel-snooze") {
+      return !subj.snooze || (subj.snooze.status !== "active" && subj.snooze.status !== "sending")
+    }
     if (ak.indexOf("approve:") === 0 || ak.indexOf("answer:") === 0 || ak.indexOf("dismiss-remediation:") === 0) {
       var reqId = ak.slice(ak.indexOf(":") + 1)
       var liveList = Helpers.filterLiveAttention(subj.attention || [])
@@ -333,6 +341,32 @@ QtObject {
     }
     for (var j = 0; j < toClear.length; j++) {
       store._removePendingAction(toClear[j])
+    }
+  }
+
+  function reconcileSentAutoSendFromSnapshot() {
+    if (!store.snapshot || !Array.isArray(store.snapshot.subjects)) return
+    var nextCleared = null
+    for (var i = 0; i < store.snapshot.subjects.length; i++) {
+      var subj = store.snapshot.subjects[i]
+      if (!subj || !subj.id || !subj.snooze) continue
+      if (subj.snooze.mode === "auto_send" && subj.snooze.status === "sent" && subj.snooze.id) {
+        var sid = String(subj.id)
+        var snoozeId = String(subj.snooze.id)
+        if (!store._clearedSentSnoozeBySubjectId || store._clearedSentSnoozeBySubjectId[sid] !== snoozeId) {
+          if (!nextCleared) {
+            nextCleared = Helpers.cloneObj(store._clearedSentSnoozeBySubjectId)
+          }
+          nextCleared[sid] = snoozeId
+          store.clearDraft(sid)
+          if (store.selectedChatId === sid) {
+            store.fetchChatHistory(sid, "", false)
+          }
+        }
+      }
+    }
+    if (nextCleared) {
+      store._clearedSentSnoozeBySubjectId = nextCleared
     }
   }
 
@@ -1075,13 +1109,17 @@ QtObject {
       if (typeof onResult === "function") onResult(false, "Session unavailable.")
       return
     }
+    var subj = (store.snapshot && Array.isArray(store.snapshot.subjects))
+      ? Helpers.findSubjectById(store.snapshot.subjects, subjectId)
+      : null
+    var isAutoSend = Boolean(subj && subj.snooze && subj.snooze.mode === "auto_send")
     store.dispatchAction({
       subjectId: subjectId,
       actionKey: "cancel-snooze",
       tag: "cancel-snooze",
       args: ["cancel-snooze", String(subjectId)],
-      label: "Undoing...",
-      fallbackError: "Could not undo reminder",
+      label: isAutoSend ? "Cancelling..." : "Undoing...",
+      fallbackError: isAutoSend ? "Could not cancel Auto-send" : "Could not undo reminder",
       successToast: "",
       suppressErrorToast: true,
       holdUntilSnapshot: true,
