@@ -195,7 +195,7 @@ ShellRoot {
       }
     }
     var tray = harness.trayComp.createObject(scene, {
-      controller: w,
+      shell: w, store: w.store, notifications: w.notifications, avatars: w.avatars,
       width: 420,
       height: 640
     });
@@ -208,8 +208,8 @@ ShellRoot {
     harness.w1 = pair.w;
     harness.tray1 = pair.tray;
     // Set global model preferences first
-    harness.w1.toggleFavouriteModel("codex:main", "gpt-5.4");
-    harness.w1.setDefaultThinkingForModel("codex:main", "gpt-5.4", "low");
+    harness.w1.store.toggleFavouriteModel("codex:main", "gpt-5.4");
+    harness.w1.store.setDefaultThinkingForModel("codex:main", "gpt-5.4", "low");
     harness.w1.openSettingsTab();
     stepTimer.interval = 220;
     stepTimer.start();
@@ -287,7 +287,7 @@ ShellRoot {
 
     if (harness.step === 2) {
       // Open New Session and compare Workspace A, Workspace B, and No project
-      harness.w1.openNewSession();
+      harness.w1.store.openNewSession();
       harness.nextStep(260);
       return;
     }
@@ -317,8 +317,8 @@ ShellRoot {
       harness.assertEq(view.selectedThinking, "low", "Workspace B reflects global thinking (low)");
 
       // Change global preferences -> Workspace B follows immediately, Workspace A unaffected
-      harness.w1.toggleFavouriteModel("claude:work", "claude-sonnet-4-6");
-      harness.w1.setDefaultThinkingForModel("codex:main", "gpt-5.4", "medium");
+      harness.w1.store.toggleFavouriteModel("claude:work", "claude-sonnet-4-6");
+      harness.w1.store.setDefaultThinkingForModel("codex:main", "gpt-5.4", "medium");
       harness.assertEq(view.effectiveFavouriteModels.length, 2, "AC2: Workspace B follows global favourite change");
       harness.assertEq(view.selectedThinking, "medium", "AC2: Workspace B follows global thinking change");
 
@@ -335,7 +335,7 @@ ShellRoot {
       harness.assertEq(view.selectedThinking, "low", "Explicit draft thinking set to low");
       harness.assertEq(view._explicitModelSelection, true, "Explicit draft selection flagged");
       // Global default thinking for gpt-5.4 must NOT have been overwritten by workspace-overridden selection
-      harness.assertEq(harness.w1.getDefaultThinkingForModel("codex:main", "gpt-5.4"), "medium", "Workspace thinking selection did not mutate global default");
+      harness.assertEq(harness.w1.store.getDefaultThinkingForModel("codex:main", "gpt-5.4"), "medium", "Workspace thinking selection did not mutate global default");
 
       // Switching workspace or changing global thinking does NOT silently replace explicit draft selection
       view.selectWorkspace(harness.wsBPath, "ws-beta-159", harness.wsBId);
@@ -383,8 +383,8 @@ ShellRoot {
       harness.assertTrue(
         wsSettings && wsSettings.editing,
         "Workspace A reopened for rename+move (vis=" + (wsSettings ? wsSettings.visible : "null") +
-        ", tab=" + harness.w1.activeTab +
-        ", pending=" + harness.w1.pendingWorkspaceEditId + ")"
+        ", tab=" + harness.w1.store.activeTab +
+        ", pending=" + harness.w1.store.pendingWorkspaceEditId + ")"
       );
       // Simulate folder preview + display name change
       wsSettings.draft = Object.assign({}, wsSettings.draft, { path: harness.wsAMovedPath, available: true });
@@ -408,7 +408,7 @@ ShellRoot {
       if (!pair2) { Qt.quit(); return; }
       harness.w2 = pair2.w;
       harness.tray2 = pair2.tray;
-      harness.w2.openNewSession();
+      harness.w2.store.openNewSession();
       harness.nextStep(300);
       return;
     }
@@ -450,8 +450,8 @@ ShellRoot {
     }
 
     if (harness.step === 9) {
-      harness.w2.notifyWorkspacesChanged();
-      harness.w2.openNewSession();
+      harness.w2.store.notifyWorkspacesChanged();
+      harness.w2.store.openNewSession();
       harness.nextStep(240);
       return;
     }
@@ -465,13 +465,13 @@ ShellRoot {
       harness.assertEq(view2.selectedThinking, "medium", "AC2: Reverted workspace follows current global thinking (medium)");
 
       // Future global thinking change is followed!
-      harness.w2.setDefaultThinkingForModel("codex:main", "gpt-5.4", "low");
+      harness.w2.store.setDefaultThinkingForModel("codex:main", "gpt-5.4", "low");
       harness.assertEq(view2.selectedThinking, "low", "AC2: Reverted workspace follows future global thinking change (low)");
 
       // SPEC-1 regression: fresh New Session with stale lastLaunch.thinking="high" after reverting to Use global
       // must follow global default thinking ("low") and subsequent global changes ("high" -> "medium").
-      harness.w2.discardNewSessionDraft();
-      harness.w2.newSessionOpen = false;
+      harness.w2.store.discardNewSessionDraft();
+      harness.w2.store.newSessionOpen = false;
       harness.mockLastLaunch = {
         cwd: harness.wsAMovedPath,
         workspaceId: harness.wsAId,
@@ -481,7 +481,7 @@ ShellRoot {
         model: "gpt-5.4",
         thinking: "high"
       };
-      harness.w2.openNewSession();
+      harness.w2.store.openNewSession();
       harness.nextStep(220);
       return;
     }
@@ -490,7 +490,7 @@ ShellRoot {
       var view2b = harness.findByObjectName(harness.tray2, "newSessionView");
       harness.assertEq(view2b.workspaceThinkingOverride, "", "SPEC-1: Fresh session on reverted workspace uses global");
       harness.assertEq(view2b.selectedThinking, "low", "SPEC-1: Global default (low) wins over stale lastLaunch.thinking (high)");
-      harness.w2.setDefaultThinkingForModel("codex:main", "gpt-5.4", "medium");
+      harness.w2.store.setDefaultThinkingForModel("codex:main", "gpt-5.4", "medium");
       harness.assertEq(view2b.selectedThinking, "medium", "SPEC-1: Fresh session follows future global change (medium) despite stale lastLaunch");
 
       // Done!

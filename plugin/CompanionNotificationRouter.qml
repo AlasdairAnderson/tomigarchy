@@ -2,7 +2,8 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons as Commons
-import "AvatarLoader.js" as Helpers
+import "AvatarLoader.js" as AvatarLoader
+import "SessionState.js" as SessionState
 import "NotificationRouter.js" as Router
 
 // Deep notification, Speech Bubble, DND, audio chime/pack-sound, and global hotkey router module.
@@ -118,7 +119,7 @@ QtObject {
         router.focusedBubbleKey = ""
         router.focusedChoiceIndex = -1
       } else {
-        var choices = Helpers.toList(focusedMatch.choices)
+        var choices = SessionState.toList(focusedMatch.choices)
         if (choices.length === 0) {
           router.focusedBubbleKey = ""
           router.focusedChoiceIndex = -1
@@ -149,7 +150,7 @@ QtObject {
   }
 
   function playAvatarStateSound(stateKey, exactOnly) {
-    var decision = Helpers.shouldPlayPackSound(
+    var decision = AvatarLoader.shouldPlayPackSound(
       router.soundsEnabled,
       router.activeAvatarManifest,
       stateKey,
@@ -300,7 +301,7 @@ QtObject {
     }
     var b = router.findSpeechBubble(bubbleKey)
     if (!b || !Router.hasDiscreteBubbleChoices(b)) return false
-    var choices = Helpers.toList(b.choices)
+    var choices = SessionState.toList(b.choices)
     if (choices.length === 0) return false
     var idx = typeof choiceIndex === "number" ? Math.floor(choiceIndex) : 0
     if (idx < 0) idx = 0
@@ -315,7 +316,7 @@ QtObject {
     if (!targetKey) return -1
     var b = router.findSpeechBubble(targetKey)
     if (!b || !Router.hasDiscreteBubbleChoices(b)) return -1
-    var choices = Helpers.toList(b.choices)
+    var choices = SessionState.toList(b.choices)
     if (choices.length === 0) return -1
     var cur = (router.focusedBubbleKey === b.key && router.focusedChoiceIndex >= 0) ? router.focusedChoiceIndex : 0
     var nextIdx = (cur + delta + choices.length) % choices.length
@@ -383,7 +384,7 @@ QtObject {
 
   function dismissSpeechBubble(bubbleKey) {
     if (!bubbleKey) return
-    var nextDismissed = Helpers.cloneObj(router._dismissedBubbleKeys)
+    var nextDismissed = SessionState.cloneObj(router._dismissedBubbleKeys)
     nextDismissed[String(bubbleKey)] = true
     router._dismissedBubbleKeys = nextDismissed
     var kept = []

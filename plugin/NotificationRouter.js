@@ -1,13 +1,13 @@
 // Pure JS helpers for Speech Bubble lifecycle, urgency routing, DND chimes, and global hotkey resolution.
 .pragma library
-.import "AvatarLoader.js" as Helpers
+.import "SessionState.js" as SessionState
 .import "ProviderHelpers.js" as ProviderHelpers
 
 function notificationSubjects(snapshot) {
   if (!snapshot || !Array.isArray(snapshot.subjects)) return [];
   var providers = snapshot.engine && snapshot.engine.providers;
   return snapshot.subjects.filter(function(subject) {
-    return subject && !Helpers.isHistoricSession(subject) && !ProviderHelpers.isSubjectProviderDisabled(providers, subject);
+    return subject && !SessionState.isHistoricSession(subject) && !ProviderHelpers.isSubjectProviderDisabled(providers, subject);
   });
 }
 
@@ -17,7 +17,7 @@ function collectLiveAttentionIds(snapshot) {
   for (var i = 0; i < subjects.length; i++) {
     var subj = subjects[i];
     if (!Array.isArray(subj.attention)) continue;
-    var live = Helpers.filterLiveAttention(subj.attention);
+    var live = SessionState.filterLiveAttention(subj.attention);
     for (var j = 0; j < live.length; j++) {
       if (live[j].requestId) {
         ids.push(String(live[j].requestId));
@@ -57,7 +57,7 @@ function buildBubbleChoices(attention) {
     ];
   }
   if (attention.kind === "answer") {
-    var rawChoices = Helpers.toList(attention.choices);
+    var rawChoices = SessionState.toList(attention.choices);
     var validChoices = [];
     for (var i = 0; i < rawChoices.length; i++) {
       var c = rawChoices[i];
@@ -66,7 +66,7 @@ function buildBubbleChoices(attention) {
       if (cid === "") continue;
       validChoices.push({
         id: cid,
-        label: Helpers.normalizeOneLineSummary(c.label, cid),
+        label: SessionState.normalizeOneLineSummary(c.label, cid),
         action: "answer",
         style: typeof c.style === "string" ? c.style : "neutral"
       });
@@ -80,10 +80,10 @@ function buildBubbleChoices(attention) {
     ];
   }
   if (attention.kind === "remediation") {
-    var remChoices = Helpers.toList(attention.choices);
+    var remChoices = SessionState.toList(attention.choices);
     var bubbleChoices = [];
     for (var r = 0; r < remChoices.length && bubbleChoices.length < 3; r++) {
-      var parsed = Helpers.parseRemediationChoice(remChoices[r], "");
+      var parsed = SessionState.parseRemediationChoice(remChoices[r], "");
       if (parsed) bubbleChoices.push(parsed);
     }
     bubbleChoices.push({ id: "open_chat", label: "Open session", action: "open_chat", style: "neutral" });
@@ -96,7 +96,7 @@ function buildBubbleChoices(attention) {
 
 function countDiscreteBubbleChoices(bubble) {
   if (!bubble || typeof bubble !== "object" || bubble.tier !== "attention") return 0;
-  var choices = Helpers.toList(bubble.choices);
+  var choices = SessionState.toList(bubble.choices);
   var count = 0;
   for (var i = 0; i < choices.length; i++) {
     var c = choices[i];
@@ -145,7 +145,7 @@ function collectSnapshotUnresolvedEntries(snapshot) {
     var obsMs = parseTimestampMs(subj.observedAt);
 
     if (Array.isArray(subj.attention)) {
-      var liveAttn = Helpers.filterLiveAttention(subj.attention);
+      var liveAttn = SessionState.filterLiveAttention(subj.attention);
       for (var j = 0; j < liveAttn.length; j++) {
         var attn = liveAttn[j];
         if (!attn || !attn.requestId) continue;
@@ -195,7 +195,7 @@ function updateUnresolvedArrivalSeq(prevSeqByKey, currentBatchSeq, snapshot, spe
       currentKeys.push(entries[i].key);
     }
   }
-  var bubblesList = Helpers.toList(speechBubbles);
+  var bubblesList = SessionState.toList(speechBubbles);
   for (var b = 0; b < bubblesList.length; b++) {
     var bub = bubblesList[b];
     if (bub && bub.key && !seen[bub.key]) {
@@ -240,7 +240,7 @@ function collectUnresolvedItems(snapshot, arrivalSeqByKey, speechBubbles) {
     });
   }
 
-  var bubblesList = Helpers.toList(speechBubbles);
+  var bubblesList = SessionState.toList(speechBubbles);
   for (var k = 0; k < bubblesList.length; k++) {
     var extra = bubblesList[k];
     if (!extra || !extra.key || !extra.subjectId || seenKeys[extra.key]) continue;
@@ -273,9 +273,9 @@ function resolveGlobalHotkeyAction(ctx) {
   var c = ctx && typeof ctx === "object" ? ctx : {};
   var detachedOnFocused = c.detachedOnFocusedMonitor === true;
   var overlayOpen = c.overlayOpen === true;
-  var visibleBubbles = Helpers.toList(c.visibleBubbles);
+  var visibleBubbles = SessionState.toList(c.visibleBubbles);
   var focusedBubble = c.focusedBubble && typeof c.focusedBubble === "object" ? c.focusedBubble : null;
-  var unresolvedItems = Helpers.toList(c.unresolvedItems);
+  var unresolvedItems = SessionState.toList(c.unresolvedItems);
   var inNewChatMenu = c.inNewChatMenu === true;
 
   // Rule 1: If Detached Tomigarchy is displaying an unresolved Speech Bubble with 2-3 discrete options
@@ -326,15 +326,15 @@ function collectLiveAttentionEvents(snapshot) {
   for (var i = 0; i < subjects.length; i++) {
     var subj = subjects[i];
     if (!subj.id || !Array.isArray(subj.attention)) continue;
-    var live = Helpers.filterLiveAttention(subj.attention);
+    var live = SessionState.filterLiveAttention(subj.attention);
     for (var j = 0; j < live.length; j++) {
       var attn = live[j];
       if (!attn.requestId) continue;
       var opSummary = attn.operation
         ? (String(attn.operation) + (attn.resource ? (" on " + String(attn.resource)) : ""))
         : "";
-      var kindMeta = Helpers.attentionKindMeta(attn.kind);
-      var summary = Helpers.normalizeOneLineSummary(
+      var kindMeta = SessionState.attentionKindMeta(attn.kind);
+      var summary = SessionState.normalizeOneLineSummary(
         attn.prompt || attn.summary || attn.questionHeader || opSummary,
         kindMeta.fallbackSummary
       );
@@ -342,7 +342,7 @@ function collectLiveAttentionEvents(snapshot) {
         key: attentionEventKey(subj.id, attn.requestId),
         tier: "attention",
         subjectId: String(subj.id),
-        title: Helpers.normalizeOneLineSummary(subj.title, "Untitled Session"),
+        title: SessionState.normalizeOneLineSummary(subj.title, "Untitled Session"),
         summary: summary,
         requestId: String(attn.requestId),
         turnId: attn.turnId ? String(attn.turnId) : "",
@@ -365,7 +365,7 @@ function collectUnreadOutcomeEvents(snapshot) {
     if (result !== "failed" && result !== "completed") continue;
     var turnId = subj.unreadOutcome.turnId ? String(subj.unreadOutcome.turnId) : "";
     var fallback = result === "failed" ? "Turn failed" : "Turn completed";
-    var summary = Helpers.normalizeOneLineSummary(
+    var summary = SessionState.normalizeOneLineSummary(
       subj.unreadOutcome.diagnostic || subj.unreadOutcome.summary || "",
       fallback
     );
@@ -373,7 +373,7 @@ function collectUnreadOutcomeEvents(snapshot) {
       key: outcomeEventKey(subj.id, turnId, result),
       tier: result,
       subjectId: String(subj.id),
-      title: Helpers.normalizeOneLineSummary(subj.title, "Untitled Session"),
+      title: SessionState.normalizeOneLineSummary(subj.title, "Untitled Session"),
       summary: summary,
       turnId: turnId,
       result: result,
@@ -411,8 +411,8 @@ function collectNotifiedSnoozeEvents(snapshot) {
       tier: "reminder",
       snoozeId: snoozeId,
       subjectId: String(subj.id),
-      title: Helpers.normalizeOneLineSummary(subj.title, "Untitled Session"),
-      summary: Helpers.normalizeOneLineSummary(summary, "Account is ready again"),
+      title: SessionState.normalizeOneLineSummary(subj.title, "Untitled Session"),
+      summary: SessionState.normalizeOneLineSummary(summary, "Account is ready again"),
       choices: [
         { id: "open_chat", label: "Open session", action: "open_chat", style: "neutral" }
       ]
@@ -430,7 +430,7 @@ function bubbleUrgencyRank(tier) {
 }
 
 function sortSpeechBubbles(bubbles) {
-  var list = Helpers.toList(bubbles).slice();
+  var list = SessionState.toList(bubbles).slice();
   list.sort(function(a, b) {
     var ra = bubbleUrgencyRank(a && a.tier);
     var rb = bubbleUrgencyRank(b && b.tier);
@@ -481,7 +481,7 @@ function formatDesktopNotification(tier, event) {
   var titleText = event && event.title ? String(event.title) : "Session";
   var summaryText = event && event.summary ? String(event.summary) : "";
   if (tier === "attention") {
-    var prefix = Helpers.attentionKindMeta(event && event.attentionKind).notificationPrefix;
+    var prefix = SessionState.attentionKindMeta(event && event.attentionKind).notificationPrefix;
     return {
       urgency: "normal",
       title: prefix + titleText,

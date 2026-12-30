@@ -7,7 +7,7 @@ import "SessionPresentation.js" as SessionPresentation
 Item {
   id: root
 
-  property var controller: null
+  property var store: null
   property var subject: null
   property string scratchWorkspaceDir: ""
   property string uiFont: Commons.Style.font.family
@@ -140,7 +140,7 @@ Item {
 
   function submitPromotion() {
     if (!root.canSubmit || !root.subject) return
-    if (!root.controller || typeof root.controller.promoteSubject !== "function") {
+    if (!root.store || typeof root.store.promoteSubject !== "function") {
       root.errorText = "Promotion is unavailable right now."
       return
     }
@@ -151,7 +151,7 @@ Item {
     var targetDest = root.isInPlace ? "" : root.resolvedDestination
     var expectedWorkspace = root.isInPlace ? root.sourceFolder : root.resolvedDestination
 
-    root.controller.promoteSubject(targetSubject.id, targetName, targetDest, function(ok, errMsg, parsed) {
+    root.store.promoteSubject(targetSubject.id, targetName, targetDest, function(ok, errMsg, parsed) {
       root.submitting = false
       if (ok) {
         var finalDir = (parsed && parsed.result && parsed.result.workspaceDir)

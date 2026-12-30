@@ -192,7 +192,7 @@ ShellRoot {
       harness.tray1 = harness.trayComp.createObject(scene, {
         width: 360,
         height: 560,
-        controller: harness.w1
+        shell: harness.w1, store: harness.w1.store, notifications: harness.w1.notifications, avatars: harness.w1.avatars
       });
 
       // AC1: Open New Session from + New Session button at 360px
@@ -258,7 +258,7 @@ ShellRoot {
         thinking: "high"
       };
       harness.mockLastLaunch = origLast;
-      harness.w1.lastLaunchConfig = origLast;
+      harness.w1.store.lastLaunchConfig = origLast;
       nsView.workspacePath = "/tmp";
       nsView.workspaceName = "tmp-proj";
       nsView.selectedInstanceId = "claude:work";
@@ -273,10 +273,10 @@ ShellRoot {
       assertEq(nsView.selectedInstanceId, "codex:main", "AC2: Reset must restore configured default account");
       assertEq(nsView.selectedModel, "", "AC2: Reset must restore default model");
       assertEq(nsView.selectedThinking, "", "AC2: Reset must restore default thinking");
-      assertEq(harness.w1.lastLaunchConfig.cwd, "/tmp", "AC2: Reset must not overwrite saved launch history");
+      assertEq(harness.w1.store.lastLaunchConfig.cwd, "/tmp", "AC2: Reset must not overwrite saved launch history");
 
       // AC3: Late settings / context refresh must NOT overwrite user edits
-      harness.w1.lastLaunchConfig = {
+      harness.w1.store.lastLaunchConfig = {
         cwd: "/tmp/late-refresh",
         projectTitle: "late-refresh",
         providerId: "claudeAgent",
@@ -320,7 +320,7 @@ ShellRoot {
       harness.tray2 = harness.trayComp.createObject(scene, {
         width: 440,
         height: 560,
-        controller: harness.w2
+        shell: harness.w2, store: harness.w2.store, notifications: harness.w2.notifications, avatars: harness.w2.avatars
       });
       runner.interval = 250;
       runner.restart();
@@ -329,7 +329,7 @@ ShellRoot {
 
     if (s === 2) {
       // Verify restarted instance restored the draft from disk
-      assertEq(harness.w2.hasNewSessionDraft, true, "AC3: Restart must restore unfinished local draft from disk");
+      assertEq(harness.w2.store.hasNewSessionDraft, true, "AC3: Restart must restore unfinished local draft from disk");
       var resumeBanner2 = findByObjectName(harness.tray2, "resumeDraftBanner");
       assertTrue(resumeBanner2 && resumeBanner2.visible, "AC3: Restarted Sessions list must show Resume draft banner");
 
@@ -355,14 +355,14 @@ ShellRoot {
 
       // AC5: Reset when configured default is disabled must still leave launch blocked
       harness.mockDefaultInst = "claude:off";
-      harness.w2.defaultProviderInstanceId = "claude:off";
+      harness.w2.store.defaultProviderInstanceId = "claude:off";
       findByObjectName(harness.tray2, "newSessionResetMouseArea").clicked(null);
       assertEq(ns2.selectedInstanceId, "claude:off", "AC2/AC5: Reset selects configured default even if disabled");
       assertEq(ns2.canLaunch, false, "AC2/AC5: Reset with unavailable default must leave launch blocked");
 
       // Restore valid default & test AC5 failed launch preserves draft, then retry succeeds + double-submit guard
       harness.mockDefaultInst = "codex:main";
-      harness.w2.defaultProviderInstanceId = "codex:main";
+      harness.w2.store.defaultProviderInstanceId = "codex:main";
       findByObjectName(harness.tray2, "newSessionResetMouseArea").clicked(null);
       assertEq(ns2.canLaunch, true, "Valid prompt + No project + enabled default must allow launch");
 
@@ -371,7 +371,7 @@ ShellRoot {
       ns2.submitNewSession();
       assertEq(harness.tray2.inNewSessionView, true, "AC5: Failed launch must stay on New Session page");
       assertEq(prompt2.text, "Keep my draft prompt\nSecond line", "AC5: Failed launch must preserve prompt");
-      assertEq(harness.w2.hasNewSessionDraft, true, "AC5: Failed launch must preserve draft");
+      assertEq(harness.w2.store.hasNewSessionDraft, true, "AC5: Failed launch must preserve draft");
       var errTxt = findByObjectName(harness.tray2, "newChatErrorText");
       assertTrue(errTxt && errTxt.visible && errTxt.text.indexOf("session") !== -1, "AC5: Failed launch must show error without leaking 'thread'");
 
@@ -391,26 +391,26 @@ ShellRoot {
       // Complete the held launch -> clears draft and transitions directly into session with bottom-pinned composer
       harness.holdStart = false;
       harness.heldStartCallback();
-      assertEq(harness.w2.hasNewSessionDraft, false, "AC3: Successful launch must clear draft");
+      assertEq(harness.w2.store.hasNewSessionDraft, false, "AC3: Successful launch must clear draft");
       assertEq(harness.tray2.inNewSessionView, false, "AC5: Successful launch leaves New Session draft mode");
       assertEq(harness.tray2.inConversationView, true, "AC5: Successful launch transitions directly into session detail");
-      assertTrue(harness.w2.selectedChatId.indexOf("launched-") !== -1, "AC5: Selected subject matches newly started session");
+      assertTrue(harness.w2.store.selectedChatId.indexOf("launched-") !== -1, "AC5: Selected subject matches newly started session");
       var detailPrompt = findByObjectName(harness.tray2, "chatDetailPromptInput");
       assertTrue(detailPrompt && detailPrompt.visible, "AC5: Session detail view shows bottom-pinned composer");
 
       // AC3: Test explicit Discard clears draft
-      harness.w2.goBackToMenu();
+      harness.w2.store.goBackToMenu();
       findByObjectName(harness.tray2, "newChatMouseArea").clicked(null);
       findByObjectName(harness.tray2, "newChatPromptInput").text = "Temporary draft to discard";
       findByObjectName(harness.tray2, "newSessionBackMouseArea").clicked(null);
-      assertEq(harness.w2.hasNewSessionDraft, true, "Draft created before discard");
+      assertEq(harness.w2.store.hasNewSessionDraft, true, "Draft created before discard");
       findByObjectName(harness.tray2, "discardDraftMouseArea").clicked(null);
-      assertEq(harness.w2.hasNewSessionDraft, false, "AC3: Discard must clear draft");
+      assertEq(harness.w2.store.hasNewSessionDraft, false, "AC3: Discard must clear draft");
       assertEq(findByObjectName(harness.tray2, "resumeDraftBanner").visible, false, "AC3: Discard hides Resume draft banner");
 
       // SPEC-3 regression: late initial savedDraft arrival hydrates an open untouched New Session page
       findByObjectName(harness.tray2, "newChatMouseArea").clicked(null);
-      harness.w2.newSessionDraft = {
+      harness.w2.store.newSessionDraft = {
         prompt: "Hydrated from late initial load",
         workspacePath: "/nonexistent/unregistered-missing-dir",
         workspaceName: "unregistered-missing-dir",
@@ -433,13 +433,13 @@ ShellRoot {
       assertTrue(ns3.blockingReason.indexOf("missing") !== -1, "SPEC-1: Missing folder must explain the issue");
 
       // SPEC-2 regression: suppressed duplicate startNewChat returns false and does not wedge launching
-      harness.w2.newSessionDraft = null;
+      harness.w2.store.newSessionDraft = null;
       findByObjectName(harness.tray2, "newSessionResetMouseArea").clicked(null);
-      var ret1 = harness.w2.startNewChat({ mode: "blank", prompt: "First in-flight" }, function() {});
+      var ret1 = harness.w2.store.startNewChat({ mode: "blank", prompt: "First in-flight" }, function() {});
       assertEq(ret1, true, "SPEC-2: First startNewChat returns true");
       harness.holdStart = true;
-      harness.w2.startNewChat({ mode: "blank", prompt: "Held start" }, function() {});
-      var retDup = harness.w2.startNewChat({ mode: "blank", prompt: "Duplicate start" }, function() {});
+      harness.w2.store.startNewChat({ mode: "blank", prompt: "Held start" }, function() {});
+      var retDup = harness.w2.store.startNewChat({ mode: "blank", prompt: "Duplicate start" }, function() {});
       assertEq(retDup, false, "SPEC-2: Suppressed duplicate startNewChat must return false through CompanionWidget");
       if (harness.heldStartCallback) harness.heldStartCallback();
       harness.holdStart = false;

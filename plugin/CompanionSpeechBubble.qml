@@ -1,14 +1,15 @@
 import QtQuick
 import QtQuick.Controls
 import qs.Commons as Commons
-import "AvatarLoader.js" as Helpers
+import "SessionState.js" as SessionState
 import "NotificationRouter.js" as Router
 
 FocusScope {
   id: root
 
   property var bubble: null
-  property var controller: null
+  property var store: null
+  property var notifications: null
   property string uiFont: Commons.Style.font.family
 
   signal bubbleClicked(string subjectId, string bubbleKey)
@@ -19,18 +20,18 @@ FocusScope {
   readonly property string bubbleKey: bubble && bubble.key ? String(bubble.key) : ""
   readonly property string subjectId: bubble && bubble.subjectId ? String(bubble.subjectId) : ""
   readonly property string requestId: bubble && bubble.requestId ? String(bubble.requestId) : ""
-  readonly property var pendingMap: root.controller && root.controller.pendingActions ? root.controller.pendingActions : ({})
-  readonly property var pendingEntry: Helpers.findPendingAttentionAction(root.pendingMap, root.subjectId, root.requestId)
+  readonly property var pendingMap: root.store && root.store.pendingActions ? root.store.pendingActions : ({})
+  readonly property var pendingEntry: SessionState.findPendingAttentionAction(root.pendingMap, root.subjectId, root.requestId)
   readonly property bool isBusy: root.pendingEntry !== null
   readonly property string busyLabel: root.pendingEntry && root.pendingEntry.label ? String(root.pendingEntry.label) : ""
-  readonly property var choicesList: Helpers.toList(bubble && bubble.choices)
+  readonly property var choicesList: SessionState.toList(bubble && bubble.choices)
   readonly property bool hasDiscreteChoices: Router.hasDiscreteBubbleChoices(root.bubble)
   readonly property bool isUrgentTier: root.tier === "attention" || root.tier === "failed"
   readonly property color accentTone: root.isUrgentTier ? Commons.Color.urgent : Commons.Color.accent
 
   property int _localFocusedChoiceIndex: -1
-  readonly property int focusedChoiceIndex: (root.controller && typeof root.controller.focusedBubbleKey === "string")
-    ? (root.controller.focusedBubbleKey === root.bubbleKey ? root.controller.focusedChoiceIndex : -1)
+  readonly property int focusedChoiceIndex: (root.notifications && typeof root.notifications.focusedBubbleKey === "string")
+    ? (root.notifications.focusedBubbleKey === root.bubbleKey ? root.notifications.focusedChoiceIndex : -1)
     : root._localFocusedChoiceIndex
   readonly property bool isChoicesFocused: root.focusedChoiceIndex >= 0 && (root.activeFocus || root.focus)
   property bool fadingOut: false
@@ -65,11 +66,11 @@ FocusScope {
 
   function focusChoices() {
     if (!root.hasDiscreteChoices || root.choicesList.length === 0) return false
-    if (root.controller && typeof root.controller.setFocusedBubble === "function") {
-      var targetIdx = (root.controller.focusedBubbleKey === root.bubbleKey && root.controller.focusedChoiceIndex >= 0)
-        ? root.controller.focusedChoiceIndex
+    if (root.notifications && typeof root.notifications.setFocusedBubble === "function") {
+      var targetIdx = (root.notifications.focusedBubbleKey === root.bubbleKey && root.notifications.focusedChoiceIndex >= 0)
+        ? root.notifications.focusedChoiceIndex
         : 0
-      root.controller.setFocusedBubble(root.bubbleKey, targetIdx)
+      root.notifications.setFocusedBubble(root.bubbleKey, targetIdx)
     } else {
       root._localFocusedChoiceIndex = 0
     }
@@ -80,16 +81,16 @@ FocusScope {
 
   function clearChoiceFocus() {
     root._localFocusedChoiceIndex = -1
-    if (root.controller && root.controller.focusedBubbleKey === root.bubbleKey && typeof root.controller.clearBubbleChoicesFocus === "function") {
-      root.controller.clearBubbleChoicesFocus()
+    if (root.notifications && root.notifications.focusedBubbleKey === root.bubbleKey && typeof root.notifications.clearBubbleChoicesFocus === "function") {
+      root.notifications.clearBubbleChoicesFocus()
     }
     root.focus = false
   }
 
   function stepChoiceFocus(delta, event) {
     if (root.choicesList.length === 0) return
-    if (root.controller && typeof root.controller.stepFocusedBubbleChoice === "function") {
-      root.controller.stepFocusedBubbleChoice(delta, root.bubbleKey)
+    if (root.notifications && typeof root.notifications.stepFocusedBubbleChoice === "function") {
+      root.notifications.stepFocusedBubbleChoice(delta, root.bubbleKey)
     } else {
       var cur = root._localFocusedChoiceIndex >= 0 ? root._localFocusedChoiceIndex : 0
       root._localFocusedChoiceIndex = (cur + delta + root.choicesList.length) % root.choicesList.length
@@ -121,15 +122,15 @@ FocusScope {
   }
 
   function triggerChoice(choice) {
-    if (!choice || !root.controller || !root.bubble) return
+    if (!choice || !root.bubble) return
     if (choice.action === "open_chat") {
       root.bubbleClicked(root.subjectId, root.bubbleKey)
       return
     }
-    if (root.isBusy) return
+    if (root.isBusy || !root.store) return
     if (choice.action === "approve") {
-      if (typeof root.controller.approveSubject === "function") {
-        root.controller.approveSubject(
+      if (typeof root.store.approveSubject === "function") {
+        root.store.approveSubject(
           root.subjectId,
           root.bubble.requestId || "",
           root.bubble.turnId || "",
@@ -137,8 +138,8 @@ FocusScope {
         )
       }
     } else if (choice.action === "answer") {
-      if (typeof root.controller.answerSubject === "function") {
-        root.controller.answerSubject(
+      if (typeof root.store.answerSubject === "function") {
+        root.store.answerSubject(
           root.subjectId,
           root.bubble.requestId || "",
           root.bubble.turnId || "",
@@ -147,8 +148,8 @@ FocusScope {
         )
       }
     } else if (choice.action === "fork" || choice.action === "wait") {
-      Helpers.dispatchRemediationChoice(
-        root.controller,
+      SessionState.dispatchRemediationChoice(
+        root.store,
         root.subjectId,
         root.bubble.requestId || "",
         choice,
@@ -164,14 +165,14 @@ FocusScope {
       var keyAtBlur = root.bubbleKey
       Qt.callLater(function() {
         if (!root || root._destroying || root.activeFocus) return
-        if (root.controller && root.controller.focusedBubbleKey === keyAtBlur && typeof root.controller.clearBubbleChoicesFocus === "function") {
-          root.controller.clearBubbleChoicesFocus()
+        if (root.notifications && root.notifications.focusedBubbleKey === keyAtBlur && typeof root.notifications.clearBubbleChoicesFocus === "function") {
+          root.notifications.clearBubbleChoicesFocus()
         }
       })
     } else if (root.choicesList.length > 0) {
-      if (root.controller && typeof root.controller.setFocusedBubble === "function") {
-        if (root.controller.focusedBubbleKey !== root.bubbleKey || root.controller.focusedChoiceIndex < 0) {
-          root.controller.setFocusedBubble(root.bubbleKey, 0)
+      if (root.notifications && typeof root.notifications.setFocusedBubble === "function") {
+        if (root.notifications.focusedBubbleKey !== root.bubbleKey || root.notifications.focusedChoiceIndex < 0) {
+          root.notifications.setFocusedBubble(root.bubbleKey, 0)
         }
       } else if (root._localFocusedChoiceIndex < 0) {
         root._localFocusedChoiceIndex = 0
@@ -307,7 +308,7 @@ FocusScope {
             required property var modelData
             required property int index
             readonly property bool isFocusedChoice: root.isChoicesFocused && root.focusedChoiceIndex === index
-            readonly property bool isTriggeredChoice: root.isBusy && Helpers.isChoicePending(root.pendingEntry, choiceBtn.modelData ? choiceBtn.modelData.id : "")
+            readonly property bool isTriggeredChoice: root.isBusy && SessionState.isChoicePending(root.pendingEntry, choiceBtn.modelData ? choiceBtn.modelData.id : "")
             objectName: "speechBubbleChoice_" + root.bubbleKey + "_" + modelData.id
             mouseAreaObjectName: "speechBubbleChoiceMouse_" + root.bubbleKey + "_" + choiceBtn.modelData.id
             choiceData: choiceBtn.modelData

@@ -315,7 +315,7 @@ ShellRoot {
         var soundDir = String(Qt.resolvedUrl(".")).replace(/^file:\/\//, "").replace(/\/$/, "");
         var soundFile = soundDir + "/test-cue.wav";
         var celebrateSoundFile = soundDir + "/test-celebrate.wav";
-        w.packSoundCooldownMs = 160;
+        w.notifications.packSoundCooldownMs = 160;
         var audioManifest = {
           schemaVersion: 1,
           id: "audio-smoke",
@@ -337,26 +337,26 @@ ShellRoot {
             "pet:land": soundFile
           }
         };
-        w.selectedAvatarId = "audio-smoke";
-        w.addPack(audioManifest, false);
+        w.avatars.selectedAvatarId = "audio-smoke";
+        w.avatars.addPack(audioManifest, false);
 
         // 1. soundsEnabled === false (default) -> must NOT trigger audio
         w.soundsEnabled = false;
-        var playedDisabled = w.playAvatarStateSound("attention", false);
-        if (playedDisabled !== false || w.packSoundTriggerCount !== 0) {
+        var playedDisabled = w.notifications.playAvatarStateSound("attention", false);
+        if (playedDisabled !== false || w.notifications.packSoundTriggerCount !== 0) {
           harness.fail("soundsEnabled=false must not play audio or spawn subprocess");
         }
 
         // 2. soundsEnabled === true -> triggers audio on state entry & starts monotonic cooldown timer
         w.soundsEnabled = true;
-        var played1 = w.playAvatarStateSound("attention", false);
-        if (played1 !== true || w.packSoundTriggerCount !== 1 || w.lastPackSoundPath !== soundFile || !w.packSoundCooldownActive) {
+        var played1 = w.notifications.playAvatarStateSound("attention", false);
+        if (played1 !== true || w.notifications.packSoundTriggerCount !== 1 || w.notifications.lastPackSoundPath !== soundFile || !w.notifications.packSoundCooldownActive) {
           harness.fail("soundsEnabled=true must play validated state sound and activate monotonic cooldown");
         }
 
         // 3. While monotonic cooldown timer is active -> suppressed
-        var playedCooldown = w.playAvatarStateSound("failed", false);
-        if (playedCooldown !== false || w.packSoundTriggerCount !== 1) {
+        var playedCooldown = w.notifications.playAvatarStateSound("failed", false);
+        if (playedCooldown !== false || w.notifications.packSoundTriggerCount !== 1) {
           harness.fail("Sound while monotonic cooldown is active must be suppressed");
         }
 
@@ -372,13 +372,13 @@ ShellRoot {
           harness.fail("SPEC-C2 regression: idle:blink stalled after idleFidgetDelayMs on pack without idle:fidget/idle:read, blinks=" + harness.minimalBlinkCount);
         }
         var w2 = harness.widgetRef;
-        if (w2.packSoundCooldownActive) {
+        if (w2.notifications.packSoundCooldownActive) {
           harness.fail("Monotonic cooldown timer should have elapsed after 220ms");
         }
         // 4. After monotonic cooldown elapses, entering unread_outcome prefers specific unread_outcome:celebrate sound over base unread_outcome (SPEC-A1 & SPEC-R3-C1)
         w2.companionState = "unread_outcome";
-        if (w2.packSoundTriggerCount !== 2 || w2.lastPackSoundState !== "unread_outcome:celebrate" || w2.lastPackSoundPath.indexOf("test-celebrate.wav") === -1) {
-          harness.fail("Choreographed sub-state unread_outcome:celebrate should take precedence over base sound, count=" + w2.packSoundTriggerCount + ", state=" + w2.lastPackSoundState + ", path=" + w2.lastPackSoundPath);
+        if (w2.notifications.packSoundTriggerCount !== 2 || w2.notifications.lastPackSoundState !== "unread_outcome:celebrate" || w2.notifications.lastPackSoundPath.indexOf("test-celebrate.wav") === -1) {
+          harness.fail("Choreographed sub-state unread_outcome:celebrate should take precedence over base sound, count=" + w2.notifications.packSoundTriggerCount + ", state=" + w2.notifications.lastPackSoundState + ", path=" + w2.notifications.lastPackSoundPath);
         }
         harness.phase = 9;
         stepTimer.interval = 180;

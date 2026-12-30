@@ -6,7 +6,9 @@ import "AvatarLoader.js" as Helpers
 Item {
   id: root
 
-  property var controller: null
+  property var shell: null
+  property var store: null
+  property var avatars: null
   property var availablePacks: []
   property string selectedAvatarId: ""
   property var activeAvatarManifest: null
@@ -44,8 +46,8 @@ Item {
           anchors.verticalCenter: parent.verticalCenter
           manifest: root.activeAvatarManifest
           stateName: root.companionState
-          activityHint: root.controller ? root.controller.companionActivityHint : ""
-          reducedMotion: root.controller ? root.controller.reducedMotion : false
+          activityHint: root.shell ? root.shell.companionActivityHint : ""
+          reducedMotion: root.shell ? root.shell.reducedMotion : false
           targetSize: Commons.Style.space(52)
         }
 
@@ -111,8 +113,8 @@ Item {
       width: parent.width
       uiFont: root.uiFont
       onGenerateRequested: function(payload, onResult) {
-        if (root.controller && typeof root.controller.generateAvatarPack === "function") {
-          root.controller.generateAvatarPack(payload, onResult)
+        if (root.store && typeof root.store.generateAvatarPack === "function") {
+          root.store.generateAvatarPack(payload, onResult)
         } else if (typeof onResult === "function") {
           onResult(false, "Avatar builder unavailable")
         }
@@ -153,16 +155,16 @@ Item {
             width: galleryList.width
             packData: modelData
             isSelected: !!(modelData && modelData.manifest && root.selectedAvatarId === modelData.manifest.id)
-            reducedMotion: root.controller ? root.controller.reducedMotion : false
+            reducedMotion: root.shell ? root.shell.reducedMotion : false
             uiFont: root.uiFont
             onSelectRequested: function(packId) {
-              if (root.controller && typeof root.controller.selectAvatarPack === "function") {
-                root.controller.selectAvatarPack(packId)
+              if (root.avatars && typeof root.avatars.selectAvatarPack === "function") {
+                root.avatars.selectAvatarPack(packId)
               }
             }
             onDeleteRequested: function(packId) {
-              if (root.controller && typeof root.controller.deleteAvatarPack === "function") {
-                root.controller.deleteAvatarPack(packId)
+              if (root.avatars && typeof root.avatars.deleteAvatarPack === "function") {
+                root.avatars.deleteAvatarPack(packId)
               }
             }
           }

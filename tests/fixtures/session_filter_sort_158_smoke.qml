@@ -2,7 +2,6 @@ import Quickshell
 import QtQuick
 import QtQuick.Window
 import qs.Commons as Commons
-import "AvatarLoader.js" as Helpers
 import "ChatListHelpers.js" as ChatHelpers
 
 ShellRoot {
@@ -238,7 +237,7 @@ ShellRoot {
     harness.widget1 = testWidgetComp.createObject(scene, { visible: false })
     harness.widget1.snapshot = makeSnapshot(false)
     harness.tray1 = trayComp.createObject(scene, {
-      controller: harness.widget1,
+      shell: harness.widget1, store: harness.widget1.store, notifications: harness.widget1.notifications, avatars: harness.widget1.avatars,
       width: 340,
       height: 760
     })
@@ -401,15 +400,15 @@ ShellRoot {
     }
 
     // 6. AC4: Opening a session keeps identical detail header regardless of grouping
-    harness.widget1.selectSubject("sub-unread")
+    harness.widget1.store.selectSubject("sub-unread")
     var headerGrouped = findByObjectName(harness.tray1, "detailSessionSubtitle")
     var groupedSubtitle = headerGrouped ? headerGrouped.text : ""
-    harness.widget1.clearSelectedSubject()
+    harness.widget1.store.clearSelectedSubject()
     findByObjectName(harness.tray1, "groupModeNoneMouseArea").clicked(null)
-    harness.widget1.selectSubject("sub-unread")
+    harness.widget1.store.selectSubject("sub-unread")
     var headerUngrouped = findByObjectName(harness.tray1, "detailSessionSubtitle")
     var ungroupedSubtitle = headerUngrouped ? headerUngrouped.text : ""
-    harness.widget1.clearSelectedSubject()
+    harness.widget1.store.clearSelectedSubject()
     if (!headerGrouped || !headerUngrouped || groupedSubtitle.indexOf("tomigarchy") === -1 || groupedSubtitle !== ungroupedSubtitle) {
       fail("AC4: Opening a session must preserve workspace identity in detailSessionSubtitle regardless of grouping: '" + groupedSubtitle + "' vs '" + ungroupedSubtitle + "'")
     }
@@ -420,7 +419,7 @@ ShellRoot {
     findByObjectName(harness.tray1, "statusFilterFailedMouseArea").clicked(null)
     searchInput.text = "transient-search"
     searchInput.submitted("transient-search")
-    harness.widget1.performSaveSettings()
+    harness.widget1.store.performSaveSettings()
 
     phase2Timer.start()
   }
@@ -434,7 +433,7 @@ ShellRoot {
     harness.widget2 = testWidgetComp.createObject(scene, { visible: false })
     harness.widget2.snapshot = makeSnapshot(false)
     harness.tray2 = trayComp.createObject(scene, {
-      controller: harness.widget2,
+      shell: harness.widget2, store: harness.widget2.store, notifications: harness.widget2.notifications, avatars: harness.widget2.avatars,
       width: 340,
       height: 760
     })
@@ -450,11 +449,11 @@ ShellRoot {
     repeat: false
     onTriggered: {
       harness.widget2.snapshot = makeSnapshot(false)
-      if (harness.widget2.sessionGroupMode !== "workspace") {
-        fail("AC4: Expected persisted sessionGroupMode='workspace' after restart, got '" + harness.widget2.sessionGroupMode + "'")
+      if (harness.widget2.store.sessionGroupMode !== "workspace") {
+        fail("AC4: Expected persisted sessionGroupMode='workspace' after restart, got '" + harness.widget2.store.sessionGroupMode + "'")
       }
-      if (harness.widget2.sessionSortMode !== "title") {
-        fail("AC4: Expected persisted sessionSortMode='title' after restart, got '" + harness.widget2.sessionSortMode + "'")
+      if (harness.widget2.store.sessionSortMode !== "title") {
+        fail("AC4: Expected persisted sessionSortMode='title' after restart, got '" + harness.widget2.store.sessionSortMode + "'")
       }
       var searchInput2 = findByObjectName(harness.tray2, "chatSearchInput")
       if (!searchInput2 || searchInput2.text !== "") {

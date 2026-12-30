@@ -211,7 +211,8 @@ ShellRoot {
       return
     }
     harness.testView = viewComp.createObject(scene, {
-      controller: harness.testCtrl,
+      shell: harness.testCtrl,
+      store: harness.testCtrl,
       sessionFilter: "all",
       width: 440
     })

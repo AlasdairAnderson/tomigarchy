@@ -2,14 +2,15 @@ import QtQuick
 import QtQuick.Controls
 import qs.Ui
 import qs.Commons as Commons
-import "AvatarLoader.js" as Helpers
+import "SessionState.js" as SessionState
 import "ProviderHelpers.js" as ProviderHelpers
 
 FocusScope {
   id: root
   focus: true
   Keys.priority: Keys.BeforeItem
-  property var controller: null
+  property var shell: null
+  property var store: null
   property var subject: null
   property string subjectId: ""
   property bool draftMode: false
@@ -22,12 +23,12 @@ FocusScope {
   property var pendingHandoffBySubjectId: ({})
   function focusNewSessionInput() { return newSessionView.focusPrimaryInput() }
   readonly property string monoFont: Commons.Style.font && Commons.Style.font.mono ? Commons.Style.font.mono : "monospace"
-  readonly property var snapshot: controller ? controller.snapshot : null
-  readonly property bool hasDiffCommand: controller ? Boolean(controller.hasDiffCommand) : false
-  readonly property var detailsByKey: controller && controller.detailsByKey ? controller.detailsByKey : ({})
-  readonly property var expandedDetailKeys: controller && controller.expandedDetailKeys ? controller.expandedDetailKeys : ({})
-  readonly property var pendingActionsMap: controller && controller.pendingActions ? controller.pendingActions : ({})
-  readonly property var inlineErrorsMap: controller && controller.inlineErrors ? controller.inlineErrors : ({})
+  readonly property var snapshot: shell ? shell.snapshot : (store ? store.snapshot : null)
+  readonly property bool hasDiffCommand: store ? Boolean(store.hasDiffCommand) : false
+  readonly property var detailsByKey: store && store.detailsByKey ? store.detailsByKey : ({})
+  readonly property var expandedDetailKeys: store && store.expandedDetailKeys ? store.expandedDetailKeys : ({})
+  readonly property var pendingActionsMap: store && store.pendingActions ? store.pendingActions : ({})
+  readonly property var inlineErrorsMap: store && store.inlineErrors ? store.inlineErrors : ({})
   readonly property string backButtonText: "← Back to Sessions"
   signal backRequested()
   signal closeRequested()
@@ -107,7 +108,7 @@ FocusScope {
     readonly property bool isOpening: Boolean(
       artifactChip.subjectId &&
       artifactChip.artifactPath &&
-      Helpers.findPendingAction(root.pendingActionsMap, artifactChip.subjectId, "open-artifact:" + artifactChip.artifactPath)
+      SessionState.findPendingAction(root.pendingActionsMap, artifactChip.subjectId, "open-artifact:" + artifactChip.artifactPath)
     )
 
     text: "↗ " + artifactChip.artifactPath
@@ -159,7 +160,7 @@ FocusScope {
       CompanionButton {
         visible: codeBlock.showOpenDiffAction && root.hasDiffCommand
         text: "Open diff"
-        busy: Boolean(Helpers.findPendingAction(root.pendingActionsMap, codeBlock.subjectId, "open-diff"))
+        busy: Boolean(SessionState.findPendingAction(root.pendingActionsMap, codeBlock.subjectId, "open-diff"))
         busyText: "Opening..."
         variant: "subtle"
         active: true
@@ -199,7 +200,7 @@ FocusScope {
     property string subjectId: ""
     property bool showOpenDiffAction: false
     readonly property var detailData: detailState && detailState.detail ? detailState.detail : null
-    readonly property var artifactsList: Helpers.toList(detailData && detailData.artifacts)
+    readonly property var artifactsList: SessionState.toList(detailData && detailData.artifacts)
 
     width: parent ? parent.width : 0
     implicitHeight: visible ? (detailCol.implicitHeight + Commons.Style.space(12)) : 0
@@ -324,14 +325,14 @@ FocusScope {
     })
     readonly property bool expanded: root.isDetailExpanded(attnCard.detailTarget)
     readonly property var detailState: root.getDetailState(attnCard.detailTarget)
-    readonly property var choicesList: Helpers.toList(attnData && attnData.choices)
+    readonly property var choicesList: SessionState.toList(attnData && attnData.choices)
     property int focusedChoiceIndex: -1
     readonly property bool isChoicesFocused: attnCard.focusedChoiceIndex >= 0 && (choicesScope.activeFocus || choicesScope.focus)
     readonly property bool isInputFocused: attnAnswerInput.activeFocus || attnAnswerInput.focus
-    readonly property var pendingEntry: Helpers.findPendingAttentionAction(root.pendingActionsMap, root.effectiveSelectedChatId, attnCard.targetRequestId)
+    readonly property var pendingEntry: SessionState.findPendingAttentionAction(root.pendingActionsMap, root.effectiveSelectedChatId, attnCard.targetRequestId)
     readonly property bool isBusy: attnCard.pendingEntry !== null
     readonly property string busyLabel: attnCard.pendingEntry && attnCard.pendingEntry.label ? String(attnCard.pendingEntry.label) : ""
-    readonly property string inlineErrorText: Helpers.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, attnCard.targetRequestId ? ("attention:" + attnCard.targetRequestId) : "")
+    readonly property string inlineErrorText: SessionState.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, attnCard.targetRequestId ? ("attention:" + attnCard.targetRequestId) : "")
 
     objectName: "inlineAttentionCard_" + attnCard.targetRequestId
 
@@ -393,7 +394,7 @@ FocusScope {
 
     function dispatchChoice(choiceId, onResult) {
       if (attnCard.isBusy) return
-      if (!attnCard.attnData || !root.controller) return
+      if (!attnCard.attnData || !root.store) return
       var matched = null
       for (var i = 0; i < attnCard.choicesList.length; i++) {
         if (attnCard.choicesList[i] && attnCard.choicesList[i].id === choiceId) {
@@ -401,8 +402,8 @@ FocusScope {
           break
         }
       }
-      Helpers.dispatchAttentionChoice(
-        root.controller,
+      SessionState.dispatchAttentionChoice(
+        root.store,
         root.effectiveSelectedChatId,
         attnCard.attnData,
         matched,
@@ -425,7 +426,7 @@ FocusScope {
 
         Text {
           text: {
-            var meta = Helpers.attentionKindMeta(attnCard.attnData ? attnCard.attnData.kind : "")
+            var meta = SessionState.attentionKindMeta(attnCard.attnData ? attnCard.attnData.kind : "")
             return attnCard.isLive ? meta.liveTitle : meta.resolvedTitle
           }
           color: attnCard.isLive ? Commons.Color.urgent : Commons.Color.muted
@@ -543,7 +544,7 @@ FocusScope {
               choiceData: attnChoiceBtn.modelData
               focused: attnCard.isChoicesFocused && attnCard.focusedChoiceIndex === index
               disabled: attnCard.isBusy
-              busy: attnCard.isBusy && Helpers.isChoicePending(attnCard.pendingEntry, attnChoiceBtn.modelData ? attnChoiceBtn.modelData.id : "")
+              busy: attnCard.isBusy && SessionState.isChoicePending(attnCard.pendingEntry, attnChoiceBtn.modelData ? attnChoiceBtn.modelData.id : "")
               busyText: attnCard.busyLabel
               uiFont: root.uiFont
               onClicked: attnCard.dispatchChoice(attnChoiceBtn.modelData.id)
@@ -584,8 +585,8 @@ FocusScope {
             onVisibleChanged: if (!visible) root.setInputFocused(attnAnswerInput, false)
             Component.onDestruction: root.setInputFocused(attnAnswerInput, false)
             onTextEdited: {
-              if (root.effectiveSelectedChatId && attnCard.targetRequestId && root.controller && typeof root.controller.clearInlineError === "function") {
-                root.controller.clearInlineError(root.effectiveSelectedChatId, "attention:" + attnCard.targetRequestId)
+              if (root.effectiveSelectedChatId && attnCard.targetRequestId && root.store && typeof root.store.clearInlineError === "function") {
+                root.store.clearInlineError(root.effectiveSelectedChatId, "attention:" + attnCard.targetRequestId)
               }
             }
 
@@ -658,7 +659,7 @@ FocusScope {
     }
   }
 
-  readonly property var activeChats: Helpers.getActiveChats(root.snapshot)
+  readonly property var activeChats: SessionState.getActiveChats(root.snapshot)
   readonly property string effectiveSelectedChatId: root.subjectId || (root.subject ? root.subject.id : "")
   readonly property var selectedSubject: root.subject
 
@@ -676,8 +677,8 @@ FocusScope {
     if (!root.effectiveSelectedChatId) {
       return { entries: [], nextCursor: null, hasMore: false, loading: false, loadingOlder: false, error: "" }
     }
-    if (root.controller && root.controller.historyBySubjectId && root.controller.historyBySubjectId[root.effectiveSelectedChatId]) {
-      return root.controller.historyBySubjectId[root.effectiveSelectedChatId]
+    if (root.store && root.store.historyBySubjectId && root.store.historyBySubjectId[root.effectiveSelectedChatId]) {
+      return root.store.historyBySubjectId[root.effectiveSelectedChatId]
     }
     return { entries: [], nextCursor: null, hasMore: false, loading: false, loadingOlder: false, error: "" }
   }
@@ -707,8 +708,8 @@ FocusScope {
   }
 
   function openChat(subjectId) {
-    if (root.controller && typeof root.controller.openChat === "function") {
-      root.controller.openChat(subjectId)
+    if (root.store && typeof root.store.openChat === "function") {
+      root.store.openChat(subjectId)
     }
   }
 
@@ -761,36 +762,36 @@ FocusScope {
   }
 
   function cycleChat(delta) {
-    if (root.controller && typeof root.controller.cycleActiveChat === "function") {
-      return root.controller.cycleActiveChat(delta)
+    if (root.store && typeof root.store.cycleActiveChat === "function") {
+      return root.store.cycleActiveChat(delta)
     }
     return ""
   }
 
   function loadOlder() {
-    if (root.controller && typeof root.controller.loadOlderTurns === "function" && root.effectiveSelectedChatId) {
-      root.controller.loadOlderTurns(root.effectiveSelectedChatId)
+    if (root.store && typeof root.store.loadOlderTurns === "function" && root.effectiveSelectedChatId) {
+      root.store.loadOlderTurns(root.effectiveSelectedChatId)
     }
   }
 
   function getDraft(subjectId) {
     if (!subjectId) return ""
-    if (root.controller && typeof root.controller.getDraft === "function") {
-      return root.controller.getDraft(subjectId)
+    if (root.store && typeof root.store.getDraft === "function") {
+      return root.store.getDraft(subjectId)
     }
     return ""
   }
 
   function setDraft(subjectId, text) {
     if (!subjectId) return
-    if (root.controller && typeof root.controller.setDraft === "function") {
-      root.controller.setDraft(subjectId, text)
+    if (root.store && typeof root.store.setDraft === "function") {
+      root.store.setDraft(subjectId, text)
     }
   }
 
   function submitThread(workspace, prompt) {
-    if (controller && typeof controller.startThread === "function") {
-      controller.startThread(workspace, prompt)
+    if (store && typeof store.startThread === "function") {
+      store.startThread(workspace, prompt)
     }
   }
 
@@ -804,8 +805,8 @@ FocusScope {
         return
       }
       var target = singleChatView.activeHandoffTarget
-      if (controller && typeof controller.handoffSubject === "function") {
-        controller.handoffSubject(subjectId, text, target, function(ok) {
+      if (store && typeof store.handoffSubject === "function") {
+        store.handoffSubject(subjectId, text, target, function(ok) {
           if (ok) {
             root.clearPendingHandoffTarget(subjectId)
           }
@@ -814,27 +815,27 @@ FocusScope {
       return
     }
     if (singleChatView.composeViaResume) {
-      if (controller && typeof controller.resumeSubject === "function") {
-        controller.resumeSubject(subjectId, text)
+      if (store && typeof store.resumeSubject === "function") {
+        store.resumeSubject(subjectId, text)
       }
       return
     }
-    if (controller && typeof controller.promptSubject === "function") {
-      controller.promptSubject(subjectId, text, deliveryMode)
+    if (store && typeof store.promptSubject === "function") {
+      store.promptSubject(subjectId, text, deliveryMode)
     } else {
       setDraft(subjectId, "")
     }
   }
 
   function submitStop(subjectId) {
-    if (controller && typeof controller.stopSubject === "function") {
-      controller.stopSubject(subjectId)
+    if (store && typeof store.stopSubject === "function") {
+      store.stopSubject(subjectId)
     }
   }
 
   function submitArchive(subjectId) {
-    if (!subjectId || !controller || typeof controller.settleSubject !== "function") return
-    controller.settleSubject(subjectId, function(ok) {
+    if (!subjectId || !store || typeof store.settleSubject !== "function") return
+    store.settleSubject(subjectId, function(ok) {
       if (ok) {
         root.goBack()
       }
@@ -842,9 +843,9 @@ FocusScope {
   }
 
   function submitRestore() {
-    if (!controller || !root.selectedSubject || !root.selectedSubject.id) return
-    if (typeof controller.restoreSubject === "function") {
-      controller.restoreSubject(root.selectedSubject)
+    if (!store || !root.selectedSubject || !root.selectedSubject.id) return
+    if (typeof store.restoreSubject === "function") {
+      store.restoreSubject(root.selectedSubject)
     }
   }
 
@@ -865,35 +866,35 @@ FocusScope {
     if (!target || !target.subjectId) return false
     var map = root.expandedDetailKeys
     if (!map) return false
-    var key = Helpers.detailCacheKey(target)
+    var key = SessionState.detailCacheKey(target)
     return map[key] === true
   }
 
   function getDetailState(target) {
     if (!target || !target.subjectId) return { loading: false, error: "", detail: null }
     var map = root.detailsByKey
-    var key = Helpers.detailCacheKey(target)
+    var key = SessionState.detailCacheKey(target)
     return (map && map[key]) ? map[key] : { loading: false, error: "", detail: null }
   }
 
   function toggleDetail(target) {
     if (!target || !target.subjectId) return
-    if (controller && typeof controller.toggleDetail === "function") {
-      controller.toggleDetail(target)
+    if (store && typeof store.toggleDetail === "function") {
+      store.toggleDetail(target)
     }
   }
 
   function openArtifact(subjectId, relativePath) {
     if (!subjectId || !relativePath) return
-    if (controller && typeof controller.openArtifact === "function") {
-      controller.openArtifact(subjectId, relativePath)
+    if (store && typeof store.openArtifact === "function") {
+      store.openArtifact(subjectId, relativePath)
     }
   }
 
   function openDiff(subjectId) {
     if (!subjectId || !root.hasDiffCommand) return
-    if (controller && typeof controller.openDiff === "function") {
-      controller.openDiff(subjectId)
+    if (store && typeof store.openDiff === "function") {
+      store.openDiff(subjectId)
     }
   }
 
@@ -958,7 +959,8 @@ FocusScope {
     anchors.fill: parent
     visible: root.draftMode && root.effectiveSelectedChatId === ""
     open: visible
-    controller: root.controller
+    shell: root.shell
+    store: root.store
     providersList: root.providersList
     detached: root.detached
     uiFont: root.uiFont
@@ -966,8 +968,8 @@ FocusScope {
     onCloseRequested: root.closeRequested()
     onOpenSettingsRequested: root.openSettingsRequested()
     onOpenWorkspaceSettingsRequested: function(workspaceId) {
-      if (root.controller && typeof root.controller.openWorkspaceSettings === "function") {
-        root.controller.openWorkspaceSettings(workspaceId)
+      if (root.shell && typeof root.shell.openWorkspaceSettings === "function") {
+        root.shell.openWorkspaceSettings(workspaceId)
       } else {
         root.openSettingsRequested()
       }
@@ -980,12 +982,12 @@ FocusScope {
     anchors.fill: parent
     visible: !root.draftMode && root.effectiveSelectedChatId !== ""
 
-    property bool hasStop: Helpers.hasCapability(root.selectedSubject, "stop")
-    property bool hasSettle: Helpers.hasCapability(root.selectedSubject, "settle")
-    property bool hasResume: Helpers.hasCapability(root.selectedSubject, "resume")
-    property bool canRestore: Helpers.canRestoreSubject(root.selectedSubject)
-    property bool isHistoric: Helpers.isHistoricSession(root.selectedSubject)
-    property bool hasPrompt: Helpers.hasCapability(root.selectedSubject, "prompt")
+    property bool hasStop: SessionState.hasCapability(root.selectedSubject, "stop")
+    property bool hasSettle: SessionState.hasCapability(root.selectedSubject, "settle")
+    property bool hasResume: SessionState.hasCapability(root.selectedSubject, "resume")
+    property bool canRestore: SessionState.canRestoreSubject(root.selectedSubject)
+    property bool isHistoric: SessionState.isHistoricSession(root.selectedSubject)
+    property bool hasPrompt: SessionState.hasCapability(root.selectedSubject, "prompt")
     property bool canCompose: hasPrompt || hasResume
     readonly property string defaultProviderInstanceId: root.snapshot && root.snapshot.settings && root.snapshot.settings.defaultProviderInstanceId
       ? String(root.snapshot.settings.defaultProviderInstanceId)
@@ -1021,8 +1023,8 @@ FocusScope {
       singleChatView.handoffState
     )
     readonly property bool snoozeActive: singleChatView.isRemindSnooze || singleChatView.isAutoSendSnooze
-    readonly property var snoozePending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "snooze")
-    readonly property var cancelSnoozePending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "cancel-snooze")
+    readonly property var snoozePending: SessionState.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "snooze")
+    readonly property var cancelSnoozePending: SessionState.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "cancel-snooze")
     onHandoffActiveChanged: {
       if (!singleChatView.handoffActive && root.effectiveSelectedChatId !== "") {
         root.clearPendingHandoffTarget(root.effectiveSelectedChatId)
@@ -1033,10 +1035,10 @@ FocusScope {
         root.effectiveSelectedChatId !== "" &&
         singleChatView.snoozeState &&
         singleChatView.snoozeState.hasDraft === true &&
-        root.controller &&
-        typeof root.controller.loadSnoozeDraft === "function"
+        root.store &&
+        typeof root.store.loadSnoozeDraft === "function"
       ) {
-        root.controller.loadSnoozeDraft(
+        root.store.loadSnoozeDraft(
           root.effectiveSelectedChatId,
           singleChatView.snoozeState.id || ""
         )
@@ -1059,13 +1061,13 @@ FocusScope {
       }
       if (
         singleChatView._pendingSnoozeDraftSubjectId !== "" &&
-        root.controller &&
-        typeof root.controller.updateSnoozeDraft === "function"
+        root.store &&
+        typeof root.store.updateSnoozeDraft === "function"
       ) {
         var sid = singleChatView._pendingSnoozeDraftSubjectId
         var txt = singleChatView._pendingSnoozeDraftText
         singleChatView._pendingSnoozeDraftSubjectId = ""
-        root.controller.updateSnoozeDraft(sid, txt)
+        root.store.updateSnoozeDraft(sid, txt)
       }
     }
     Timer {
@@ -1081,15 +1083,15 @@ FocusScope {
       ? "handoff"
       : (composeViaResume ? "resume" : "prompt")
     property bool isRunning: Boolean(root.selectedSubject && root.selectedSubject.execution === "running")
-    readonly property var stopPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "stop")
-    readonly property var settlePending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "settle")
-    readonly property var restorePending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "unsettle")
-      || Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "resume")
-    readonly property var diffPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "open-diff")
-    readonly property var promptPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, singleChatView.composerActionKey)
-    readonly property string composerErrorText: Helpers.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, singleChatView.composerActionKey)
-      || Helpers.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, "snooze")
-      || Helpers.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, "cancel-snooze")
+    readonly property var stopPending: SessionState.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "stop")
+    readonly property var settlePending: SessionState.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "settle")
+    readonly property var restorePending: SessionState.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "unsettle")
+      || SessionState.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "resume")
+    readonly property var diffPending: SessionState.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "open-diff")
+    readonly property var promptPending: SessionState.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, singleChatView.composerActionKey)
+    readonly property string composerErrorText: SessionState.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, singleChatView.composerActionKey)
+      || SessionState.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, "snooze")
+      || SessionState.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, "cancel-snooze")
 
     Row {
       id: surfaceActions
@@ -1098,7 +1100,7 @@ FocusScope {
       visible: root.detached
       height: visible ? implicitHeight : 0
       spacing: Commons.Style.space(6)
-      CompanionSurfaceToggleButton { controller: root.controller; detached: root.detached; dockOnly: true; uiFont: root.uiFont }
+      CompanionSurfaceToggleButton { shell: root.shell; detached: root.detached; dockOnly: true; uiFont: root.uiFont }
       CompanionCloseButton { uiFont: root.uiFont; onCloseRequested: root.closeRequested() }
     }
 
@@ -1495,7 +1497,7 @@ FocusScope {
                 entryItem.modelData.toolType === "command" ||
                 entryItem.modelData.toolType === "file_change"
               )
-              readonly property var entryArtifacts: Helpers.toList(entryItem.modelData && entryItem.modelData.artifacts)
+              readonly property var entryArtifacts: SessionState.toList(entryItem.modelData && entryItem.modelData.artifacts)
               readonly property var detailTarget: ({
                 subjectId: root.effectiveSelectedChatId,
                 itemId: entryItem.modelData.id || "",
@@ -1685,13 +1687,13 @@ FocusScope {
         onOpenSettingsRequested: root.openSettingsRequested()
         onTargetSelected: function(target) {
           root.setPendingHandoffTarget(root.effectiveSelectedChatId, target)
-          if (root.controller && typeof root.controller.clearInlineError === "function" && root.effectiveSelectedChatId !== "") {
-            root.controller.clearInlineError(root.effectiveSelectedChatId, "handoff")
+          if (root.store && typeof root.store.clearInlineError === "function" && root.effectiveSelectedChatId !== "") {
+            root.store.clearInlineError(root.effectiveSelectedChatId, "handoff")
           }
         }
         onRemindMeRequested: {
-          if (root.effectiveSelectedChatId !== "" && root.controller && typeof root.controller.snoozeSubject === "function") {
-            root.controller.snoozeSubject(
+          if (root.effectiveSelectedChatId !== "" && root.store && typeof root.store.snoozeSubject === "function") {
+            root.store.snoozeSubject(
               root.effectiveSelectedChatId,
               "remind",
               root.getDraft(root.effectiveSelectedChatId)
@@ -1703,10 +1705,10 @@ FocusScope {
           if (
             root.effectiveSelectedChatId !== "" &&
             currentDraft.trim() !== "" &&
-            root.controller &&
-            typeof root.controller.snoozeSubject === "function"
+            root.store &&
+            typeof root.store.snoozeSubject === "function"
           ) {
-            root.controller.snoozeSubject(
+            root.store.snoozeSubject(
               root.effectiveSelectedChatId,
               "auto_send",
               currentDraft
@@ -1718,8 +1720,8 @@ FocusScope {
           if (singleChatView.isRemindSnooze) {
             singleChatView.flushSnoozeDraftSync()
           }
-          if (root.effectiveSelectedChatId !== "" && root.controller && typeof root.controller.cancelSnooze === "function") {
-            root.controller.cancelSnooze(root.effectiveSelectedChatId, function(ok) {
+          if (root.effectiveSelectedChatId !== "" && root.store && typeof root.store.cancelSnooze === "function") {
+            root.store.cancelSnooze(root.effectiveSelectedChatId, function(ok) {
               if (ok && wasAutoSend && chatPromptInput.visible) {
                 Qt.callLater(function() {
                   if (chatPromptInput.enabled) {
@@ -1819,8 +1821,8 @@ FocusScope {
                   singleChatView._pendingSnoozeDraftText = text
                   snoozeDraftSyncTimer.restart()
                 }
-                if (root.controller && typeof root.controller.clearInlineError === "function") {
-                  root.controller.clearInlineError(root.effectiveSelectedChatId, singleChatView.composerActionKey)
+                if (root.store && typeof root.store.clearInlineError === "function") {
+                  root.store.clearInlineError(root.effectiveSelectedChatId, singleChatView.composerActionKey)
                 }
               }
             }
@@ -1865,7 +1867,7 @@ FocusScope {
               if (trimmed !== "" && root.effectiveSelectedChatId !== "") {
                 chatPromptInput.flashActionButton(singleChatView.handoffActive ? "" : (deliveryMode || ""))
                 root.submitPrompt(root.effectiveSelectedChatId, trimmed, singleChatView.handoffActive ? undefined : deliveryMode)
-                // Draft is preserved until controller clears it on ok: true.
+                // Draft is preserved until store clears it on ok: true.
               }
             }
 
@@ -1937,7 +1939,8 @@ FocusScope {
       id: detailChatActionMenu
       objectName: "detailChatActionMenu"
       anchors.fill: parent
-      controller: root.controller
+      shell: root.shell
+      store: root.store
       providersList: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers
         ? root.snapshot.engine.providers
         : []

@@ -1,21 +1,21 @@
 import QtQuick
 import qs.Commons as Commons
-import "AvatarLoader.js" as Helpers
+import "SessionState.js" as SessionState
 
 Column {
   id: root
 
-  property var controller: null
+  property var store: null
   property var subject: null
   property bool showPlaceholder: false
   property string uiFont: Commons.Style.font.family
 
   readonly property string subjectId: root.subject && root.subject.id ? String(root.subject.id) : ""
   readonly property bool isRunning: Boolean(root.subject && root.subject.execution === "running")
-  readonly property var pendingMap: root.controller && root.controller.pendingActions ? root.controller.pendingActions : ({})
-  readonly property var promptPending: Helpers.findPendingAction(root.pendingMap, root.subjectId, "prompt")
-  readonly property var inlineErrorsMap: root.controller && root.controller.inlineErrors ? root.controller.inlineErrors : ({})
-  readonly property string inlineErrorText: Helpers.findInlineError(root.inlineErrorsMap, root.subjectId, "prompt")
+  readonly property var pendingMap: root.store && root.store.pendingActions ? root.store.pendingActions : ({})
+  readonly property var promptPending: SessionState.findPendingAction(root.pendingMap, root.subjectId, "prompt")
+  readonly property var inlineErrorsMap: root.store && root.store.inlineErrors ? root.store.inlineErrors : ({})
+  readonly property string inlineErrorText: SessionState.findInlineError(root.inlineErrorsMap, root.subjectId, "prompt")
 
   visible: !!(root.subject && root.subject.capabilities !== undefined && root.subject.capabilities.indexOf("prompt") !== -1)
   spacing: Commons.Style.space(4)
@@ -46,16 +46,16 @@ Column {
       highlightOnFocus: true
       placeholder: root.isRunning ? "Steer active turn..." : "Send a message..."
       onTextEdited: {
-        if (root.subjectId && root.controller && typeof root.controller.clearInlineError === "function") {
-          root.controller.clearInlineError(root.subjectId, "prompt")
+        if (root.subjectId && root.store && typeof root.store.clearInlineError === "function") {
+          root.store.clearInlineError(root.subjectId, "prompt")
         }
       }
       onSubmitted: function(value) {
         if (root.promptPending !== null) return
         var trimmed = String(value || "").trim()
-        if (trimmed !== "" && root.subject && root.controller && typeof root.controller.promptSubject === "function") {
+        if (trimmed !== "" && root.subject && root.store && typeof root.store.promptSubject === "function") {
           sendBtn.flashPressed()
-          root.controller.promptSubject(root.subject.id, trimmed, root.isRunning ? "steer" : undefined, function(ok) {
+          root.store.promptSubject(root.subject.id, trimmed, root.isRunning ? "steer" : undefined, function(ok) {
             if (ok) {
               promptInput.clear()
             }

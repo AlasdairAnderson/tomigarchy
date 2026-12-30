@@ -7,7 +7,8 @@ import Quickshell.Wayland
 import qs.Ui
 import qs.Commons as Commons
 import qs.Commons
-import "AvatarLoader.js" as Helpers
+import "AvatarLoader.js" as AvatarLoader
+import "SessionState.js" as SessionState
 import "ChatListHelpers.js" as ChatHelpers
 
 Panel {
@@ -63,30 +64,7 @@ Panel {
   )
 
   // Deep Notification, Speech Bubble, DND, Audio & Hotkey Router (Issue #112)
-  property alias speechBubbles: notificationRouter.speechBubbles
-  readonly property var visibleSpeechBubbles: notificationRouter.visibleSpeechBubbles
-  readonly property int overflowSpeechBubbleCount: notificationRouter.overflowSpeechBubbleCount
-  property alias focusedBubbleKey: notificationRouter.focusedBubbleKey
-  property alias focusedChoiceIndex: notificationRouter.focusedChoiceIndex
-  property alias failedBubbleDurationMs: notificationRouter.failedBubbleDurationMs
-  property alias completedBubbleDurationMs: notificationRouter.completedBubbleDurationMs
-  property alias pendingFocusIntent: notificationRouter.pendingFocusIntent
-  property alias pendingFocusRequestId: notificationRouter.pendingFocusRequestId
-  property alias focusRequestSeq: notificationRouter.focusRequestSeq
-  property alias desktopNotificationsSent: notificationRouter.desktopNotificationsSent
-  property alias desktopNotificationCount: notificationRouter.desktopNotificationCount
-  property alias chimeTriggerCount: notificationRouter.chimeTriggerCount
-  property alias completedAnimationTriggerCount: notificationRouter.completedAnimationTriggerCount
-  property alias lastCompletedAnimationSubjectId: notificationRouter.lastCompletedAnimationSubjectId
-  property alias dndOverride: notificationRouter.dndOverride
-  property alias desktopDoNotDisturb: notificationRouter.desktopDoNotDisturb
-  property alias packSoundCooldownMs: notificationRouter.packSoundCooldownMs
-  readonly property bool packSoundCooldownActive: notificationRouter.packSoundCooldownActive
-  property alias packSoundTriggerCount: notificationRouter.packSoundTriggerCount
-  property alias lastPackSoundPath: notificationRouter.lastPackSoundPath
-  property alias lastPackSoundState: notificationRouter.lastPackSoundState
-
-  signal completedTurnAnimationTriggered(string subjectId)
+  readonly property alias notifications: notificationRouter
 
   CompanionNotificationRouter {
     id: notificationRouter
@@ -96,68 +74,33 @@ Panel {
     isDetachedOnFocusedMonitor: root.isDetachedOnFocusedMonitor
     soundEnabled: root.soundEnabled
     soundsEnabled: root.soundsEnabled
-    activeAvatarManifest: root.activeAvatarManifest
+    activeAvatarManifest: avatarRegistry.activeAvatarManifest
     xdgStateHome: root.xdgStateHome
     isOverlayOpenFn: function() { return root.surfaceOverlayOpen }
     isInNewChatMenuFn: function() { return root.isInNewChatMenu() }
-    onCompletedTurnAnimationTriggered: function(subjectId) {
-      root.completedTurnAnimationTriggered(subjectId)
-    }
     onSnoozeReminderDelivered: function(subjectId, snoozeId) {
       clientStore.markSnoozeDelivered(subjectId, snoozeId)
     }
     onOpenChatRequested: function(subjectId, requestId) {
       if (subjectId) {
-        root.activeTab = "chats"
-        root.openChat(subjectId)
+        clientStore.activeTab = "chats"
+        clientStore.openChat(subjectId)
       }
       root.openSurfaceOverlay()
     }
     onOpenNewChatRequested: {
-      root.openNewSession()
+      clientStore.openNewSession()
       root.openSurfaceOverlay()
     }
     onCloseOverlayRequested: root.closeSurfaceOverlay()
-    onOutcomesArrived: root.checkUserPacksHotReload(false)
+    onOutcomesArrived: avatarRegistry.checkUserPacksHotReload(false)
   }
 
   // Deep Daemon Client, Chat/Draft/History/Detail Store & Settings Persistence (Issue #113)
-  property alias activeTab: clientStore.activeTab
-  readonly property string selectedSubjectId: clientStore.selectedSubjectId
-  property alias selectedChatId: clientStore.selectedChatId
-  property alias sessionGroupMode: clientStore.sessionGroupMode
-  property alias sessionSortMode: clientStore.sessionSortMode
-  property alias newSessionOpen: clientStore.newSessionOpen
-  property alias newSessionDraft: clientStore.newSessionDraft
-  readonly property bool hasNewSessionDraft: clientStore.hasNewSessionDraft
-  property alias favouriteModels: clientStore.favouriteModels
-  property alias defaultThinkingByModel: clientStore.defaultThinkingByModel
-  readonly property var globalModelPreferences: clientStore.globalModelPreferences
-  property alias pendingWorkspaceEditId: clientStore.pendingWorkspaceEditId
-  property alias workspacesRevision: clientStore.workspacesRevision
-  property alias defaultProviderInstanceId: clientStore.defaultProviderInstanceId
-  readonly property string effectiveDefaultProviderInstanceId: clientStore.effectiveDefaultProviderInstanceId
-  property alias draftsBySubjectId: clientStore.draftsBySubjectId
-  property alias historyBySubjectId: clientStore.historyBySubjectId
-  property alias detailsByKey: clientStore.detailsByKey
-  property alias expandedDetailKeys: clientStore.expandedDetailKeys
-  property alias userSettings: clientStore.userSettings
-  property alias lastLaunchConfig: clientStore.lastLaunchConfig
-  property alias scratchWorkspaceDir: clientStore.scratchWorkspaceDir
-  property alias historicalSearchResults: clientStore.historicalSearchResults
-  property alias historicalSearchLoading: clientStore.historicalSearchLoading
-  property alias historicalSearchError: clientStore.historicalSearchError
-  property alias historicalSearchQuery: clientStore.historicalSearchQuery
-  property alias pendingActions: clientStore.pendingActions
-  property alias inlineErrors: clientStore.inlineErrors
-  property alias actionTimeoutMs: clientStore.actionTimeoutMs
-  property alias confirmedHoldMs: clientStore.confirmedHoldMs
-  property alias activeToast: clientStore.activeToast
-  property alias toastInfoDurationMs: clientStore.toastInfoDurationMs
-  property alias toastErrorDurationMs: clientStore.toastErrorDurationMs
+  readonly property alias store: clientStore
   property bool _diffCommandTouched: false
-  readonly property var activeChats: Helpers.getActiveChats(root.snapshot)
-  readonly property bool hasDiffCommand: Helpers.hasConfiguredDiffCommand(root.userSettings)
+  readonly property var activeChats: SessionState.getActiveChats(root.snapshot)
+  readonly property bool hasDiffCommand: SessionState.hasConfiguredDiffCommand(clientStore.userSettings)
 
   CompanionClientStore {
     id: clientStore
@@ -172,7 +115,7 @@ Panel {
     isOverlayOpenFn: function() { return root.surfaceOverlayOpen }
     buildSettingsUpdatesFn: function() {
       var updates = {
-        avatarPack: root.selectedAvatarId,
+        avatarPack: avatarRegistry.selectedAvatarId,
         detached: root.detached,
         soundEnabled: root.soundEnabled,
         soundsEnabled: root.soundsEnabled,
@@ -183,8 +126,8 @@ Panel {
         petX: root.petX,
         petY: root.petY,
         petScreenName: root.petScreen && root.petScreen.name ? root.petScreen.name : "",
-        sessionGroupMode: root.sessionGroupMode,
-        sessionSortMode: root.sessionSortMode
+        sessionGroupMode: clientStore.sessionGroupMode,
+        sessionSortMode: clientStore.sessionSortMode
       }
       if (root._diffCommandTouched || root.diffCommand !== "") {
         updates.diffCommand = root.diffCommand
@@ -193,14 +136,12 @@ Panel {
     }
     onSnapshotReloadRequested: snapshotView.reload()
     onSettingsLoaded: function(conf) { root.applyLoadedSettings(conf) }
-    onSubjectSelected: function(subjectId) { root.selectSubject(subjectId) }
-    onUserPacksHotReloadRequested: root.checkUserPacksHotReload(false)
+    onSubjectSelected: function(subjectId) { clientStore.selectSubject(subjectId) }
+    onUserPacksHotReloadRequested: avatarRegistry.checkUserPacksHotReload(false)
   }
 
   // Avatar pack inventory & live hot-reload registry
-  property alias availablePacks: avatarRegistry.availablePacks
-  property alias selectedAvatarId: avatarRegistry.selectedAvatarId
-  property alias activeAvatarManifest: avatarRegistry.activeAvatarManifest
+  readonly property alias avatars: avatarRegistry
   property int _lastSnapshotRunningCount: 0
 
   CompanionAvatarRegistry {
@@ -210,9 +151,9 @@ Panel {
     runCliJsonFn: root.runCliJson
     onSettingsSaveNeeded: function(immediate) {
       if (immediate) {
-        root.performSaveSettings()
+        clientStore.performSaveSettings()
       } else {
-        root.saveSettings()
+        clientStore.saveSettings()
       }
     }
   }
@@ -282,40 +223,40 @@ Panel {
     }
     function openNewChat(): void { root.openNewChat() }
     function focusBubbleChoices(): string {
-      return root.focusBubbleChoices() ? "ok" : "none"
+      return notificationRouter.focusBubbleChoices("") ? "ok" : "none"
     }
     function hotkey(): string {
-      return root.handleGlobalHotkey()
+      return notificationRouter.handleGlobalHotkey()
     }
     function detach(): void { root.detach() }
     function dock(): void { root.dock() }
     function toggleDetached(): void { root.toggleDetached() }
-    function selectAvatar(id: string): void { root.selectAvatarPack(id) }
-    function acknowledge(subjectId: string): void { root.acknowledgeSubject(subjectId) }
-    function prompt(subjectId: string, text: string): void { root.promptSubject(subjectId, text) }
-    function promptWithMode(subjectId: string, text: string, deliveryMode: string): void { root.promptSubject(subjectId, text, deliveryMode) }
-    function stop(subjectId: string): void { root.stopSubject(subjectId) }
-    function settle(subjectId: string): void { root.settleSubject(subjectId) }
-    function unsettle(subjectId: string): void { root.unsettleSubject(subjectId) }
-    function resume(subjectId: string, prompt: string): void { root.resumeSubject(subjectId, prompt) }
-    function approve(subjectId: string, requestId: string, turnId: string, decision: string): void { root.approveSubject(subjectId, requestId, turnId, decision) }
-    function answer(subjectId: string, requestId: string, turnId: string, text: string): void { root.answerSubject(subjectId, requestId, turnId, text) }
-    function startThread(workspace: string, prompt: string): void { root.startThread(workspace, prompt) }
+    function selectAvatar(id: string): void { avatarRegistry.selectAvatarPack(id) }
+    function acknowledge(subjectId: string): void { clientStore.acknowledgeSubject(subjectId) }
+    function prompt(subjectId: string, text: string): void { clientStore.promptSubject(subjectId, text) }
+    function promptWithMode(subjectId: string, text: string, deliveryMode: string): void { clientStore.promptSubject(subjectId, text, deliveryMode) }
+    function stop(subjectId: string): void { clientStore.stopSubject(subjectId) }
+    function settle(subjectId: string): void { clientStore.settleSubject(subjectId) }
+    function unsettle(subjectId: string): void { clientStore.unsettleSubject(subjectId) }
+    function resume(subjectId: string, prompt: string): void { clientStore.resumeSubject(subjectId, prompt) }
+    function approve(subjectId: string, requestId: string, turnId: string, decision: string): void { clientStore.approveSubject(subjectId, requestId, turnId, decision) }
+    function answer(subjectId: string, requestId: string, turnId: string, text: string): void { clientStore.answerSubject(subjectId, requestId, turnId, text) }
+    function startThread(workspace: string, prompt: string): void { clientStore.startThread(workspace, prompt) }
     // Preserve the original IPC arities; instance-aware calls have explicit names.
-    function configureProvider(setupMode: string): void { root.configureProvider(setupMode, "", "") }
-    function authLogin(): void { root.authLogin("", "") }
-    function authLogout(): void { root.authLogout("", "") }
-    function configureProviderInstance(setupMode: string, instanceId: string, providerId: string): void { root.configureProvider(setupMode, instanceId, providerId) }
-    function authLoginInstance(instanceId: string, providerId: string): void { root.authLogin(instanceId, providerId) }
-    function authLogoutInstance(instanceId: string, providerId: string): void { root.authLogout(instanceId, providerId) }
+    function configureProvider(setupMode: string): void { clientStore.configureProvider(setupMode, "", "") }
+    function authLogin(): void { clientStore.authLogin("", "") }
+    function authLogout(): void { clientStore.authLogout("", "") }
+    function configureProviderInstance(setupMode: string, instanceId: string, providerId: string): void { clientStore.configureProvider(setupMode, instanceId, providerId) }
+    function authLoginInstance(instanceId: string, providerId: string): void { clientStore.authLogin(instanceId, providerId) }
+    function authLogoutInstance(instanceId: string, providerId: string): void { clientStore.authLogout(instanceId, providerId) }
     function setProviderEnabled(instanceId: string, providerId: string, enabled: string): void {
-      root.setProviderEnabled(instanceId, providerId, enabled === "true" || enabled === "1")
+      clientStore.setProviderEnabled(instanceId, providerId, enabled === "true" || enabled === "1")
     }
-    function openArtifact(subjectId: string, path: string): void { root.openArtifact(subjectId, path) }
-    function openDiff(subjectId: string): void { root.openDiff(subjectId) }
-    function fork(subjectId: string, instanceId: string, providerId: string): void { root.forkSubject(subjectId, instanceId, providerId) }
+    function openArtifact(subjectId: string, path: string): void { clientStore.openArtifact(subjectId, path) }
+    function openDiff(subjectId: string): void { clientStore.openDiff(subjectId) }
+    function fork(subjectId: string, instanceId: string, providerId: string): void { clientStore.forkSubject(subjectId, instanceId, providerId) }
     function handoff(subjectId: string, text: string, instanceId: string, providerId: string, model: string, thinking: string): void {
-      root.handoffSubject(subjectId, text, { instanceId: instanceId, providerId: providerId, model: model, thinking: thinking })
+      clientStore.handoffSubject(subjectId, text, { instanceId: instanceId, providerId: providerId, model: model, thinking: thinking })
     }
   }
 
@@ -338,21 +279,9 @@ Panel {
     onTriggered: {
       snapshotView.reload()
       clientStore.reloadSettings()
-      root.probeDesktopDnd()
-      root.checkUserPacksHotReload(false)
+      notificationRouter.probeDesktopDnd()
+      avatarRegistry.checkUserPacksHotReload(false)
     }
-  }
-
-  function playAvatarStateSound(stateKey, exactOnly) {
-    return notificationRouter.playAvatarStateSound(stateKey, exactOnly)
-  }
-
-  function probeDesktopDnd() {
-    notificationRouter.probeDesktopDnd()
-  }
-
-  function isDoNotDisturbActive() {
-    return notificationRouter.isDoNotDisturbActive()
   }
 
   function closeContextMenus() {
@@ -410,25 +339,13 @@ Panel {
   }
 
   function isInNewChatMenu() {
-    if (root.activeTab !== "chats" || root.selectedChatId !== "") return false
-    return Boolean(root.newSessionOpen)
+    if (clientStore.activeTab !== "chats" || clientStore.selectedChatId !== "") return false
+    return Boolean(clientStore.newSessionOpen)
   }
 
-  function clearPendingFocus() { notificationRouter.clearPendingFocus() }
-  function requestCardFocus(intent, requestId) { notificationRouter.requestCardFocus(intent, requestId) }
-  function clearBubbleChoicesFocus() { notificationRouter.clearBubbleChoicesFocus() }
-  function setFocusedBubble(bubbleKey, choiceIndex) { return notificationRouter.setFocusedBubble(bubbleKey, choiceIndex) }
-  function stepFocusedBubbleChoice(delta, bubbleKey) { return notificationRouter.stepFocusedBubbleChoice(delta, bubbleKey) }
-  function focusBubbleChoices() { return notificationRouter.focusBubbleChoices("") }
-  function handleGlobalHotkey() { return notificationRouter.handleGlobalHotkey() }
-  function pruneExpiredBubbles() { notificationRouter.pruneExpiredBubbles() }
-  function dismissSpeechBubble(bubbleKey) { notificationRouter.dismissSpeechBubble(bubbleKey) }
-  function openUnresolvedChat(subjectId, requestId, bubbleKey) { notificationRouter.openUnresolvedChat(subjectId, requestId, bubbleKey) }
-  function openChatFromBubble(subjectId, bubbleKey) { notificationRouter.openChatFromBubble(subjectId, bubbleKey) }
-
   function openChatsMenuFromBubbleOverflow() {
-    root.goBackToMenu()
-    root.activeTab = "chats"
+    clientStore.goBackToMenu()
+    clientStore.activeTab = "chats"
     root.openSurfaceOverlay()
   }
 
@@ -453,7 +370,7 @@ Panel {
   }
 
   function parseSnapshot(rawText) {
-    var data = Helpers.safeJsonParse(rawText, null)
+    var data = SessionState.safeJsonParse(rawText, null)
     if (!data || typeof data !== "object" || data.schemaVersion !== 1) {
       handleSnapshotMissing()
       return
@@ -464,15 +381,15 @@ Panel {
       : 0
     var turnSettled = data.revision !== prevRevision && nextRunningCount < root._lastSnapshotRunningCount
     root._lastSnapshotRunningCount = nextRunningCount
-    root.companionActivityHint = Helpers.resolveActivityHint(data)
-    root.companionState = Helpers.resolveCompanionState(data)
-    root.companionSummary = Helpers.statusSummary(data)
+    root.companionActivityHint = AvatarLoader.resolveActivityHint(data)
+    root.companionState = SessionState.resolveCompanionState(data)
+    root.companionSummary = SessionState.statusSummary(data)
     root.snapshot = data
-    if (root.selectedChatId !== "" && data.revision !== prevRevision) {
-      refreshOpenChatHistory()
+    if (clientStore.selectedChatId !== "" && data.revision !== prevRevision) {
+      clientStore.refreshOpenChatHistory()
     }
     if (turnSettled) {
-      root.checkUserPacksHotReload(false)
+      avatarRegistry.checkUserPacksHotReload(false)
     }
   }
 
@@ -480,11 +397,11 @@ Panel {
   function applyLoadedSettings(conf) {
     root._diffCommandTouched = false
     var configuredPack = conf && typeof conf.avatarPack === "string"
-      ? Helpers.normalizeAvatarPackId(conf.avatarPack)
+      ? AvatarLoader.normalizeAvatarPackId(conf.avatarPack)
       : ""
-    if (configuredPack && configuredPack !== root.selectedAvatarId && !clientStore.settingsSaveInFlight) {
-      root.selectedAvatarId = configuredPack
-      root.refreshActiveAvatar()
+    if (configuredPack && configuredPack !== avatarRegistry.selectedAvatarId && !clientStore.settingsSaveInFlight) {
+      avatarRegistry.selectedAvatarId = configuredPack
+      avatarRegistry.refreshActiveAvatar()
     }
     if (conf && typeof conf.detached === "boolean" && conf.detached !== root.detached) {
       root.detached = conf.detached
@@ -513,10 +430,10 @@ Panel {
       root.reducedMotion = conf.reducedMotion
     }
     if (conf && typeof conf.sessionGroupMode === "string") {
-      root.sessionGroupMode = ChatHelpers.normalizeGroupMode(conf.sessionGroupMode)
+      clientStore.sessionGroupMode = ChatHelpers.normalizeGroupMode(conf.sessionGroupMode)
     }
     if (conf && typeof conf.sessionSortMode === "string") {
-      root.sessionSortMode = ChatHelpers.normalizeSortMode(conf.sessionSortMode)
+      clientStore.sessionSortMode = ChatHelpers.normalizeSortMode(conf.sessionSortMode)
     }
     for (var k = 0; k < root.externalToolKeys.length; k++) {
       var keyName = root.externalToolKeys[k]
@@ -524,32 +441,14 @@ Panel {
     }
   }
 
-  function selectTab(tabName) { clientStore.selectTab(tabName) }
-  function selectSubject(subjectId) { clientStore.selectSubject(subjectId) }
-  function clearSelectedSubject() { clientStore.clearSelectedSubject() }
-  function setSessionGroupMode(mode) { clientStore.setSessionGroupMode(mode) }
-  function setSessionSortMode(mode) { clientStore.setSessionSortMode(mode) }
-  function openNewSession() { clientStore.openNewSession() }
-  function closeNewSession() { clientStore.closeNewSession() }
-  function saveNewSessionDraft(draftObj, immediate) { clientStore.saveNewSessionDraft(draftObj, immediate) }
-  function discardNewSessionDraft() { clientStore.discardNewSessionDraft() }
-  function isFavouriteModel(instanceId, modelSlug) { return clientStore.isFavouriteModel(instanceId, modelSlug) }
-  function toggleFavouriteModel(instanceId, modelSlug) { clientStore.toggleFavouriteModel(instanceId, modelSlug) }
-  function getDefaultThinkingForModel(instanceId, modelSlug) { return clientStore.getDefaultThinkingForModel(instanceId, modelSlug) }
-  function setDefaultThinkingForModel(instanceId, modelSlug, thinkingId) { clientStore.setDefaultThinkingForModel(instanceId, modelSlug, thinkingId) }
-  function requestWorkspaceEdit(workspaceId) { clientStore.requestWorkspaceEdit(workspaceId) }
-  function clearPendingWorkspaceEdit() { clientStore.clearPendingWorkspaceEdit() }
-  function notifyWorkspacesChanged() { clientStore.notifyWorkspacesChanged() }
   function openWorkspaceSettings(workspaceId) {
     clientStore.requestWorkspaceEdit(workspaceId || "")
     root.openSettingsTab()
   }
-  function saveSettings() { clientStore.saveSettings() }
-  function performSaveSettings() { clientStore.performSaveSettings() }
 
   function openSettingsTab() {
     root.closeContextMenus()
-    root.activeTab = "settings"
+    clientStore.activeTab = "settings"
     if (root.detached) {
       root.dock()
     }
@@ -562,14 +461,14 @@ Panel {
       Commons.IpcRegistry.call("tomigarchy.companion", "openNewChat", [])
       return
     }
-    root.openNewSession()
-    root.requestCardFocus("new_chat", "")
+    clientStore.openNewSession()
+    notificationRouter.requestCardFocus("new_chat", "")
     root.openSurfaceOverlay()
   }
 
   function setSoundEnabled(enabled) {
     root.soundEnabled = !!enabled
-    saveSettings()
+    clientStore.saveSettings()
   }
 
   function setToolOverride(key, value) {
@@ -578,11 +477,11 @@ Panel {
     root[key] = trimmed
     var patch = {}
     patch[key] = trimmed
-    root.userSettings = Helpers.mergeSettingsPayload(root.userSettings, patch)
+    clientStore.userSettings = SessionState.mergeSettingsPayload(clientStore.userSettings, patch)
     if (key === "diffCommand") {
       root._diffCommandTouched = true
     }
-    saveSettings()
+    clientStore.saveSettings()
   }
 
   function refreshDetectedDeveloperTools() {
@@ -600,17 +499,10 @@ Panel {
     }
   }
 
-  function selectAvatarPack(packId) { avatarRegistry.selectAvatarPack(packId) }
-  function refreshActiveAvatar() { avatarRegistry.refreshActiveAvatar() }
-  function deleteAvatarPack(packId) { return avatarRegistry.deleteAvatarPack(packId) }
-  function addPack(manifest, isBundled) { avatarRegistry.addPack(manifest, isBundled) }
-  function checkUserPacksHotReload(forceRescan) { avatarRegistry.checkUserPacksHotReload(forceRescan) }
-  function scanUserPacks() { avatarRegistry.scanUserPacks() }
-
   function updatePetPosition(x, y) {
     root.petX = Math.round(x)
     root.petY = Math.round(y)
-    saveSettings()
+    clientStore.saveSettings()
   }
 
   function cyclePetScreen() {
@@ -624,15 +516,15 @@ Panel {
     }
     var nextIdx = (curIdx + 1) % Quickshell.screens.length
     root.petScreen = Quickshell.screens[nextIdx]
-    saveSettings()
+    clientStore.saveSettings()
   }
 
   function detach() {
     root.closeContextMenus()
     root.detached = true
-    root.activeTab = "chats"
+    clientStore.activeTab = "chats"
     if (root.opened) root.close()
-    saveSettings()
+    clientStore.saveSettings()
   }
 
   function dock() {
@@ -641,7 +533,7 @@ Panel {
     if (petLoader.item) {
       petLoader.item.overlayOpen = false
     }
-    saveSettings()
+    clientStore.saveSettings()
   }
 
   function toggleDetached() {
@@ -652,7 +544,7 @@ Panel {
     }
   }
 
-  // ------------------------------------- Workspace Shortcut Runner & Client Forwarding
+  // ------------------------------------- Workspace Shortcut Runner & CLI Seam
   property var localShortcutSpawnHook: null
 
   CompanionShortcutRunner {
@@ -662,7 +554,7 @@ Panel {
     fileManagerCommand: root.fileManagerCommand
     diffCommand: (root.diffCommand && root.diffCommand.trim() !== "")
       ? root.diffCommand.trim()
-      : (root.userSettings && root.userSettings.diffCommand ? root.userSettings.diffCommand : "")
+      : (clientStore.userSettings && clientStore.userSettings.diffCommand ? clientStore.userSettings.diffCommand : "")
     hasDiffCommand: root.hasDiffCommand
     spawnHook: root.localShortcutSpawnHook
     queryWorkspaceDir: function(subjectId, onResolved) {
@@ -675,75 +567,19 @@ Panel {
         }
       })
     }
-    onLaunchSucceeded: function(msg) { root.showToast(msg, "success", "auto") }
-    onLaunchFailed: function(msg) { root.showToast(msg, "error", "auto") }
+    onLaunchSucceeded: function(msg) { clientStore.showToast(msg, "success", "auto") }
+    onLaunchFailed: function(msg) { clientStore.showToast(msg, "error", "auto") }
   }
 
   function executeWorkspaceShortcut(subject, actionId) { shortcutRunner.execute(subject, actionId) }
   function runCliJson(tag, args, onDone) { return clientStore.executeRunCliJson(tag, args, onDone) }
   function dispatchCli(actionArgs) { clientStore.executeDispatchCli(actionArgs) }
-  function dispatchAction(options) { return clientStore.dispatchAction(options) }
-  function getPendingAction(subjectId, actionKey) { return clientStore.getPendingAction(subjectId, actionKey) }
-  function isActionPending(subjectId, actionKey) { return clientStore.isActionPending(subjectId, actionKey) }
-  function getInlineError(subjectId, scopeKey) { return clientStore.getInlineError(subjectId, scopeKey) }
-  function setInlineError(subjectId, scopeKey, message) { clientStore.setInlineError(subjectId, scopeKey, message) }
-  function clearInlineError(subjectId, scopeKey) { clientStore.clearInlineError(subjectId, scopeKey) }
-  function showToast(message, kind, surface) { clientStore.showToast(message, kind, surface) }
-  function dismissToast() { clientStore.dismissToast() }
-  function getDraft(subjectId) { return clientStore.getDraft(subjectId) }
-  function setDraft(subjectId, text) { clientStore.setDraft(subjectId, text) }
-  function clearDraft(subjectId) { clientStore.clearDraft(subjectId) }
-  function getHistoryState(subjectId) { return clientStore.getHistoryState(subjectId) }
-  function openChat(subjectId) { clientStore.openChat(subjectId) }
-  function goBackToMenu() { clientStore.goBackToMenu() }
-  function cycleActiveChat(delta) { return clientStore.cycleActiveChat(delta) }
-  function fetchChatHistory(subjectId, cursor, appendOlder) { clientStore.fetchChatHistory(subjectId, cursor, appendOlder) }
-  function loadOlderTurns(subjectId) { clientStore.loadOlderTurns(subjectId) }
-  function refreshOpenChatHistory() { clientStore.refreshOpenChatHistory() }
-  function toggleDetail(target) { clientStore.toggleDetail(target) }
-  function fetchDetail(target) { clientStore.fetchDetail(target) }
-  function openArtifact(subjectId, relativePath) { clientStore.openArtifact(subjectId, relativePath) }
-  function openDiff(subjectId) { clientStore.openDiff(subjectId) }
-  function forkSubject(subjectId, targetInstanceId, targetProviderId) { clientStore.forkSubject(subjectId, targetInstanceId, targetProviderId) }
-  function handoffSubject(subjectId, promptText, target, onResult) {
-    clientStore.handoffSubject(subjectId, promptText, target, onResult)
-  }
-  function promoteSubject(subjectId, name, destinationDir, onResult) {
-    clientStore.promoteSubject(subjectId, name, destinationDir, onResult)
-  }
-  function dismissRemediation(subjectId, requestId) { clientStore.dismissRemediation(subjectId, requestId) }
-  function snoozeSubject(subjectId, mode, draft, onResult) { clientStore.snoozeSubject(subjectId, mode, draft, onResult) }
-  function updateSnoozeDraft(subjectId, draft, onResult) { clientStore.updateSnoozeDraft(subjectId, draft, onResult) }
-  function cancelSnooze(subjectId, onResult) { clientStore.cancelSnooze(subjectId, onResult) }
-  function loadSnoozeDraft(subjectId, snoozeId, onResult) { clientStore.loadSnoozeDraft(subjectId, snoozeId, onResult) }
-  function markSnoozeDelivered(subjectId, snoozeId, onResult) { clientStore.markSnoozeDelivered(subjectId, snoozeId, onResult) }
-  function acknowledgeSubject(subjectId) { clientStore.acknowledgeSubject(subjectId) }
-  function promptSubject(subjectId, text, deliveryMode, onResult) { clientStore.promptSubject(subjectId, text, deliveryMode, onResult) }
-  function stopSubject(subjectId) { clientStore.stopSubject(subjectId) }
-  function settleSubject(subjectId, onResult) { clientStore.settleSubject(subjectId, onResult) }
-  function unsettleSubject(subjectId, onResult) { clientStore.unsettleSubject(subjectId, onResult) }
-  function restoreSubject(subject, prompt, onResult) { clientStore.restoreSubject(subject, prompt, onResult) }
-  function resumeSubject(subjectId, prompt, onResult) { clientStore.resumeSubject(subjectId, prompt, onResult) }
-  function approveSubject(subjectId, requestId, turnId, decision, onResult) { clientStore.approveSubject(subjectId, requestId, turnId, decision, onResult) }
-  function answerSubject(subjectId, requestId, turnId, answer, questionId, onResult) { clientStore.answerSubject(subjectId, requestId, turnId, answer, questionId, onResult) }
-  function startThread(workspace, prompt) { clientStore.startThread(workspace, prompt) }
-  function startNewChat(options, onResult) { return clientStore.startNewChat(options, onResult) }
-  function generateAvatarPack(options, onResult) { clientStore.generateAvatarPack(options, onResult) }
-  function loadNewChatContext(query) { clientStore.loadNewChatContext(query) }
-  function searchHistoricalChats(query) { clientStore.searchHistoricalChats(query) }
-  function configureProvider(setupMode, instanceId, providerId) { clientStore.configureProvider(setupMode, instanceId, providerId) }
-  function setScratchCleanup(retention, deleteNonEmpty, onResult) { clientStore.setScratchCleanup(retention, deleteNonEmpty, onResult) }
-  function authLogin(instanceId, providerId) { clientStore.authLogin(instanceId, providerId) }
-  function authLogout(instanceId, providerId) { clientStore.authLogout(instanceId, providerId) }
-  function setProviderEnabled(instanceId, providerId, enabled, onResult) {
-    return clientStore.setProviderEnabled(instanceId, providerId, enabled, onResult)
-  }
 
   Component.onCompleted: {
-    scanUserPacks()
+    avatarRegistry.scanUserPacks()
     clientStore.reloadSettings()
     snapshotView.reload()
-    probeDesktopDnd()
+    notificationRouter.probeDesktopDnd()
   }
 
   // ---------------------------------------------------- Bar Widget Surface
@@ -825,7 +661,7 @@ Panel {
       id: barAvatar
       objectName: "dockedBarAvatar"
       anchors.centerIn: parent
-      manifest: root.activeAvatarManifest
+      manifest: avatarRegistry.activeAvatarManifest
       stateName: root.companionState
       activityHint: root.companionActivityHint
       reducedMotion: root.reducedMotion
@@ -836,7 +672,7 @@ Panel {
         NumberAnimation { duration: 70; easing.type: Easing.OutQuad }
       }
       onStateSoundTriggered: function(stateKey, exactOnly) {
-        root.playAvatarStateSound(stateKey, exactOnly)
+        notificationRouter.playAvatarStateSound(stateKey, exactOnly)
       }
     }
 
@@ -892,7 +728,10 @@ Panel {
         anchors.fill: parent
         anchors.margins: Commons.Style.space(12)
         focus: true
-        controller: root
+        shell: root
+        store: clientStore
+        notifications: notificationRouter
+        avatars: avatarRegistry
         onCloseRequested: root.close()
       }
     }
@@ -917,7 +756,9 @@ Panel {
     CompanionQuickContextMenu {
       id: dockedQuickMenu
       width: parent.width
-      controller: root
+      shell: root
+      store: clientStore
+      avatars: avatarRegistry
       detached: root.detached
       screenCount: Quickshell.screens ? Quickshell.screens.length : 0
       uiFont: root.uiFont
@@ -930,7 +771,10 @@ Panel {
     id: petLoader
     active: root.detached && root.isPrimaryNotificationOwner
     sourceComponent: CompanionPetWindow {
-      controller: root
+      shell: root
+      store: clientStore
+      notifications: notificationRouter
+      avatars: avatarRegistry
     }
   }
 }

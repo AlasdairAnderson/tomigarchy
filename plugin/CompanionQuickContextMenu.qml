@@ -6,17 +6,19 @@ Column {
   id: menuRoot
   objectName: "quickContextMenu"
 
-  property var controller: null
-  property bool detached: controller ? !!controller.detached : false
+  property var shell: null
+  property var store: null
+  property var avatars: null
+  property bool detached: shell ? !!shell.detached : false
   property int screenCount: Quickshell.screens ? Quickshell.screens.length : 0
-  property string uiFont: controller ? controller.uiFont : Commons.Style.font.family
+  property string uiFont: shell ? shell.uiFont : Commons.Style.font.family
   property bool avatarSubmenuOpen: false
 
   signal closeRequested()
 
-  readonly property bool soundEnabled: controller ? !!controller.soundEnabled : false
-  readonly property var availablePacks: controller && Array.isArray(controller.availablePacks) ? controller.availablePacks : []
-  readonly property string selectedAvatarId: controller && typeof controller.selectedAvatarId === "string" ? controller.selectedAvatarId : ""
+  readonly property bool soundEnabled: shell ? !!shell.soundEnabled : false
+  readonly property var availablePacks: avatars && Array.isArray(avatars.availablePacks) ? avatars.availablePacks : []
+  readonly property string selectedAvatarId: avatars && typeof avatars.selectedAvatarId === "string" ? avatars.selectedAvatarId : ""
   readonly property bool showNextMonitor: menuRoot.detached && menuRoot.screenCount > 1
   readonly property int itemRadius: Commons.Style.cornerRadius > 0
     ? Math.max(Commons.Style.space(2), Commons.Style.cornerRadius - Commons.Style.space(2))
@@ -31,8 +33,8 @@ Column {
 
   function closeAndRun(action) {
     menuRoot.closeMenu()
-    if (menuRoot.controller && typeof action === "function") {
-      action(menuRoot.controller)
+    if (menuRoot.shell && typeof action === "function") {
+      action(menuRoot.shell)
     }
   }
 
@@ -208,12 +210,13 @@ Column {
             if (packOption.packId !== "") {
               var idToSelect = packOption.packId
               var labelName = packOption.packName || idToSelect
-              menuRoot.closeAndRun(function(c) {
-                c.selectAvatarPack(idToSelect)
-                if (menuRoot.detached && typeof c.showToast === "function") {
-                  c.showToast("Switched avatar to " + labelName, "success", "pet")
-                }
-              })
+              menuRoot.closeMenu()
+              if (menuRoot.avatars && typeof menuRoot.avatars.selectAvatarPack === "function") {
+                menuRoot.avatars.selectAvatarPack(idToSelect)
+              }
+              if (menuRoot.detached && menuRoot.store && typeof menuRoot.store.showToast === "function") {
+                menuRoot.store.showToast("Switched avatar to " + labelName, "success", "pet")
+              }
             } else {
               menuRoot.closeMenu()
             }
@@ -233,10 +236,10 @@ Column {
     checked: menuRoot.soundEnabled
     onTriggered: {
       var nextEnabled = !menuRoot.soundEnabled
-      menuRoot.closeAndRun(function(c) {
-        c.setSoundEnabled(nextEnabled)
-        if (menuRoot.detached && typeof c.showToast === "function") {
-          c.showToast(nextEnabled ? "Attention chime enabled" : "Attention chime muted", "info", "pet")
+      menuRoot.closeAndRun(function(s) {
+        s.setSoundEnabled(nextEnabled)
+        if (menuRoot.detached && menuRoot.store && typeof menuRoot.store.showToast === "function") {
+          menuRoot.store.showToast(nextEnabled ? "Attention chime enabled" : "Attention chime muted", "info", "pet")
         }
       })
     }

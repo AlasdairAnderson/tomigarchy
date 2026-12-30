@@ -4,7 +4,7 @@ import qs.Commons as Commons
 CompanionButton {
   id: root
 
-  property var controller: null
+  property var shell: null
   property bool detached: false
   property bool dockOnly: false
 
@@ -18,11 +18,11 @@ CompanionButton {
   horizontalPadding: Commons.Style.space(12)
   buttonRadius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
   onClicked: {
-    if (!root.controller) return
-    if (root.dockOnly && typeof root.controller.dock === "function") {
-      root.controller.dock()
-    } else if (typeof root.controller.toggleDetached === "function") {
-      root.controller.toggleDetached()
+    if (!root.shell) return
+    if (root.dockOnly && typeof root.shell.dock === "function") {
+      root.shell.dock()
+    } else if (typeof root.shell.toggleDetached === "function") {
+      root.shell.toggleDetached()
     }
   }
 }

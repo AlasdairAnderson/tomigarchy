@@ -2,7 +2,6 @@ import Quickshell
 import QtQuick
 import qs.Commons as Commons
 import qs.Ui
-import "AvatarLoader.js" as Helpers
 
 ShellRoot {
   id: harness
@@ -100,7 +99,7 @@ ShellRoot {
       var tray = harness.trayRef;
 
       if (harness.phase === 1) {
-        if (!w || w.availablePacks.length < 1) {
+        if (!w || w.avatars.availablePacks.length < 1) {
           stepTimer.interval = 150;
           stepTimer.restart();
           return;
@@ -216,14 +215,14 @@ ShellRoot {
       if (harness.phase === 2) {
         // Wait for builder CLI response to transition Docked panel straight into Single-Chat Conversation View
         var expectedSubjectId = "env:agent-thread:codex:main:avatar-builder-1";
-        if (w.selectedSubjectId !== expectedSubjectId && harness.waitAttempts < 40) {
+        if (w.store.selectedSubjectId !== expectedSubjectId && harness.waitAttempts < 40) {
           harness.waitAttempts += 1;
           stepTimer.interval = 120;
           stepTimer.restart();
           return;
         }
-        if (w.selectedSubjectId !== expectedSubjectId) {
-          harness.fail("Submitting builder did not open builder chat conversation view; selectedSubjectId=" + w.selectedSubjectId);
+        if (w.store.selectedSubjectId !== expectedSubjectId) {
+          harness.fail("Submitting builder did not open builder chat conversation view; selectedSubjectId=" + w.store.selectedSubjectId);
         }
         if (!tray.chatsTabVisible || !tray.inConversationView) {
           harness.fail("Expected immediate transition into Chats Single-Chat Conversation View after builder submit");
@@ -247,7 +246,7 @@ ShellRoot {
       }
 
       if (harness.phase === 3) {
-        var foxPack = findPackById(w.availablePacks, "cyber-fox");
+        var foxPack = findPackById(w.avatars.availablePacks, "cyber-fox");
         if (!foxPack && harness.waitAttempts < 40) {
           harness.waitAttempts += 1;
           stepTimer.interval = 150;
@@ -265,14 +264,14 @@ ShellRoot {
         harness.initialHotReloadToken = foxPack.manifest._reloadToken;
 
         // Select cyber-fox, then refine it in-place on turn 2 + add a second custom pack (neon-owl)
-        w.selectAvatarPack("cyber-fox");
-        if (w.selectedAvatarId !== "cyber-fox" || !w.activeAvatarManifest || w.activeAvatarManifest.id !== "cyber-fox") {
+        w.avatars.selectAvatarPack("cyber-fox");
+        if (w.avatars.selectedAvatarId !== "cyber-fox" || !w.notifications.activeAvatarManifest || w.notifications.activeAvatarManifest.id !== "cyber-fox") {
           harness.fail("Could not select hot-reloaded cyber-fox pack");
         }
 
         harness.writeGeneratedPack("cyber-fox", "Cyber Fox v2", 16, function() {
           harness.writeGeneratedPack("neon-owl", "Neon Owl", 12, function() {
-            w.checkUserPacksHotReload(false);
+            w.avatars.checkUserPacksHotReload(false);
             harness.phase = 4;
             harness.waitAttempts = 0;
             stepTimer.interval = 200;
@@ -283,8 +282,8 @@ ShellRoot {
       }
 
       if (harness.phase === 4) {
-        var updatedFox = findPackById(w.availablePacks, "cyber-fox");
-        var owlPack = findPackById(w.availablePacks, "neon-owl");
+        var updatedFox = findPackById(w.avatars.availablePacks, "cyber-fox");
+        var owlPack = findPackById(w.avatars.availablePacks, "neon-owl");
         if ((!updatedFox || updatedFox.manifest.name !== "Cyber Fox v2" || !owlPack) && harness.waitAttempts < 40) {
           harness.waitAttempts += 1;
           stepTimer.interval = 150;
@@ -296,7 +295,7 @@ ShellRoot {
         } else if (updatedFox.manifest._reloadToken <= harness.initialHotReloadToken) {
           harness.fail("Hot-reload must bump _reloadToken for updated sprites");
         }
-        if (!w.activeAvatarManifest || w.activeAvatarManifest.name !== "Cyber Fox v2") {
+        if (!w.notifications.activeAvatarManifest || w.notifications.activeAvatarManifest.name !== "Cyber Fox v2") {
           harness.fail("Active avatar manifest did not hot-reload to refined Cyber Fox v2");
         }
         if (!owlPack || owlPack.manifest.name !== "Neon Owl") {
@@ -317,7 +316,7 @@ ShellRoot {
     }
 
     var w = widgetComp.createObject(scene, { moduleName: "tomigarchy.companion" });
-    var tray = trayComp.createObject(scene, { controller: w, width: 440, height: 640 });
+    var tray = trayComp.createObject(scene, { shell: w, store: w.store, notifications: w.notifications, avatars: w.avatars, width: 440, height: 640 });
     harness.widgetRef = w;
     harness.trayRef = tray;
 

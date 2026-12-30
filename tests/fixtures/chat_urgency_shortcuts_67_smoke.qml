@@ -2,7 +2,7 @@ import Quickshell
 import QtQuick
 import qs.Commons as Commons
 import qs.Ui
-import "AvatarLoader.js" as Helpers
+import "SessionState.js" as SessionState
 import "ChatListHelpers.js" as ChatHelpers
 import "WorkspaceLauncher.js" as Launcher
 
@@ -209,7 +209,7 @@ ShellRoot {
 
     // 0. STD-H1 & STD-H2 regression: empty state has no "companion" copy; observed/stale running subject has no Stop
     widget.snapshot = { schemaVersion: 1, revision: 0, generatedAt: new Date().toISOString(), engine: { mode: "managed-headless", connected: true, providers: [] }, aggregate: { priority: "idle", freshness: "current", counts: { total: 0, attention: 0, failed: 0, unreadOutcome: 0, running: 0, idle: 0, stale: 0, unknown: 0 } }, subjects: [] };
-    var tray = trayComp.createObject(scene, { controller: widget, width: 440, height: 560 });
+    var tray = trayComp.createObject(scene, { shell: widget, store: widget.store, notifications: widget.notifications, avatars: widget.avatars, width: 440, height: 560 });
     if (!tray) {
       fail("could not instantiate CompanionTrayContent");
       Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
@@ -258,7 +258,7 @@ ShellRoot {
     // 2. Seed 4 sessions (>3): urgency ordering holds
     widget.snapshot = makeSnapshot(true);
 
-    var activeOrdered = Helpers.getActiveChats(widget.snapshot);
+    var activeOrdered = SessionState.getActiveChats(widget.snapshot);
     if (activeOrdered.length !== 4 ||
         activeOrdered[0].id !== "env:agent-thread:claudeAgent:claude:personal:attn-1" ||
         activeOrdered[1].id !== "env:agent-thread:codex:main:fail-1" ||
@@ -417,7 +417,7 @@ ShellRoot {
     }
 
     // 6. Per-chat (⋯) menu & right-click in Single-Chat Conversation View header (SPEC-A1)
-    widget.selectSubject("env:agent-thread:claudeAgent:claude:work:unread-1");
+    widget.store.selectSubject("env:agent-thread:claudeAgent:claude:work:unread-1");
     var detailHeaderRightClick = findByObjectName(tray, "detailHeaderRightClickMouseArea");
     var detailMenu = findByObjectName(tray, "detailChatActionMenu");
     if (!detailHeaderRightClick || !detailMenu) {
@@ -508,7 +508,7 @@ ShellRoot {
     }
 
     // 6. Issue #125: opening an unread chat auto-acknowledges it and keeps it accessible in the list
-    widget.goBackToMenu();
+    widget.store.goBackToMenu();
     var ackSubjectId = "env:agent-thread:codex:main:sole-ack-1";
     var histSubjectId = "env:agent-thread:codex:main:hist-only-1";
     var soleUnreadSubject = {
@@ -572,10 +572,10 @@ ShellRoot {
       };
     }
 
-    if (!Helpers.isActiveChat(soleUnreadSubject) || Helpers.isHistoricSession(soleUnreadSubject)) {
+    if (!SessionState.isActiveChat(soleUnreadSubject) || SessionState.isHistoricSession(soleUnreadSubject)) {
       fail("Managed unread thread must be active and not historical");
     }
-    if (Helpers.isActiveChat(histSubject) || !Helpers.isHistoricSession(histSubject)) {
+    if (SessionState.isActiveChat(histSubject) || !SessionState.isHistoricSession(histSubject)) {
       fail("Historical thread must be historical and not active");
     }
     widget.snapshot = makeSoleSnapshot(20, true);
@@ -592,7 +592,7 @@ ShellRoot {
     } else {
       beforeAckOpenMouse.clicked(null);
     }
-    if (widget.selectedChatId !== ackSubjectId) {
+    if (widget.store.selectedChatId !== ackSubjectId) {
       fail("Clicking unread card must open its conversation view");
     }
     if (countAckCommands(ackSubjectId) !== ackCountBefore + 1) {
@@ -602,7 +602,7 @@ ShellRoot {
     // Background auto-acknowledge must NOT fire while user is on Settings/Avatars tab,
     // and MUST fire once the user switches back to the Chats tab (with overlay open).
     widget.open();
-    widget.selectTab("settings");
+    widget.store.selectTab("settings");
     widget.snapshot = makeSoleSnapshot(201, false);
     var ackCountOnSettingsBefore = countAckCommands(ackSubjectId);
     widget.snapshot = makeSoleSnapshot(202, true);
@@ -610,7 +610,7 @@ ShellRoot {
       fail("New unread outcome arriving on Settings tab must NOT auto-acknowledge before switching to Chats");
     }
     // Switching back to Chats tab while overlay is open must auto-acknowledge the selected unread chat
-    widget.selectTab("chats");
+    widget.store.selectTab("chats");
     if (countAckCommands(ackSubjectId) !== ackCountOnSettingsBefore + 1) {
       fail("Switching back to Chats tab with an open unread chat must auto-acknowledge it");
     }
@@ -630,12 +630,12 @@ ShellRoot {
     widget.close();
 
     // Going back to the list after daemon settles unread: false keeps the chat accessible
-    widget.goBackToMenu();
-    if (!Helpers.isActiveChat(soleAckedSubject)) {
+    widget.store.goBackToMenu();
+    if (!SessionState.isActiveChat(soleAckedSubject)) {
       fail("Acknowledged managed thread must remain active in isActiveChat()");
     }
     widget.snapshot = makeSoleSnapshot(21, false);
-    var afterAckList = Helpers.getActiveChats(widget.snapshot);
+    var afterAckList = SessionState.getActiveChats(widget.snapshot);
     if (afterAckList.length !== 1 || afterAckList[0].id !== ackSubjectId) {
       fail("After acknowledge, getActiveChats must still include the acknowledged chat and exclude historical ones");
     }
@@ -672,7 +672,7 @@ ShellRoot {
         fail("Acknowledged card missing chatCardOpenMouseArea");
       } else {
         ackOpenMouse.clicked(null);
-        if (widget.selectedChatId !== ackSubjectId) {
+        if (widget.store.selectedChatId !== ackSubjectId) {
           fail("Clicking acknowledged chat card must re-open its conversation view");
         }
       }

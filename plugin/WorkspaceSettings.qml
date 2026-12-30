@@ -2,15 +2,14 @@ import QtQuick
 import QtQuick.Dialogs
 import Quickshell
 import qs.Commons as Commons
-import "AvatarLoader.js" as Helpers
 import "ProviderHelpers.js" as ProviderHelpers
 
 Column {
   id: root
-  property var controller: null
+  property var store: null
   property var providersList: []
-  readonly property var globalModelPreferences: root.controller && root.controller.globalModelPreferences
-    ? root.controller.globalModelPreferences
+  readonly property var globalModelPreferences: root.store && root.store.globalModelPreferences
+    ? root.store.globalModelPreferences
     : ({ favouriteModels: [], defaultThinkingByModel: ({}) })
   readonly property bool pickerOpen: registry.pickerOpen || iconPicker.visible
   property var draft: null
@@ -92,7 +91,7 @@ Column {
   }
 
   function toggleDraftFavourite(instanceId, modelSlug) {
-    root.draftFavourites = Helpers.withToggledFavouriteModel(root.draftFavourites, instanceId, modelSlug)
+    root.draftFavourites = ProviderHelpers.withToggledFavouriteModel(root.draftFavourites, instanceId, modelSlug)
   }
 
   function toggleMenu(name) {
@@ -107,7 +106,7 @@ Column {
     iconIndex = entry.icon ? icons.indexOf(entry.icon) : 0;
     colourIndex = colours.indexOf(entry.colour);
     overrideFavourites = ProviderHelpers.hasWorkspaceFavouriteOverride(entry)
-    draftFavourites = overrideFavourites ? Helpers.normalizeFavouriteModels(entry.favouriteModelsOverride) : []
+    draftFavourites = overrideFavourites ? ProviderHelpers.normalizeFavouriteModels(entry.favouriteModelsOverride) : []
     draftThinkingOverride = ProviderHelpers.workspaceThinkingOverride(entry)
     openMenu = ""
     removing = false;
@@ -133,12 +132,12 @@ Column {
 
   function applyPendingWorkspaceEdit() {
     if (!root.visible || !registry.loaded) return
-    var targetId = root.controller && typeof root.controller.pendingWorkspaceEditId === "string"
-      ? root.controller.pendingWorkspaceEditId.trim()
+    var targetId = root.store && typeof root.store.pendingWorkspaceEditId === "string"
+      ? root.store.pendingWorkspaceEditId.trim()
       : ""
     if (!targetId) return
-    if (typeof root.controller.clearPendingWorkspaceEdit === "function") {
-      root.controller.clearPendingWorkspaceEdit()
+    if (typeof root.store.clearPendingWorkspaceEdit === "function") {
+      root.store.clearPendingWorkspaceEdit()
     }
     root.expanded = true
     if (!Array.isArray(registry.entries)) return
@@ -154,7 +153,7 @@ Column {
   onVisibleChanged: if (root.visible) root.applyPendingWorkspaceEdit()
 
   Connections {
-    target: root.controller
+    target: root.store
     ignoreUnknownSignals: true
     function onPendingWorkspaceEditIdChanged() { root.applyPendingWorkspaceEdit() }
   }
@@ -165,8 +164,8 @@ Column {
     onSelected: root.expanded = true
     onSaved: {
       root.draft = null
-      if (root.controller && typeof root.controller.notifyWorkspacesChanged === "function") {
-        root.controller.notifyWorkspacesChanged()
+      if (root.store && typeof root.store.notifyWorkspacesChanged === "function") {
+        root.store.notifyWorkspacesChanged()
       }
     }
     onPreviewed: entry => root.draft = Object.assign({}, root.draft, entry)

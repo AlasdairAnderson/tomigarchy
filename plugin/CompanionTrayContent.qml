@@ -1,7 +1,8 @@
 import QtQuick
 import QtQuick.Controls
 import qs.Commons as Commons
-import "AvatarLoader.js" as Helpers
+import "AvatarLoader.js" as AvatarLoader
+import "SessionState.js" as SessionState
 import "ProviderHelpers.js" as ProviderHelpers
 
 FocusScope {
@@ -10,35 +11,38 @@ FocusScope {
   focus: true
   Keys.priority: Keys.AfterItem
 
-  property var controller: null
+  property var shell: null
+  property var store: null
+  property var notifications: null
+  property var avatars: null
   signal closeRequested()
 
   CompanionClientStore {
     id: defaultStore
     snapshot: root.snapshot
     detached: root.detached
-    activeChats: Helpers.getActiveChats(root.snapshot)
+    activeChats: SessionState.getActiveChats(root.snapshot)
   }
 
-  readonly property var effectiveController: root.controller || defaultStore
+  readonly property var effectiveStore: root.store || defaultStore
   readonly property bool inNewSessionView: chatsView.inNewSessionView
   readonly property bool inSessionDetailPage: root.inConversationView || root.inNewSessionView
 
-  property var snapshot: controller ? controller.snapshot : null
-  readonly property string companionState: controller ? controller.companionState : "stale"
-  readonly property string companionSummary: controller ? controller.companionSummary : "Offline · Stale"
-  readonly property var activeAvatarManifest: controller ? controller.activeAvatarManifest : null
-  readonly property var availablePacks: controller ? controller.availablePacks : []
-  readonly property string selectedAvatarId: controller ? controller.selectedAvatarId : ""
-  readonly property bool detached: controller ? !!controller.detached : false
-  readonly property string uiFont: controller && controller.bar ? controller.bar.fontFamily : Commons.Style.font.family
+  property var snapshot: shell ? shell.snapshot : (store ? store.snapshot : null)
+  readonly property string companionState: shell ? shell.companionState : "stale"
+  readonly property string companionSummary: shell ? shell.companionSummary : "Offline · Stale"
+  readonly property var activeAvatarManifest: avatars ? avatars.activeAvatarManifest : null
+  readonly property var availablePacks: avatars ? avatars.availablePacks : []
+  readonly property string selectedAvatarId: avatars ? avatars.selectedAvatarId : ""
+  readonly property bool detached: shell ? !!shell.detached : (store ? !!store.detached : false)
+  readonly property string uiFont: shell && shell.bar ? shell.bar.fontFamily : Commons.Style.font.family
 
-  readonly property string requestedTab: effectiveController && typeof effectiveController.activeTab === "string"
-    ? effectiveController.activeTab
+  readonly property string requestedTab: effectiveStore && typeof effectiveStore.activeTab === "string"
+    ? effectiveStore.activeTab
     : "chats"
-  readonly property string effectiveTab: Helpers.resolveEffectiveTab(root.detached, root.requestedTab)
-  readonly property string selectedSubjectId: effectiveController && typeof effectiveController.selectedSubjectId === "string"
-    ? effectiveController.selectedSubjectId
+  readonly property string effectiveTab: SessionState.resolveEffectiveTab(root.detached, root.requestedTab)
+  readonly property string selectedSubjectId: effectiveStore && typeof effectiveStore.selectedSubjectId === "string"
+    ? effectiveStore.selectedSubjectId
     : ""
 
   // Surface & navigation introspection properties
@@ -66,11 +70,11 @@ FocusScope {
   readonly property bool newChatInputFocused: chatsView.newChatInputFocused
 
   function applyPendingFocus(fallbackToRoot) {
-    var intent = controller && typeof controller.pendingFocusIntent === "string"
-      ? controller.pendingFocusIntent
+    var intent = notifications && typeof notifications.pendingFocusIntent === "string"
+      ? notifications.pendingFocusIntent
       : ""
-    var reqId = controller && typeof controller.pendingFocusRequestId === "string"
-      ? controller.pendingFocusRequestId
+    var reqId = notifications && typeof notifications.pendingFocusRequestId === "string"
+      ? notifications.pendingFocusRequestId
       : ""
     var applied = false
     if (intent === "chat_response") {
@@ -85,8 +89,8 @@ FocusScope {
       }
     }
     if (applied) {
-      if (controller && typeof controller.clearPendingFocus === "function") {
-        controller.clearPendingFocus()
+      if (notifications && typeof notifications.clearPendingFocus === "function") {
+        notifications.clearPendingFocus()
       }
       return true
     }
@@ -97,40 +101,40 @@ FocusScope {
   }
 
   function schedulePendingFocus() {
-    if (root.controller && root.controller.pendingFocusIntent !== "") {
+    if (root.notifications && root.notifications.pendingFocusIntent !== "") {
       Qt.callLater(function() { root.applyPendingFocus(false) })
     }
   }
 
   Connections {
-    target: root.controller
+    target: root.notifications
     function onFocusRequestSeqChanged() { root.schedulePendingFocus() }
   }
 
   Component.onCompleted: root.schedulePendingFocus()
 
   function selectTab(tabName) {
-    var nextTab = Helpers.resolveEffectiveTab(root.detached, tabName)
-    if (effectiveController && typeof effectiveController.selectTab === "function") {
-      effectiveController.selectTab(nextTab)
+    var nextTab = SessionState.resolveEffectiveTab(root.detached, tabName)
+    if (effectiveStore && typeof effectiveStore.selectTab === "function") {
+      effectiveStore.selectTab(nextTab)
     }
   }
 
   function selectSubject(subjectId) {
-    if (effectiveController && typeof effectiveController.selectSubject === "function") {
-      effectiveController.selectSubject(subjectId)
+    if (effectiveStore && typeof effectiveStore.selectSubject === "function") {
+      effectiveStore.selectSubject(subjectId)
     }
   }
 
   function clearSelectedSubject() {
-    if (effectiveController && typeof effectiveController.clearSelectedSubject === "function") {
-      effectiveController.clearSelectedSubject()
+    if (effectiveStore && typeof effectiveStore.clearSelectedSubject === "function") {
+      effectiveStore.clearSelectedSubject()
     }
   }
 
   function openSettings() {
-    if (controller && typeof controller.openSettingsTab === "function") {
-      controller.openSettingsTab()
+    if (shell && typeof shell.openSettingsTab === "function") {
+      shell.openSettingsTab()
     } else {
       selectTab("settings")
     }
@@ -173,8 +177,8 @@ FocusScope {
           anchors.verticalCenter: parent.verticalCenter
           manifest: root.activeAvatarManifest
           stateName: root.companionState
-          activityHint: root.controller ? root.controller.companionActivityHint : ""
-          reducedMotion: root.controller ? root.controller.reducedMotion : false
+          activityHint: root.shell ? root.shell.companionActivityHint : ""
+          reducedMotion: root.shell ? root.shell.reducedMotion : false
           targetSize: Commons.Style.space(44)
         }
 
@@ -197,7 +201,7 @@ FocusScope {
               anchors.right: heroSurfaceToggle.left
               anchors.rightMargin: Commons.Style.space(8)
               anchors.verticalCenter: parent.verticalCenter
-              text: root.activeAvatarManifest ? root.activeAvatarManifest.name : Helpers.DEFAULT_FALLBACK_AVATAR_NAME
+              text: root.activeAvatarManifest ? root.activeAvatarManifest.name : AvatarLoader.DEFAULT_FALLBACK_AVATAR_NAME
               color: Commons.Color.foreground
               font.family: root.uiFont
               font.pixelSize: Commons.Style.font.heading
@@ -211,7 +215,7 @@ FocusScope {
               objectName: "surfaceToggleButton"
               anchors.right: parent.right
               anchors.verticalCenter: parent.verticalCenter
-              controller: root.effectiveController
+              shell: root.shell
               detached: root.detached
               uiFont: root.uiFont
             }
@@ -335,7 +339,8 @@ FocusScope {
         conversationHeight: Math.max(Commons.Style.space(240), root.height - dockedHero.implicitHeight - dockedTabBar.height - Commons.Style.space(30))
         visible: root.chatsTabVisible
         width: parent.width
-        controller: root.effectiveController
+        shell: root.shell
+        store: root.effectiveStore
         snapshot: root.snapshot
         providerIssueCount: root.providerIssueCount
         detached: root.detached
@@ -351,7 +356,9 @@ FocusScope {
         id: avatarsView
         visible: root.avatarsTabVisible
         width: parent.width
-        controller: root.effectiveController
+        shell: root.shell
+        store: root.effectiveStore
+        avatars: root.avatars
         availablePacks: root.availablePacks
         selectedAvatarId: root.selectedAvatarId
         activeAvatarManifest: root.activeAvatarManifest
@@ -363,7 +370,8 @@ FocusScope {
         id: settingsView
         visible: root.settingsTabVisible
         width: parent.width
-        controller: root.effectiveController
+        shell: root.shell
+        store: root.effectiveStore
         snapshot: root.snapshot
         providerIssueCount: root.providerIssueCount
         uiFont: root.uiFont
@@ -432,13 +440,13 @@ FocusScope {
     uiFont: root.uiFont
     mouseAreaObjectName: "trayToastMouseArea"
     toastData: {
-      var t = root.effectiveController && root.effectiveController.activeToast ? root.effectiveController.activeToast : null
+      var t = root.effectiveStore && root.effectiveStore.activeToast ? root.effectiveStore.activeToast : null
       if (!t || t.surface === "pet") return null
       return t
     }
     onDismissRequested: {
-      if (root.effectiveController && typeof root.effectiveController.dismissToast === "function") {
-        root.effectiveController.dismissToast()
+      if (root.effectiveStore && typeof root.effectiveStore.dismissToast === "function") {
+        root.effectiveStore.dismissToast()
       }
     }
   }
