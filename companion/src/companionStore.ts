@@ -160,6 +160,22 @@ export function atomicWriteJsonFile(
   }
 }
 
+function isValidSubjectKey(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const key = raw as Record<string, unknown>;
+  return (
+    typeof key.environmentId === "string" &&
+    key.environmentId.length > 0 &&
+    (key.kind === "agent-thread" || key.kind === "application") &&
+    typeof key.providerId === "string" &&
+    key.providerId.length > 0 &&
+    typeof key.providerInstanceId === "string" &&
+    key.providerInstanceId.length > 0 &&
+    typeof key.nativeId === "string" &&
+    key.nativeId.length > 0
+  );
+}
+
 export function createCompanionStore(options: CompanionStoreOptions = {}): CompanionStore {
   const now = options.now ?? (() => new Date());
   const log = options.onLog ?? (() => {});
@@ -187,15 +203,39 @@ export function createCompanionStore(options: CompanionStoreOptions = {}): Compa
         ) {
           throw new Error("Invalid companion checkpoint");
         }
-        const restoredRecords: StoredSubjectRecord[] = saved.records.map((record) => ({
-          ...record,
-          completedTurnIds: new Set(record.completedTurnIds),
-        }));
-        const restoredSources: PersistedSourceCheckpoint[] = saved.sources.map((source) => ({
-          sourceId: source.sourceId,
-          epoch: source.epoch,
-          lastSequence: source.lastSequence,
-        }));
+        const restoredRecords: StoredSubjectRecord[] = saved.records.map((record) => {
+          if (
+            !record ||
+            typeof record !== "object" ||
+            typeof record.sourceId !== "string" ||
+            !record.subject ||
+            typeof record.subject !== "object" ||
+            !isValidSubjectKey(record.subject.key) ||
+            !Array.isArray(record.completedTurnIds)
+          ) {
+            throw new Error("Invalid companion checkpoint record");
+          }
+          return {
+            ...record,
+            completedTurnIds: new Set(record.completedTurnIds),
+          };
+        });
+        const restoredSources: PersistedSourceCheckpoint[] = saved.sources.map((source) => {
+          if (
+            !source ||
+            typeof source !== "object" ||
+            typeof source.sourceId !== "string" ||
+            !Number.isSafeInteger(source.epoch) ||
+            !Number.isSafeInteger(source.lastSequence)
+          ) {
+            throw new Error("Invalid companion checkpoint source");
+          }
+          return {
+            sourceId: source.sourceId,
+            epoch: source.epoch,
+            lastSequence: source.lastSequence,
+          };
+        });
         const restoredSettings =
           saved.settings !== undefined ? normalizeCompanionSettings(saved.settings) : undefined;
         const restoredLastLaunch =

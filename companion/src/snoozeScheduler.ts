@@ -233,13 +233,19 @@ export function createSnoozeScheduler(options: SnoozeSchedulerOptions = {}): Sno
   const confirmedReadyInstances = new Set<string>();
   let snoozeRecheckTimer: ReturnType<typeof setTimeout> | undefined;
   let snoozeRecheckScheduledForMs: number | undefined;
+  let disposed = false;
 
-  const scheduleRechecks = () => {
+  const clearRecheckTimer = () => {
     if (snoozeRecheckTimer) {
       clearTimeout(snoozeRecheckTimer);
       snoozeRecheckTimer = undefined;
       snoozeRecheckScheduledForMs = undefined;
     }
+  };
+
+  const scheduleRechecks = () => {
+    clearRecheckTimer();
+    if (disposed) return;
     const nowMs = now().getTime();
     let earliestFutureMs: number | undefined;
     for (const record of snoozes.values()) {
@@ -297,7 +303,7 @@ export function createSnoozeScheduler(options: SnoozeSchedulerOptions = {}): Sno
     subjectId: string,
     context: AutoSendDispatchContext,
   ): boolean => {
-    if (!context.engineConnected) return false;
+    if (disposed || !context.engineConnected) return false;
     const record = snoozes.get(subjectId);
     if (
       !record ||
@@ -348,6 +354,7 @@ export function createSnoozeScheduler(options: SnoozeSchedulerOptions = {}): Sno
       .then(() => promptHandler(record.subjectKey, record.draft))
       .then(
         () => {
+          if (disposed) return;
           const current = snoozes.get(subjectId);
           if (!current || current.id !== record.id || current.status !== "sending") return;
           const finishedIso = now().toISOString();
@@ -366,6 +373,7 @@ export function createSnoozeScheduler(options: SnoozeSchedulerOptions = {}): Sno
           });
         },
         () => {
+          if (disposed) return;
           const current = snoozes.get(subjectId);
           if (!current || current.id !== record.id || current.status !== "sending") return;
           const failedIso = now().toISOString();
@@ -390,6 +398,8 @@ export function createSnoozeScheduler(options: SnoozeSchedulerOptions = {}): Sno
   return {
     restore(rawSnoozes: ReadonlyArray<unknown>): void {
       snoozes.clear();
+      confirmedReadyInstances.clear();
+      clearRecheckTimer();
       for (const rawSnooze of rawSnoozes) {
         const restored = normalizeStoredSnoozeRecord(rawSnooze, now);
         if (restored) {
@@ -753,11 +763,8 @@ export function createSnoozeScheduler(options: SnoozeSchedulerOptions = {}): Sno
     },
 
     dispose(): void {
-      if (snoozeRecheckTimer) {
-        clearTimeout(snoozeRecheckTimer);
-        snoozeRecheckTimer = undefined;
-        snoozeRecheckScheduledForMs = undefined;
-      }
+      disposed = true;
+      clearRecheckTimer();
     },
   };
 }

@@ -215,4 +215,129 @@ describe("snoozeScheduler", () => {
 
     scheduler.dispose();
   });
+
+  it("does not mutate state or invoke onMutated when an in-flight auto-send settles after dispose()", async () => {
+    let mutations = 0;
+    const scheduler = createSnoozeScheduler({
+      now: () => new Date("2026-12-30T15:00:00.000Z"),
+      onMutated: () => {
+        mutations += 1;
+      },
+    });
+
+    scheduler.snooze({
+      subjectId,
+      subject: makeSubject(),
+      sourceId: "t3-engine",
+      engineConnected: true,
+      providers: [rateLimitedProvider],
+      mode: "auto_send",
+      draft: "In-flight draft",
+    });
+
+    scheduler.onEngineStatusUpdated({
+      connected: true,
+      providers: [readyProvider],
+      providerStatusSource: "confirmed",
+      getSubjectTitle: () => "Snooze target",
+    });
+
+    let resolvePrompt!: () => void;
+    const promptHandler = vi.fn(
+      () =>
+        new Promise<Record<string, never>>((resolve) => {
+          resolvePrompt = () => resolve({});
+        }),
+    );
+
+    scheduler.tryDispatchReadyAutoSends({
+      engineConnected: true,
+      providers: [readyProvider],
+      getSubjectDispatchTarget: (id) =>
+        id === subjectId ? { subject: makeSubject(), promptHandler } : undefined,
+    });
+
+    expect(scheduler.getSummary(subjectId)?.status).toBe("sending");
+    expect(mutations).toBe(1);
+
+    await vi.waitFor(() => {
+      expect(promptHandler).toHaveBeenCalledTimes(1);
+    });
+
+    scheduler.dispose();
+    resolvePrompt();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(scheduler.getSummary(subjectId)?.status).toBe("sending");
+    expect(mutations).toBe(1);
+  });
+
+  it("clears confirmed ready instances and cancels pending recheck timers on restore()", async () => {
+    vi.useFakeTimers();
+    try {
+      const rechecked: string[] = [];
+      const scheduler = createSnoozeScheduler({
+        now: () => new Date("2026-12-30T15:00:00.000Z"),
+        onRecheckProviders: (ids) => {
+          rechecked.push(...ids);
+        },
+      });
+
+      scheduler.snooze({
+        subjectId,
+        subject: makeSubject(),
+        sourceId: "t3-engine",
+        engineConnected: true,
+        providers: [
+          {
+            ...rateLimitedProvider,
+            rateLimitResetAt: "2026-12-30T15:00:05.000Z",
+          },
+        ],
+        mode: "auto_send",
+        draft: "Wait for reset",
+      });
+
+      // Mark provider as confirmed ready, then restore a fresh active auto_send snooze.
+      scheduler.onEngineStatusUpdated({
+        connected: true,
+        providers: [readyProvider],
+        providerStatusSource: "confirmed",
+        getSubjectTitle: () => "Snooze target",
+      });
+
+      scheduler.restore([
+        {
+          id: "snz-restored",
+          subjectKey,
+          mode: "auto_send",
+          status: "active",
+          providerInstanceId: "claude:work",
+          draft: "Restored draft",
+          createdAt: "2026-12-30T15:00:00.000Z",
+          updatedAt: "2026-12-30T15:00:00.000Z",
+        },
+      ]);
+
+      // Pending timer from before restore() must not fire.
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(rechecked).toEqual([]);
+
+      // Stale confirmedReadyInstances must be cleared, so auto-send does not dispatch until re-confirmed.
+      const promptHandler = vi.fn(async () => ({}));
+      scheduler.tryDispatchReadyAutoSends({
+        engineConnected: true,
+        providers: [readyProvider],
+        getSubjectDispatchTarget: (id) =>
+          id === subjectId ? { subject: makeSubject(), promptHandler } : undefined,
+      });
+      expect(promptHandler).not.toHaveBeenCalled();
+      expect(scheduler.getSummary(subjectId)?.status).toBe("active");
+
+      scheduler.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

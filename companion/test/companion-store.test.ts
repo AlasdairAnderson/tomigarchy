@@ -171,6 +171,36 @@ describe("companionStore", () => {
     ]);
   });
 
+  it("rejects checkpoint records with missing or malformed subject keys safely", () => {
+    const dir = makeTempDir();
+    const stateFile = Path.join(dir, "companion.json");
+    FS.writeFileSync(
+      stateFile,
+      JSON.stringify({
+        schemaVersion: 1,
+        revision: 3,
+        records: [
+          {
+            sourceId: "t3-engine",
+            completedTurnIds: [],
+            subject: { id: "broken", key: { environmentId: "local" } },
+          },
+        ],
+        sources: [],
+      }),
+      "utf8",
+    );
+
+    const logs: Array<{ level: string; message: string }> = [];
+    const store = createCompanionStore({
+      stateFile,
+      onLog: (level, message) => logs.push({ level, message }),
+    });
+
+    expect(store.loadCheckpoint()).toBeUndefined();
+    expect(logs).toEqual([{ level: "warn", message: "Could not restore companion checkpoint" }]);
+  });
+
   it("normalizes settings and lastLaunchConfig cleanly", () => {
     expect(
       normalizeCompanionSettings({
