@@ -719,6 +719,7 @@ export async function createScratchWorkspace(
         })),
       isScratchProject,
       onRemoved: ({ threadId }) => {
+        if (disposed) return;
         setScratchFolderState(threadId, "cleaned");
       },
       ...(options.onLog ? { onLog: options.onLog } : {}),
@@ -817,6 +818,11 @@ export async function createScratchWorkspace(
     runCleanupPass,
 
     startCleanupScheduler: ({ intervalMs, getPolicy }) => {
+      if (disposed) return;
+      if (cleanupTimer !== undefined) {
+        clearInterval(cleanupTimer);
+        cleanupTimer = undefined;
+      }
       const effectiveIntervalMs = intervalMs ?? DEFAULT_SCRATCH_CLEANUP_INTERVAL_MS;
       const triggerScheduledCleanup = () => {
         if (disposed) return;
