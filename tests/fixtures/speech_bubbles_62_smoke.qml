@@ -148,8 +148,8 @@ ShellRoot {
       // After 450ms (with completedBubbleDurationMs=150 and failedBubbleDurationMs=220),
       // ephemeral failed and completed bubbles must have auto-faded, while attention bubble persists!
       var remainingKeys = [];
-      for (var i = 0; i < w.speechBubbles.length; i++) {
-        remainingKeys.push(w.speechBubbles[i].key);
+      for (var i = 0; i < w.notifications.speechBubbles.length; i++) {
+        remainingKeys.push(w.notifications.speechBubbles[i].key);
       }
       if (remainingKeys.indexOf("outcome:s-comp-fade:t-cf:completed") !== -1) {
         harness.fail("Completed bubble must auto-fade after duration, still present: " + JSON.stringify(remainingKeys));
@@ -164,20 +164,20 @@ ShellRoot {
       var disabled = harness.makeSnap(12, "attention", w.snapshot.subjects);
       disabled.engine.providers = [{ instanceId: "main", enabled: false, status: "disabled" }];
       w.snapshot = disabled;
-      if (w.speechBubbles.length || Router.collectSnapshotUnresolvedEntries(disabled).length)
+      if (w.notifications.speechBubbles.length || Router.collectSnapshotUnresolvedEntries(disabled).length)
         harness.fail("Disabled account must clear existing bubbles and hotkey requests");
       var enabled = harness.makeSnap(13, "attention", [disabled.subjects[0]]);
       enabled.engine.providers = [{ instanceId: "main", enabled: true, status: "ready" }];
       w.snapshot = enabled;
-      if (w.speechBubbles.length !== 1)
+      if (w.notifications.speechBubbles.length !== 1)
         harness.fail("Enabled account must restore its live attention bubble");
 
       // Now resolve the attention request via snapshot update -> bubble must disappear automatically
       w.snapshot = harness.makeSnap(20, "idle", [
         harness.makeSubject("s-attn-persist", "Persistent Attention", { attention: [] })
       ]);
-      if (w.speechBubbles.length !== 0) {
-        harness.fail("Resolved attention bubble must be removed automatically, remaining=" + w.speechBubbles.length);
+      if (w.notifications.speechBubbles.length !== 0) {
+        harness.fail("Resolved attention bubble must be removed automatically, remaining=" + w.notifications.speechBubbles.length);
       }
 
       // Destroy first widget before creating the second so the second owns the singleton ShellIpc handler.
@@ -190,12 +190,12 @@ ShellRoot {
         var realComp = Qt.createComponent(Qt.resolvedUrl("CompanionWidget.qml"));
         var wReal = realComp.createObject(scene, {
           moduleName: "tomigarchy.companion",
-          snapshotPath: "",
-          selectedAvatarId: "test-completed-pack"
+          snapshotPath: ""
         });
         if (!wReal) {
           harness.fail("Could not instantiate real CompanionWidget for SPEC-2 regression");
         } else {
+          wReal.avatars.selectedAvatarId = "test-completed-pack";
           var testCompletedManifest = {
             schemaVersion: 1,
             id: "test-completed-pack",
@@ -211,8 +211,8 @@ ShellRoot {
               completed: { row: 3, frameCount: 2, fps: 40, loop: false }
             }
           };
-          wReal.availablePacks = [{ manifest: testCompletedManifest, isBundled: true }];
-          wReal.activeAvatarManifest = testCompletedManifest;
+          wReal.avatars.availablePacks = [{ manifest: testCompletedManifest, isBundled: true }];
+          wReal.avatars.activeAvatarManifest = testCompletedManifest;
           wReal.detach();
           wReal.parseSnapshot(JSON.stringify(harness.makeSnap(1, "running", [
             harness.makeSubject("s-clip", "Clip Chat", { execution: "running" })
@@ -258,11 +258,11 @@ ShellRoot {
     harness.widgetRef = w;
 
     // Default TTL checks
-    if (w.failedBubbleDurationMs !== 8000) {
-      fail("Expected default failedBubbleDurationMs=8000, got " + w.failedBubbleDurationMs);
+    if (w.notifications.failedBubbleDurationMs !== 8000) {
+      fail("Expected default failedBubbleDurationMs=8000, got " + w.notifications.failedBubbleDurationMs);
     }
-    if (w.completedBubbleDurationMs !== 4000) {
-      fail("Expected default completedBubbleDurationMs=4000, got " + w.completedBubbleDurationMs);
+    if (w.notifications.completedBubbleDurationMs !== 4000) {
+      fail("Expected default completedBubbleDurationMs=4000, got " + w.notifications.completedBubbleDurationMs);
     }
     if (w.soundEnabled !== false) {
       fail("Opt-in sound preference must be off by default");
@@ -270,7 +270,7 @@ ShellRoot {
 
     // Seed initial connected snapshot (must not notify or chime on initial seed)
     w.snapshot = makeSnap(1, "idle", []);
-    if (w.desktopNotificationCount !== 0 || w.chimeTriggerCount !== 0 || w.speechBubbles.length !== 0) {
+    if (w.notifications.desktopNotificationCount !== 0 || w.notifications.chimeTriggerCount !== 0 || w.notifications.speechBubbles.length !== 0) {
       fail("Initial connected snapshot must not emit notifications, chimes, or bubbles");
     }
 
@@ -281,8 +281,8 @@ ShellRoot {
     console.log("Test 1: Docked mode urgency routing & opt-in sound...");
     w.setSoundEnabled(true);
     harness.mockNotifDnd = false;
-    w.dndOverride = null; // Exercise live ShellIpc notifications.isDnd integration!
-    if (w.isDoNotDisturbActive() !== false) {
+    w.notifications.dndOverride = null; // Exercise live ShellIpc notifications.isDnd integration!
+    if (w.notifications.isDoNotDisturbActive() !== false) {
       fail("isDoNotDisturbActive() must read false from ShellIpc notifications.isDnd");
     }
 
@@ -292,7 +292,7 @@ ShellRoot {
     })]);
     quiet.engine.providers = [{ instanceId: "main", enabled: false, status: "error" }];
     w.snapshot = quiet;
-    if (w.desktopNotificationCount || w.chimeTriggerCount || w.speechBubbles.length)
+    if (w.notifications.desktopNotificationCount || w.notifications.chimeTriggerCount || w.notifications.speechBubbles.length)
       fail("Disabled account emitted a notification, chime or bubble");
 
     w.snapshot = makeSnap(2, "attention", [
@@ -312,13 +312,13 @@ ShellRoot {
         }]
       })
     ]);
-    if (w.desktopNotificationCount !== 1 || w.desktopNotificationsSent[0].tier !== "attention") {
+    if (w.notifications.desktopNotificationCount !== 1 || w.notifications.desktopNotificationsSent[0].tier !== "attention") {
       fail("Docked attention request must emit desktop notification");
     }
-    if (w.chimeTriggerCount !== 1) {
-      fail("New attention request with soundEnabled=true & DND=off must chime once, got " + w.chimeTriggerCount);
+    if (w.notifications.chimeTriggerCount !== 1) {
+      fail("New attention request with soundEnabled=true & DND=off must chime once, got " + w.notifications.chimeTriggerCount);
     }
-    if (w.speechBubbles.length !== 0) {
+    if (w.notifications.speechBubbles.length !== 0) {
       fail("Docked mode must not render speech bubbles");
     }
 
@@ -328,11 +328,11 @@ ShellRoot {
         unreadOutcome: { unread: true, result: "failed", turnId: "t-fail-1", diagnostic: "Build exited 1" }
       })
     ]);
-    if (w.desktopNotificationCount !== 2 || w.desktopNotificationsSent[1].tier !== "failed") {
+    if (w.notifications.desktopNotificationCount !== 2 || w.notifications.desktopNotificationsSent[1].tier !== "failed") {
       fail("Docked failed outcome must emit desktop notification");
     }
-    if (w.chimeTriggerCount !== 1) {
-      fail("Failed outcome must NOT trigger attention chime, got " + w.chimeTriggerCount);
+    if (w.notifications.chimeTriggerCount !== 1) {
+      fail("Failed outcome must NOT trigger attention chime, got " + w.notifications.chimeTriggerCount);
     }
 
     // Completed outcome while docked -> silent (no desktop notification, no chime, no bubble)
@@ -341,10 +341,10 @@ ShellRoot {
         unreadOutcome: { unread: true, result: "completed", turnId: "t-comp-1" }
       })
     ]);
-    if (w.desktopNotificationCount !== 2) {
-      fail("Docked completed outcome must NOT emit desktop notification, count=" + w.desktopNotificationCount);
+    if (w.notifications.desktopNotificationCount !== 2) {
+      fail("Docked completed outcome must NOT emit desktop notification, count=" + w.notifications.desktopNotificationCount);
     }
-    if (w.chimeTriggerCount !== 1) {
+    if (w.notifications.chimeTriggerCount !== 1) {
       fail("Completed outcome must NOT trigger chime");
     }
 
@@ -353,7 +353,7 @@ ShellRoot {
     // =========================================================================
     console.log("Test 2: Desktop Do-Not-Disturb suppression via ShellIpc...");
     harness.mockNotifDnd = true;
-    if (w.isDoNotDisturbActive() !== true) {
+    if (w.notifications.isDoNotDisturbActive() !== true) {
       fail("isDoNotDisturbActive() must read true from ShellIpc notifications.isDnd");
     }
 
@@ -372,11 +372,11 @@ ShellRoot {
         unreadOutcome: { unread: true, result: "failed", turnId: "t-dnd-f1", diagnostic: "Crash" }
       })
     ]);
-    if (w.desktopNotificationCount !== 2) {
-      fail("DND must suppress desktop notifications for attention and failed outcomes, count=" + w.desktopNotificationCount);
+    if (w.notifications.desktopNotificationCount !== 2) {
+      fail("DND must suppress desktop notifications for attention and failed outcomes, count=" + w.notifications.desktopNotificationCount);
     }
-    if (w.chimeTriggerCount !== 1) {
-      fail("DND must suppress audio chime for new attention request, count=" + w.chimeTriggerCount);
+    if (w.notifications.chimeTriggerCount !== 1) {
+      fail("DND must suppress audio chime for new attention request, count=" + w.notifications.chimeTriggerCount);
     }
     // Avatar state continues updating during DND
     w.companionState = "attention";
@@ -413,14 +413,14 @@ ShellRoot {
         unreadOutcome: { unread: true, result: "completed", turnId: "t-off-c1" }
       })
     ]);
-    if (w.desktopNotificationCount !== 4) {
-      fail("Detached off focused monitor must emit desktop notifications for attention + failed (not completed), count=" + w.desktopNotificationCount);
+    if (w.notifications.desktopNotificationCount !== 4) {
+      fail("Detached off focused monitor must emit desktop notifications for attention + failed (not completed), count=" + w.notifications.desktopNotificationCount);
     }
-    if (w.speechBubbles.length !== 0) {
-      fail("Detached off focused monitor must not emit speech bubbles, got " + w.speechBubbles.length);
+    if (w.notifications.speechBubbles.length !== 0) {
+      fail("Detached off focused monitor must not emit speech bubbles, got " + w.notifications.speechBubbles.length);
     }
-    if (w.chimeTriggerCount !== 2) {
-      fail("Off-monitor new attention request with soundEnabled=true & DND=off must chime, got " + w.chimeTriggerCount);
+    if (w.notifications.chimeTriggerCount !== 2) {
+      fail("Off-monitor new attention request with soundEnabled=true & DND=off must chime, got " + w.notifications.chimeTriggerCount);
     }
 
     // =========================================================================
@@ -434,8 +434,8 @@ ShellRoot {
     }
     // Clear previous state cleanly
     w.snapshot = makeSnap(7, "idle", []);
-    var notifBeforeFocused = w.desktopNotificationCount;
-    var animBeforeFocused = w.completedAnimationTriggerCount;
+    var notifBeforeFocused = w.notifications.desktopNotificationCount;
+    var animBeforeFocused = w.notifications.completedAnimationTriggerCount;
     var petWin = w.petWindowItem;
     if (!petWin) {
       fail("petWindowItem must be instantiated when detached");
@@ -485,24 +485,24 @@ ShellRoot {
       })
     ]);
 
-    if (w.desktopNotificationCount !== notifBeforeFocused) {
-      fail("Detached on focused monitor must NOT emit desktop notifications, delta=" + (w.desktopNotificationCount - notifBeforeFocused));
+    if (w.notifications.desktopNotificationCount !== notifBeforeFocused) {
+      fail("Detached on focused monitor must NOT emit desktop notifications, delta=" + (w.notifications.desktopNotificationCount - notifBeforeFocused));
     }
-    if (w.speechBubbles.length !== 5) {
-      fail("Expected 5 queued speech bubbles, got " + w.speechBubbles.length);
+    if (w.notifications.speechBubbles.length !== 5) {
+      fail("Expected 5 queued speech bubbles, got " + w.notifications.speechBubbles.length);
     }
-    if (w.visibleSpeechBubbles.length !== 3) {
-      fail("At most 3 speech bubbles may display simultaneously, got " + w.visibleSpeechBubbles.length);
+    if (w.notifications.visibleSpeechBubbles.length !== 3) {
+      fail("At most 3 speech bubbles may display simultaneously, got " + w.notifications.visibleSpeechBubbles.length);
     }
-    if (w.overflowSpeechBubbleCount !== 2) {
-      fail("Expected +2 overflow indicator, got +" + w.overflowSpeechBubbleCount);
+    if (w.notifications.overflowSpeechBubbleCount !== 2) {
+      fail("Expected +2 overflow indicator, got +" + w.notifications.overflowSpeechBubbleCount);
     }
     // Priority ordering: first 2 must be attention, 3rd must be failed (completed is in overflow)
-    if (w.visibleSpeechBubbles[0].tier !== "attention" || w.visibleSpeechBubbles[1].tier !== "attention" || w.visibleSpeechBubbles[2].tier !== "failed") {
+    if (w.notifications.visibleSpeechBubbles[0].tier !== "attention" || w.notifications.visibleSpeechBubbles[1].tier !== "attention" || w.notifications.visibleSpeechBubbles[2].tier !== "failed") {
       fail("Speech bubbles must be ordered by priority (attention > failed > completed)");
     }
     // Completed-turn animation hook triggered on widget AND avatar
-    if (w.completedAnimationTriggerCount !== animBeforeFocused + 1) {
+    if (w.notifications.completedAnimationTriggerCount !== animBeforeFocused + 1) {
       fail("Completed turn on visible Detached Tomigarchy must trigger completedTurnAnimation hook");
     }
     if (petWin && petWin.avatarCompletedAnimationCount !== avatarAnimBefore + 1) {
@@ -512,9 +512,9 @@ ShellRoot {
     // Verify approval bubble strictly limits choices to Approve, Decline, Open chat (NO Approve for session)
     var approvalBubble = null;
     var questionBubble = null;
-    for (var bi = 0; bi < w.visibleSpeechBubbles.length; bi++) {
-      if (w.visibleSpeechBubbles[bi].subjectId === "s-b1") approvalBubble = w.visibleSpeechBubbles[bi];
-      if (w.visibleSpeechBubbles[bi].subjectId === "s-b2") questionBubble = w.visibleSpeechBubbles[bi];
+    for (var bi = 0; bi < w.notifications.visibleSpeechBubbles.length; bi++) {
+      if (w.notifications.visibleSpeechBubbles[bi].subjectId === "s-b1") approvalBubble = w.notifications.visibleSpeechBubbles[bi];
+      if (w.notifications.visibleSpeechBubbles[bi].subjectId === "s-b2") questionBubble = w.notifications.visibleSpeechBubbles[bi];
     }
     if (!approvalBubble) {
       fail("Approval bubble missing from visibleSpeechBubbles");
@@ -599,7 +599,7 @@ ShellRoot {
         fail("Missing speechBubbleClickArea for approval bubble");
       } else {
         bubbleClick.clicked(null);
-        if (!petWin.overlayOpen || w.selectedChatId !== "s-b1" || w.selectedSubjectId !== "s-b1") {
+        if (!petWin.overlayOpen || w.store.selectedChatId !== "s-b1" || w.store.selectedSubjectId !== "s-b1") {
           fail("Clicking a Speech Bubble must open the card directly into that chat");
         }
       }
@@ -613,8 +613,8 @@ ShellRoot {
         dismissMouse.clicked(null);
         // Re-poll same snapshot
         w.snapshot = makeSnap(9, "attention", w.snapshot.subjects);
-        for (var di = 0; di < w.speechBubbles.length; di++) {
-          if (w.speechBubbles[di].key === "attention:s-b1:req-b1") {
+        for (var di = 0; di < w.notifications.speechBubbles.length; di++) {
+          if (w.notifications.speechBubbles[di].key === "attention:s-b1:req-b1") {
             fail("Explicitly dismissed bubble must not reappear on snapshot poll");
           }
         }
@@ -625,8 +625,8 @@ ShellRoot {
     // 5. AUTO-FADE TIMERS (failed & completed) vs PERSISTENT attention bubble
     // =========================================================================
     console.log("Test 5: Testing auto-fade expiration for failed & completed bubbles vs persistent attention...");
-    w.completedBubbleDurationMs = 150;
-    w.failedBubbleDurationMs = 220;
+    w.notifications.completedBubbleDurationMs = 150;
+    w.notifications.failedBubbleDurationMs = 220;
     w.snapshot = makeSnap(10, "idle", []);
     w.snapshot = makeSnap(11, "attention", [
       makeSubject("s-attn-persist", "Persistent Attention", {
@@ -646,8 +646,8 @@ ShellRoot {
         unreadOutcome: { unread: true, result: "completed", turnId: "t-cf" }
       })
     ]);
-    if (w.speechBubbles.length !== 3) {
-      fail("Expected 3 bubbles before expiry test, got " + w.speechBubbles.length);
+    if (w.notifications.speechBubbles.length !== 3) {
+      fail("Expected 3 bubbles before expiry test, got " + w.notifications.speechBubbles.length);
     }
     expiryCheckTimer.start();
   }

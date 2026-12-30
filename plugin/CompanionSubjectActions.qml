@@ -5,13 +5,13 @@ import "AvatarLoader.js" as Helpers
 Column {
   id: root
 
-  property var controller: null
+  property var store: null
   property var subject: null
   property string uiFont: Commons.Style.font.family
 
   readonly property string subjectId: root.subject && root.subject.id ? String(root.subject.id) : ""
-  readonly property var pendingMap: root.controller && root.controller.pendingActions ? root.controller.pendingActions : ({})
-  readonly property var inlineErrorsMap: root.controller && root.controller.inlineErrors ? root.controller.inlineErrors : ({})
+  readonly property var pendingMap: root.store && root.store.pendingActions ? root.store.pendingActions : ({})
+  readonly property var inlineErrorsMap: root.store && root.store.inlineErrors ? root.store.inlineErrors : ({})
   readonly property var resumePending: Helpers.findPendingAction(root.pendingMap, root.subjectId, "resume")
   readonly property string resumeErrorText: Helpers.findInlineError(root.inlineErrorsMap, root.subjectId, "resume")
 
@@ -36,8 +36,8 @@ Column {
       buttonRadius: Commons.Style.cornerRadius > 0 ? Commons.Style.cornerRadius : Commons.Style.space(4)
       uiFont: root.uiFont
       onClicked: {
-        if (root.subject && root.controller && typeof root.controller.resumeSubject === "function") {
-          root.controller.resumeSubject(root.subject.id)
+        if (root.subject && root.store && typeof root.store.resumeSubject === "function") {
+          root.store.resumeSubject(root.subject.id)
         }
       }
     }

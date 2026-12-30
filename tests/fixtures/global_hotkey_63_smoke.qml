@@ -224,7 +224,7 @@ ShellRoot {
       assertEq(bubble.focusedChoiceIndex, 2, "Index 2 must be Open chat");
       bubble.activateFocusedChoice(ev);
       assertEq(petWin.overlayOpen, true, "Selecting Open chat must open detached card overlay");
-      assertEq(w.selectedChatId, "s-app", "Selecting Open chat must open that chat");
+      assertEq(w.store.selectedChatId, "s-app", "Selecting Open chat must open that chat");
       stepTimer.start();
       return;
     }
@@ -238,13 +238,13 @@ ShellRoot {
       assertEq(invokeHotkey(), "focus_bubble", "1st press focuses bubble");
       assertEq(invokeHotkey(), "open_unresolved", "2nd press while bubble focused opens card directly to chat");
       assertEq(petWin.overlayOpen, true, "2nd press opens overlay");
-      assertEq(w.selectedChatId, "s-app", "2nd press targets focused bubble chat");
+      assertEq(w.store.selectedChatId, "s-app", "2nd press targets focused bubble chat");
 
       // Regression (SPEC-1): Direct Tab/keyboard focus on a bubble syncs focusedBubbleKey + focusedChoiceIndex to router
       petWin.overlayOpen = false;
-      w.clearBubbleChoicesFocus();
-      assertEq(w.focusedBubbleKey, "", "Cleared focus resets focusedBubbleKey");
-      assertEq(w.focusedChoiceIndex, -1, "Cleared focus resets focusedChoiceIndex");
+      w.notifications.clearBubbleChoicesFocus();
+      assertEq(w.notifications.focusedBubbleKey, "", "Cleared focus resets focusedBubbleKey");
+      assertEq(w.notifications.focusedChoiceIndex, -1, "Cleared focus resets focusedChoiceIndex");
       var tabBubble = findByObjectName(petWin, "speechBubble_attention:s-app:req-app");
       if (!tabBubble) {
         fail("Approval speech bubble item not found for Tab-focus regression");
@@ -252,11 +252,11 @@ ShellRoot {
         return;
       }
       tabBubble.forceActiveFocus();
-      assertEq(w.focusedBubbleKey, "attention:s-app:req-app", "Direct focus on bubble must sync focusedBubbleKey to router");
-      assertEq(w.focusedChoiceIndex, 0, "Direct focus on bubble must sync focusedChoiceIndex to router");
+      assertEq(w.notifications.focusedBubbleKey, "attention:s-app:req-app", "Direct focus on bubble must sync focusedBubbleKey to router");
+      assertEq(w.notifications.focusedChoiceIndex, 0, "Direct focus on bubble must sync focusedChoiceIndex to router");
       assertEq(invokeHotkey(), "open_unresolved", "Hotkey after direct bubble focus must open that bubble's chat");
       assertEq(petWin.overlayOpen, true, "Hotkey after direct bubble focus must open overlay");
-      assertEq(w.selectedChatId, "s-app", "Hotkey after direct bubble focus must target that bubble's chat");
+      assertEq(w.store.selectedChatId, "s-app", "Hotkey after direct bubble focus must target that bubble's chat");
 
       // Regression (BUG-1 & BUG-2): Snapshot refresh preserves focus, and moving focus between two bubbles keeps target focused
       petWin.overlayOpen = false;
@@ -294,7 +294,7 @@ ShellRoot {
       }
       var stepEv = { accepted: false };
       bFirst.stepChoiceFocus(1, stepEv);
-      assertEq(w.focusedChoiceIndex, 1, "Choice index moved to 1 before snapshot refresh");
+      assertEq(w.notifications.focusedChoiceIndex, 1, "Choice index moved to 1 before snapshot refresh");
 
       // BUG-1: Snapshot refresh rebuilds Repeater model; focusedBubbleKey + focusedChoiceIndex must survive
       w.snapshot = makeSnap(19, "attention", [
@@ -321,8 +321,8 @@ ShellRoot {
           }]
         })
       ]);
-      assertEq(w.focusedBubbleKey, "attention:s-app:req-app", "BUG-1: Snapshot refresh must preserve focusedBubbleKey");
-      assertEq(w.focusedChoiceIndex, 1, "BUG-1: Snapshot refresh must preserve focusedChoiceIndex");
+      assertEq(w.notifications.focusedBubbleKey, "attention:s-app:req-app", "BUG-1: Snapshot refresh must preserve focusedBubbleKey");
+      assertEq(w.notifications.focusedChoiceIndex, 1, "BUG-1: Snapshot refresh must preserve focusedChoiceIndex");
 
       // BUG-2: Transferring focus from bubble 1 to bubble 2 must keep bubble 2 focused (including after deferred Qt.callLater tick)
       var bSecondAfter = findByObjectName(petWin, "speechBubble_attention:s-app2:req-app2");
@@ -332,11 +332,11 @@ ShellRoot {
         return;
       }
       bSecondAfter.forceActiveFocus();
-      assertEq(w.focusedBubbleKey, "attention:s-app2:req-app2", "BUG-2: Focus transfer to bubble 2 must update focusedBubbleKey");
+      assertEq(w.notifications.focusedBubbleKey, "attention:s-app2:req-app2", "BUG-2: Focus transfer to bubble 2 must update focusedBubbleKey");
       assertEq(bSecondAfter.isChoicesFocused, true, "BUG-2: Focus transfer must not cancel focus on bubble 2");
       Qt.callLater(function() {
-        if (w.focusedBubbleKey !== "attention:s-app2:req-app2" && w.focusedBubbleKey !== "attention:s-ans3:req-ans3") {
-          fail("BUG-2 (deferred tick): Unexpected focusedBubbleKey=" + w.focusedBubbleKey);
+        if (w.notifications.focusedBubbleKey !== "attention:s-app2:req-app2" && w.notifications.focusedBubbleKey !== "attention:s-ans3:req-ans3") {
+          fail("BUG-2 (deferred tick): Unexpected focusedBubbleKey=" + w.notifications.focusedBubbleKey);
         }
       });
 
@@ -399,7 +399,7 @@ ShellRoot {
       ]);
       assertEq(invokeHotkey(), "open_unresolved", "Free-text question must bypass bubble focus and open card directly");
       assertEq(petWin.overlayOpen, true, "Overlay must open for free-text question");
-      assertEq(w.selectedChatId, "s-free", "Card must open to free-text question chat");
+      assertEq(w.store.selectedChatId, "s-free", "Card must open to free-text question chat");
       stepTimer.start();
       return;
     }
@@ -407,7 +407,7 @@ ShellRoot {
     if (s === 4) {
       assertEq(petWin.trayContentRef.detailLastFocusedControl, "attention_input", "Free-text question must focus inline answer input");
       // SPEC-R5-1 regression: simulate async chat history arriving for free-text question while attnAnswerInput is focused
-      w.historyBySubjectId = {
+      w.store.historyBySubjectId = {
         "s-free": {
           loading: false,
           hasMore: false,
@@ -460,7 +460,7 @@ ShellRoot {
       ]);
       assertEq(invokeHotkey(), "open_unresolved", ">3 options question must bypass bubble focus and open card directly");
       assertEq(petWin.overlayOpen, true, "Overlay must open for >3 options question");
-      assertEq(w.selectedChatId, "s-many", "Card must open to >3 options question chat");
+      assertEq(w.store.selectedChatId, "s-many", "Card must open to >3 options question chat");
       stepTimer.start();
       return;
     }
@@ -468,7 +468,7 @@ ShellRoot {
     if (s === 6) {
       assertEq(petWin.trayContentRef.detailLastFocusedControl, "attention_choices", ">3 options question must focus inline choices in chat detail");
       // SPEC-R4-1 regression: simulate async chat history arriving with req-many, migrating InlineAttentionCard from liveAttentionRepeater to historyRepeater
-      w.historyBySubjectId = {
+      w.store.historyBySubjectId = {
         "s-many": {
           loading: false,
           hasMore: false,
@@ -540,7 +540,7 @@ ShellRoot {
       ]);
 
       assertEq(invokeHotkey(), "open_unresolved", "Hotkey opens most recent unresolved item (s-newer)");
-      assertEq(w.selectedChatId, "s-newer", "Most recent unresolved item must be s-newer");
+      assertEq(w.store.selectedChatId, "s-newer", "Most recent unresolved item must be s-newer");
 
       // Resolve s-newer -> press hotkey again while overlay is already open & unfocused -> must advance to s-older and reclaim Wayland keyboard focus!
       petWin.focusPrimed = false;
@@ -556,7 +556,7 @@ ShellRoot {
         })
       ]);
       assertEq(invokeHotkey(), "open_unresolved", "After resolving newest, hotkey advances to next unresolved item (s-older)");
-      assertEq(w.selectedChatId, "s-older", "Advanced unresolved item must be s-older");
+      assertEq(w.store.selectedChatId, "s-older", "Advanced unresolved item must be s-older");
       assertEq(petWin.focusPrimed, true, "Hotkey must re-prime Wayland keyboard focus even when detached overlay is already open");
       assertEq(petWin.WlrLayershell.keyboardFocus, WlrKeyboardFocus.Exclusive, "Detached overlay must pulse WlrLayershell.keyboardFocus to Exclusive on hotkey");
       stepTimer.start();
@@ -578,10 +578,10 @@ ShellRoot {
           unreadOutcome: { unread: true, result: "completed", turnId: "t-done", summary: "Build succeeded" }
         })
       ]);
-      assertEq(w.speechBubbles.length, 1, "Completed turn outcome must create a Speech Bubble");
+      assertEq(w.notifications.speechBubbles.length, 1, "Completed turn outcome must create a Speech Bubble");
       assertEq(invokeHotkey(), "open_unresolved", "Active completed Speech Bubble opens its chat on hotkey");
-      assertEq(w.selectedChatId, "s-done", "Completed Speech Bubble opens s-done");
-      assertEq(w.speechBubbles.length, 0, "Opening non-attention Speech Bubble via hotkey must dismiss it");
+      assertEq(w.store.selectedChatId, "s-done", "Completed Speech Bubble opens s-done");
+      assertEq(w.notifications.speechBubbles.length, 0, "Opening non-attention Speech Bubble via hotkey must dismiss it");
 
       // Acknowledge s-done in snapshot -> no remaining unresolved items -> next hotkey opens active-chat menu with New chat preselected!
       w.snapshot = makeSnap(9, "idle", [
@@ -596,8 +596,8 @@ ShellRoot {
       ]);
       assertEq(invokeHotkey(), "open_new_chat", "After non-attention bubble is dismissed and acknowledged, next hotkey opens active-chat menu with New chat");
       assertEq(petWin.overlayOpen, true, "Overlay remains open on active-chat menu");
-      assertEq(w.selectedChatId, "", "Must return to active-chat menu (no chat selected)");
-      assertEq(w.activeTab, "chats", "Active tab must be chats");
+      assertEq(w.store.selectedChatId, "", "Must return to active-chat menu (no chat selected)");
+      assertEq(w.store.activeTab, "chats", "Active tab must be chats");
       stepTimer.start();
       return;
     }
@@ -613,7 +613,7 @@ ShellRoot {
       // Pressing hotkey when closed with no unresolved items re-opens New chat menu
       assertEq(invokeHotkey(), "open_new_chat", "Pressing hotkey when closed with no unresolved items opens New chat menu");
       assertEq(petWin.overlayOpen, true, "Card re-opens");
-      assertEq(w.selectedChatId, "", "Active-chat menu shown");
+      assertEq(w.store.selectedChatId, "", "Active-chat menu shown");
       stepTimer.start();
       return;
     }
@@ -640,7 +640,7 @@ ShellRoot {
       ]);
       assertEq(invokeHotkey(), "open_unresolved", "Docked mode skips bubbles and opens unresolved chat directly");
       assertEq(w.opened, true, "Docked panel must open");
-      assertEq(w.selectedChatId, "s-dock", "Docked panel opens to s-dock");
+      assertEq(w.store.selectedChatId, "s-dock", "Docked panel opens to s-dock");
       stepTimer.start();
       return;
     }
@@ -655,7 +655,7 @@ ShellRoot {
       w.snapshot = makeSnap(11, "idle", []);
       assertEq(invokeHotkey(), "open_new_chat", "Docked mode with no unresolved items opens New chat menu");
       assertEq(w.opened, true, "Docked panel stays open");
-      assertEq(w.selectedChatId, "", "Docked panel returns to active-chat menu");
+      assertEq(w.store.selectedChatId, "", "Docked panel returns to active-chat menu");
       stepTimer.start();
       return;
     }

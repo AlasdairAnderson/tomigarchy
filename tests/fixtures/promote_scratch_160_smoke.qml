@@ -189,7 +189,8 @@ ShellRoot {
     var view = chatsComp.createObject(scene, {
       width: 440,
       height: 760,
-      controller: ctrl,
+      shell: ctrl,
+      store: ctrl,
       snapshot: ctrl.snapshot,
       workspaceEntriesOverride: [
         { id: "ws-1", name: "Tomigarchy", path: "/tmp/work/tomigarchy", icon: "", colour: "accent" }

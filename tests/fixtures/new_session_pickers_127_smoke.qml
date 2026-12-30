@@ -271,7 +271,7 @@ ShellRoot {
       harness.tray1 = harness.trayComp.createObject(scene, {
         width: 360,
         height: 600,
-        controller: harness.w1
+        shell: harness.w1, store: harness.w1.store, notifications: harness.w1.notifications, avatars: harness.w1.avatars
       });
       findByObjectName(harness.tray1, "newChatMouseArea").clicked(null);
       runner.interval = 250;
@@ -381,7 +381,7 @@ ShellRoot {
       findByObjectName(picker, "modelPickerStarMouse_claude:work_claude-opus-4-6").clicked(null);
       findByObjectName(picker, "modelPickerThinkingMouse_high").clicked(null);
       assertEq(ns.selectedThinking, "high", "AC3: Thinking level selected");
-      assertEq(harness.w1.getDefaultThinkingForModel("claude:work", "claude-opus-4-6"), "high", "AC3: Global default thinking persisted");
+      assertEq(harness.w1.store.getDefaultThinkingForModel("claude:work", "claude-opus-4-6"), "high", "AC3: Global default thinking persisted");
 
       // Switch to ★ Favourites and verify both starred models appear
       findByObjectName(picker, "modelPickerProviderMouse___favourites__").clicked(null);
@@ -400,9 +400,9 @@ ShellRoot {
       findByObjectName(picker, "modelPickerModelMouse_claude-opus-4-6").clicked(null);
       findByObjectName(picker, "modelPickerThinkingMouse_high").clicked(null);
       // Also persist default thinking "high" for codex:main::gpt-5.4 to verify SPEC-2 prefill across restart
-      harness.w1.setDefaultThinkingForModel("codex:main", "gpt-5.4", "high");
+      harness.w1.store.setDefaultThinkingForModel("codex:main", "gpt-5.4", "high");
       brokenSettingsMouse.clicked(null);
-      assertEq(harness.w1.activeTab, "settings", "AC4: Provider error Settings shortcut opens Settings tab");
+      assertEq(harness.w1.store.activeTab, "settings", "AC4: Provider error Settings shortcut opens Settings tab");
 
       // Wait for settings save to flush to disk before simulating restart
       runner.interval = 300;
@@ -416,7 +416,7 @@ ShellRoot {
       harness.tray2 = harness.trayComp.createObject(scene, {
         width: 440,
         height: 600,
-        controller: harness.w2
+        shell: harness.w2, store: harness.w2.store, notifications: harness.w2.notifications, avatars: harness.w2.avatars
       });
       runner.interval = 300;
       runner.restart();
@@ -425,12 +425,12 @@ ShellRoot {
 
     if (s === 3) {
       // AC3: Verify global favourites & default thinking survived restart and are exposed to Settings
-      assertEq(harness.w2.favouriteModels.length, 2, "AC3: Favourites must persist across restart");
-      assertEq(harness.w2.getDefaultThinkingForModel("claude:work", "claude-opus-4-6"), "high", "AC3: Default thinking must persist across restart");
-      assertTrue(harness.w2.globalModelPreferences && harness.w2.globalModelPreferences.favouriteModels.length === 2, "AC3: globalModelPreferences exposed for Settings");
+      assertEq(harness.w2.store.favouriteModels.length, 2, "AC3: Favourites must persist across restart");
+      assertEq(harness.w2.store.getDefaultThinkingForModel("claude:work", "claude-opus-4-6"), "high", "AC3: Default thinking must persist across restart");
+      assertTrue(harness.w2.store.globalModelPreferences && harness.w2.store.globalModelPreferences.favouriteModels.length === 2, "AC3: globalModelPreferences exposed for Settings");
 
       // SPEC-2: Discard draft and open fresh New Session -> prefillFromLastLaunch applies persisted default thinking for codex:main::gpt-5.4
-      harness.w2.discardNewSessionDraft();
+      harness.w2.store.discardNewSessionDraft();
       findByObjectName(harness.tray2, "newChatMouseArea").clicked(null);
       var ns2 = findByObjectName(harness.tray2, "newSessionView");
       assertEq(ns2.selectedInstanceId, "codex:main", "SPEC-2: Fresh New Session prefills default account");
@@ -473,7 +473,7 @@ ShellRoot {
       assertTrue(scratchArgs.indexOf("--thinking=high") !== -1, "AC5: Scratch delivers exact thinking");
 
       // AC5: Project session launch delivers exact workspace, instance, model, and thinking
-      harness.w2.goBackToMenu();
+      harness.w2.store.goBackToMenu();
       findByObjectName(harness.tray2, "newChatMouseArea").clicked(null);
       runner.interval = 300;
       runner.restart();
@@ -502,7 +502,7 @@ ShellRoot {
       assertTrue(projArgs.indexOf("--thinking=high") !== -1, "AC5: Project delivers exact thinking");
 
       // AC1: Missing workspace -> Change folder opens Settings tab for that workspace
-      harness.w2.goBackToMenu();
+      harness.w2.store.goBackToMenu();
       findByObjectName(harness.tray2, "newChatMouseArea").clicked(null);
       var ns3 = findByObjectName(harness.tray2, "newSessionView");
       ns3.selectWorkspace(harness.missingWsPath, "ws-missing-127", harness.missingWsId);
@@ -515,7 +515,7 @@ ShellRoot {
       var changeBtn = findByObjectName(harness.tray2, "newSessionBannerChangeFolderMouseArea");
       assertTrue(changeBtn !== null, "AC1: Banner shows Change folder button for missing workspace");
       if (changeBtn) changeBtn.clicked(null);
-      assertEq(harness.w2.activeTab, "settings", "AC1: Change folder opens Settings tab");
+      assertEq(harness.w2.store.activeTab, "settings", "AC1: Change folder opens Settings tab");
       finish();
     }
   }

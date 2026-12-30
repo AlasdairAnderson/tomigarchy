@@ -233,7 +233,7 @@ ShellRoot {
     var view = comp.createObject(scene, {
       width: 440,
       height: 700,
-      controller: ctrl,
+      shell: ctrl, store: ctrl,
       subject: subj,
       subjectId: chatId,
       providersList: providers,
@@ -511,8 +511,8 @@ ShellRoot {
       fail("Failed to load CompanionWidget.qml: " + widgetComp.errorString())
     } else {
       var realWidget = widgetComp.createObject(harness, { width: 44, height: 32 })
-      if (typeof realWidget.handoffSubject !== "function") {
-        fail("CompanionWidget missing forwarding method: handoffSubject")
+      if (!realWidget.store || typeof realWidget.store.handoffSubject !== "function") {
+        fail("CompanionWidget.store missing method: handoffSubject")
       }
       realWidget.destroy()
     }

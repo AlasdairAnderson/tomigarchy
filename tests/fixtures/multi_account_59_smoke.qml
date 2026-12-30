@@ -310,7 +310,7 @@ ShellRoot {
     widget.companionState = Helpers.resolveCompanionState(multiAccountSnapshot);
     widget.companionSummary = Helpers.statusSummary(multiAccountSnapshot);
 
-    var tray = trayComp.createObject(scene, { controller: widget, width: 440, height: 600 });
+    var tray = trayComp.createObject(scene, { shell: widget, store: widget.store, notifications: widget.notifications, avatars: widget.avatars, width: 440, height: 600 });
     if (!tray) {
       fail("could not instantiate CompanionTrayContent");
       Quickshell.execDetached(["kill", "-TERM", String(Quickshell.processId)]);
@@ -379,7 +379,7 @@ ShellRoot {
     }
 
     // 3b. Verify drill-down Single-Chat Conversation View renders provider badge + Context handoff countdown (avoiding duplicate remediation card)
-    widget.selectSubject(claudeWorkId);
+    widget.store.selectSubject(claudeWorkId);
     var detailProviderBadge = findByObjectName(tray, "detailSessionSubtitle");
     if (!detailProviderBadge || !hasVisibleText(detailProviderBadge, "Claude (Work)")) {
       fail("Conversation detail view must display Claude (Work) provider badge");
@@ -395,7 +395,7 @@ ShellRoot {
     if (findByObjectName(tray, "inlineAttentionCard_req-rl-1") !== null) {
       fail("Conversation detail view must not render duplicate inline remediation card alongside Context handoff");
     }
-    widget.clearSelectedSubject();
+    widget.store.clearSelectedSubject();
 
     // 4. Verify Settings / Providers view displays instance-aware cards with auth states, setup mode, auth method, default badge, and rate-limit countdown
     tray.selectTab("settings");
@@ -487,7 +487,7 @@ ShellRoot {
       if (petWin.companionState !== "attention") {
         fail("Detached petWindow must project aggregate priority 'attention', got: " + petWin.companionState);
       }
-      var resolvedAnim = Helpers.resolveAnimation(widget.activeAvatarManifest, petWin.companionState);
+      var resolvedAnim = Helpers.resolveAnimation(widget.notifications.activeAvatarManifest, petWin.companionState);
       if (!resolvedAnim || resolvedAnim.effectiveState !== "attention") {
         fail("Detached petWindow avatar must resolve 'attention' animation clip, got: " + (resolvedAnim ? resolvedAnim.effectiveState : "null"));
       }

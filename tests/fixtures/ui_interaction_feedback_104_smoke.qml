@@ -209,81 +209,80 @@ ShellRoot {
       pill.destroy()
 
       // Instantiate widget + tray
-      w = widgetComponent.createObject(scene, {
-        actionTimeoutMs: 120,
-        confirmedHoldMs: 1200,
-        toastInfoDurationMs: 150,
-        toastErrorDurationMs: 400,
-        userSettings: { diffCommand: "code --diff" }
-      })
+      w = widgetComponent.createObject(scene, {})
+      w.store.actionTimeoutMs = 120
+      w.store.confirmedHoldMs = 1200
+      w.store.toastInfoDurationMs = 150
+      w.store.toastErrorDurationMs = 400
+      w.store.userSettings = { diffCommand: "code --diff" }
       w.snapshot = makeSnapshot({ running: false, hasAttention: true, attentionKind: "approval" })
-      w.openChat("subj-104")
+      w.store.openChat("subj-104")
       tray = trayComponent.createObject(scene, {
         width: 420,
         height: 520,
-        controller: w
+        shell: w, store: w.store, notifications: w.notifications, avatars: w.avatars
       })
 
       // Stage 1: Quiet on local navigation
-      w.selectTab("settings")
-      w.selectTab("chats")
-      w.openNewSession()
-      w.closeNewSession()
-      assertEq(w.activeToast, null, "Local navigation must not emit toasts")
+      w.store.selectTab("settings")
+      w.store.selectTab("chats")
+      w.store.openNewSession()
+      w.store.closeNewSession()
+      assertEq(w.store.activeToast, null, "Local navigation must not emit toasts")
 
       // Stage 2: Composer pending-lock, duplicate suppression, draft preservation on error, clear on ok
       console.log("Issue #104 Stage 1: Composer pending-lock, draft preservation, and error/success routing...")
       w.holdCliResponses = true
-      w.setDraft("subj-104", "keep this draft")
-      w.promptSubject("subj-104", "keep this draft")
-      assertTrue(w.isActionPending("subj-104", "prompt"), "Prompt action immediately enters pendingActions")
-      assertEq(w.getDraft("subj-104"), "keep this draft", "Draft is preserved while prompt is in flight")
+      w.store.setDraft("subj-104", "keep this draft")
+      w.store.promptSubject("subj-104", "keep this draft")
+      assertTrue(w.store.isActionPending("subj-104", "prompt"), "Prompt action immediately enters pendingActions")
+      assertEq(w.store.getDraft("subj-104"), "keep this draft", "Draft is preserved while prompt is in flight")
 
       var callsBeforeDup = w.cliCalls.length
-      w.promptSubject("subj-104", "keep this draft")
+      w.store.promptSubject("subj-104", "keep this draft")
       assertEq(w.cliCalls.length, callsBeforeDup, "Duplicate prompt submission is suppressed while pending")
 
       // Fail the prompt -> draft must remain and inline error must be formatted with chat vocabulary
       w.flushNextCli(1, { ok: false, error: "Thread is busy" })
-      assertEq(w.isActionPending("subj-104", "prompt"), false, "Prompt unlocks on error")
-      assertEq(w.getDraft("subj-104"), "keep this draft", "Draft is preserved on prompt error")
-      assertEq(w.getInlineError("subj-104", "prompt"), "Session is busy", "Inline error normalizes Thread -> Session")
+      assertEq(w.store.isActionPending("subj-104", "prompt"), false, "Prompt unlocks on error")
+      assertEq(w.store.getDraft("subj-104"), "keep this draft", "Draft is preserved on prompt error")
+      assertEq(w.store.getInlineError("subj-104", "prompt"), "Session is busy", "Inline error normalizes Thread -> Session")
 
       // Retry and succeed -> draft clears, inline error clears, toast appears
-      w.promptSubject("subj-104", "keep this draft")
-      assertEq(w.getInlineError("subj-104", "prompt"), "", "Inline error clears on retry")
+      w.store.promptSubject("subj-104", "keep this draft")
+      assertEq(w.store.getInlineError("subj-104", "prompt"), "", "Inline error clears on retry")
       w.flushNextCli(0, { ok: true })
-      assertEq(w.getDraft("subj-104"), "", "Draft clears only after ok: true")
-      assertTrue(w.activeToast !== null && w.activeToast.message === "Sent", "Confirmation toast emitted on prompt success")
+      assertEq(w.store.getDraft("subj-104"), "", "Draft clears only after ok: true")
+      assertTrue(w.store.activeToast !== null && w.store.activeToast.message === "Sent", "Confirmation toast emitted on prompt success")
 
       // Keyboard parity: running chat Shift+Enter queues follow-up
       w.snapshot = makeSnapshot({ running: true, hasAttention: false })
-      w.setDraft("subj-104", "queued follow up")
-      w.promptSubject("subj-104", "queued follow up", "queue")
-      assertEq(w.getPendingAction("subj-104", "prompt").label, "Queueing...", "Queue mode sets Queueing... busy label")
+      w.store.setDraft("subj-104", "queued follow up")
+      w.store.promptSubject("subj-104", "queued follow up", "queue")
+      assertEq(w.store.getPendingAction("subj-104", "prompt").label, "Queueing...", "Queue mode sets Queueing... busy label")
       w.flushNextCli(0, { ok: true })
-      assertEq(w.activeToast.message, "Queued follow-up", "Queue confirmation toast emitted")
+      assertEq(w.store.activeToast.message, "Queued follow-up", "Queue confirmation toast emitted")
 
       // Stage 3: Attention card pending-lock, confirmed hold, and snapshot reconciliation
       console.log("Issue #104 Stage 2: Attention pending-lock, confirmed hold, and snapshot clearing...")
       w.snapshot = makeSnapshot({ revision: 2, running: true, hasAttention: true, attentionKind: "approval" })
-      w.approveSubject("subj-104", "req-104", "turn-104", "accept")
-      assertTrue(w.isActionPending("subj-104", "approve:req-104"), "Approve locks immediately")
-      assertEq(w.getPendingAction("subj-104", "approve:req-104").label, "Approving...", "Approve shows Approving...")
+      w.store.approveSubject("subj-104", "req-104", "turn-104", "accept")
+      assertTrue(w.store.isActionPending("subj-104", "approve:req-104"), "Approve locks immediately")
+      assertEq(w.store.getPendingAction("subj-104", "approve:req-104").label, "Approving...", "Approve shows Approving...")
       w.flushNextCli(0, { ok: true })
-      assertEq(w.getPendingAction("subj-104", "approve:req-104").phase, "confirmed", "Approve holds confirmed phase until snapshot reflects removal")
+      assertEq(w.store.getPendingAction("subj-104", "approve:req-104").phase, "confirmed", "Approve holds confirmed phase until snapshot reflects removal")
       // Now update snapshot without req-104 -> confirmed hold clears immediately
       w.snapshot = makeSnapshot({ revision: 3, running: true, hasAttention: false })
-      assertEq(w.isActionPending("subj-104", "approve:req-104"), false, "Confirmed hold clears when snapshot removes request")
+      assertEq(w.store.isActionPending("subj-104", "approve:req-104"), false, "Confirmed hold clears when snapshot removes request")
 
       // Stage 3b: Resume inline error surfaces inside CompanionSubjectActions
       var subjActions = subjectActionsComponent.createObject(scene, {
-        controller: w,
+        shell: w, store: w.store, notifications: w.notifications, avatars: w.avatars,
         subject: { id: "subj-104", capabilities: ["resume"], unreadOutcome: null }
       })
       w.holdCliResponses = false
       w.nextCliResult = { code: 1, parsed: { ok: false, error: "Thread archive missing" } }
-      w.resumeSubject("subj-104")
+      w.store.resumeSubject("subj-104")
       assertEq(subjActions.resumeErrorText, "Session archive missing", "CompanionSubjectActions surfaces normalized inline resume error")
       subjActions.destroy()
 
@@ -291,35 +290,35 @@ ShellRoot {
       console.log("Issue #104 Stage 3: External launch confirmation & error toasts...")
       w.holdCliResponses = false
       w.nextCliResult = { code: 0, parsed: { ok: true } }
-      w.openArtifact("subj-104", "docs/README.md")
-      assertEq(w.activeToast.message, "Opened README.md", "openArtifact emits basename confirmation toast")
-      w.openArtifact("subj-104", "../escape.txt")
-      assertEq(w.activeToast.kind, "error", "Invalid artifact path emits error toast")
-      w.openDiff("subj-104")
-      assertEq(w.activeToast.message, "Opened diff", "openDiff emits confirmation toast")
+      w.store.openArtifact("subj-104", "docs/README.md")
+      assertEq(w.store.activeToast.message, "Opened README.md", "openArtifact emits basename confirmation toast")
+      w.store.openArtifact("subj-104", "../escape.txt")
+      assertEq(w.store.activeToast.kind, "error", "Invalid artifact path emits error toast")
+      w.store.openDiff("subj-104")
+      assertEq(w.store.activeToast.message, "Opened diff", "openDiff emits confirmation toast")
 
       w.localShortcutSpawnHook = function(actionId, opts) { return true }
       w.executeWorkspaceShortcut({ id: "subj-104" }, "open_terminal")
-      assertEq(w.activeToast.message, "Opened terminal", "Workspace shortcut emits confirmation toast")
+      assertEq(w.store.activeToast.message, "Opened terminal", "Workspace shortcut emits confirmation toast")
       w.localShortcutSpawnHook = function(actionId, opts) { return false }
       w.executeWorkspaceShortcut({ id: "subj-104" }, "open_editor")
-      assertEq(w.activeToast.kind, "error", "Failed workspace shortcut emits error toast")
+      assertEq(w.store.activeToast.kind, "error", "Failed workspace shortcut emits error toast")
 
       // Stage 5: Toast latest-wins + click-to-dismiss + safety timeout guard
       console.log("Issue #104 Stage 4: Toast latest-wins, click-to-dismiss, and safety timeout guard...")
-      w.showToast("First message", "info", "tray")
-      w.showToast("Latest error", "error", "tray")
-      assertEq(w.activeToast.message, "Latest error", "Latest-wins toast replaces previous toast")
-      assertEq(w.activeToast.kind, "error", "Error toast preserves error kind")
+      w.store.showToast("First message", "info", "tray")
+      w.store.showToast("Latest error", "error", "tray")
+      assertEq(w.store.activeToast.message, "Latest error", "Latest-wins toast replaces previous toast")
+      assertEq(w.store.activeToast.kind, "error", "Error toast preserves error kind")
       var trayToastMouse = findByObjectName(tray, "trayToastMouseArea")
       assertTrue(trayToastMouse !== null, "trayToastMouseArea exists")
       trayToastMouse.clicked(null)
-      assertEq(w.activeToast, null, "Clicking error toast dismisses immediately")
+      assertEq(w.store.activeToast, null, "Clicking error toast dismisses immediately")
 
       // Trigger a hung CLI action to test safety timeout (120ms)
       w.holdCliResponses = true
-      w.stopSubject("subj-104")
-      assertTrue(w.isActionPending("subj-104", "stop"), "Stop enters pendingActions before timeout")
+      w.store.stopSubject("subj-104")
+      assertTrue(w.store.isActionPending("subj-104", "stop"), "Stop enters pendingActions before timeout")
 
       stage = 1
       runner.interval = 220
@@ -329,14 +328,14 @@ ShellRoot {
 
     if (stage === 1) {
       console.log("Issue #104 Stage 5: Verifying timeout recovery & detached closed-card pet toast routing...")
-      assertEq(w.isActionPending("subj-104", "stop"), false, "Safety timeout clears hung pending action")
-      assertTrue(w.activeToast !== null && w.activeToast.kind === "error", "Safety timeout surfaces error toast")
+      assertEq(w.store.isActionPending("subj-104", "stop"), false, "Safety timeout clears hung pending action")
+      assertTrue(w.store.activeToast !== null && w.store.activeToast.kind === "error", "Safety timeout surfaces error toast")
       // Late stale callback must be ignored
       w.flushNextCli(0, { ok: true })
-      assertEq(w.isActionPending("subj-104", "stop"), false, "Late callback after timeout is ignored")
+      assertEq(w.store.isActionPending("subj-104", "stop"), false, "Late callback after timeout is ignored")
 
       // Detached mode: grabbing cursor & closed-card pet toast routing
-      w.dismissToast()
+      w.store.dismissToast()
       w.detached = true
       stage = 2
       runner.interval = 80
@@ -357,9 +356,9 @@ ShellRoot {
         // Trigger action while card is closed -> toast routes to pet surface
         w.holdCliResponses = false
         w.nextCliResult = { code: 0, parsed: { ok: true } }
-        w.approveSubject("subj-104", "req-pet-1", "turn-pet-1", "accept")
-        assertTrue(w.activeToast !== null, "Closed-card detached action emits toast")
-        assertEq(w.activeToast.surface, "pet", "Closed-card detached toast routes to pet surface")
+        w.store.approveSubject("subj-104", "req-pet-1", "turn-pet-1", "accept")
+        assertTrue(w.store.activeToast !== null, "Closed-card detached action emits toast")
+        assertEq(w.store.activeToast.surface, "pet", "Closed-card detached toast routes to pet surface")
         var petToast = findByObjectName(petWin, "petAnchoredToast")
         assertTrue(petToast !== null && petToast.hasToast, "petAnchoredToast displays closed-card toast")
 

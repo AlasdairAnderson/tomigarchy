@@ -34,7 +34,7 @@ Item {
     id: view
     width: 360
     height: 520
-    controller: QtObject {
+    store: QtObject {
       property var lastLaunchConfig: null
       property var newSessionDraft: null
       function saveNewSessionDraft(d) { newSessionDraft = d }
@@ -53,7 +53,7 @@ Item {
     visible: false
     onErrorChanged: if (error) test.fail(error)
     onSelected: entry => {
-      view.controller.lastLaunchConfig = {cwd: entry.path, workspaceId: entry.id}
+      view.store.lastLaunchConfig = {cwd: entry.path, workspaceId: entry.id}
       view.open = true
     }
     onSaved: {
@@ -97,7 +97,7 @@ Item {
         test.phase = "prefill"
         settings.request("save", Object.assign({}, settings.entries[0], {path: test.home + "/intermediate", name: "intermediate"}))
       } else if (test.phase === "checkPrefill" && !view.workspaceCheckPending && wsLabel && wsLabel.text === "intermediate") {
-        view.controller.lastLaunchConfig = {cwd: test.home + "/original", workspaceId: settings.entries[0].id, model: "new-model"}
+        view.store.lastLaunchConfig = {cwd: test.home + "/original", workspaceId: settings.entries[0].id, model: "new-model"}
         if (view.workspacePath !== test.home + "/intermediate") return test.fail("Prefill retained a stale folder: " + view.workspacePath)
         view.open = false
         view.open = true
@@ -105,7 +105,7 @@ Item {
       } else if (test.phase === "reopened" && !view.workspaceCheckPending && wsLabel && wsLabel.text === "intermediate") {
         if (view.workspacePath !== test.home + "/intermediate") return test.fail("Reopening restored the old folder")
         // A fresh view can receive an old cwd that never appeared in its list.
-        view.controller.lastLaunchConfig = {cwd: test.home + "/before-restart", workspaceId: settings.entries[0].id}
+        view.store.lastLaunchConfig = {cwd: test.home + "/before-restart", workspaceId: settings.entries[0].id}
         if (view.workspacePath !== test.home + "/intermediate") return test.fail("Lost persisted workspace identity")
         view.selectWorkspace(settings.entries[0].path, settings.entries[0].name, settings.entries[0].id)
         view.open = false

@@ -63,7 +63,7 @@ ShellRoot {
 
       if (harness.phase === 1) {
         // Wait until both starter-tomigarchy and custom-highres-pack are discovered from disk
-        if (!w || w.availablePacks.length < 2) {
+        if (!w || w.avatars.availablePacks.length < 2) {
           stepTimer.interval = 150;
           stepTimer.restart();
           return;
@@ -91,7 +91,7 @@ ShellRoot {
         if (starterDelete && starterDelete.visible) {
           harness.fail("Bundled starter-tomigarchy pack must never show a Delete button");
         }
-        if (w.deleteAvatarPack("starter-tomigarchy") !== false || w.deleteAvatarPack("starter-sentinel") !== false) {
+        if (w.avatars.deleteAvatarPack("starter-tomigarchy") !== false || w.avatars.deleteAvatarPack("starter-sentinel") !== false) {
           harness.fail("deleteAvatarPack must refuse to delete bundled starter-tomigarchy or legacy starter-sentinel");
         }
 
@@ -141,9 +141,9 @@ ShellRoot {
         }
 
         // Selecting legacy starter-sentinel ID must alias cleanly to starter-tomigarchy
-        w.selectAvatarPack("starter-sentinel");
-        if (w.selectedAvatarId !== "starter-tomigarchy" || !w.activeAvatarManifest || w.activeAvatarManifest.id !== "starter-tomigarchy") {
-          harness.fail("Legacy starter-sentinel selection must alias to starter-tomigarchy, got " + w.selectedAvatarId);
+        w.avatars.selectAvatarPack("starter-sentinel");
+        if (w.avatars.selectedAvatarId !== "starter-tomigarchy" || !w.notifications.activeAvatarManifest || w.notifications.activeAvatarManifest.id !== "starter-tomigarchy") {
+          harness.fail("Legacy starter-sentinel selection must alias to starter-tomigarchy, got " + w.avatars.selectedAvatarId);
         }
 
         // One-click switching to custom-highres-pack
@@ -152,8 +152,8 @@ ShellRoot {
           harness.fail("Missing selectAvatarMouseArea_custom-highres-pack");
         } else {
           selectCustom.clicked(null);
-          if (w.selectedAvatarId !== "custom-highres-pack" || !w.activeAvatarManifest || w.activeAvatarManifest.id !== "custom-highres-pack") {
-            harness.fail("One-click select did not activate custom-highres-pack, selected=" + w.selectedAvatarId);
+          if (w.avatars.selectedAvatarId !== "custom-highres-pack" || !w.notifications.activeAvatarManifest || w.notifications.activeAvatarManifest.id !== "custom-highres-pack") {
+            harness.fail("One-click select did not activate custom-highres-pack, selected=" + w.avatars.selectedAvatarId);
           }
         }
 
@@ -172,22 +172,22 @@ ShellRoot {
       }
 
       if (harness.phase === 2) {
-        if (w.availablePacks.length > 1 && harness.deleteWaitAttempts < 50) {
+        if (w.avatars.availablePacks.length > 1 && harness.deleteWaitAttempts < 50) {
           harness.deleteWaitAttempts += 1;
           stepTimer.interval = 150;
           stepTimer.restart();
           return;
         }
-        if (w.selectedAvatarId !== "starter-tomigarchy") {
-          harness.fail("Deleting active custom pack must fall back to starter-tomigarchy, got " + w.selectedAvatarId);
+        if (w.avatars.selectedAvatarId !== "starter-tomigarchy") {
+          harness.fail("Deleting active custom pack must fall back to starter-tomigarchy, got " + w.avatars.selectedAvatarId);
         }
-        if (!w.activeAvatarManifest || w.activeAvatarManifest.id !== "starter-tomigarchy") {
+        if (!w.notifications.activeAvatarManifest || w.notifications.activeAvatarManifest.id !== "starter-tomigarchy") {
           harness.fail("Active avatar manifest must fall back to starter-tomigarchy after deletion");
         }
-        if (w.availablePacks.length !== 1 || w.availablePacks[0].manifest.id !== "starter-tomigarchy") {
-          harness.fail("Deleted custom pack must be removed from availablePacks, count=" + w.availablePacks.length);
+        if (w.avatars.availablePacks.length !== 1 || w.avatars.availablePacks[0].manifest.id !== "starter-tomigarchy") {
+          harness.fail("Deleted custom pack must be removed from availablePacks, count=" + w.avatars.availablePacks.length);
         }
-        w.performSaveSettings();
+        w.store.performSaveSettings();
         harness.phase = 3;
         stepTimer.interval = 250;
         stepTimer.restart();
@@ -286,7 +286,7 @@ ShellRoot {
     }
 
     var w = widgetComp.createObject(scene, { moduleName: "tomigarchy.companion" });
-    var tray = trayComp.createObject(scene, { controller: w, width: 440, height: 560 });
+    var tray = trayComp.createObject(scene, { shell: w, store: w.store, notifications: w.notifications, avatars: w.avatars, width: 440, height: 560 });
     harness.widgetRef = w;
     harness.trayRef = tray;
 

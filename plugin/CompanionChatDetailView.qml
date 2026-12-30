@@ -9,7 +9,8 @@ FocusScope {
   id: root
   focus: true
   Keys.priority: Keys.BeforeItem
-  property var controller: null
+  property var shell: null
+  property var store: null
   property var subject: null
   property string subjectId: ""
   property bool draftMode: false
@@ -22,12 +23,12 @@ FocusScope {
   property var pendingHandoffBySubjectId: ({})
   function focusNewSessionInput() { return newSessionView.focusPrimaryInput() }
   readonly property string monoFont: Commons.Style.font && Commons.Style.font.mono ? Commons.Style.font.mono : "monospace"
-  readonly property var snapshot: controller ? controller.snapshot : null
-  readonly property bool hasDiffCommand: controller ? Boolean(controller.hasDiffCommand) : false
-  readonly property var detailsByKey: controller && controller.detailsByKey ? controller.detailsByKey : ({})
-  readonly property var expandedDetailKeys: controller && controller.expandedDetailKeys ? controller.expandedDetailKeys : ({})
-  readonly property var pendingActionsMap: controller && controller.pendingActions ? controller.pendingActions : ({})
-  readonly property var inlineErrorsMap: controller && controller.inlineErrors ? controller.inlineErrors : ({})
+  readonly property var snapshot: shell ? shell.snapshot : (store ? store.snapshot : null)
+  readonly property bool hasDiffCommand: store ? Boolean(store.hasDiffCommand) : false
+  readonly property var detailsByKey: store && store.detailsByKey ? store.detailsByKey : ({})
+  readonly property var expandedDetailKeys: store && store.expandedDetailKeys ? store.expandedDetailKeys : ({})
+  readonly property var pendingActionsMap: store && store.pendingActions ? store.pendingActions : ({})
+  readonly property var inlineErrorsMap: store && store.inlineErrors ? store.inlineErrors : ({})
   readonly property string backButtonText: "← Back to Sessions"
   signal backRequested()
   signal closeRequested()
@@ -393,7 +394,7 @@ FocusScope {
 
     function dispatchChoice(choiceId, onResult) {
       if (attnCard.isBusy) return
-      if (!attnCard.attnData || !root.controller) return
+      if (!attnCard.attnData || !root.store) return
       var matched = null
       for (var i = 0; i < attnCard.choicesList.length; i++) {
         if (attnCard.choicesList[i] && attnCard.choicesList[i].id === choiceId) {
@@ -402,7 +403,7 @@ FocusScope {
         }
       }
       Helpers.dispatchAttentionChoice(
-        root.controller,
+        root.store,
         root.effectiveSelectedChatId,
         attnCard.attnData,
         matched,
@@ -584,8 +585,8 @@ FocusScope {
             onVisibleChanged: if (!visible) root.setInputFocused(attnAnswerInput, false)
             Component.onDestruction: root.setInputFocused(attnAnswerInput, false)
             onTextEdited: {
-              if (root.effectiveSelectedChatId && attnCard.targetRequestId && root.controller && typeof root.controller.clearInlineError === "function") {
-                root.controller.clearInlineError(root.effectiveSelectedChatId, "attention:" + attnCard.targetRequestId)
+              if (root.effectiveSelectedChatId && attnCard.targetRequestId && root.store && typeof root.store.clearInlineError === "function") {
+                root.store.clearInlineError(root.effectiveSelectedChatId, "attention:" + attnCard.targetRequestId)
               }
             }
 
@@ -676,8 +677,8 @@ FocusScope {
     if (!root.effectiveSelectedChatId) {
       return { entries: [], nextCursor: null, hasMore: false, loading: false, loadingOlder: false, error: "" }
     }
-    if (root.controller && root.controller.historyBySubjectId && root.controller.historyBySubjectId[root.effectiveSelectedChatId]) {
-      return root.controller.historyBySubjectId[root.effectiveSelectedChatId]
+    if (root.store && root.store.historyBySubjectId && root.store.historyBySubjectId[root.effectiveSelectedChatId]) {
+      return root.store.historyBySubjectId[root.effectiveSelectedChatId]
     }
     return { entries: [], nextCursor: null, hasMore: false, loading: false, loadingOlder: false, error: "" }
   }
@@ -707,8 +708,8 @@ FocusScope {
   }
 
   function openChat(subjectId) {
-    if (root.controller && typeof root.controller.openChat === "function") {
-      root.controller.openChat(subjectId)
+    if (root.store && typeof root.store.openChat === "function") {
+      root.store.openChat(subjectId)
     }
   }
 
@@ -761,36 +762,36 @@ FocusScope {
   }
 
   function cycleChat(delta) {
-    if (root.controller && typeof root.controller.cycleActiveChat === "function") {
-      return root.controller.cycleActiveChat(delta)
+    if (root.store && typeof root.store.cycleActiveChat === "function") {
+      return root.store.cycleActiveChat(delta)
     }
     return ""
   }
 
   function loadOlder() {
-    if (root.controller && typeof root.controller.loadOlderTurns === "function" && root.effectiveSelectedChatId) {
-      root.controller.loadOlderTurns(root.effectiveSelectedChatId)
+    if (root.store && typeof root.store.loadOlderTurns === "function" && root.effectiveSelectedChatId) {
+      root.store.loadOlderTurns(root.effectiveSelectedChatId)
     }
   }
 
   function getDraft(subjectId) {
     if (!subjectId) return ""
-    if (root.controller && typeof root.controller.getDraft === "function") {
-      return root.controller.getDraft(subjectId)
+    if (root.store && typeof root.store.getDraft === "function") {
+      return root.store.getDraft(subjectId)
     }
     return ""
   }
 
   function setDraft(subjectId, text) {
     if (!subjectId) return
-    if (root.controller && typeof root.controller.setDraft === "function") {
-      root.controller.setDraft(subjectId, text)
+    if (root.store && typeof root.store.setDraft === "function") {
+      root.store.setDraft(subjectId, text)
     }
   }
 
   function submitThread(workspace, prompt) {
-    if (controller && typeof controller.startThread === "function") {
-      controller.startThread(workspace, prompt)
+    if (store && typeof store.startThread === "function") {
+      store.startThread(workspace, prompt)
     }
   }
 
@@ -804,8 +805,8 @@ FocusScope {
         return
       }
       var target = singleChatView.activeHandoffTarget
-      if (controller && typeof controller.handoffSubject === "function") {
-        controller.handoffSubject(subjectId, text, target, function(ok) {
+      if (store && typeof store.handoffSubject === "function") {
+        store.handoffSubject(subjectId, text, target, function(ok) {
           if (ok) {
             root.clearPendingHandoffTarget(subjectId)
           }
@@ -814,27 +815,27 @@ FocusScope {
       return
     }
     if (singleChatView.composeViaResume) {
-      if (controller && typeof controller.resumeSubject === "function") {
-        controller.resumeSubject(subjectId, text)
+      if (store && typeof store.resumeSubject === "function") {
+        store.resumeSubject(subjectId, text)
       }
       return
     }
-    if (controller && typeof controller.promptSubject === "function") {
-      controller.promptSubject(subjectId, text, deliveryMode)
+    if (store && typeof store.promptSubject === "function") {
+      store.promptSubject(subjectId, text, deliveryMode)
     } else {
       setDraft(subjectId, "")
     }
   }
 
   function submitStop(subjectId) {
-    if (controller && typeof controller.stopSubject === "function") {
-      controller.stopSubject(subjectId)
+    if (store && typeof store.stopSubject === "function") {
+      store.stopSubject(subjectId)
     }
   }
 
   function submitArchive(subjectId) {
-    if (!subjectId || !controller || typeof controller.settleSubject !== "function") return
-    controller.settleSubject(subjectId, function(ok) {
+    if (!subjectId || !store || typeof store.settleSubject !== "function") return
+    store.settleSubject(subjectId, function(ok) {
       if (ok) {
         root.goBack()
       }
@@ -842,9 +843,9 @@ FocusScope {
   }
 
   function submitRestore() {
-    if (!controller || !root.selectedSubject || !root.selectedSubject.id) return
-    if (typeof controller.restoreSubject === "function") {
-      controller.restoreSubject(root.selectedSubject)
+    if (!store || !root.selectedSubject || !root.selectedSubject.id) return
+    if (typeof store.restoreSubject === "function") {
+      store.restoreSubject(root.selectedSubject)
     }
   }
 
@@ -878,22 +879,22 @@ FocusScope {
 
   function toggleDetail(target) {
     if (!target || !target.subjectId) return
-    if (controller && typeof controller.toggleDetail === "function") {
-      controller.toggleDetail(target)
+    if (store && typeof store.toggleDetail === "function") {
+      store.toggleDetail(target)
     }
   }
 
   function openArtifact(subjectId, relativePath) {
     if (!subjectId || !relativePath) return
-    if (controller && typeof controller.openArtifact === "function") {
-      controller.openArtifact(subjectId, relativePath)
+    if (store && typeof store.openArtifact === "function") {
+      store.openArtifact(subjectId, relativePath)
     }
   }
 
   function openDiff(subjectId) {
     if (!subjectId || !root.hasDiffCommand) return
-    if (controller && typeof controller.openDiff === "function") {
-      controller.openDiff(subjectId)
+    if (store && typeof store.openDiff === "function") {
+      store.openDiff(subjectId)
     }
   }
 
@@ -958,7 +959,8 @@ FocusScope {
     anchors.fill: parent
     visible: root.draftMode && root.effectiveSelectedChatId === ""
     open: visible
-    controller: root.controller
+    shell: root.shell
+    store: root.store
     providersList: root.providersList
     detached: root.detached
     uiFont: root.uiFont
@@ -966,8 +968,8 @@ FocusScope {
     onCloseRequested: root.closeRequested()
     onOpenSettingsRequested: root.openSettingsRequested()
     onOpenWorkspaceSettingsRequested: function(workspaceId) {
-      if (root.controller && typeof root.controller.openWorkspaceSettings === "function") {
-        root.controller.openWorkspaceSettings(workspaceId)
+      if (root.shell && typeof root.shell.openWorkspaceSettings === "function") {
+        root.shell.openWorkspaceSettings(workspaceId)
       } else {
         root.openSettingsRequested()
       }
@@ -1033,10 +1035,10 @@ FocusScope {
         root.effectiveSelectedChatId !== "" &&
         singleChatView.snoozeState &&
         singleChatView.snoozeState.hasDraft === true &&
-        root.controller &&
-        typeof root.controller.loadSnoozeDraft === "function"
+        root.store &&
+        typeof root.store.loadSnoozeDraft === "function"
       ) {
-        root.controller.loadSnoozeDraft(
+        root.store.loadSnoozeDraft(
           root.effectiveSelectedChatId,
           singleChatView.snoozeState.id || ""
         )
@@ -1059,13 +1061,13 @@ FocusScope {
       }
       if (
         singleChatView._pendingSnoozeDraftSubjectId !== "" &&
-        root.controller &&
-        typeof root.controller.updateSnoozeDraft === "function"
+        root.store &&
+        typeof root.store.updateSnoozeDraft === "function"
       ) {
         var sid = singleChatView._pendingSnoozeDraftSubjectId
         var txt = singleChatView._pendingSnoozeDraftText
         singleChatView._pendingSnoozeDraftSubjectId = ""
-        root.controller.updateSnoozeDraft(sid, txt)
+        root.store.updateSnoozeDraft(sid, txt)
       }
     }
     Timer {
@@ -1098,7 +1100,7 @@ FocusScope {
       visible: root.detached
       height: visible ? implicitHeight : 0
       spacing: Commons.Style.space(6)
-      CompanionSurfaceToggleButton { controller: root.controller; detached: root.detached; dockOnly: true; uiFont: root.uiFont }
+      CompanionSurfaceToggleButton { shell: root.shell; detached: root.detached; dockOnly: true; uiFont: root.uiFont }
       CompanionCloseButton { uiFont: root.uiFont; onCloseRequested: root.closeRequested() }
     }
 
@@ -1685,13 +1687,13 @@ FocusScope {
         onOpenSettingsRequested: root.openSettingsRequested()
         onTargetSelected: function(target) {
           root.setPendingHandoffTarget(root.effectiveSelectedChatId, target)
-          if (root.controller && typeof root.controller.clearInlineError === "function" && root.effectiveSelectedChatId !== "") {
-            root.controller.clearInlineError(root.effectiveSelectedChatId, "handoff")
+          if (root.store && typeof root.store.clearInlineError === "function" && root.effectiveSelectedChatId !== "") {
+            root.store.clearInlineError(root.effectiveSelectedChatId, "handoff")
           }
         }
         onRemindMeRequested: {
-          if (root.effectiveSelectedChatId !== "" && root.controller && typeof root.controller.snoozeSubject === "function") {
-            root.controller.snoozeSubject(
+          if (root.effectiveSelectedChatId !== "" && root.store && typeof root.store.snoozeSubject === "function") {
+            root.store.snoozeSubject(
               root.effectiveSelectedChatId,
               "remind",
               root.getDraft(root.effectiveSelectedChatId)
@@ -1703,10 +1705,10 @@ FocusScope {
           if (
             root.effectiveSelectedChatId !== "" &&
             currentDraft.trim() !== "" &&
-            root.controller &&
-            typeof root.controller.snoozeSubject === "function"
+            root.store &&
+            typeof root.store.snoozeSubject === "function"
           ) {
-            root.controller.snoozeSubject(
+            root.store.snoozeSubject(
               root.effectiveSelectedChatId,
               "auto_send",
               currentDraft
@@ -1718,8 +1720,8 @@ FocusScope {
           if (singleChatView.isRemindSnooze) {
             singleChatView.flushSnoozeDraftSync()
           }
-          if (root.effectiveSelectedChatId !== "" && root.controller && typeof root.controller.cancelSnooze === "function") {
-            root.controller.cancelSnooze(root.effectiveSelectedChatId, function(ok) {
+          if (root.effectiveSelectedChatId !== "" && root.store && typeof root.store.cancelSnooze === "function") {
+            root.store.cancelSnooze(root.effectiveSelectedChatId, function(ok) {
               if (ok && wasAutoSend && chatPromptInput.visible) {
                 Qt.callLater(function() {
                   if (chatPromptInput.enabled) {
@@ -1819,8 +1821,8 @@ FocusScope {
                   singleChatView._pendingSnoozeDraftText = text
                   snoozeDraftSyncTimer.restart()
                 }
-                if (root.controller && typeof root.controller.clearInlineError === "function") {
-                  root.controller.clearInlineError(root.effectiveSelectedChatId, singleChatView.composerActionKey)
+                if (root.store && typeof root.store.clearInlineError === "function") {
+                  root.store.clearInlineError(root.effectiveSelectedChatId, singleChatView.composerActionKey)
                 }
               }
             }
@@ -1937,7 +1939,8 @@ FocusScope {
       id: detailChatActionMenu
       objectName: "detailChatActionMenu"
       anchors.fill: parent
-      controller: root.controller
+      shell: root.shell
+      store: root.store
       providersList: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers
         ? root.snapshot.engine.providers
         : []

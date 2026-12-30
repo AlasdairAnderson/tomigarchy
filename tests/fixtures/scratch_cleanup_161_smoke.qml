@@ -150,7 +150,8 @@ ShellRoot {
       }
       var settingsView = settingsComp.createObject(scene, {
         width: 380,
-        controller: ctrl,
+        shell: ctrl,
+        store: ctrl,
         snapshot: Qt.binding(function() { return ctrl.snapshot })
       })
       if (!settingsView) {
@@ -212,7 +213,8 @@ ShellRoot {
       var detailView = detailComp.createObject(scene, {
         width: 380,
         height: 600,
-        controller: ctrl,
+        shell: ctrl,
+        store: ctrl,
         subject: Qt.binding(function() { return ctrl.snapshot.subjects[0] }),
         subjectId: "env:agent-thread:codex:codex:default:scratch-161"
       })

@@ -11,13 +11,14 @@ Item {
   id: root
   readonly property bool pickerOpen: detailView.pickerOpen || promoteDialog.pickerOpen
 
-  property var controller: null
+  property var shell: null
+  property var store: null
   property var snapshot: null
   property bool detached: false
   property string uiFont: Commons.Style.font.family
   property string selectedSubjectId: ""
-  readonly property bool inNewSessionView: Boolean(root.controller && root.controller.newSessionOpen)
-  readonly property bool hasNewSessionDraft: Boolean(root.controller && root.controller.hasNewSessionDraft)
+  readonly property bool inNewSessionView: Boolean(root.store && root.store.newSessionOpen)
+  readonly property bool hasNewSessionDraft: Boolean(root.store && root.store.hasNewSessionDraft)
   property real conversationHeight: Commons.Style.space(500)
 
   // Issue #67 / #126 / #158: Search, filter, grouping & sorting state
@@ -25,34 +26,34 @@ Item {
   property string statusFilter: "any" // "any" | "approval" | "question" | "failed" | "unread" | "running" | "idle"
   property bool filterPopoverOpen: false
   property string searchQuery: ""
-  readonly property string groupMode: root.controller
-    ? ChatHelpers.normalizeGroupMode(root.controller.sessionGroupMode)
+  readonly property string groupMode: root.store
+    ? ChatHelpers.normalizeGroupMode(root.store.sessionGroupMode)
     : "none"
-  readonly property string sortMode: root.controller
-    ? ChatHelpers.normalizeSortMode(root.controller.sessionSortMode)
+  readonly property string sortMode: root.store
+    ? ChatHelpers.normalizeSortMode(root.store.sessionSortMode)
     : "recent"
 
   function openNewSession() {
-    if (root.controller && typeof root.controller.openNewSession === "function") {
-      root.controller.openNewSession()
+    if (root.store && typeof root.store.openNewSession === "function") {
+      root.store.openNewSession()
     }
   }
 
   function closeNewSession() {
-    if (root.controller && typeof root.controller.closeNewSession === "function") {
-      root.controller.closeNewSession()
+    if (root.store && typeof root.store.closeNewSession === "function") {
+      root.store.closeNewSession()
     }
   }
 
   function discardNewSessionDraft() {
-    if (root.controller && typeof root.controller.discardNewSessionDraft === "function") {
-      root.controller.discardNewSessionDraft()
+    if (root.store && typeof root.store.discardNewSessionDraft === "function") {
+      root.store.discardNewSessionDraft()
     }
   }
 
   property var workspaceEntriesOverride: null
-  readonly property string scratchWorkspaceDir: root.controller && root.controller.scratchWorkspaceDir
-    ? root.controller.scratchWorkspaceDir
+  readonly property string scratchWorkspaceDir: root.store && root.store.scratchWorkspaceDir
+    ? root.store.scratchWorkspaceDir
     : ""
   readonly property var workspaceContext: ({
     entries: root.workspaceEntriesOverride !== null ? root.workspaceEntriesOverride : workspaceRegistry.entries,
@@ -76,7 +77,7 @@ Item {
     || root.statusFilter !== "any"
     || root.groupMode !== "none"
     || root.sortMode !== "recent"
-  readonly property bool hasDiffCommand: root.controller ? Boolean(root.controller.hasDiffCommand) : false
+  readonly property bool hasDiffCommand: root.store ? Boolean(root.store.hasDiffCommand) : false
 
   readonly property var selectedSubject: Helpers.findSubjectById(root.subjectsList, root.selectedSubjectId)
     || Helpers.findSubjectById(root.snapshot && Array.isArray(root.snapshot.subjects) ? root.snapshot.subjects : [], root.selectedSubjectId)
@@ -133,21 +134,21 @@ Item {
   }
 
   function setGroupMode(mode) {
-    if (root.controller && typeof root.controller.setSessionGroupMode === "function") {
-      root.controller.setSessionGroupMode(ChatHelpers.normalizeGroupMode(mode))
+    if (root.store && typeof root.store.setSessionGroupMode === "function") {
+      root.store.setSessionGroupMode(ChatHelpers.normalizeGroupMode(mode))
     }
   }
 
   function setSortMode(mode) {
-    if (root.controller && typeof root.controller.setSessionSortMode === "function") {
-      root.controller.setSessionSortMode(ChatHelpers.normalizeSortMode(mode))
+    if (root.store && typeof root.store.setSessionSortMode === "function") {
+      root.store.setSessionSortMode(ChatHelpers.normalizeSortMode(mode))
     }
   }
 
   function restoreHistoricSession(subj) {
-    if (!subj || !root.controller) return
-    if (typeof root.controller.restoreSubject === "function") {
-      root.controller.restoreSubject(subj)
+    if (!subj || !root.store) return
+    if (typeof root.store.restoreSubject === "function") {
+      root.store.restoreSubject(subj)
     }
   }
 
@@ -205,7 +206,7 @@ Item {
   }
 
   Connections {
-    target: root.controller
+    target: root.store
     ignoreUnknownSignals: true
     function onWorkspacesRevisionChanged() {
       if (root.visible && !root._notifyingWorkspacesChange) {
@@ -222,7 +223,8 @@ Item {
     visible: root.inDetailOrDraftView
     width: parent.width
     height: root.conversationHeight
-    controller: root.controller
+    shell: root.shell
+    store: root.store
     subject: root.selectedSubject
     subjectId: root.selectedSubjectId
     draftMode: root.inNewSessionView && !root.inConversationView
@@ -307,7 +309,7 @@ Item {
           objectName: "detachedScreenSwitchButton"
           visible: root.detached && Quickshell.screens && Quickshell.screens.length > 1
           anchors.verticalCenter: parent.verticalCenter
-          text: "Screen: " + (root.controller && root.controller.petScreen && root.controller.petScreen.name ? root.controller.petScreen.name : "Display")
+          text: "Screen: " + (root.shell && root.shell.petScreen && root.shell.petScreen.name ? root.shell.petScreen.name : "Display")
           variant: "subtle"
           bold: false
           compact: true
@@ -318,8 +320,8 @@ Item {
           width: Math.min(Commons.Style.space(110), implicitWidth)
           uiFont: root.uiFont
           onClicked: {
-            if (root.controller && typeof root.controller.cyclePetScreen === "function") {
-              root.controller.cyclePetScreen()
+            if (root.shell && typeof root.shell.cyclePetScreen === "function") {
+              root.shell.cyclePetScreen()
             }
           }
         }
@@ -328,7 +330,7 @@ Item {
           id: detachedSurfaceToggleBtn
           objectName: "detachedSurfaceToggleButton"
           anchors.verticalCenter: parent.verticalCenter
-          controller: root.controller
+          shell: root.shell
           detached: root.detached
           dockOnly: true
           uiFont: root.uiFont
@@ -418,7 +420,7 @@ Item {
             draftBannerRow.width - resumeDraftBtn.width - discardDraftBtn.width - (draftBannerRow.spacing * 2)
           )
           text: {
-            var d = root.controller && root.controller.newSessionDraft ? root.controller.newSessionDraft : null
+            var d = root.store && root.store.newSessionDraft ? root.store.newSessionDraft : null
             var snippet = d && typeof d.prompt === "string" ? d.prompt.replace(/\s+/g, " ").trim() : ""
             return snippet !== "" ? ("Draft: " + snippet) : "Unfinished draft"
           }
@@ -814,7 +816,7 @@ Item {
                     id: cardInlineActions
                     visible: subjectCard.expanded && !subjectCard.isHistoric && subjectCard.hasResumeCap
                     anchors.verticalCenter: parent.verticalCenter
-                    controller: root.controller
+                    store: root.store
                     subject: subjectCard.modelData
                     uiFont: root.uiFont
                   }
@@ -878,7 +880,7 @@ Item {
                 objectName: "chatCardAttentionSection_" + subjectCard.modelData.id
                 visible: subjectCard.expanded && subjectCard.urgencyTier === "attention"
                 width: parent.width
-                controller: root.controller
+                store: root.store
                 subjectId: subjectCard.modelData.id
                 attentionList: subjectCard.modelData.attention || []
                 uiFont: root.uiFont
@@ -1118,7 +1120,8 @@ Item {
     id: chatActionMenu
     objectName: "chatsListActionMenu"
     anchors.fill: parent
-    controller: root.controller
+    shell: root.shell
+    store: root.store
     providersList: root.providersList
     hasDiffCommand: root.hasDiffCommand
     engineConnected: root.engineConnected
@@ -1134,14 +1137,14 @@ Item {
     id: promoteDialog
     objectName: "promoteProjectDialog"
     anchors.fill: parent
-    controller: root.controller
+    store: root.store
     scratchWorkspaceDir: root.scratchWorkspaceDir
     uiFont: root.uiFont
     onPromoted: {
       workspaceRegistry.request("list")
-      if (root.controller && typeof root.controller.notifyWorkspacesChanged === "function") {
+      if (root.store && typeof root.store.notifyWorkspacesChanged === "function") {
         root._notifyingWorkspacesChange = true
-        root.controller.notifyWorkspacesChanged()
+        root.store.notifyWorkspacesChanged()
         root._notifyingWorkspacesChange = false
       }
     }

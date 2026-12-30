@@ -183,7 +183,8 @@ ShellRoot {
       var view = detailComp.createObject(scene, {
         width: scene.width,
         height: scene.height,
-        controller: ctrl,
+        shell: ctrl,
+        store: ctrl,
         subject: snap1.subjects[0],
         subjectId: snap1.subjects[0].id,
         providersList: snap1.engine.providers
