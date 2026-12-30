@@ -159,6 +159,18 @@ for (const file of qmlFiles) {
   }
 }
 
+// 4. Reject stray controller. references in non-comment code across plugin/*.qml.
+const allPluginQmlFiles = fs.readdirSync(pluginDir).filter((f) => f.endsWith('.qml'));
+for (const file of allPluginQmlFiles) {
+  const lines = fs.readFileSync(path.join(pluginDir, file), 'utf8').split(/\r?\n/);
+  lines.forEach((line, idx) => {
+    const code = line.replace(/\/\/.*$/, '');
+    if (/\bcontroller\./.test(code)) {
+      errors.push(`${file}:${idx + 1} contains stray controller. reference: ${line.trim()}`);
+    }
+  });
+}
+
 if (errors.length > 0) {
   console.error("QML contract check failed:\n- " + [...new Set(errors)].join("\n- "));
   process.exit(1);

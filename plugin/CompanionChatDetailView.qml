@@ -1867,7 +1867,7 @@ FocusScope {
               if (trimmed !== "" && root.effectiveSelectedChatId !== "") {
                 chatPromptInput.flashActionButton(singleChatView.handoffActive ? "" : (deliveryMode || ""))
                 root.submitPrompt(root.effectiveSelectedChatId, trimmed, singleChatView.handoffActive ? undefined : deliveryMode)
-                // Draft is preserved until controller clears it on ok: true.
+                // Draft is preserved until store clears it on ok: true.
               }
             }
 
