@@ -7,7 +7,8 @@ import Quickshell.Wayland
 import qs.Ui
 import qs.Commons as Commons
 import qs.Commons
-import "AvatarLoader.js" as Helpers
+import "AvatarLoader.js" as AvatarLoader
+import "SessionState.js" as SessionState
 import "ChatListHelpers.js" as ChatHelpers
 
 Panel {
@@ -98,8 +99,8 @@ Panel {
   // Deep Daemon Client, Chat/Draft/History/Detail Store & Settings Persistence (Issue #113)
   readonly property alias store: clientStore
   property bool _diffCommandTouched: false
-  readonly property var activeChats: Helpers.getActiveChats(root.snapshot)
-  readonly property bool hasDiffCommand: Helpers.hasConfiguredDiffCommand(clientStore.userSettings)
+  readonly property var activeChats: SessionState.getActiveChats(root.snapshot)
+  readonly property bool hasDiffCommand: SessionState.hasConfiguredDiffCommand(clientStore.userSettings)
 
   CompanionClientStore {
     id: clientStore
@@ -369,7 +370,7 @@ Panel {
   }
 
   function parseSnapshot(rawText) {
-    var data = Helpers.safeJsonParse(rawText, null)
+    var data = SessionState.safeJsonParse(rawText, null)
     if (!data || typeof data !== "object" || data.schemaVersion !== 1) {
       handleSnapshotMissing()
       return
@@ -380,9 +381,9 @@ Panel {
       : 0
     var turnSettled = data.revision !== prevRevision && nextRunningCount < root._lastSnapshotRunningCount
     root._lastSnapshotRunningCount = nextRunningCount
-    root.companionActivityHint = Helpers.resolveActivityHint(data)
-    root.companionState = Helpers.resolveCompanionState(data)
-    root.companionSummary = Helpers.statusSummary(data)
+    root.companionActivityHint = AvatarLoader.resolveActivityHint(data)
+    root.companionState = SessionState.resolveCompanionState(data)
+    root.companionSummary = SessionState.statusSummary(data)
     root.snapshot = data
     if (clientStore.selectedChatId !== "" && data.revision !== prevRevision) {
       clientStore.refreshOpenChatHistory()
@@ -396,7 +397,7 @@ Panel {
   function applyLoadedSettings(conf) {
     root._diffCommandTouched = false
     var configuredPack = conf && typeof conf.avatarPack === "string"
-      ? Helpers.normalizeAvatarPackId(conf.avatarPack)
+      ? AvatarLoader.normalizeAvatarPackId(conf.avatarPack)
       : ""
     if (configuredPack && configuredPack !== avatarRegistry.selectedAvatarId && !clientStore.settingsSaveInFlight) {
       avatarRegistry.selectedAvatarId = configuredPack
@@ -476,7 +477,7 @@ Panel {
     root[key] = trimmed
     var patch = {}
     patch[key] = trimmed
-    clientStore.userSettings = Helpers.mergeSettingsPayload(clientStore.userSettings, patch)
+    clientStore.userSettings = SessionState.mergeSettingsPayload(clientStore.userSettings, patch)
     if (key === "diffCommand") {
       root._diffCommandTouched = true
     }

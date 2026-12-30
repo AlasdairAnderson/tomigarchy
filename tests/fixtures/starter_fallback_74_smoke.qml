@@ -4,6 +4,7 @@ import QtQuick
 import qs.Commons as Commons
 import qs.Ui
 import "AvatarLoader.js" as Helpers
+import "SessionState.js" as SessionState
 
 ShellRoot {
   id: harness
@@ -36,7 +37,7 @@ ShellRoot {
     path: Qt.resolvedUrl("avatars/starter/avatar.json").toString().replace(/^file:\/\//, "")
     watchChanges: false
     onLoaded: {
-      var raw = Helpers.safeJsonParse(starterManifestView.text(), null);
+      var raw = SessionState.safeJsonParse(starterManifestView.text(), null);
       if (!raw || !raw.animations || !raw.spriteSheet) {
         harness.fail("Failed to parse bundled starter-tomigarchy manifest");
         harness.finishAndExit();

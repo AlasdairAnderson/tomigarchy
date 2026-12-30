@@ -1,7 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import "AvatarLoader.js" as Helpers
+import "SessionState.js" as SessionState
 import "ChatListHelpers.js" as ChatHelpers
 import "ProviderHelpers.js" as ProviderHelpers
 
@@ -124,15 +124,15 @@ QtObject {
       if (store.settingsSaveInFlight) {
         return
       }
-      var conf = Helpers.safeJsonParse(text(), {})
+      var conf = SessionState.safeJsonParse(text(), {})
       var parsed = (conf && typeof conf === "object" && !Array.isArray(conf)) ? conf : ({})
       store.userSettings = parsed
       if (!store.newSessionDraftTouchedLocally) {
-        store.newSessionDraft = Helpers.normalizeNewSessionDraft(parsed.newSessionDraft)
+        store.newSessionDraft = SessionState.normalizeNewSessionDraft(parsed.newSessionDraft)
       }
       if (!store.modelPreferencesTouchedLocally) {
-        store.favouriteModels = Helpers.normalizeFavouriteModels(parsed.favouriteModels)
-        store.defaultThinkingByModel = Helpers.normalizeDefaultThinkingByModel(parsed.defaultThinkingByModel)
+        store.favouriteModels = ProviderHelpers.normalizeFavouriteModels(parsed.favouriteModels)
+        store.defaultThinkingByModel = ProviderHelpers.normalizeDefaultThinkingByModel(parsed.defaultThinkingByModel)
       }
       store.settingsLoaded(parsed)
     }
@@ -164,7 +164,7 @@ QtObject {
     proc.onExited.connect(function(code) {
       if (done) return
       done = true
-      var parsed = collector.text ? Helpers.safeJsonParse(collector.text, null) : null
+      var parsed = collector.text ? SessionState.safeJsonParse(collector.text, null) : null
       proc.destroy()
       if (typeof onDone === "function") onDone(code, parsed)
     })
@@ -236,11 +236,11 @@ QtObject {
   }
 
   function makeActionMapKey(subjectId, actionKey) {
-    return Helpers.actionMapKey(subjectId, actionKey)
+    return SessionState.actionMapKey(subjectId, actionKey)
   }
 
   function getPendingAction(subjectId, actionKey) {
-    return Helpers.findPendingAction(store.pendingActions, subjectId, actionKey)
+    return SessionState.findPendingAction(store.pendingActions, subjectId, actionKey)
   }
 
   function isActionPending(subjectId, actionKey) {
@@ -248,12 +248,12 @@ QtObject {
   }
 
   function getInlineError(subjectId, scopeKey) {
-    return Helpers.findInlineError(store.inlineErrors, subjectId, scopeKey)
+    return SessionState.findInlineError(store.inlineErrors, subjectId, scopeKey)
   }
 
   function setInlineError(subjectId, scopeKey, message) {
     var key = store.makeActionMapKey(subjectId, scopeKey)
-    var next = Helpers.cloneObj(store.inlineErrors)
+    var next = SessionState.cloneObj(store.inlineErrors)
     var text = message !== undefined && message !== null ? String(message).trim() : ""
     if (text === "") {
       delete next[key]
@@ -266,7 +266,7 @@ QtObject {
   function clearInlineError(subjectId, scopeKey) {
     var key = store.makeActionMapKey(subjectId, scopeKey)
     if (!store.inlineErrors || !store.inlineErrors[key]) return
-    var next = Helpers.cloneObj(store.inlineErrors)
+    var next = SessionState.cloneObj(store.inlineErrors)
     delete next[key]
     store.inlineErrors = next
   }
@@ -285,14 +285,14 @@ QtObject {
   function _removePendingAction(mapKey) {
     store._clearActionTimer(mapKey)
     if (!store.pendingActions || !store.pendingActions[mapKey]) return
-    var next = Helpers.cloneObj(store.pendingActions)
+    var next = SessionState.cloneObj(store.pendingActions)
     delete next[mapKey]
     store.pendingActions = next
   }
 
   function _isConfirmedActionReflectedInSnapshot(entry) {
     if (!entry || !store.snapshot || !Array.isArray(store.snapshot.subjects)) return false
-    var subj = Helpers.findSubjectById(store.snapshot.subjects, entry.subjectId)
+    var subj = SessionState.findSubjectById(store.snapshot.subjects, entry.subjectId)
     if (!subj) return true
     var ak = String(entry.actionKey || "")
     if (ak === "stop") {
@@ -318,7 +318,7 @@ QtObject {
     }
     if (ak.indexOf("approve:") === 0 || ak.indexOf("answer:") === 0 || ak.indexOf("dismiss-remediation:") === 0) {
       var reqId = ak.slice(ak.indexOf(":") + 1)
-      var liveList = Helpers.filterLiveAttention(subj.attention || [])
+      var liveList = SessionState.filterLiveAttention(subj.attention || [])
       for (var i = 0; i < liveList.length; i++) {
         if (liveList[i] && String(liveList[i].requestId || "") === reqId) {
           return false
@@ -355,7 +355,7 @@ QtObject {
         var snoozeId = String(subj.snooze.id)
         if (!store._clearedSentSnoozeBySubjectId || store._clearedSentSnoozeBySubjectId[sid] !== snoozeId) {
           if (!nextCleared) {
-            nextCleared = Helpers.cloneObj(store._clearedSentSnoozeBySubjectId)
+            nextCleared = SessionState.cloneObj(store._clearedSentSnoozeBySubjectId)
           }
           nextCleared[sid] = snoozeId
           store.clearDraft(sid)
@@ -400,7 +400,7 @@ QtObject {
 
     store._actionSeq += 1
     var seq = store._actionSeq
-    var nextPending = Helpers.cloneObj(store.pendingActions)
+    var nextPending = SessionState.cloneObj(store.pendingActions)
     nextPending[mapKey] = {
       seq: seq,
       subjectId: subjectId,
@@ -455,7 +455,7 @@ QtObject {
       var ok = Boolean(code === 0 && parsed && parsed.ok === true)
       if (ok) {
         if (opts.holdUntilSnapshot === true) {
-          var holdMap = Helpers.cloneObj(store.pendingActions)
+          var holdMap = SessionState.cloneObj(store.pendingActions)
           if (holdMap[mapKey] && holdMap[mapKey].seq === seq) {
             holdMap[mapKey] = {
               seq: seq,
@@ -563,7 +563,7 @@ QtObject {
       ? store.buildSettingsUpdatesFn()
       : ({})
     if (store.newSessionDraftTouchedLocally || store.modelPreferencesTouchedLocally) {
-      updates = Helpers.cloneObj(updates)
+      updates = SessionState.cloneObj(updates)
       if (store.newSessionDraftTouchedLocally) {
         updates.newSessionDraft = store.newSessionDraft
       }
@@ -572,7 +572,7 @@ QtObject {
         updates.defaultThinkingByModel = store.defaultThinkingByModel
       }
     }
-    var merged = Helpers.mergeSettingsPayload(store.userSettings, updates, store.retiredSettingsKeys)
+    var merged = SessionState.mergeSettingsPayload(store.userSettings, updates, store.retiredSettingsKeys)
     store.userSettings = merged
     var updatesPayload = JSON.stringify(updates)
     var retiredPayload = JSON.stringify(store.retiredSettingsKeys)
@@ -603,7 +603,7 @@ QtObject {
 
   // ------------------------------------------ Navigation, Drafts & Caches
   function selectTab(tabName) {
-    store.activeTab = Helpers.resolveEffectiveTab(store.detached, tabName)
+    store.activeTab = SessionState.resolveEffectiveTab(store.detached, tabName)
     store.autoAcknowledgeIfViewingSelectedChat()
   }
 
@@ -622,7 +622,7 @@ QtObject {
   }
 
   function saveNewSessionDraft(draftObj, immediate) {
-    store.newSessionDraft = Helpers.normalizeNewSessionDraft(draftObj)
+    store.newSessionDraft = SessionState.normalizeNewSessionDraft(draftObj)
     store.newSessionDraftTouchedLocally = true
     if (immediate === true) {
       store.performSaveSettings()
@@ -642,7 +642,7 @@ QtObject {
   }
 
   function toggleFavouriteModel(instanceId, modelSlug) {
-    store.favouriteModels = Helpers.withToggledFavouriteModel(store.favouriteModels, instanceId, modelSlug)
+    store.favouriteModels = ProviderHelpers.withToggledFavouriteModel(store.favouriteModels, instanceId, modelSlug)
     store.modelPreferencesTouchedLocally = true
     store.performSaveSettings()
   }
@@ -652,7 +652,7 @@ QtObject {
   }
 
   function setDefaultThinkingForModel(instanceId, modelSlug, thinkingId) {
-    store.defaultThinkingByModel = Helpers.withUpdatedDefaultThinking(store.defaultThinkingByModel, instanceId, modelSlug, thinkingId)
+    store.defaultThinkingByModel = ProviderHelpers.withUpdatedDefaultThinking(store.defaultThinkingByModel, instanceId, modelSlug, thinkingId)
     store.modelPreferencesTouchedLocally = true
     store.performSaveSettings()
   }
@@ -677,7 +677,7 @@ QtObject {
 
   function setDraft(subjectId, text) {
     if (!subjectId) return
-    store.draftsBySubjectId = Helpers.withUpdatedDraft(store.draftsBySubjectId, subjectId, text)
+    store.draftsBySubjectId = SessionState.withUpdatedDraft(store.draftsBySubjectId, subjectId, text)
   }
 
   function clearDraft(subjectId) {
@@ -693,7 +693,7 @@ QtObject {
 
   function isViewingSelectedChat() {
     if (store.selectedChatId === "") return false
-    if (Helpers.resolveEffectiveTab(store.detached, store.activeTab) !== "chats") return false
+    if (SessionState.resolveEffectiveTab(store.detached, store.activeTab) !== "chats") return false
     if (typeof store.isOverlayOpenFn === "function" && !store.isOverlayOpenFn()) return false
     return true
   }
@@ -702,7 +702,7 @@ QtObject {
     var id = subjectId ? String(subjectId) : ""
     if (id === "") return false
     if (!store.snapshot || !Array.isArray(store.snapshot.subjects)) return false
-    var subj = Helpers.findSubjectById(store.snapshot.subjects, id)
+    var subj = SessionState.findSubjectById(store.snapshot.subjects, id)
     if (!subj || !subj.unreadOutcome || subj.unreadOutcome.unread !== true) return false
     store.acknowledgeSubject(id)
     return true
@@ -746,7 +746,7 @@ QtObject {
   }
 
   function cycleActiveChat(delta) {
-    var nextId = Helpers.nextWrappedChatId(store.activeChats || [], store.selectedChatId, delta)
+    var nextId = SessionState.nextWrappedChatId(store.activeChats || [], store.selectedChatId, delta)
     if (!nextId) return ""
     store.openChat(nextId)
     return nextId
@@ -754,11 +754,11 @@ QtObject {
 
   function fetchChatHistory(subjectId, cursor, appendOlder) {
     if (!subjectId) return
-    var curMap = Helpers.cloneObj(store.historyBySubjectId)
+    var curMap = SessionState.cloneObj(store.historyBySubjectId)
     var existing = curMap[subjectId] || { entries: [], nextCursor: null, hasMore: false, olderLoaded: false, loading: false, loadingOlder: false, error: "" }
     if (existing.loading || existing.loadingOlder) {
       if (!appendOlder) {
-        var queued = Helpers.cloneObj(store.pendingHistoryRefreshBySubject)
+        var queued = SessionState.cloneObj(store.pendingHistoryRefreshBySubject)
         queued[subjectId] = true
         store.pendingHistoryRefreshBySubject = queued
       }
@@ -782,12 +782,12 @@ QtObject {
     }
 
     store.runCliJson("history", args, function(code, parsed) {
-      var nextMap = Helpers.cloneObj(store.historyBySubjectId)
+      var nextMap = SessionState.cloneObj(store.historyBySubjectId)
       var prevState = nextMap[subjectId] || { entries: [], nextCursor: null, hasMore: false, olderLoaded: false, loading: false, loadingOlder: false, error: "" }
       if (parsed && parsed.ok === true && parsed.history && Array.isArray(parsed.history.entries)) {
         var prevEntries = prevState.entries || []
         var olderWasLoaded = Boolean(appendOlder || prevState.olderLoaded)
-        var merged = Helpers.mergeHistoryEntries(
+        var merged = SessionState.mergeHistoryEntries(
           prevEntries,
           parsed.history.entries,
           Boolean(appendOlder),
@@ -818,7 +818,7 @@ QtObject {
       store.historyBySubjectId = nextMap
 
       if (store.pendingHistoryRefreshBySubject && store.pendingHistoryRefreshBySubject[subjectId]) {
-        var nextPending = Helpers.cloneObj(store.pendingHistoryRefreshBySubject)
+        var nextPending = SessionState.cloneObj(store.pendingHistoryRefreshBySubject)
         delete nextPending[subjectId]
         store.pendingHistoryRefreshBySubject = nextPending
         if (store.selectedChatId === subjectId) {
@@ -842,8 +842,8 @@ QtObject {
 
   function toggleDetail(target) {
     if (!target || !target.subjectId) return
-    var key = Helpers.detailCacheKey(target)
-    var nextExpanded = Helpers.withToggledKey(store.expandedDetailKeys, key)
+    var key = SessionState.detailCacheKey(target)
+    var nextExpanded = SessionState.withToggledKey(store.expandedDetailKeys, key)
     store.expandedDetailKeys = nextExpanded
     if (nextExpanded[key] === true) {
       store.fetchDetail(target)
@@ -852,8 +852,8 @@ QtObject {
 
   function fetchDetail(target) {
     if (!target || !target.subjectId) return
-    var key = Helpers.detailCacheKey(target)
-    var curMap = Helpers.cloneObj(store.detailsByKey)
+    var key = SessionState.detailCacheKey(target)
+    var curMap = SessionState.cloneObj(store.detailsByKey)
     var existing = curMap[key] || { loading: false, error: "", detail: null }
     if (existing.loading) return
 
@@ -876,7 +876,7 @@ QtObject {
     }
 
     store.runCliJson("detail", args, function(code, parsed) {
-      var nextMap = Helpers.cloneObj(store.detailsByKey)
+      var nextMap = SessionState.cloneObj(store.detailsByKey)
       var prev = nextMap[key] || { loading: false, error: "", detail: null }
       if (parsed && parsed.ok === true && parsed.detail && typeof parsed.detail === "object") {
         nextMap[key] = {
@@ -899,7 +899,7 @@ QtObject {
   // ------------------------------------------------ Daemon Command Dispatchers
   function openArtifact(subjectId, relativePath) {
     if (!subjectId) return
-    if (!Helpers.isSafeRelativePath(relativePath)) {
+    if (!SessionState.isSafeRelativePath(relativePath)) {
       store.showToast("Invalid file path", "error", "auto")
       return
     }
@@ -1111,7 +1111,7 @@ QtObject {
       return
     }
     var subj = (store.snapshot && Array.isArray(store.snapshot.subjects))
-      ? Helpers.findSubjectById(store.snapshot.subjects, subjectId)
+      ? SessionState.findSubjectById(store.snapshot.subjects, subjectId)
       : null
     var isAutoSend = Boolean(subj && subj.snooze && subj.snooze.mode === "auto_send")
     store.dispatchAction({
@@ -1144,7 +1144,7 @@ QtObject {
       if (typeof onResult === "function") onResult(true, store.getDraft(key))
       return
     }
-    var nextLoaded = Helpers.cloneObj(store._loadedSnoozeDraftBySubjectId)
+    var nextLoaded = SessionState.cloneObj(store._loadedSnoozeDraftBySubjectId)
     nextLoaded[key] = token
     store._loadedSnoozeDraftBySubjectId = nextLoaded
     store.runCliJson("snooze-draft", ["snooze-draft", key], function(code, parsed) {
@@ -1154,7 +1154,7 @@ QtObject {
           store.setDraft(key, parsed.draft)
         }
       } else if (!ok) {
-        var rollback = Helpers.cloneObj(store._loadedSnoozeDraftBySubjectId)
+        var rollback = SessionState.cloneObj(store._loadedSnoozeDraftBySubjectId)
         delete rollback[key]
         store._loadedSnoozeDraftBySubjectId = rollback
       }
@@ -1296,7 +1296,7 @@ QtObject {
 
   function restoreSubject(subject, prompt, onResult) {
     if (!subject || !subject.id) return
-    var action = Helpers.restoreActionForSubject(subject)
+    var action = SessionState.restoreActionForSubject(subject)
     if (action === "unsettle") {
       store.unsettleSubject(subject.id, onResult)
     } else if (action === "resume") {
@@ -1442,7 +1442,7 @@ QtObject {
         var startedSubjectId = ""
         if (ok) {
           store.discardNewSessionDraft()
-          startedSubjectId = Helpers.subjectIdFromStartResult(parsed)
+          startedSubjectId = SessionState.subjectIdFromStartResult(parsed)
           if (startedSubjectId !== "") {
             store.selectSubject(startedSubjectId)
           } else {
@@ -1540,7 +1540,7 @@ QtObject {
       query,
       function(parsed) {
         if (!parsed.context) return false
-        store.lastLaunchConfig = Helpers.normalizeLastLaunchConfig(parsed.context.lastLaunch)
+        store.lastLaunchConfig = SessionState.normalizeLastLaunchConfig(parsed.context.lastLaunch)
         store.defaultProviderInstanceId = typeof parsed.context.defaultProviderInstanceId === "string"
           ? parsed.context.defaultProviderInstanceId.trim()
           : ""

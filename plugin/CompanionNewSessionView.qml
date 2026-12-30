@@ -1,6 +1,5 @@
 import QtQuick
 import qs.Commons as Commons
-import "AvatarLoader.js" as Helpers
 import "ProviderHelpers.js" as ProviderHelpers
 import "SessionPresentation.js" as Presentation
 
@@ -1060,7 +1059,7 @@ FocusScope {
         }
         onFavouriteToggled: function(instanceId, modelSlug) {
           if (root.workspaceOverridesFavourites && root.matchedWorkspaceEntry) {
-            var nextFavs = Helpers.withToggledFavouriteModel(root.effectiveFavouriteModels, instanceId, modelSlug)
+            var nextFavs = ProviderHelpers.withToggledFavouriteModel(root.effectiveFavouriteModels, instanceId, modelSlug)
             workspaces.request("set-favourites", {
               id: root.matchedWorkspaceEntry.id,
               favouriteModelsOverride: nextFavs

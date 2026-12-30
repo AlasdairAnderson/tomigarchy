@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import qs.Ui
 import qs.Commons as Commons
-import "AvatarLoader.js" as Helpers
+import "SessionState.js" as SessionState
 import "ProviderHelpers.js" as ProviderHelpers
 
 FocusScope {
@@ -108,7 +108,7 @@ FocusScope {
     readonly property bool isOpening: Boolean(
       artifactChip.subjectId &&
       artifactChip.artifactPath &&
-      Helpers.findPendingAction(root.pendingActionsMap, artifactChip.subjectId, "open-artifact:" + artifactChip.artifactPath)
+      SessionState.findPendingAction(root.pendingActionsMap, artifactChip.subjectId, "open-artifact:" + artifactChip.artifactPath)
     )
 
     text: "↗ " + artifactChip.artifactPath
@@ -160,7 +160,7 @@ FocusScope {
       CompanionButton {
         visible: codeBlock.showOpenDiffAction && root.hasDiffCommand
         text: "Open diff"
-        busy: Boolean(Helpers.findPendingAction(root.pendingActionsMap, codeBlock.subjectId, "open-diff"))
+        busy: Boolean(SessionState.findPendingAction(root.pendingActionsMap, codeBlock.subjectId, "open-diff"))
         busyText: "Opening..."
         variant: "subtle"
         active: true
@@ -200,7 +200,7 @@ FocusScope {
     property string subjectId: ""
     property bool showOpenDiffAction: false
     readonly property var detailData: detailState && detailState.detail ? detailState.detail : null
-    readonly property var artifactsList: Helpers.toList(detailData && detailData.artifacts)
+    readonly property var artifactsList: SessionState.toList(detailData && detailData.artifacts)
 
     width: parent ? parent.width : 0
     implicitHeight: visible ? (detailCol.implicitHeight + Commons.Style.space(12)) : 0
@@ -325,14 +325,14 @@ FocusScope {
     })
     readonly property bool expanded: root.isDetailExpanded(attnCard.detailTarget)
     readonly property var detailState: root.getDetailState(attnCard.detailTarget)
-    readonly property var choicesList: Helpers.toList(attnData && attnData.choices)
+    readonly property var choicesList: SessionState.toList(attnData && attnData.choices)
     property int focusedChoiceIndex: -1
     readonly property bool isChoicesFocused: attnCard.focusedChoiceIndex >= 0 && (choicesScope.activeFocus || choicesScope.focus)
     readonly property bool isInputFocused: attnAnswerInput.activeFocus || attnAnswerInput.focus
-    readonly property var pendingEntry: Helpers.findPendingAttentionAction(root.pendingActionsMap, root.effectiveSelectedChatId, attnCard.targetRequestId)
+    readonly property var pendingEntry: SessionState.findPendingAttentionAction(root.pendingActionsMap, root.effectiveSelectedChatId, attnCard.targetRequestId)
     readonly property bool isBusy: attnCard.pendingEntry !== null
     readonly property string busyLabel: attnCard.pendingEntry && attnCard.pendingEntry.label ? String(attnCard.pendingEntry.label) : ""
-    readonly property string inlineErrorText: Helpers.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, attnCard.targetRequestId ? ("attention:" + attnCard.targetRequestId) : "")
+    readonly property string inlineErrorText: SessionState.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, attnCard.targetRequestId ? ("attention:" + attnCard.targetRequestId) : "")
 
     objectName: "inlineAttentionCard_" + attnCard.targetRequestId
 
@@ -402,7 +402,7 @@ FocusScope {
           break
         }
       }
-      Helpers.dispatchAttentionChoice(
+      SessionState.dispatchAttentionChoice(
         root.store,
         root.effectiveSelectedChatId,
         attnCard.attnData,
@@ -426,7 +426,7 @@ FocusScope {
 
         Text {
           text: {
-            var meta = Helpers.attentionKindMeta(attnCard.attnData ? attnCard.attnData.kind : "")
+            var meta = SessionState.attentionKindMeta(attnCard.attnData ? attnCard.attnData.kind : "")
             return attnCard.isLive ? meta.liveTitle : meta.resolvedTitle
           }
           color: attnCard.isLive ? Commons.Color.urgent : Commons.Color.muted
@@ -544,7 +544,7 @@ FocusScope {
               choiceData: attnChoiceBtn.modelData
               focused: attnCard.isChoicesFocused && attnCard.focusedChoiceIndex === index
               disabled: attnCard.isBusy
-              busy: attnCard.isBusy && Helpers.isChoicePending(attnCard.pendingEntry, attnChoiceBtn.modelData ? attnChoiceBtn.modelData.id : "")
+              busy: attnCard.isBusy && SessionState.isChoicePending(attnCard.pendingEntry, attnChoiceBtn.modelData ? attnChoiceBtn.modelData.id : "")
               busyText: attnCard.busyLabel
               uiFont: root.uiFont
               onClicked: attnCard.dispatchChoice(attnChoiceBtn.modelData.id)
@@ -659,7 +659,7 @@ FocusScope {
     }
   }
 
-  readonly property var activeChats: Helpers.getActiveChats(root.snapshot)
+  readonly property var activeChats: SessionState.getActiveChats(root.snapshot)
   readonly property string effectiveSelectedChatId: root.subjectId || (root.subject ? root.subject.id : "")
   readonly property var selectedSubject: root.subject
 
@@ -866,14 +866,14 @@ FocusScope {
     if (!target || !target.subjectId) return false
     var map = root.expandedDetailKeys
     if (!map) return false
-    var key = Helpers.detailCacheKey(target)
+    var key = SessionState.detailCacheKey(target)
     return map[key] === true
   }
 
   function getDetailState(target) {
     if (!target || !target.subjectId) return { loading: false, error: "", detail: null }
     var map = root.detailsByKey
-    var key = Helpers.detailCacheKey(target)
+    var key = SessionState.detailCacheKey(target)
     return (map && map[key]) ? map[key] : { loading: false, error: "", detail: null }
   }
 
@@ -982,12 +982,12 @@ FocusScope {
     anchors.fill: parent
     visible: !root.draftMode && root.effectiveSelectedChatId !== ""
 
-    property bool hasStop: Helpers.hasCapability(root.selectedSubject, "stop")
-    property bool hasSettle: Helpers.hasCapability(root.selectedSubject, "settle")
-    property bool hasResume: Helpers.hasCapability(root.selectedSubject, "resume")
-    property bool canRestore: Helpers.canRestoreSubject(root.selectedSubject)
-    property bool isHistoric: Helpers.isHistoricSession(root.selectedSubject)
-    property bool hasPrompt: Helpers.hasCapability(root.selectedSubject, "prompt")
+    property bool hasStop: SessionState.hasCapability(root.selectedSubject, "stop")
+    property bool hasSettle: SessionState.hasCapability(root.selectedSubject, "settle")
+    property bool hasResume: SessionState.hasCapability(root.selectedSubject, "resume")
+    property bool canRestore: SessionState.canRestoreSubject(root.selectedSubject)
+    property bool isHistoric: SessionState.isHistoricSession(root.selectedSubject)
+    property bool hasPrompt: SessionState.hasCapability(root.selectedSubject, "prompt")
     property bool canCompose: hasPrompt || hasResume
     readonly property string defaultProviderInstanceId: root.snapshot && root.snapshot.settings && root.snapshot.settings.defaultProviderInstanceId
       ? String(root.snapshot.settings.defaultProviderInstanceId)
@@ -1023,8 +1023,8 @@ FocusScope {
       singleChatView.handoffState
     )
     readonly property bool snoozeActive: singleChatView.isRemindSnooze || singleChatView.isAutoSendSnooze
-    readonly property var snoozePending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "snooze")
-    readonly property var cancelSnoozePending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "cancel-snooze")
+    readonly property var snoozePending: SessionState.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "snooze")
+    readonly property var cancelSnoozePending: SessionState.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "cancel-snooze")
     onHandoffActiveChanged: {
       if (!singleChatView.handoffActive && root.effectiveSelectedChatId !== "") {
         root.clearPendingHandoffTarget(root.effectiveSelectedChatId)
@@ -1083,15 +1083,15 @@ FocusScope {
       ? "handoff"
       : (composeViaResume ? "resume" : "prompt")
     property bool isRunning: Boolean(root.selectedSubject && root.selectedSubject.execution === "running")
-    readonly property var stopPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "stop")
-    readonly property var settlePending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "settle")
-    readonly property var restorePending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "unsettle")
-      || Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "resume")
-    readonly property var diffPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "open-diff")
-    readonly property var promptPending: Helpers.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, singleChatView.composerActionKey)
-    readonly property string composerErrorText: Helpers.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, singleChatView.composerActionKey)
-      || Helpers.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, "snooze")
-      || Helpers.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, "cancel-snooze")
+    readonly property var stopPending: SessionState.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "stop")
+    readonly property var settlePending: SessionState.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "settle")
+    readonly property var restorePending: SessionState.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "unsettle")
+      || SessionState.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "resume")
+    readonly property var diffPending: SessionState.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, "open-diff")
+    readonly property var promptPending: SessionState.findPendingAction(root.pendingActionsMap, root.effectiveSelectedChatId, singleChatView.composerActionKey)
+    readonly property string composerErrorText: SessionState.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, singleChatView.composerActionKey)
+      || SessionState.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, "snooze")
+      || SessionState.findInlineError(root.inlineErrorsMap, root.effectiveSelectedChatId, "cancel-snooze")
 
     Row {
       id: surfaceActions
@@ -1497,7 +1497,7 @@ FocusScope {
                 entryItem.modelData.toolType === "command" ||
                 entryItem.modelData.toolType === "file_change"
               )
-              readonly property var entryArtifacts: Helpers.toList(entryItem.modelData && entryItem.modelData.artifacts)
+              readonly property var entryArtifacts: SessionState.toList(entryItem.modelData && entryItem.modelData.artifacts)
               readonly property var detailTarget: ({
                 subjectId: root.effectiveSelectedChatId,
                 itemId: entryItem.modelData.id || "",

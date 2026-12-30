@@ -2,7 +2,6 @@ import Quickshell
 import QtQuick
 import qs.Commons as Commons
 import qs.Ui
-import "AvatarLoader.js" as Helpers
 
 ShellRoot {
   id: harness

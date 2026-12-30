@@ -2,7 +2,6 @@ import Quickshell
 import QtQuick
 import QtQuick.Window
 import qs.Commons as Commons
-import "AvatarLoader.js" as Helpers
 import "ChatListHelpers.js" as ChatHelpers
 
 ShellRoot {
