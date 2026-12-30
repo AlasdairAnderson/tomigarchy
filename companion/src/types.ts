@@ -8,6 +8,26 @@ export interface SubjectKey {
   readonly nativeId: string;
 }
 
+export function formatSubjectKey(key: SubjectKey): string {
+  const parts = [key.environmentId, key.kind, key.providerId, key.providerInstanceId, key.nativeId];
+  return parts.map((part) => encodeURIComponent(part)).join(":");
+}
+
+export function parseSubjectIdToKey(subjectId: string): SubjectKey | undefined {
+  const parts = subjectId.split(":").map((p) => decodeURIComponent(p));
+  if (parts.length !== 5) return undefined;
+  const [environmentId, kind, providerId, providerInstanceId, nativeId] = parts;
+  if (!environmentId || !kind || !providerId || !providerInstanceId || !nativeId) return undefined;
+  if (kind !== "agent-thread" && kind !== "application") return undefined;
+  return {
+    environmentId,
+    kind,
+    providerId,
+    providerInstanceId,
+    nativeId,
+  };
+}
+
 export type SubjectCoverage = "managed" | "observed" | "historical";
 export type SubjectFreshness = "current" | "stale" | "unknown";
 export type SubjectExecution = "running" | "idle" | "unknown";
