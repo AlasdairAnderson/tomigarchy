@@ -355,7 +355,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // next input only, and only if no other extension changed its length, or it could hide a skill.
   let inlineContext: { length: number; promptLength: number } | undefined;
   pi.registerCommand(piMcpConfig.INLINE_CONTEXT_COMMAND, {
-    description: "Tell T3 Code's skill loader how much of the next prompt is earlier conversation",
+    description: "Tell Tomigarchy's skill loader how much of the next prompt is earlier conversation",
     handler: async (args) => {
       const [length = 0, promptLength = 0] = args.trim().split(" ").map(Number);
       inlineContext = { length, promptLength };
@@ -449,7 +449,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     if (event.reason === "reload") invalidateCompaction(undefined, ctx);
   });
   pi.registerCommand(piMcpConfig.COMPACTION_POINT_COMMAND, {
-    description: "Report where Pi compacts, for T3 Code's background compaction",
+    description: "Report where Pi compacts, for Tomigarchy's background compaction",
     handler: async (args, ctx) => {
       reportsCompactionPoint = args.trim() !== "off";
       if (reportsCompactionPoint) reportCompactionPoint(ctx.model, ctx);
@@ -468,7 +468,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   };
   let preparedCompaction: PreparedCompaction | undefined;
   pi.registerCommand(piMcpConfig.PREPARED_COMPACTION_COMMAND, {
-    description: "Hand Pi a compaction T3 Code prepared on a copy of this session",
+    description: "Hand Pi a compaction Tomigarchy prepared on a copy of this session",
     handler: async (args) => {
       const encoded = args.trim();
       preparedCompaction = encoded

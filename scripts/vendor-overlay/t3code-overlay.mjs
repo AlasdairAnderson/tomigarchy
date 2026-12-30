@@ -467,6 +467,17 @@ export const resolveBaseDir = Effect.fn(function* (raw: string | undefined) {
   },
   {
     tier: "tier1",
+    file: "apps/server/src/workflows/Workflows.ts",
+    description: "Point workflow-disabled guidance to Tomigarchy XDG settings path",
+    replacements: [
+      {
+        find: "in userdata/settings.json in its T3 home (~/.t3 by default).",
+        replace: "in its Tomigarchy settings (~/.config/tomigarchy/settings.json by default).",
+      },
+    ],
+  },
+  {
+    tier: "tier1",
     file: "apps/server/src/auth/McpOAuth.ts",
     description: "Identify MCP OAuth resource and error copy as Tomigarchy",
     replacements: [
@@ -923,8 +934,20 @@ export const resolveBaseDir = Effect.fn(function* (raw: string | undefined) {
         replace: "in Tomigarchy settings; to keep them off without this notice",
       },
       {
+        find: '"Tell T3 Code\'s skill loader how much of the next prompt is earlier conversation"',
+        replace: '"Tell Tomigarchy\'s skill loader how much of the next prompt is earlier conversation"',
+      },
+      {
         find: '"Set the service tier T3 Code sends with provider requests"',
         replace: '"Set the service tier Tomigarchy sends with provider requests"',
+      },
+      {
+        find: '"Report where Pi compacts, for T3 Code\'s background compaction"',
+        replace: '"Report where Pi compacts, for Tomigarchy\'s background compaction"',
+      },
+      {
+        find: '"Hand Pi a compaction T3 Code prepared on a copy of this session"',
+        replace: '"Hand Pi a compaction Tomigarchy prepared on a copy of this session"',
       },
       {
         find: "was declined in T3 Code.",
