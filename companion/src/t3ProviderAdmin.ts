@@ -1,11 +1,10 @@
+import { DEFAULT_MODEL, DEFAULT_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
 import {
-  DEFAULT_MODEL,
-  DEFAULT_MODEL_BY_PROVIDER,
-  type ServerConfig as EngineServerConfig,
   ProviderDriverKind,
   ProviderInstanceEnvironmentVariableName,
   ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ServerConfig as EngineServerConfig } from "@t3tools/contracts/server";
 import { isReasoningSelect, selectableProviderOptionChoices } from "@t3tools/client-runtime/model-traits";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 

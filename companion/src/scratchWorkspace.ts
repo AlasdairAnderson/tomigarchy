@@ -1,12 +1,9 @@
 import * as FS from "node:fs/promises";
 import * as Path from "node:path";
 
-import type {
-  OrchestrationProjectShell,
-  OrchestrationV2ThreadShell,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 import { sanitizeDisplayLabel } from "./privacy.ts";

@@ -3,21 +3,25 @@ import * as NodePath from "node:path";
 
 import {
   CommandId,
-  isListedThreadLineage,
   MessageId,
-  ORCHESTRATION_PROTOCOL_HEADER,
-  ORCHESTRATION_PROTOCOL_VERSION,
-  type OrchestrationProjectShell,
-  type OrchestrationV2Command,
-  type OrchestrationV2ShellStreamItem,
-  type OrchestrationV2ThreadShell,
   ProjectId,
-  type ProviderInstanceId,
-  type RuntimeMode,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_PROTOCOL_HEADER,
+  ORCHESTRATION_PROTOCOL_VERSION,
+} from "@t3tools/contracts/environment";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import {
+  isListedThreadLineage,
+  type OrchestrationV2Command,
+  type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

@@ -1,5 +1,5 @@
 import { createModelCapabilities } from "@t3tools/shared/model";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {

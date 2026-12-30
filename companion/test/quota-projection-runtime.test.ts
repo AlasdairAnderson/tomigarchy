@@ -2,7 +2,8 @@ import * as NodeFS from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { ProviderDriverKind, ProviderInstanceId, type ServerConfig, type ServerConfigStreamEvent, type ServerProvider } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerConfig, ServerConfigStreamEvent, ServerProvider } from "@t3tools/contracts/server";
 import { expect, it, vi } from "vite-plus/test";
 
 import { startCompanionRuntime } from "../src/index.ts";

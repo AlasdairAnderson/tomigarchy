@@ -16,6 +16,7 @@ export const HEADLESS_ROOT_ENTRIES = [
   "third-party-licenses.config.json",
   "tsconfig.base.json",
   "tsconfig.effect.json",
+  "vite.package.config.ts",
 ];
 
 export const HEADLESS_SCOPE = ["apps/server", "packages/*", "scripts/lib"];
@@ -68,8 +69,24 @@ export const TEXT_OVERLAY_RULES = [
     description: "Exclude standalone @t3tools/scripts/lib and SEA CLI scripts from headless server typecheck",
     replacements: [
       {
-        find: '  "include": ["src", "vite.config.ts", "scripts", "integration", "../../scripts/lib"]',
-        replace: '  "include": ["src", "vite.config.ts", "integration"]',
+        find: `  "include": [
+    "src",
+    "stories",
+    "replays",
+    "testkit",
+    "vite.config.ts",
+    "scripts",
+    "benchmarks",
+    "../../scripts/lib"
+  ]`,
+        replace: `  "include": [
+    "src",
+    "stories",
+    "replays",
+    "testkit",
+    "vite.config.ts",
+    "benchmarks"
+  ]`,
       },
     ],
   },
@@ -319,8 +336,8 @@ export const resolveBaseDir = Effect.fn(function* (raw: string | undefined) {
   },
   {
     tier: "tier1",
-    file: "apps/server/src/cli/config.ts",
-    description: "Use TOMIGARCHY_* env vars and Tomigarchy branding in CLI server config",
+    file: "apps/server/src/cli/serverFlags.ts",
+    description: "Use TOMIGARCHY_* env vars and Tomigarchy branding in CLI server flag descriptions",
     replacements: [
       {
         find: '"Explicit T3 Code data directory; runtime state is stored under userdata (equivalent to T3CODE_HOME)."',
@@ -337,6 +354,13 @@ export const resolveBaseDir = Effect.fn(function* (raw: string | undefined) {
         replace:
           '"Accept connections from your local network and tailnet, not only this machine (equivalent to TOMIGARCHY_LAN)."',
       },
+    ],
+  },
+  {
+    tier: "tier1",
+    file: "apps/server/src/cli/config.ts",
+    description: "Use TOMIGARCHY_* env vars and Tomigarchy branding in CLI server config",
+    replacements: [
       { find: '"T3CODE_TRACE_FILE"', replace: '"TOMIGARCHY_TRACE_FILE"' },
       { find: '"T3CODE_TRACE_MAX_FILES"', replace: '"TOMIGARCHY_TRACE_MAX_FILES"' },
       { find: '"T3CODE_LOG_LEVEL"', replace: '"TOMIGARCHY_LOG_LEVEL"' },
@@ -448,8 +472,8 @@ export const resolveBaseDir = Effect.fn(function* (raw: string | undefined) {
     replacements: [
       { find: '  resource_name: "T3 Code",', replace: '  resource_name: "Tomigarchy",' },
       {
-        find: 'in userdata/settings.json in its T3 home (~/.t3 by default).',
-        replace: "in its Tomigarchy settings (~/.config/tomigarchy/settings.json by default).",
+        find: '"This T3 Code server doesn\'t recognize the app.',
+        replace: '"This Tomigarchy engine doesn\'t recognize the app.',
       },
     ],
   },
@@ -548,15 +572,24 @@ export const resolveBaseDir = Effect.fn(function* (raw: string | undefined) {
   },
   {
     tier: "tier1",
-    file: "apps/server/src/provider/CodexAuthCallbackPage.ts",
-    description: "Brand Codex OAuth callback page as Tomigarchy",
+    file: "apps/server/src/provider/codexAuthCallback.raw.html",
+    description: "Brand Codex OAuth callback HTML template as Tomigarchy",
     replacements: [
+      {
+        find: "<title>__title__ · T3 Code</title>",
+        replace: "<title>__title__ · Tomigarchy</title>",
+      },
       {
         find: '<div class="brand"><strong>T3</strong> Code</div>',
         replace: '<div class="brand"><strong>Tomigarchy</strong></div>',
       },
-      { find: "T3 Code", replace: "Tomigarchy", count: 5 },
     ],
+  },
+  {
+    tier: "tier1",
+    file: "apps/server/src/provider/CodexAuthCallbackPage.ts",
+    description: "Brand Codex OAuth callback page as Tomigarchy",
+    replacements: [{ find: "T3 Code", replace: "Tomigarchy", count: 4 }],
   },
   {
     tier: "tier1",
@@ -878,7 +911,7 @@ export const resolveBaseDir = Effect.fn(function* (raw: string | undefined) {
   },
   {
     tier: "tier2",
-    file: "packages/provider-pi/src/server/mcpExtensionSource.ts",
+    file: "packages/provider-pi/src/server/mcpExtension.ts",
     description: "Brand Pi MCP clientInfo and extension notices as Tomigarchy",
     replacements: [
       {

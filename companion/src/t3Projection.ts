@@ -1,10 +1,10 @@
 import * as NodePath from "node:path";
 
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   isListedThreadLineage,
-  type OrchestrationProjectShell,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 import { sanitizeInspectionDetail } from "./companion.ts";
