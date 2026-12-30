@@ -4,6 +4,14 @@ export function isProviderEnabled(provider: { readonly enabled?: boolean; readon
   return provider.enabled !== false && provider.status !== "disabled";
 }
 
+export function providerDisplayLabel(provider: {
+  readonly instanceId: string;
+  readonly label?: string;
+  readonly accountLabel?: string;
+}): string {
+  return provider.label || provider.accountLabel || provider.instanceId;
+}
+
 export function supportsSetupMode(providerId: string): boolean {
   return providerId === "codex";
 }
