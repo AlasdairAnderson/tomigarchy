@@ -176,7 +176,8 @@ ShellRoot {
     var view = comp.createObject(scene, {
       width: 440,
       height: 700,
-      controller: ctrl,
+      shell: ctrl,
+      store: ctrl,
       subject: subj,
       subjectId: chatId,
       providersList: providers,

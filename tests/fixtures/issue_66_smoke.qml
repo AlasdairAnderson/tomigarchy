@@ -140,13 +140,13 @@ ShellRoot {
         fail("secondary CompanionWidget must not be primary notification owner");
       }
       pw.overlayOpen = false;
-      w.closeNewSession();
+      w.store.closeNewSession();
       secondary.barButtonRef.triggerPress(Qt.RightButton);
       if (!secondary.contextMenuOpen) {
         fail("Right-clicking secondary bar button must open its Quick Context Menu");
       }
       clickAction(secondary.dockedQuickMenuRef, "ctxAction_newChat");
-      if (secondary.contextMenuOpen || !pw.overlayOpen || !w.newSessionOpen) {
+      if (secondary.contextMenuOpen || !pw.overlayOpen || !w.store.newSessionOpen) {
         fail("Secondary-monitor + New Session while detached must open primary detached HUD directly to New Session page");
       }
       secondary.destroy();
@@ -179,9 +179,9 @@ ShellRoot {
     // 3. Re-open detached context menu and test + New Chat
     pw.handlePetClick(Qt.RightButton);
     if (!pw.contextMenuOpen) fail("Right-click must reopen detached Quick Context Menu");
-    w.closeNewSession();
+    w.store.closeNewSession();
     clickAction(dMenu, "ctxAction_newChat");
-    if (pw.contextMenuOpen || !pw.overlayOpen || !w.newSessionOpen) {
+    if (pw.contextMenuOpen || !pw.overlayOpen || !w.store.newSessionOpen) {
       fail("Clicking + New Session in detached context menu must open detached HUD directly to New Session page");
     }
 
@@ -262,13 +262,13 @@ ShellRoot {
     if (pw2) {
       pw2.contextMenuOpen = true;
       clickAction(pw2.detachedQuickMenuRef, "ctxAction_settings");
-      if (w.detached !== false || w.activeTab !== "settings" || !w.opened) {
+      if (w.detached !== false || w.store.activeTab !== "settings" || !w.opened) {
         fail("Clicking Settings & Accounts… must dock and open the Docked Settings tab");
       }
     }
 
     // Persist settings (with soundEnabled=true) and verify on disk
-    w.performSaveSettings();
+    w.store.performSaveSettings();
     finishTimer.start();
   }
 
@@ -285,12 +285,12 @@ ShellRoot {
     harness.widgetRef = w;
 
     // Seed two avatar packs for Switch Avatar submenu test
-    w.availablePacks = [
+    w.avatars.availablePacks = [
       { manifest: { id: "starter-tomigarchy", name: "Starter Tomigarchy", spriteSheet: "", frameWidth: 80, frameHeight: 80, animations: { idle: { row: 0, frameCount: 1, fps: 4 } } }, isBundled: true },
       { manifest: { id: "custom-cat", name: "Neon Cat", spriteSheet: "", frameWidth: 32, frameHeight: 32, animations: { idle: { row: 0, frameCount: 1, fps: 4 } } }, isBundled: false }
     ];
-    w.selectedAvatarId = "starter-tomigarchy";
-    w.refreshActiveAvatar();
+    w.avatars.selectedAvatarId = "starter-tomigarchy";
+    w.avatars.refreshActiveAvatar();
 
     // --- Docked Unified Click Semantics ---
     if (w.detached !== false || w.opened !== false || w.contextMenuOpen !== false) {
@@ -320,7 +320,7 @@ ShellRoot {
 
     // + New Chat from Docked context menu
     clickAction(menu, "ctxAction_newChat");
-    if (w.contextMenuOpen || !w.opened || w.activeTab !== "chats" || !w.newSessionOpen) {
+    if (w.contextMenuOpen || !w.opened || w.store.activeTab !== "chats" || !w.store.newSessionOpen) {
       fail("Clicking + New Chat in docked context menu must open HUD to New Chat composer");
     }
 
@@ -333,7 +333,7 @@ ShellRoot {
       clickAction(menu, "ctxAction_switchAvatar");
       if (!avatarSubmenu.visible) fail("Clicking Switch Avatar must expand inline submenu");
       clickAction(menu, "ctxAvatarOption_custom-cat");
-      if (w.selectedAvatarId !== "custom-cat" || w.contextMenuOpen) {
+      if (w.avatars.selectedAvatarId !== "custom-cat" || w.contextMenuOpen) {
         fail("Selecting avatar pack in submenu must update selectedAvatarId and close menu");
       }
     }

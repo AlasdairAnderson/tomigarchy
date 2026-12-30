@@ -63,19 +63,19 @@ ShellRoot {
       harness.passed = false;
     }
 
-    if (typeof instance1.stopSubject !== "function") {
+    if (typeof instance1.store.stopSubject !== "function") {
       console.error("SMOKE FAIL: stopSubject must be a function on CompanionWidget");
       harness.passed = false;
     }
-    if (typeof instance1.promptSubject !== "function") {
+    if (typeof instance1.store.promptSubject !== "function") {
       console.error("SMOKE FAIL: promptSubject must be a function on CompanionWidget");
       harness.passed = false;
     }
-    if (typeof instance1.promoteSubject !== "function") {
+    if (typeof instance1.store.promoteSubject !== "function") {
       console.error("SMOKE FAIL: promoteSubject must be a function on CompanionWidget");
       harness.passed = false;
     }
-    if (typeof instance1.setScratchCleanup !== "function") {
+    if (typeof instance1.store.setScratchCleanup !== "function") {
       console.error("SMOKE FAIL: setScratchCleanup must be a function on CompanionWidget");
       harness.passed = false;
     }
@@ -521,12 +521,12 @@ ShellRoot {
       loadingOlder: false,
       error: ""
     };
-    w.historyBySubjectId = histMap;
+    w.store.historyBySubjectId = histMap;
   }
 
   function verifyActiveMenuAndCycling(w, tray, attnId, lastActiveId, hasFixtureEnv) {
     // Return to menu view & verify acknowledged managed chats stay accessible while historical chats are excluded
-    w.goBackToMenu();
+    w.store.goBackToMenu();
     var menuTexts = [];
     harness.collectTextNodes(tray, menuTexts);
     var menuJoined = menuTexts.map(function(t) { return t.text; }).join("\n");
@@ -545,8 +545,8 @@ ShellRoot {
 
     // Issue #158: default sort is Recent activity (with Needs you pinned first).
     // Switch to Priority sort explicitly when verifying priority ordering.
-    var prevSortMode = w.sessionSortMode;
-    w.setSessionSortMode("priority");
+    var prevSortMode = w.store.sessionSortMode;
+    w.store.setSessionSortMode("priority");
     var prioTexts = [];
     harness.collectTextNodes(tray, prioTexts);
     var prioJoined = prioTexts.map(function(t) { return t.text; }).join("\n");
@@ -561,21 +561,21 @@ ShellRoot {
       }
       lastPosition = position;
     }
-    w.setSessionSortMode(prevSortMode);
+    w.store.setSessionSortMode(prevSortMode);
 
-    w.openChat(attnId);
+    w.store.openChat(attnId);
     // Wrap around backwards: attnId -> lastActiveId
-    w.cycleActiveChat(-1);
+    w.store.cycleActiveChat(-1);
     if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
-    if (w.selectedChatId !== lastActiveId) {
-      console.error("SMOKE FAIL: wrap-around backward expected " + lastActiveId + ", got " + w.selectedChatId);
+    if (w.store.selectedChatId !== lastActiveId) {
+      console.error("SMOKE FAIL: wrap-around backward expected " + lastActiveId + ", got " + w.store.selectedChatId);
       harness.passed = false;
     }
     // Wrap around forwards: lastActiveId -> attnId
-    w.cycleActiveChat(1);
+    w.store.cycleActiveChat(1);
     if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
-    if (w.selectedChatId !== attnId) {
-      console.error("SMOKE FAIL: wrap-around forward expected " + attnId + ", got " + w.selectedChatId);
+    if (w.store.selectedChatId !== attnId) {
+      console.error("SMOKE FAIL: wrap-around forward expected " + attnId + ", got " + w.store.selectedChatId);
       harness.passed = false;
     }
   }
@@ -625,14 +625,14 @@ ShellRoot {
           console.error("SMOKE FAIL: activeChats snapshot order incorrect: " + JSON.stringify(w.activeChats.map(function(s) { return s.id; })));
           harness.passed = false;
         }
-        if (w.selectedChatId !== "") {
+        if (w.store.selectedChatId !== "") {
           console.error("SMOKE FAIL: initial selectedChatId must be empty (menu view)");
           harness.passed = false;
         }
 
         // Open first active chat -> triggers CLI history load
-        w.openChat(attnId);
-        if (w.selectedChatId !== attnId) {
+        w.store.openChat(attnId);
+        if (w.store.selectedChatId !== attnId) {
           console.error("SMOKE FAIL: openChat did not set selectedChatId");
           harness.passed = false;
         }
@@ -644,7 +644,7 @@ ShellRoot {
       }
 
       if (harness.issue56Phase === 2) {
-        var page1 = w.historyBySubjectId ? w.historyBySubjectId[attnId] : null;
+        var page1 = w.store.historyBySubjectId ? w.store.historyBySubjectId[attnId] : null;
         if (!page1 || !page1.entries || page1.entries.length < 4) {
           harness.issue56Retries += 1;
           if (harness.issue56Retries < 30) {
@@ -663,7 +663,7 @@ ShellRoot {
           harness.passed = false;
         }
         // Trigger Load older turns
-        w.loadOlderTurns(attnId);
+        w.store.loadOlderTurns(attnId);
         harness.issue56Phase = 3;
         harness.issue56Retries = 0;
         issue56Timer.interval = 80;
@@ -673,7 +673,7 @@ ShellRoot {
 
       if (harness.issue56Phase === 3) {
         if (hasFixtureEnv) {
-          var page2 = w.historyBySubjectId ? w.historyBySubjectId[attnId] : null;
+          var page2 = w.store.historyBySubjectId ? w.store.historyBySubjectId[attnId] : null;
           if (!page2 || !page2.entries || page2.entries.length < 6) {
             harness.issue56Retries += 1;
             if (harness.issue56Retries < 30) {
@@ -692,52 +692,52 @@ ShellRoot {
             harness.passed = false;
           }
         } else {
-          w.selectedChatId = attnId;
+          w.store.selectedChatId = attnId;
         }
 
         // Draft preservation across cycling, Back navigation, and Docked <-> Detached
-        w.setDraft(attnId, "Draft A keep me");
-        w.cycleActiveChat(1);
+        w.store.setDraft(attnId, "Draft A keep me");
+        w.store.cycleActiveChat(1);
         if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
-        if (w.selectedChatId !== failedId) {
-          console.error("SMOKE FAIL: cycleActiveChat(1) expected " + failedId + ", got " + w.selectedChatId);
+        if (w.store.selectedChatId !== failedId) {
+          console.error("SMOKE FAIL: cycleActiveChat(1) expected " + failedId + ", got " + w.store.selectedChatId);
           harness.passed = false;
         }
-        w.setDraft(failedId, "Unsent draft for failed chat");
-        w.cycleActiveChat(-1);
+        w.store.setDraft(failedId, "Unsent draft for failed chat");
+        w.store.cycleActiveChat(-1);
         if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
-        if (w.selectedChatId !== attnId || w.getDraft(attnId) !== "Draft A keep me") {
+        if (w.store.selectedChatId !== attnId || w.store.getDraft(attnId) !== "Draft A keep me") {
           console.error("SMOKE FAIL: cycle back failed or lost Draft A");
           harness.passed = false;
         }
         // Back navigation -> re-open -> draft still intact
-        w.goBackToMenu();
-        if (w.selectedChatId !== "") {
+        w.store.goBackToMenu();
+        if (w.store.selectedChatId !== "") {
           console.error("SMOKE FAIL: goBackToMenu did not clear selectedChatId");
           harness.passed = false;
         }
-        w.openChat(failedId);
+        w.store.openChat(failedId);
         if (!hasFixtureEnv) harness.seedFallbackIssue56State(w);
-        if (w.getDraft(failedId) !== "Unsent draft for failed chat") {
+        if (w.store.getDraft(failedId) !== "Unsent draft for failed chat") {
           console.error("SMOKE FAIL: draft lost after Back navigation");
           harness.passed = false;
         }
 
         // Docked -> Detached -> Docked preserves selectedChatId & drafts
         w.detach();
-        if (!w.detached || w.selectedChatId !== failedId || w.getDraft(failedId) !== "Unsent draft for failed chat") {
+        if (!w.detached || w.store.selectedChatId !== failedId || w.store.getDraft(failedId) !== "Unsent draft for failed chat") {
           console.error("SMOKE FAIL: detach() lost selectedChatId or draft");
           harness.passed = false;
         }
         w.dock();
-        if (w.detached || w.selectedChatId !== failedId || w.getDraft(failedId) !== "Unsent draft for failed chat") {
+        if (w.detached || w.store.selectedChatId !== failedId || w.store.getDraft(failedId) !== "Unsent draft for failed chat") {
           console.error("SMOKE FAIL: dock() lost selectedChatId or draft");
           harness.passed = false;
         }
 
         // Submitting prompt clears draft ONLY for submitted chat once ok: true returns
-        w.promptSubject(attnId, "Ship it now", undefined, function(ok) {
-          if (!ok || w.getDraft(attnId) !== "" || w.getDraft(failedId) !== "Unsent draft for failed chat") {
+        w.store.promptSubject(attnId, "Ship it now", undefined, function(ok) {
+          if (!ok || w.store.getDraft(attnId) !== "" || w.store.getDraft(failedId) !== "Unsent draft for failed chat") {
             console.error("SMOKE FAIL: promptSubject should clear submitted draft on ok: true and keep others");
             harness.passed = false;
           }
@@ -746,7 +746,7 @@ ShellRoot {
         // 4. CompanionTrayContent view rendering + card-scoped keyboard shortcuts + vocabulary check
         var trayStage = interactionWindow.contentItem;
         var trayComp = Qt.createComponent(Qt.resolvedUrl("CompanionTrayContent.qml"));
-        var tray = trayComp.createObject(trayStage, { controller: w, width: 420, height: 520 });
+        var tray = trayComp.createObject(trayStage, { shell: w, store: w.store, notifications: w.notifications, avatars: w.avatars, width: 420, height: 520 });
         harness.issue56Tray = tray;
         if (!tray) {
           console.error("SMOKE FAIL: failed to create CompanionTrayContent with Issue #56 controller");
@@ -756,9 +756,9 @@ ShellRoot {
           interactionWindow.requestActivate();
           inputEvents.wait(50);
           focusSink.forceActiveFocus();
-          var beforeUnfocused = w.selectedChatId;
+          var beforeUnfocused = w.store.selectedChatId;
           inputEvents.keyClick(Qt.Key_Right, Qt.AltModifier);
-          if (w.selectedChatId !== beforeUnfocused) {
+          if (w.store.selectedChatId !== beforeUnfocused) {
             console.error("SMOKE FAIL: unfocused card must ignore cycling key");
             harness.passed = false;
           }
@@ -769,27 +769,27 @@ ShellRoot {
           } else {
             inputEvents.mouseClick(composer, 10, 10);
             inputEvents.keyClick(Qt.Key_BracketRight);
-            if (!composer.activeFocus || w.selectedChatId !== beforeUnfocused || composer.text.indexOf("]") === -1) {
+            if (!composer.activeFocus || w.store.selectedChatId !== beforeUnfocused || composer.text.indexOf("]") === -1) {
               console.error("SMOKE FAIL: bracket key must type into focused composer without cycling");
               harness.passed = false;
             }
             inputEvents.keyClick(Qt.Key_Right, Qt.AltModifier);
-            if (w.selectedChatId !== "env:agent-thread:codex:main:thread-unread") {
-              console.error("SMOKE FAIL: focused Alt+Right must cycle active chat forward; got " + w.selectedChatId);
+            if (w.store.selectedChatId !== "env:agent-thread:codex:main:thread-unread") {
+              console.error("SMOKE FAIL: focused Alt+Right must cycle active chat forward; got " + w.store.selectedChatId);
               harness.passed = false;
             }
             inputEvents.keyClick(Qt.Key_Left, Qt.AltModifier);
             inputEvents.keyClick(Qt.Key_Left, Qt.AltModifier);
             // Retain the docked presenter while the detached presenter is created,
             // matching KeyboardPanel's persistent Loader and the detached Loader lifetime.
-            var otherDraft = w.getDraft(failedId);
+            var otherDraft = w.store.getDraft(failedId);
             var dockedComposer = harness.findComposer(tray);
             inputEvents.mouseClick(dockedComposer, 10, 10);
             inputEvents.keyClick(Qt.Key_A, Qt.ControlModifier);
             inputEvents.keyClick("X");
             tray.visible = false;
             w.detach();
-            var detachedTray = trayComp.createObject(trayStage, { controller: w, width: 420, height: 520 });
+            var detachedTray = trayComp.createObject(trayStage, { shell: w, store: w.store, notifications: w.notifications, avatars: w.avatars, width: 420, height: 520 });
             var detachedComposer = harness.findComposer(detachedTray);
             if (!detachedComposer || detachedComposer.text !== "X") {
               console.error("SMOKE FAIL: detached composer must restore docked draft");
@@ -815,7 +815,7 @@ ShellRoot {
             }
             tray.visible = false;
             w.detach();
-            detachedTray = trayComp.createObject(trayStage, { controller: w, width: 420, height: 520 });
+            detachedTray = trayComp.createObject(trayStage, { shell: w, store: w.store, notifications: w.notifications, avatars: w.avatars, width: 420, height: 520 });
             detachedComposer = harness.findComposer(detachedTray);
             if (!detachedComposer || detachedComposer.text !== editedDraft) {
               console.error("SMOKE FAIL: detached composer lost edited draft");
@@ -893,9 +893,9 @@ ShellRoot {
 
           if (hasFixtureEnv) {
             // Expand attention request + file change turn item on demand into memory
-            w.toggleDetail({ subjectId: attnId, itemId: "h-new-3", requestId: "req-1", turnId: "turn-1" });
-            w.toggleDetail({ subjectId: attnId, itemId: "h-old-2", requestId: "", turnId: "" });
-            w.openArtifact(attnId, "src/helper.ts");
+            w.store.toggleDetail({ subjectId: attnId, itemId: "h-new-3", requestId: "req-1", turnId: "turn-1" });
+            w.store.toggleDetail({ subjectId: attnId, itemId: "h-old-2", requestId: "", turnId: "" });
+            w.store.openArtifact(attnId, "src/helper.ts");
             harness.issue56Phase = 5;
             harness.issue56Retries = 0;
             issue56Timer.interval = 80;
@@ -943,7 +943,7 @@ ShellRoot {
         ];
         cfgProc.onExited.connect(function() {
           cfgProc.destroy();
-          w.openChat(attnId);
+          w.store.openChat(attnId);
           harness.issue56Phase = 6;
           harness.issue56Retries = 0;
           issue56Timer.interval = 80;
@@ -970,9 +970,9 @@ ShellRoot {
           console.error("SMOKE FAIL: Open diff button not visible when diffCommand is configured");
           harness.passed = false;
         }
-        w.openDiff(attnId);
+        w.store.openDiff(attnId);
         // Verify performSaveSettings preserves diffCommand in companion-settings.json, then verify removing diffCommand hides Open diff again
-        w.performSaveSettings();
+        w.store.performSaveSettings();
         harness.issue56Phase = 7;
         harness.issue56Retries = 0;
         issue56Timer.interval = 120;
@@ -998,7 +998,7 @@ ShellRoot {
             console.error("SMOKE FAIL: companion-settings.json did not preserve diffCommand across performSaveSettings");
             harness.passed = false;
           }
-          w.openChat(attnId);
+          w.store.openChat(attnId);
           harness.issue56Phase = 8;
           harness.issue56Retries = 0;
           issue56Timer.interval = 80;
@@ -1028,7 +1028,7 @@ ShellRoot {
 
         // Verify active menu priority order and wrap-around cycling, then run delayed running-chat completion refresh regression
         harness.verifyActiveMenuAndCycling(w, harness.issue56Tray, attnId, idleAckId, hasFixtureEnv);
-        w.openChat(runId);
+        w.store.openChat(runId);
         harness.issue56Phase = 4;
         harness.issue56Retries = 0;
         issue56Timer.interval = 80;
@@ -1052,7 +1052,7 @@ ShellRoot {
         }
         // --- Cycle 7 (Issue #61): New chat (Same as last vs Blank) + Historical search/resume ---
         console.log("Cycle 7: Testing Issue #61 New chat (Same as last vs Blank) and historical search/resume...");
-        w.goBackToMenu();
+        w.store.goBackToMenu();
         var newChatBtnMouse = harness.findByObjectName(harness.issue56Tray, "newChatMouseArea");
         if (!newChatBtnMouse) {
           console.error("SMOKE FAIL: missing newChatMouseArea for Issue #61");
@@ -1073,12 +1073,12 @@ ShellRoot {
       if (harness.issue56Phase === 61) {
         // Wait for new-thread-context to populate lastLaunchConfig and WorkspaceRegistry checkPath to finish
         var nsViewWait = harness.findByObjectName(harness.issue56Tray, "newSessionView");
-        if ((!w.lastLaunchConfig || !w.historicalSearchResults || w.historicalSearchResults.length < 4 || (nsViewWait && nsViewWait.workspaceCheckPending)) && harness.issue56Retries++ < 25) {
+        if ((!w.store.lastLaunchConfig || !w.store.historicalSearchResults || w.store.historicalSearchResults.length < 4 || (nsViewWait && nsViewWait.workspaceCheckPending)) && harness.issue56Retries++ < 25) {
           issue56Timer.restart();
           return;
         }
         var expectedWs = Quickshell.env("TEST_WORKSPACE_DIR") || "/tmp/projects/tomigarchy";
-        if (!w.lastLaunchConfig || w.lastLaunchConfig.cwd !== expectedWs || w.lastLaunchConfig.model !== "claude-opus-5-5") {
+        if (!w.store.lastLaunchConfig || w.store.lastLaunchConfig.cwd !== expectedWs || w.store.lastLaunchConfig.model !== "claude-opus-5-5") {
           console.error("SMOKE FAIL: new-thread-context did not populate lastLaunchConfig");
           harness.passed = false;
         }

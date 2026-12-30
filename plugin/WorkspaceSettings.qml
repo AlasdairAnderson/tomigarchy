@@ -7,10 +7,10 @@ import "ProviderHelpers.js" as ProviderHelpers
 
 Column {
   id: root
-  property var controller: null
+  property var store: null
   property var providersList: []
-  readonly property var globalModelPreferences: root.controller && root.controller.globalModelPreferences
-    ? root.controller.globalModelPreferences
+  readonly property var globalModelPreferences: root.store && root.store.globalModelPreferences
+    ? root.store.globalModelPreferences
     : ({ favouriteModels: [], defaultThinkingByModel: ({}) })
   readonly property bool pickerOpen: registry.pickerOpen || iconPicker.visible
   property var draft: null
@@ -133,12 +133,12 @@ Column {
 
   function applyPendingWorkspaceEdit() {
     if (!root.visible || !registry.loaded) return
-    var targetId = root.controller && typeof root.controller.pendingWorkspaceEditId === "string"
-      ? root.controller.pendingWorkspaceEditId.trim()
+    var targetId = root.store && typeof root.store.pendingWorkspaceEditId === "string"
+      ? root.store.pendingWorkspaceEditId.trim()
       : ""
     if (!targetId) return
-    if (typeof root.controller.clearPendingWorkspaceEdit === "function") {
-      root.controller.clearPendingWorkspaceEdit()
+    if (typeof root.store.clearPendingWorkspaceEdit === "function") {
+      root.store.clearPendingWorkspaceEdit()
     }
     root.expanded = true
     if (!Array.isArray(registry.entries)) return
@@ -154,7 +154,7 @@ Column {
   onVisibleChanged: if (root.visible) root.applyPendingWorkspaceEdit()
 
   Connections {
-    target: root.controller
+    target: root.store
     ignoreUnknownSignals: true
     function onPendingWorkspaceEditIdChanged() { root.applyPendingWorkspaceEdit() }
   }
@@ -165,8 +165,8 @@ Column {
     onSelected: root.expanded = true
     onSaved: {
       root.draft = null
-      if (root.controller && typeof root.controller.notifyWorkspacesChanged === "function") {
-        root.controller.notifyWorkspacesChanged()
+      if (root.store && typeof root.store.notifyWorkspacesChanged === "function") {
+        root.store.notifyWorkspacesChanged()
       }
     }
     onPreviewed: entry => root.draft = Object.assign({}, root.draft, entry)

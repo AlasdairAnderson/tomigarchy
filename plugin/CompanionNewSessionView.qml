@@ -9,7 +9,8 @@ FocusScope {
   objectName: "newSessionView"
   focus: true
 
-  property var controller: null
+  property var shell: null
+  property var store: null
   property var providersList: []
   property bool detached: false
   property bool open: false
@@ -41,25 +42,25 @@ FocusScope {
   readonly property var pickerProviders: Array.isArray(root.providersList)
     ? root.providersList.filter(ProviderHelpers.isPickerVisibleProvider)
     : []
-  readonly property var favouriteModelsList: root.controller && Array.isArray(root.controller.favouriteModels)
-    ? root.controller.favouriteModels
+  readonly property var favouriteModelsList: root.store && Array.isArray(root.store.favouriteModels)
+    ? root.store.favouriteModels
     : []
-  readonly property var defaultThinkingMap: root.controller && root.controller.defaultThinkingByModel
-    ? root.controller.defaultThinkingByModel
+  readonly property var defaultThinkingMap: root.store && root.store.defaultThinkingByModel
+    ? root.store.defaultThinkingByModel
     : ({})
-  readonly property var lastLaunchConfig: root.controller && root.controller.lastLaunchConfig
-    ? root.controller.lastLaunchConfig
+  readonly property var lastLaunchConfig: root.store && root.store.lastLaunchConfig
+    ? root.store.lastLaunchConfig
     : null
-  readonly property var savedDraft: root.controller && root.controller.newSessionDraft
-    ? root.controller.newSessionDraft
+  readonly property var savedDraft: root.store && root.store.newSessionDraft
+    ? root.store.newSessionDraft
     : null
   readonly property bool hasSavedDraft: root.savedDraft !== null
   readonly property string configuredDefaultInstanceId: {
-    if (root.controller && typeof root.controller.effectiveDefaultProviderInstanceId === "string") {
-      return root.controller.effectiveDefaultProviderInstanceId.trim()
+    if (root.store && typeof root.store.effectiveDefaultProviderInstanceId === "string") {
+      return root.store.effectiveDefaultProviderInstanceId.trim()
     }
-    if (root.controller && typeof root.controller.defaultProviderInstanceId === "string") {
-      return root.controller.defaultProviderInstanceId.trim()
+    if (root.store && typeof root.store.defaultProviderInstanceId === "string") {
+      return root.store.defaultProviderInstanceId.trim()
     }
     return ""
   }
@@ -329,8 +330,8 @@ FocusScope {
   }
 
   function persistDraft(immediate) {
-    if (!root.controller || typeof root.controller.saveNewSessionDraft !== "function") return
-    root.controller.saveNewSessionDraft({
+    if (!root.store || typeof root.store.saveNewSessionDraft !== "function") return
+    root.store.saveNewSessionDraft({
       prompt: root.promptText,
       workspaceId: root.workspaceId.trim(),
       workspacePath: root.workspacePath.trim(),
@@ -436,9 +437,9 @@ FocusScope {
   }
 
   function _dispatchLaunch(payload) {
-    if (!root.controller || typeof root.controller.startNewChat !== "function") return
+    if (!root.store || typeof root.store.startNewChat !== "function") return
     root.launching = true
-    var started = root.controller.startNewChat(payload, function(ok, errMsg) {
+    var started = root.store.startNewChat(payload, function(ok, errMsg) {
       root.launching = false
       if (ok) {
         root.launchError = ""
@@ -537,7 +538,7 @@ FocusScope {
   property bool _notifyingWorkspacesChange: false
 
   Connections {
-    target: root.controller
+    target: root.store
     ignoreUnknownSignals: true
     function onWorkspacesRevisionChanged() {
       if (root.open && !root._notifyingWorkspacesChange) {
@@ -582,9 +583,9 @@ FocusScope {
       root.selectWorkspace(entry.path, entry.name, entry.id)
     }
     onSaved: {
-      if (root.controller && typeof root.controller.notifyWorkspacesChanged === "function") {
+      if (root.store && typeof root.store.notifyWorkspacesChanged === "function") {
         root._notifyingWorkspacesChange = true
-        root.controller.notifyWorkspacesChanged()
+        root.store.notifyWorkspacesChanged()
         root._notifyingWorkspacesChange = false
       }
     }
@@ -635,7 +636,7 @@ FocusScope {
       visible: root.detached
       height: visible ? implicitHeight : 0
       spacing: Commons.Style.space(6)
-      CompanionSurfaceToggleButton { controller: root.controller; detached: root.detached; dockOnly: true; uiFont: root.uiFont }
+      CompanionSurfaceToggleButton { shell: root.shell; detached: root.detached; dockOnly: true; uiFont: root.uiFont }
       CompanionCloseButton { uiFont: root.uiFont; onCloseRequested: root.closeRequested() }
     }
 
@@ -1053,8 +1054,8 @@ FocusScope {
         }
         onThinkingSelected: function(instanceId, modelSlug, thinkingId) {
           if (root.workspaceThinkingOverride !== "") return
-          if (root.controller && typeof root.controller.setDefaultThinkingForModel === "function") {
-            root.controller.setDefaultThinkingForModel(instanceId, modelSlug, thinkingId)
+          if (root.store && typeof root.store.setDefaultThinkingForModel === "function") {
+            root.store.setDefaultThinkingForModel(instanceId, modelSlug, thinkingId)
           }
         }
         onFavouriteToggled: function(instanceId, modelSlug) {
@@ -1066,8 +1067,8 @@ FocusScope {
             })
             return
           }
-          if (root.controller && typeof root.controller.toggleFavouriteModel === "function") {
-            root.controller.toggleFavouriteModel(instanceId, modelSlug)
+          if (root.store && typeof root.store.toggleFavouriteModel === "function") {
+            root.store.toggleFavouriteModel(instanceId, modelSlug)
           }
         }
         onOpenSettingsRequested: {

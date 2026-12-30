@@ -192,7 +192,7 @@ ShellRoot {
     var detail = detailComp.createObject(scene, {
       width: 440,
       height: 760,
-      controller: ctrl,
+      shell: ctrl, store: ctrl,
       snapshot: Qt.binding(function() { return ctrl.snapshot }),
       subjectId: subjId,
       subject: Qt.binding(function() { return ctrl.snapshot && ctrl.snapshot.subjects ? ctrl.snapshot.subjects[0] : null }),
@@ -403,7 +403,7 @@ ShellRoot {
       var widget = widgetComp.createObject(scene, { width: 44, height: 32 })
       var widgetMethods = ["snoozeSubject", "updateSnoozeDraft", "cancelSnooze", "loadSnoozeDraft", "markSnoozeDelivered"]
       for (var wm = 0; wm < widgetMethods.length; wm++) {
-        if (typeof widget[widgetMethods[wm]] !== "function") {
+        if (typeof widget.store[widgetMethods[wm]] !== "function") {
           fail("CompanionWidget missing forwarding method: " + widgetMethods[wm])
         }
       }

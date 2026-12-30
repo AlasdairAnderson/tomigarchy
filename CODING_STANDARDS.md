@@ -9,5 +9,5 @@ Judgement-call conventions checked during code review. Domain terms and architec
 
 ## Plugin QML & smoke tests
 
-- **Test real wiring alongside mocked views.** When adding a `CompanionClientStore` action or `CompanionWidget` forwarding method, cover it with at least one assertion against the real `CompanionWidget` / `CompanionClientStore` components in addition to any mocked-controller smoke test.
+- **Test real wiring alongside mocked views.** When adding a `CompanionClientStore`, `CompanionNotificationRouter`, `CompanionAvatarRegistry`, or `CompanionWidget` action, cover it with at least one assertion against the real owning component in addition to any mocked-view smoke test.
 - **Keep helper modules focused.** Place provider/model lookup logic in `ProviderHelpers.js` and session presentation helpers in `SessionPresentation.js` rather than growing `AvatarLoader.js` with unrelated concerns.

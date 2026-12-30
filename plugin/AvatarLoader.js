@@ -822,31 +822,31 @@ function parseRemediationChoice(choice, fallbackId) {
   };
 }
 
-function dispatchRemediationChoice(controller, subjectId, requestId, choice, fallbackId) {
-  if (!controller || !subjectId) return;
+function dispatchRemediationChoice(store, subjectId, requestId, choice, fallbackId) {
+  if (!store || !subjectId) return;
   var parsed = parseRemediationChoice(choice, fallbackId);
   if (!parsed) return;
   if (parsed.action === "fork") {
-    if (typeof controller.forkSubject === "function") {
-      controller.forkSubject(subjectId, parsed.targetInstanceId, parsed.targetProviderId);
+    if (typeof store.forkSubject === "function") {
+      store.forkSubject(subjectId, parsed.targetInstanceId, parsed.targetProviderId);
     }
-  } else if (typeof controller.dismissRemediation === "function") {
-    controller.dismissRemediation(subjectId, requestId || "");
+  } else if (typeof store.dismissRemediation === "function") {
+    store.dismissRemediation(subjectId, requestId || "");
   }
 }
 
-function dispatchAttentionChoice(controller, subjectId, attnData, choice, fallbackId, onResult) {
-  if (!controller || !subjectId || !attnData) return;
+function dispatchAttentionChoice(store, subjectId, attnData, choice, fallbackId, onResult) {
+  if (!store || !subjectId || !attnData) return;
   var choiceId = choice && choice.id !== undefined && choice.id !== null
     ? String(choice.id)
     : String(fallbackId || "");
   if (attnData.kind === "remediation") {
-    dispatchRemediationChoice(controller, subjectId, attnData.requestId || "", choice, choiceId);
+    dispatchRemediationChoice(store, subjectId, attnData.requestId || "", choice, choiceId);
     return;
   }
   if (attnData.kind === "answer") {
-    if (typeof controller.answerSubject === "function") {
-      controller.answerSubject(
+    if (typeof store.answerSubject === "function") {
+      store.answerSubject(
         subjectId,
         attnData.requestId,
         attnData.turnId || "",
@@ -857,8 +857,8 @@ function dispatchAttentionChoice(controller, subjectId, attnData, choice, fallba
     }
     return;
   }
-  if (typeof controller.approveSubject === "function") {
-    controller.approveSubject(
+  if (typeof store.approveSubject === "function") {
+    store.approveSubject(
       subjectId,
       attnData.requestId,
       attnData.turnId || "",

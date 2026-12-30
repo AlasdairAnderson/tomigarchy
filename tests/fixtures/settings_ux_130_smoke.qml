@@ -221,7 +221,7 @@ Item {
     var tray = trayComp.createObject(testRoot, {
       width: 380,
       height: 580,
-      controller: ctrl
+      shell: ctrl, store: ctrl
     });
     if (!tray) {
       fail("Failed to instantiate CompanionTrayContent");
@@ -482,8 +482,8 @@ Item {
       fail("Failed to load CompanionWidget.qml: " + widgetComp.errorString());
     } else {
       var realWidget = widgetComp.createObject(testRoot, { width: 44, height: 32 });
-      if (typeof realWidget.setProviderEnabled !== "function") {
-        fail("CompanionWidget missing forwarding method: setProviderEnabled");
+      if (!realWidget.store || typeof realWidget.store.setProviderEnabled !== "function") {
+        fail("CompanionWidget.store missing method: setProviderEnabled");
       }
       realWidget.destroy();
     }

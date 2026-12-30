@@ -189,7 +189,8 @@ ShellRoot {
     var view = chatsComp.createObject(scene, {
       width: 440,
       height: 760,
-      controller: ctrl,
+      shell: ctrl,
+      store: ctrl,
       snapshot: ctrl.snapshot,
       workspaceEntriesOverride: [
         { id: "ws-1", name: "Tomigarchy", path: "/tmp/work/tomigarchy", icon: "", colour: "accent" }
@@ -282,7 +283,7 @@ ShellRoot {
       fail("Unexpected in-place promote call payload: " + JSON.stringify(lastCall))
     }
     if (ctrl.notifyWorkspacesChangedCount < 1) {
-      fail("Expected CompanionChatsView to call controller.notifyWorkspacesChanged() after promotion")
+      fail("Expected CompanionChatsView to call store.notifyWorkspacesChanged() after promotion")
     }
 
     // 7. After promotion, even with workspaceDir still under scratch root, isScratchSession MUST be false

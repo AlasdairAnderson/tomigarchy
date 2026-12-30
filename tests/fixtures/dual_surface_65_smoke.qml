@@ -218,7 +218,7 @@ ShellRoot {
     instance1.companionSummary = "1 Needs Attention";
 
     var tray = trayComponent.createObject(scene, {
-      controller: instance1,
+      shell: instance1, store: instance1.store, notifications: instance1.notifications, avatars: instance1.avatars,
       width: 440,
       height: 520
     });
@@ -387,7 +387,7 @@ ShellRoot {
     var cardMouse = findByObjectName(tray, "chatCardOpenMouseArea");
     if (!cardMouse) fail("missing chatCardOpenMouseArea");
     else cardMouse.clicked(null);
-    if (!tray.inConversationView || instance1.selectedSubjectId !== "env:agent-thread:codex:main:thread-1") {
+    if (!tray.inConversationView || instance1.store.selectedSubjectId !== "env:agent-thread:codex:main:thread-1") {
       fail("Clicking chat card in Docked mode must open Single-Chat Conversation View");
     }
     if (!hasVisibleText(tray, "← Back to Sessions")) {
@@ -396,7 +396,7 @@ ShellRoot {
     var backMouse = findByObjectName(tray, "backToChatsMouseArea");
     if (!backMouse) fail("missing backToChatsMouseArea");
     else backMouse.clicked(null);
-    if (tray.inConversationView || instance1.selectedSubjectId !== "") {
+    if (tray.inConversationView || instance1.store.selectedSubjectId !== "") {
       fail("Clicking ← Back to Chats in Docked mode must return to Chats list");
     }
 
@@ -531,26 +531,26 @@ ShellRoot {
 
     // --- Test 8: Opt-in Attention Sound Chime Gating & Deduplication ---
     console.log("Cycle 1: Testing opt-in Attention Sound Chime gating & deduplication...");
-    if (instance1.chimeTriggerCount !== 0) {
-      fail("Repeated snapshots for initial requestId must not trigger chime: " + instance1.chimeTriggerCount);
+    if (instance1.notifications.chimeTriggerCount !== 0) {
+      fail("Repeated snapshots for initial requestId must not trigger chime: " + instance1.notifications.chimeTriggerCount);
     }
     instance1.snapshot = makeSnapshot("ready", null, "req-2");
-    if (instance1.chimeTriggerCount !== 1) {
-      fail("New live attention request with soundEnabled=true must trigger chime once, got " + instance1.chimeTriggerCount);
+    if (instance1.notifications.chimeTriggerCount !== 1) {
+      fail("New live attention request with soundEnabled=true must trigger chime once, got " + instance1.notifications.chimeTriggerCount);
     }
     instance1.snapshot = makeSnapshot("ready", null, "req-2");
-    if (instance1.chimeTriggerCount !== 1) {
-      fail("Polling same live attention request must not re-trigger chime, got " + instance1.chimeTriggerCount);
+    if (instance1.notifications.chimeTriggerCount !== 1) {
+      fail("Polling same live attention request must not re-trigger chime, got " + instance1.notifications.chimeTriggerCount);
     }
     instance1.setSoundEnabled(false);
     instance1.snapshot = makeSnapshot("ready", null, "req-3");
-    if (instance1.chimeTriggerCount !== 1) {
-      fail("New live attention request with soundEnabled=false must stay silent, got " + instance1.chimeTriggerCount);
+    if (instance1.notifications.chimeTriggerCount !== 1) {
+      fail("New live attention request with soundEnabled=false must stay silent, got " + instance1.notifications.chimeTriggerCount);
     }
     instance1.setSoundEnabled(true);
 
     // Flush settings synchronously before finishTimer shuts down
-    instance1.performSaveSettings();
+    instance1.store.performSaveSettings();
     finishTimer.start();
   }
 

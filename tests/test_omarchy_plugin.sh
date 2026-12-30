@@ -60,28 +60,36 @@ if (violations.length > 0) {
 console.log(`Theme token compliance verified across ${qmlFiles.length} QML files (0 hardcoded RGB literals).`);
 RGB_CHECK
 
-echo "=== 1c. Verifying QML controller forwarding and CompanionClientStore contracts ==="
+echo "=== 1c. Verifying QML direct store/notifications/avatars/shell contracts ==="
 node - <<'CONTRACT_CHECK'
 const fs = require('node:fs');
 const path = require('node:path');
 
 const pluginDir = path.join(process.cwd(), 'plugin');
 const storeSrc = fs.readFileSync(path.join(pluginDir, 'CompanionClientStore.qml'), 'utf8');
+const notifSrc = fs.readFileSync(path.join(pluginDir, 'CompanionNotificationRouter.qml'), 'utf8');
+const avatarSrc = fs.readFileSync(path.join(pluginDir, 'CompanionAvatarRegistry.qml'), 'utf8');
 const widgetSrc = fs.readFileSync(path.join(pluginDir, 'CompanionWidget.qml'), 'utf8');
 
-const collectMembers = (src) => {
+const collectMembers = (src, topLevelOnly = false) => {
+  const indent = topLevelOnly ? '  ' : '\\s*';
   const names = new Set();
-  for (const m of src.matchAll(/^\s*(?:function|signal)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/gm)) {
+  for (const m of src.matchAll(new RegExp(`^${indent}(?:function|signal)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(`, 'gm'))) {
     names.add(m[1]);
   }
-  for (const m of src.matchAll(/^\s*(?:readonly\s+)?property\s+var\s+([A-Za-z_][A-Za-z0-9_]*)\b/gm)) {
+  for (const m of src.matchAll(new RegExp(`^${indent}(?:readonly\\s+)?property\\s+var\\s+([A-Za-z_][A-Za-z0-9_]*)\\b`, 'gm'))) {
     names.add(m[1]);
   }
   return names;
 };
 
 const storeMembers = collectMembers(storeSrc);
-const widgetMembers = collectMembers(widgetSrc);
+const notifMembers = collectMembers(notifSrc);
+const avatarMembers = collectMembers(avatarSrc);
+const shellMembers = collectMembers(widgetSrc, true);
+// Panel base methods exposed by Quickshell Panel (inherited by CompanionWidget)
+for (const inherited of ['open', 'close', 'toggle']) shellMembers.add(inherited);
+
 const errors = [];
 
 // 1. Every store.<method>() call in CompanionClientStore.qml must resolve to a declared function or signal.
@@ -129,23 +137,45 @@ while ((match = dispatchRe.exec(storeSrc)) !== null) {
   }
 }
 
-// 3. Every controller.<method>() called from plugin/*.qml that exists on CompanionClientStore must be forwarded by CompanionWidget.
+// 3. Every direct store/notifications/avatars/shell method call in plugin/*.qml must resolve on its owning module.
+const ownerChecks = [
+  { prop: 'store', members: storeMembers, ownerFile: 'CompanionClientStore.qml' },
+  { prop: 'effectiveStore', members: storeMembers, ownerFile: 'CompanionClientStore.qml' },
+  { prop: 'notifications', members: notifMembers, ownerFile: 'CompanionNotificationRouter.qml' },
+  { prop: 'avatars', members: avatarMembers, ownerFile: 'CompanionAvatarRegistry.qml' },
+  { prop: 'shell', members: shellMembers, ownerFile: 'CompanionWidget.qml' },
+];
 const qmlFiles = fs.readdirSync(pluginDir).filter((f) => f.endsWith('.qml') && f !== 'CompanionWidget.qml' && f !== 'CompanionClientStore.qml');
 for (const file of qmlFiles) {
   const src = fs.readFileSync(path.join(pluginDir, file), 'utf8');
-  for (const m of src.matchAll(/\bcontroller\.([A-Za-z_][A-Za-z0-9_]*)\s*\(/g)) {
-    const name = m[1];
-    if (storeMembers.has(name) && !widgetMembers.has(name)) {
-      errors.push(`${file} calls controller.${name}(), which exists on CompanionClientStore.qml but is not forwarded by CompanionWidget.qml`);
+  for (const { prop, members, ownerFile } of ownerChecks) {
+    const re = new RegExp(`\\b${prop}\\.([A-Za-z_][A-Za-z0-9_]*)\\s*\\(`, 'g');
+    for (const m of src.matchAll(re)) {
+      const name = m[1];
+      if (!members.has(name)) {
+        errors.push(`${file} calls ${prop}.${name}(), which is not declared on ${ownerFile}`);
+      }
     }
   }
+}
+
+// 4. Reject stray controller. references in non-comment code across plugin/*.qml.
+const allPluginQmlFiles = fs.readdirSync(pluginDir).filter((f) => f.endsWith('.qml'));
+for (const file of allPluginQmlFiles) {
+  const lines = fs.readFileSync(path.join(pluginDir, file), 'utf8').split(/\r?\n/);
+  lines.forEach((line, idx) => {
+    const code = line.replace(/\/\/.*$/, '');
+    if (/\bcontroller\./.test(code)) {
+      errors.push(`${file}:${idx + 1} contains stray controller. reference: ${line.trim()}`);
+    }
+  });
 }
 
 if (errors.length > 0) {
   console.error("QML contract check failed:\n- " + [...new Set(errors)].join("\n- "));
   process.exit(1);
 }
-console.log(`QML controller forwarding & CompanionClientStore contracts verified (${storeMembers.size} store members).`);
+console.log(`QML direct store/notifications/avatars/shell contracts verified (${storeMembers.size} store, ${notifMembers.size} notif, ${avatarMembers.size} avatar, ${shellMembers.size} shell members).`);
 CONTRACT_CHECK
 
 echo "=== 2. Testing Quickshell dual-surface compilation, instantiation, and transitions ==="

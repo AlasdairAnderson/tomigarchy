@@ -139,7 +139,8 @@ Item {
     }
     var view = settingsComp.createObject(testRoot, {
       width: 400,
-      controller: ctrl,
+      shell: ctrl,
+      store: ctrl,
       snapshot: { engine: { connected: true, providers: [] }, settings: {} }
     });
     if (!view) {

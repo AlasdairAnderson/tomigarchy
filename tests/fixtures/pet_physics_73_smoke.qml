@@ -148,7 +148,7 @@ ShellRoot {
         }
         w.soundsEnabled = true;
         w.reducedMotion = true;
-        w.performSaveSettings();
+        w.store.performSaveSettings();
 
         harness.phase = 1;
         harness.retries = 0;

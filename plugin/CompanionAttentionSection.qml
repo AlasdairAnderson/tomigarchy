@@ -6,7 +6,7 @@ import "AvatarLoader.js" as Helpers
 Column {
   id: root
 
-  property var controller: null
+  property var store: null
   property string subjectId: ""
   property var attentionList: []
   property string uiFont: Commons.Style.font.family
@@ -24,17 +24,17 @@ Column {
       required property var modelData
 
       readonly property string reqId: attnCard.modelData && attnCard.modelData.requestId ? String(attnCard.modelData.requestId) : ""
-      readonly property var pendingMap: root.controller && root.controller.pendingActions ? root.controller.pendingActions : ({})
+      readonly property var pendingMap: root.store && root.store.pendingActions ? root.store.pendingActions : ({})
       readonly property var pendingEntry: Helpers.findPendingAttentionAction(attnCard.pendingMap, root.subjectId, attnCard.reqId)
       readonly property bool isBusy: attnCard.pendingEntry !== null
       readonly property string busyLabel: attnCard.pendingEntry && attnCard.pendingEntry.label ? String(attnCard.pendingEntry.label) : ""
-      readonly property var inlineErrorsMap: root.controller && root.controller.inlineErrors ? root.controller.inlineErrors : ({})
+      readonly property var inlineErrorsMap: root.store && root.store.inlineErrors ? root.store.inlineErrors : ({})
       readonly property string inlineErrorText: Helpers.findInlineError(attnCard.inlineErrorsMap, root.subjectId, attnCard.reqId ? ("attention:" + attnCard.reqId) : "")
 
       function submitAnswer(value, onResult) {
         if (attnCard.isBusy) return
-        if (!root.subjectId || !root.controller || typeof root.controller.answerSubject !== "function") return
-        root.controller.answerSubject(
+        if (!root.subjectId || !root.store || typeof root.store.answerSubject !== "function") return
+        root.store.answerSubject(
           root.subjectId,
           attnCard.modelData.requestId,
           attnCard.modelData.turnId || "",
@@ -122,7 +122,7 @@ Column {
               onClicked: {
                 if (attnCard.isBusy) return
                 Helpers.dispatchAttentionChoice(
-                  root.controller,
+                  root.store,
                   root.subjectId,
                   attnCard.modelData,
                   choiceBtn.modelData,
@@ -147,8 +147,8 @@ Column {
             uiFont: root.uiFont
             highlightOnFocus: true
             onTextEdited: {
-              if (root.subjectId && attnCard.reqId && root.controller && typeof root.controller.clearInlineError === "function") {
-                root.controller.clearInlineError(root.subjectId, "attention:" + attnCard.reqId)
+              if (root.subjectId && attnCard.reqId && root.store && typeof root.store.clearInlineError === "function") {
+                root.store.clearInlineError(root.subjectId, "attention:" + attnCard.reqId)
               }
             }
             onSubmitted: function(value) {

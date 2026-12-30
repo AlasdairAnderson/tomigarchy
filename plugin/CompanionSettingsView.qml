@@ -8,7 +8,8 @@ Item {
   id: root
   readonly property bool pickerOpen: workspaces.pickerOpen
 
-  property var controller: null
+  property var shell: null
+  property var store: null
   property var snapshot: null
   property int providerIssueCount: 0
   property string uiFont: Commons.Style.font.family
@@ -18,8 +19,8 @@ Item {
   property string openToolDropdownKey: ""
   property var customToolModeKeys: ({})
 
-  readonly property var detectedDeveloperTools: root.controller && root.controller.detectedDeveloperTools
-    ? root.controller.detectedDeveloperTools
+  readonly property var detectedDeveloperTools: root.shell && root.shell.detectedDeveloperTools
+    ? root.shell.detectedDeveloperTools
     : ({})
 
   function setCustomToolMode(key, enabled) {
@@ -38,8 +39,8 @@ Item {
   }
 
   function requestToolDetectionRefresh() {
-    if (root.controller && typeof root.controller.refreshDetectedDeveloperTools === "function") {
-      root.controller.refreshDetectedDeveloperTools()
+    if (root.shell && typeof root.shell.refreshDetectedDeveloperTools === "function") {
+      root.shell.refreshDetectedDeveloperTools()
     }
   }
 
@@ -57,7 +58,7 @@ Item {
     }
   }
 
-  onControllerChanged: {
+  onShellChanged: {
     if (root.visible) {
       root.requestToolDetectionRefresh()
     }
@@ -89,7 +90,7 @@ Item {
     { value: "60", label: "60d" },
     { value: "90", label: "90d" }
   ]
-  readonly property bool soundEnabled: root.controller ? !!root.controller.soundEnabled : false
+  readonly property bool soundEnabled: root.shell ? !!root.shell.soundEnabled : false
 
   implicitHeight: settingsCol.implicitHeight
 
@@ -524,8 +525,8 @@ Item {
                   buttonRadius: Commons.Style.space(4)
                   uiFont: root.uiFont
                   onClicked: {
-                    if (root.controller && typeof root.controller.authLogin === "function") {
-                      root.controller.authLogin(providerActionsRow.targetInstanceId, providerActionsRow.targetProviderId)
+                    if (root.store && typeof root.store.authLogin === "function") {
+                      root.store.authLogin(providerActionsRow.targetInstanceId, providerActionsRow.targetProviderId)
                     }
                   }
                 }
@@ -541,8 +542,8 @@ Item {
                   buttonRadius: Commons.Style.space(4)
                   uiFont: root.uiFont
                   onClicked: {
-                    if (root.controller && typeof root.controller.authLogout === "function") {
-                      root.controller.authLogout(providerActionsRow.targetInstanceId, providerActionsRow.targetProviderId)
+                    if (root.store && typeof root.store.authLogout === "function") {
+                      root.store.authLogout(providerActionsRow.targetInstanceId, providerActionsRow.targetProviderId)
                     }
                   }
                 }
@@ -562,8 +563,8 @@ Item {
                 buttonRadius: Commons.Style.space(4)
                 uiFont: root.uiFont
                 onClicked: {
-                  if (root.controller && typeof root.controller.setProviderEnabled === "function") {
-                    root.controller.setProviderEnabled(providerActionsRow.targetInstanceId, providerActionsRow.targetProviderId, false)
+                  if (root.store && typeof root.store.setProviderEnabled === "function") {
+                    root.store.setProviderEnabled(providerActionsRow.targetInstanceId, providerActionsRow.targetProviderId, false)
                   }
                 }
               }
@@ -620,8 +621,8 @@ Item {
               buttonRadius: Commons.Style.space(4)
               uiFont: root.uiFont
               onClicked: {
-                if (root.controller && typeof root.controller.setProviderEnabled === "function") {
-                  root.controller.setProviderEnabled(disabledRow.targetInstanceId, disabledRow.targetProviderId, true)
+                if (root.store && typeof root.store.setProviderEnabled === "function") {
+                  root.store.setProviderEnabled(disabledRow.targetInstanceId, disabledRow.targetProviderId, true)
                 }
               }
             }
@@ -634,7 +635,7 @@ Item {
       id: workspaces
       objectName: "workspaceSettings"
       width: parent.width
-      controller: root.controller
+      store: root.store
       providersList: root.providersList
     }
 
@@ -716,8 +717,8 @@ Item {
                 active: root.scratchCleanupRetention === modelData.value
                 variant: active ? "accent" : "neutral"
                 onClicked: {
-                  if (root.controller && typeof root.controller.setScratchCleanup === "function") {
-                    root.controller.setScratchCleanup(modelData.value, undefined)
+                  if (root.store && typeof root.store.setScratchCleanup === "function") {
+                    root.store.setScratchCleanup(modelData.value, undefined)
                   }
                 }
               }
@@ -737,8 +738,8 @@ Item {
         checked: root.scratchCleanupDeleteNonEmpty
         activeTone: Commons.Color.urgent
         onToggled: {
-          if (root.controller && typeof root.controller.setScratchCleanup === "function") {
-            root.controller.setScratchCleanup(undefined, !root.scratchCleanupDeleteNonEmpty)
+          if (root.store && typeof root.store.setScratchCleanup === "function") {
+            root.store.setScratchCleanup(undefined, !root.scratchCleanupDeleteNonEmpty)
           }
         }
       }
@@ -772,8 +773,8 @@ Item {
         checked: root.soundEnabled
         activeTone: Commons.Color.accent
         onToggled: {
-          if (root.controller && typeof root.controller.setSoundEnabled === "function") {
-            root.controller.setSoundEnabled(!root.soundEnabled)
+          if (root.shell && typeof root.shell.setSoundEnabled === "function") {
+            root.shell.setSoundEnabled(!root.soundEnabled)
           }
         }
       }
@@ -815,18 +816,17 @@ Item {
 
           readonly property var categoryInfo: DeveloperToolHelpers.getCategoryInfo(root.detectedDeveloperTools, modelData.key)
           readonly property var rawValue: {
-            if (!root.controller) return ""
-            if (modelData.key === "terminalCommand") return root.controller.terminalCommand || ""
-            if (modelData.key === "editorCommand") return root.controller.editorCommand || ""
-            if (modelData.key === "fileManagerCommand") return root.controller.fileManagerCommand || ""
+            if (modelData.key === "terminalCommand") return root.shell ? (root.shell.terminalCommand || "") : ""
+            if (modelData.key === "editorCommand") return root.shell ? (root.shell.editorCommand || "") : ""
+            if (modelData.key === "fileManagerCommand") return root.shell ? (root.shell.fileManagerCommand || "") : ""
             if (modelData.key === "diffCommand") {
-              if (root.controller.diffCommand && root.controller.diffCommand !== "") {
-                return root.controller.diffCommand
+              if (root.shell && root.shell.diffCommand && root.shell.diffCommand !== "") {
+                return root.shell.diffCommand
               }
-              if (root.controller.userSettings && Array.isArray(root.controller.userSettings.diffCommand)) {
-                return root.controller.userSettings.diffCommand
+              if (root.store && root.store.userSettings && Array.isArray(root.store.userSettings.diffCommand)) {
+                return root.store.userSettings.diffCommand
               }
-              return root.controller.diffCommand || ""
+              return root.shell ? (root.shell.diffCommand || "") : ""
             }
             return ""
           }
@@ -955,8 +955,8 @@ Item {
                 onClicked: {
                   root.setCustomToolMode(toolRowRoot.modelData.key, false)
                   root.openToolDropdownKey = ""
-                  if (root.controller && typeof root.controller.setToolOverride === "function") {
-                    root.controller.setToolOverride(toolRowRoot.modelData.key, "")
+                  if (root.shell && typeof root.shell.setToolOverride === "function") {
+                    root.shell.setToolOverride(toolRowRoot.modelData.key, "")
                   }
                 }
                 Keys.onEscapePressed: function(event) {
@@ -1028,8 +1028,8 @@ Item {
                   onClicked: {
                     root.setCustomToolMode(toolRowRoot.modelData.key, false)
                     root.openToolDropdownKey = ""
-                    if (root.controller && typeof root.controller.setToolOverride === "function") {
-                      root.controller.setToolOverride(toolRowRoot.modelData.key, toolOption.modelData.command)
+                    if (root.shell && typeof root.shell.setToolOverride === "function") {
+                      root.shell.setToolOverride(toolRowRoot.modelData.key, toolOption.modelData.command)
                     }
                   }
                   Keys.onEscapePressed: function(event) {
@@ -1144,8 +1144,8 @@ Item {
               } else if (DeveloperToolHelpers.findMatchingTool(toolRowRoot.categoryInfo.tools, trimmed)) {
                 root.setCustomToolMode(toolRowRoot.modelData.key, false)
               }
-              if (root.controller && typeof root.controller.setToolOverride === "function") {
-                root.controller.setToolOverride(toolRowRoot.modelData.key, trimmed)
+              if (root.shell && typeof root.shell.setToolOverride === "function") {
+                root.shell.setToolOverride(toolRowRoot.modelData.key, trimmed)
               }
             }
             onEscapePressed: {

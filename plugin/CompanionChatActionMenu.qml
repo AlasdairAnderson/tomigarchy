@@ -5,7 +5,8 @@ import "ChatListHelpers.js" as ChatHelpers
 Item {
   id: root
 
-  property var controller: null
+  property var shell: null
+  property var store: null
   property var subject: null
   property var providersList: []
   property bool hasDiffCommand: false
@@ -65,15 +66,15 @@ Item {
         root.forkSubmenuOpen = !root.forkSubmenuOpen
         return
       }
-      if (root.controller && typeof root.controller.forkSubject === "function") {
-        root.controller.forkSubject(sid, "", "")
+      if (root.store && typeof root.store.forkSubject === "function") {
+        root.store.forkSubject(sid, "", "")
       }
       root.closeMenu()
       return
     }
     if (actionId === "settle") {
-      if (root.controller && typeof root.controller.settleSubject === "function") {
-        root.controller.settleSubject(sid, function(ok) {
+      if (root.store && typeof root.store.settleSubject === "function") {
+        root.store.settleSubject(sid, function(ok) {
           if (ok) {
             root.settled(sid)
           }
@@ -83,42 +84,42 @@ Item {
       return
     }
     if (actionId === "unsettle") {
-      if (root.controller && typeof root.controller.unsettleSubject === "function") {
-        root.controller.unsettleSubject(sid)
+      if (root.store && typeof root.store.unsettleSubject === "function") {
+        root.store.unsettleSubject(sid)
       }
       root.closeMenu()
       return
     }
     if (actionId === "resume") {
-      if (root.controller && typeof root.controller.resumeSubject === "function") {
-        var ctrl = root.controller
-        ctrl.resumeSubject(sid, "", function(ok, errMsg) {
-          if (!ok && typeof ctrl.showToast === "function") {
-            ctrl.showToast(errMsg || "Could not restore session", "error", "auto")
+      if (root.store && typeof root.store.resumeSubject === "function") {
+        var st = root.store
+        st.resumeSubject(sid, "", function(ok, errMsg) {
+          if (!ok && typeof st.showToast === "function") {
+            st.showToast(errMsg || "Could not restore session", "error", "auto")
           }
         })
       }
       root.closeMenu()
       return
     }
-    if (actionId === "stop" && root.controller && typeof root.controller.stopSubject === "function") {
-      root.controller.stopSubject(sid)
+    if (actionId === "stop" && root.store && typeof root.store.stopSubject === "function") {
+      root.store.stopSubject(sid)
     }
     root.closeMenu()
   }
 
   function triggerForkToAccount(targetInstanceId, targetProviderId) {
     if (!root.subject) return
-    if (root.controller && typeof root.controller.forkSubject === "function") {
-      root.controller.forkSubject(root.subject.id, targetInstanceId || "", targetProviderId || "")
+    if (root.store && typeof root.store.forkSubject === "function") {
+      root.store.forkSubject(root.subject.id, targetInstanceId || "", targetProviderId || "")
     }
     root.closeMenu()
   }
 
   function triggerShortcut(actionId) {
     if (!root.subject) return
-    if (root.controller && typeof root.controller.executeWorkspaceShortcut === "function") {
-      root.controller.executeWorkspaceShortcut(root.subject, actionId)
+    if (root.shell && typeof root.shell.executeWorkspaceShortcut === "function") {
+      root.shell.executeWorkspaceShortcut(root.subject, actionId)
     }
     root.closeMenu()
   }

@@ -11,14 +11,17 @@ import "PetPhysics.js" as Physics
 PanelWindow {
   id: petWindow
 
-  property var controller: null
+  property var shell: null
+  property var store: null
+  property var notifications: null
+  property var avatars: null
   property bool overlayOpen: false
   property bool contextMenuOpen: false
   readonly property int petSize: Commons.Style.space(56)
-  readonly property string uiFont: controller ? controller.uiFont : Commons.Style.font.family
-  readonly property var visibleBubbles: controller && controller.visibleSpeechBubbles ? controller.visibleSpeechBubbles : []
-  readonly property int overflowBubbleCount: controller && typeof controller.overflowSpeechBubbleCount === "number" ? controller.overflowSpeechBubbleCount : 0
-  readonly property bool bubblesVisible: !!(controller && controller.isDetachedOnFocusedMonitor && !petWindow.overlayOpen && !petWindow.contextMenuOpen && petWindow.visibleBubbles.length > 0)
+  readonly property string uiFont: shell ? shell.uiFont : Commons.Style.font.family
+  readonly property var visibleBubbles: notifications && notifications.visibleSpeechBubbles ? notifications.visibleSpeechBubbles : []
+  readonly property int overflowBubbleCount: notifications && typeof notifications.overflowSpeechBubbleCount === "number" ? notifications.overflowSpeechBubbleCount : 0
+  readonly property bool bubblesVisible: !!(shell && shell.isDetachedOnFocusedMonitor && !petWindow.overlayOpen && !petWindow.contextMenuOpen && petWindow.visibleBubbles.length > 0)
   readonly property bool hasFocusableBubbleChoices: {
     if (!petWindow.bubblesVisible) return false
     for (var i = 0; i < petWindow.visibleBubbles.length; i++) {
@@ -61,7 +64,7 @@ PanelWindow {
     focusReleaseTimer.restart()
   }
 
-  readonly property string focusedBubbleKey: controller ? String(controller.focusedBubbleKey || "") : ""
+  readonly property string focusedBubbleKey: notifications ? String(notifications.focusedBubbleKey || "") : ""
 
   function syncFocusedBubbleFromRouter() {
     var key = petWindow.focusedBubbleKey
@@ -94,8 +97,8 @@ PanelWindow {
   }
 
   // Configurable motion & display state
-  readonly property bool reducedMotion: controller ? (controller.reducedMotion === true) : false
-  readonly property string companionState: controller ? controller.companionState : "idle"
+  readonly property bool reducedMotion: shell ? (shell.reducedMotion === true) : false
+  readonly property string companionState: shell ? shell.companionState : "idle"
 
   // Single-output headless test seam (-1 uses Quickshell.screens.length)
   property int screenCountOverride: -1
@@ -108,10 +111,10 @@ PanelWindow {
   readonly property int fallbackBarH: Commons.Style.bar ? Commons.Style.bar.sizeHorizontal : 0
   readonly property int fallbackBarV: Commons.Style.bar ? Commons.Style.bar.sizeVertical : 0
 
-  readonly property int bottomBarOffset: Physics.resolveBarThickness(controller ? controller.bar : null, activeScreenName, "bottom", fallbackBarH, fallbackBarV)
-  readonly property int topBarOffset: Physics.resolveBarThickness(controller ? controller.bar : null, activeScreenName, "top", fallbackBarH, fallbackBarV)
-  readonly property int leftBarOffset: Physics.resolveBarThickness(controller ? controller.bar : null, activeScreenName, "left", fallbackBarH, fallbackBarV)
-  readonly property int rightBarOffset: Physics.resolveBarThickness(controller ? controller.bar : null, activeScreenName, "right", fallbackBarH, fallbackBarV)
+  readonly property int bottomBarOffset: Physics.resolveBarThickness(shell ? shell.bar : null, activeScreenName, "bottom", fallbackBarH, fallbackBarV)
+  readonly property int topBarOffset: Physics.resolveBarThickness(shell ? shell.bar : null, activeScreenName, "top", fallbackBarH, fallbackBarV)
+  readonly property int leftBarOffset: Physics.resolveBarThickness(shell ? shell.bar : null, activeScreenName, "left", fallbackBarH, fallbackBarV)
+  readonly property int rightBarOffset: Physics.resolveBarThickness(shell ? shell.bar : null, activeScreenName, "right", fallbackBarH, fallbackBarV)
 
   readonly property var barOffsets: ({
     left: leftBarOffset,
@@ -265,13 +268,13 @@ PanelWindow {
       petWindow._initialPositionApplied = true
       petWindow._appliedLayoutWidth = petWindow.width
       petWindow._appliedLayoutHeight = petWindow.height
-      if (controller && typeof controller.petX === "number" && controller.petX >= 0) {
-        petItem.x = controller.petX
+      if (shell && typeof shell.petX === "number" && shell.petX >= 0) {
+        petItem.x = shell.petX
       } else {
         petItem.x = petWindow.width - petWindow.petSize - Commons.Style.space(48)
       }
-      if (controller && typeof controller.petY === "number" && controller.petY >= 0) {
-        petItem.y = controller.petY
+      if (shell && typeof shell.petY === "number" && shell.petY >= 0) {
+        petItem.y = shell.petY
       } else {
         petItem.y = petWindow.height - petWindow.petSize - Commons.Style.space(96)
       }
@@ -283,8 +286,8 @@ PanelWindow {
 
   function persistPetState() {
     petWindow._userMovedPet = true
-    if (petWindow.controller && typeof petWindow.controller.updatePetPosition === "function") {
-      petWindow.controller.updatePetPosition(petItem.x, petItem.y)
+    if (petWindow.shell && typeof petWindow.shell.updatePetPosition === "function") {
+      petWindow.shell.updatePetPosition(petItem.x, petItem.y)
     }
   }
 
@@ -299,7 +302,7 @@ PanelWindow {
 
     // 1. Multi-monitor horizontal edge handoff first (relative to usable horizontal edges so vertical bars never block handoff)
     var handoffThreshold = 12
-    if (petWindow.effectiveScreenCount > 1 && petWindow.controller && typeof petWindow.controller.cyclePetScreen === "function") {
+    if (petWindow.effectiveScreenCount > 1 && petWindow.shell && typeof petWindow.shell.cyclePetScreen === "function") {
       var handoffDir = ""
       if (petItem.x >= petWindow.rightEdgeX - handoffThreshold) {
         handoffDir = "right"
@@ -307,7 +310,7 @@ PanelWindow {
         handoffDir = "left"
       }
       if (handoffDir !== "") {
-        petWindow.controller.cyclePetScreen()
+        petWindow.shell.cyclePetScreen()
         petItem.x = handoffDir === "right"
           ? Math.max(petWindow.leftEdgeX, Commons.Style.space(20))
           : Math.min(petWindow.rightEdgeX, Math.max(Commons.Style.space(20), petWindow.width - petItem.width - Commons.Style.space(24)))
@@ -325,14 +328,14 @@ PanelWindow {
   }
 
   Connections {
-    target: petWindow.controller
+    target: petWindow.notifications
     function onCompletedTurnAnimationTriggered(subjectId) {
       avatarSprite.triggerCompletedTurnAnimation()
     }
   }
 
-  visible: controller ? controller.detached : false
-  screen: controller && controller.petScreen ? controller.petScreen : (Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
+  visible: shell ? shell.detached : false
+  screen: shell && shell.petScreen ? shell.petScreen : (Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
   color: "transparent"
   exclusionMode: ExclusionMode.Ignore
 
@@ -384,13 +387,13 @@ PanelWindow {
       if (petWindow.width > 0 && petWindow.height > 0) {
         petWindow.applyInitialPositionIfReady()
       } else {
-        if (controller && typeof controller.petX === "number" && controller.petX >= 0) {
-          petItem.x = controller.petX
+        if (shell && typeof shell.petX === "number" && shell.petX >= 0) {
+          petItem.x = shell.petX
         } else {
           petItem.x = Math.max(Commons.Style.space(20), Commons.Style.space(800))
         }
-        if (controller && typeof controller.petY === "number" && controller.petY >= 0) {
-          petItem.y = controller.petY
+        if (shell && typeof shell.petY === "number" && shell.petY >= 0) {
+          petItem.y = shell.petY
         } else {
           petItem.y = Math.max(Commons.Style.space(20), Commons.Style.space(500))
         }
@@ -401,11 +404,11 @@ PanelWindow {
     CompanionAvatar {
       id: avatarSprite
       anchors.centerIn: parent
-      manifest: petWindow.controller ? petWindow.controller.activeAvatarManifest : null
+      manifest: petWindow.avatars ? petWindow.avatars.activeAvatarManifest : null
       stateName: petWindow.petPoseOverride !== ""
         ? petWindow.petPoseOverride
         : petWindow.companionState
-      activityHint: petWindow.controller ? petWindow.controller.companionActivityHint : ""
+      activityHint: petWindow.shell ? petWindow.shell.companionActivityHint : ""
       reducedMotion: petWindow.reducedMotion
       targetSize: petWindow.petSize
     }
@@ -416,7 +419,7 @@ PanelWindow {
       anchors.right: parent.right
       anchors.topMargin: -Commons.Style.space(2)
       anchors.rightMargin: -Commons.Style.space(2)
-      count: petWindow.controller ? petWindow.controller.unreadCount : 0
+      count: petWindow.shell ? petWindow.shell.unreadCount : 0
       stateName: petWindow.companionState
       fontFamily: petWindow.uiFont
     }
@@ -514,8 +517,8 @@ PanelWindow {
     clickDebounceTimer.stop()
     petWindow.overlayOpen = false
     petWindow.contextMenuOpen = false
-    if (petWindow.controller && typeof petWindow.controller.dock === "function") {
-      petWindow.controller.dock()
+    if (petWindow.shell && typeof petWindow.shell.dock === "function") {
+      petWindow.shell.dock()
     }
   }
 
@@ -558,21 +561,22 @@ PanelWindow {
         required property var modelData
         width: speechBubbleStack.width
         bubble: modelData
-        controller: petWindow.controller
+        store: petWindow.store
+        notifications: petWindow.notifications
         uiFont: petWindow.uiFont
         onBubbleClicked: function(subjectId, bubbleKey) {
-          if (petWindow.controller && typeof petWindow.controller.openChatFromBubble === "function") {
-            petWindow.controller.openChatFromBubble(subjectId, bubbleKey)
+          if (petWindow.notifications && typeof petWindow.notifications.openChatFromBubble === "function") {
+            petWindow.notifications.openChatFromBubble(subjectId, bubbleKey)
           }
         }
         onDismissRequested: function(bubbleKey) {
-          if (petWindow.controller && typeof petWindow.controller.dismissSpeechBubble === "function") {
-            petWindow.controller.dismissSpeechBubble(bubbleKey)
+          if (petWindow.notifications && typeof petWindow.notifications.dismissSpeechBubble === "function") {
+            petWindow.notifications.dismissSpeechBubble(bubbleKey)
           }
         }
         onFocusReleased: {
-          if (petWindow.controller && typeof petWindow.controller.clearBubbleChoicesFocus === "function") {
-            petWindow.controller.clearBubbleChoicesFocus()
+          if (petWindow.notifications && typeof petWindow.notifications.clearBubbleChoicesFocus === "function") {
+            petWindow.notifications.clearBubbleChoicesFocus()
           }
           petWindow.releaseKeyboardFocus()
         }
@@ -606,8 +610,8 @@ PanelWindow {
         anchors.fill: parent
         cursorShape: Qt.PointingHandCursor
         onClicked: {
-          if (petWindow.controller && typeof petWindow.controller.openChatsMenuFromBubbleOverflow === "function") {
-            petWindow.controller.openChatsMenuFromBubbleOverflow()
+          if (petWindow.shell && typeof petWindow.shell.openChatsMenuFromBubbleOverflow === "function") {
+            petWindow.shell.openChatsMenuFromBubbleOverflow()
           }
         }
       }
@@ -645,7 +649,10 @@ PanelWindow {
       id: trayContent
       anchors.fill: parent
       anchors.margins: Commons.Style.space(12)
-      controller: petWindow.controller
+      shell: petWindow.shell
+      store: petWindow.store
+      notifications: petWindow.notifications
+      avatars: petWindow.avatars
       onCloseRequested: petWindow.overlayOpen = false
     }
   }
@@ -673,7 +680,9 @@ PanelWindow {
       anchors.right: parent.right
       anchors.top: parent.top
       anchors.margins: Commons.Style.space(6)
-      controller: petWindow.controller
+      shell: petWindow.shell
+      store: petWindow.store
+      avatars: petWindow.avatars
       detached: true
       screenCount: petWindow.effectiveScreenCount
       uiFont: petWindow.uiFont
@@ -690,8 +699,8 @@ PanelWindow {
     uiFont: petWindow.uiFont
     maxWidth: Math.min(Commons.Style.space(280), Math.max(Commons.Style.space(180), petWindow.smartViewportRect.right - petWindow.smartViewportRect.left))
     toastData: {
-      if (petWindow.overlayOpen || !petWindow.controller || !petWindow.controller.activeToast) return null
-      var t = petWindow.controller.activeToast
+      if (petWindow.overlayOpen || !petWindow.store || !petWindow.store.activeToast) return null
+      var t = petWindow.store.activeToast
       return t
     }
     x: Math.max(
@@ -713,8 +722,8 @@ PanelWindow {
       )
     }
     onDismissRequested: {
-      if (petWindow.controller && typeof petWindow.controller.dismissToast === "function") {
-        petWindow.controller.dismissToast()
+      if (petWindow.store && typeof petWindow.store.dismissToast === "function") {
+        petWindow.store.dismissToast()
       }
     }
   }
