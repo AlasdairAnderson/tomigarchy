@@ -460,8 +460,10 @@ ShellRoot {
     } else {
       var reloadCount = 0
       var results = []
+      var dispatchedArgs = []
       var realStore = storeComp.createObject(harness, {
         cliJsonOverride: function(tag, args, cb) {
+          dispatchedArgs.push(args)
           var shouldFail = args.indexOf("fail-prompt") >= 0
           if (shouldFail) {
             cb(0, { ok: false, error: "Selected handoff account is disabled." })
@@ -480,6 +482,9 @@ ShellRoot {
       }, function(ok) {
         results.push({ kind: "ok", ok: ok })
       })
+      if (dispatchedArgs.length < 1 || dispatchedArgs[0][0] !== "handoff" || dispatchedArgs[0].indexOf("--thinking=high") === -1) {
+        fail("CompanionClientStore.handoffSubject must pass --thinking=high; got " + JSON.stringify(dispatchedArgs))
+      }
       realStore.setDraft(chatId, "fail-prompt")
       realStore.handoffSubject(chatId, "fail-prompt", {
         instanceId: "claude:personal",
@@ -498,6 +503,18 @@ ShellRoot {
       if (realStore.getDraft(chatId) !== "fail-prompt") {
         fail("CompanionClientStore.handoffSubject must preserve draft on failure")
       }
+      realStore.destroy()
+    }
+
+    var widgetComp = Qt.createComponent("CompanionWidget.qml")
+    if (widgetComp.status !== Component.Ready) {
+      fail("Failed to load CompanionWidget.qml: " + widgetComp.errorString())
+    } else {
+      var realWidget = widgetComp.createObject(harness, { width: 44, height: 32 })
+      if (typeof realWidget.handoffSubject !== "function") {
+        fail("CompanionWidget missing forwarding method: handoffSubject")
+      }
+      realWidget.destroy()
     }
 
     if (harness.passed) {

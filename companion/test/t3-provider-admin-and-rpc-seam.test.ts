@@ -887,4 +887,163 @@ describe("t3ProviderAdmin over in-memory Engine RPC seam", () => {
 
     admin.dispose();
   });
+
+  it("refreshProvider re-reads server config and force-publishes confirmed readiness even when unchanged from pre-connect startup", async () => {
+    const snapshot: ProviderConfigSnapshot = {
+      providers: [
+        {
+          instanceId: "claude-work" as any,
+          driver: "claudeAgent" as any,
+          displayName: "Claude Work",
+          installed: true,
+          enabled: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+        } as any,
+      ],
+      settings: {
+        providerInstances: {
+          "claude-work": { driver: "claudeAgent", displayName: "Claude Work", enabled: true },
+        },
+      } as any,
+    };
+
+    const fake = makeFakeProviderRpc(snapshot);
+    const publishEvents: Array<{
+      providers: ReadonlyArray<CompanionProviderStatus>;
+      source: string | undefined;
+    }> = [];
+
+    const admin = createT3ProviderAdmin({
+      rpc: fake.rpc,
+      getPublishedProviders: () => publishEvents[publishEvents.length - 1]?.providers,
+      publishProviders: (next, meta) => {
+        publishEvents.push({ providers: next, source: meta?.providerStatusSource });
+      },
+      launchBrowser: () => {},
+    });
+
+    // Simulate pre-connect startup: refreshProviderStatus() publishes ready before connected=true
+    await admin.refreshProviderStatus();
+    expect(publishEvents).toHaveLength(1);
+    expect(publishEvents[0]?.source).toBe("confirmed");
+
+    // Simulate post-connect snooze recheck: engine emits no stream delta, status is still ready
+    await admin.refreshProvider("claude-work");
+    expect(fake.calls.some((c) => c.method === "refreshProviders")).toBe(true);
+    expect(publishEvents).toHaveLength(2);
+    expect(publishEvents[1]?.source).toBe("confirmed");
+    expect(publishEvents[1]?.providers[0]).toMatchObject({
+      instanceId: "claude-work",
+      status: "ready",
+    });
+
+    admin.dispose();
+  });
+
+  it("refreshProvider keeps fresh confirmed providers if settingsUpdated arrives mid-flight", async () => {
+    const rateLimitedSnapshot: ProviderConfigSnapshot = {
+      providers: [
+        {
+          instanceId: "claude-work" as any,
+          driver: "claudeAgent" as any,
+          displayName: "Claude Work",
+          installed: true,
+          enabled: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+          rateLimitResetAt: new Date(Date.now() + 60_000).toISOString(),
+        } as any,
+      ],
+      settings: {
+        providerInstances: {
+          "claude-work": { driver: "claudeAgent", displayName: "Claude Work", enabled: true },
+        },
+      } as any,
+    };
+
+    const recoveredSnapshot: ProviderConfigSnapshot = {
+      providers: [
+        {
+          instanceId: "claude-work" as any,
+          driver: "claudeAgent" as any,
+          displayName: "Claude Work",
+          installed: true,
+          enabled: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+        } as any,
+      ],
+      settings: rateLimitedSnapshot.settings,
+    };
+
+    const fake = makeFakeProviderRpc(rateLimitedSnapshot);
+    let releaseGetConfig: (() => void) | undefined;
+    let interceptNextGetConfig = false;
+    const rpc: T3ProviderAdminRpc = {
+      ...fake.rpc,
+      getServerConfig: async () => {
+        if (!interceptNextGetConfig) {
+          return fake.rpc.getServerConfig();
+        }
+        interceptNextGetConfig = false;
+        await new Promise<void>((resolve) => {
+          releaseGetConfig = resolve;
+        });
+        return recoveredSnapshot;
+      },
+    };
+
+    const publishEvents: Array<{
+      providers: ReadonlyArray<CompanionProviderStatus>;
+      source: string | undefined;
+    }> = [];
+    const admin = createT3ProviderAdmin({
+      rpc,
+      getPublishedProviders: () => publishEvents[publishEvents.length - 1]?.providers,
+      publishProviders: (next, meta) => {
+        publishEvents.push({ providers: next, source: meta?.providerStatusSource });
+      },
+      launchBrowser: () => {},
+    });
+
+    await admin.refreshProviderStatus();
+    expect(publishEvents[0]?.providers[0]?.status).toBe("rate_limited");
+
+    interceptNextGetConfig = true;
+    const refreshPromise = admin.refreshProvider("claude-work");
+    while (!releaseGetConfig) {
+      await new Promise((r) => setTimeout(r, 1));
+    }
+
+    // Interleave a settings-only ("clock") event while getServerConfig is in flight
+    admin.applyServerConfigEvent({
+      type: "settingsUpdated",
+      payload: {
+        settings: {
+          providerInstances: {
+            "claude-work": {
+              driver: "claudeAgent",
+              displayName: "Claude Work",
+              accentColor: "#22aa88",
+              enabled: true,
+            },
+          },
+        } as any,
+      },
+    });
+
+    releaseGetConfig();
+    await refreshPromise;
+
+    const latest = publishEvents[publishEvents.length - 1];
+    expect(latest?.source).toBe("confirmed");
+    expect(latest?.providers[0]).toMatchObject({
+      instanceId: "claude-work",
+      enabled: true,
+      status: "ready",
+    });
+
+    admin.dispose();
+  });
 });

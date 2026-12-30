@@ -478,6 +478,7 @@ export function createT3ProviderAdmin(options: {
 
   let providerConfig: ProviderConfigSnapshot | undefined;
   let providerConfigVersion = 0;
+  let confirmedProvidersVersion = 0;
   let quotaResetTimer: ReturnType<typeof setTimeout> | undefined;
   let lastPublishedSource: ProviderStatusSource | undefined;
   let disposed = false;
@@ -500,7 +501,7 @@ export function createT3ProviderAdmin(options: {
     }
   };
 
-  const publishProviderStatus = (source: ProviderStatusSource): void => {
+  const publishProviderStatus = (source: ProviderStatusSource, force = false): void => {
     if (quotaResetTimer) clearTimeout(quotaResetTimer);
     quotaResetTimer = undefined;
     if (disposed || !providerConfig) return;
@@ -518,6 +519,7 @@ export function createT3ProviderAdmin(options: {
           });
     const currentProviders = getPublishedProviders();
     const shouldPublish =
+      force ||
       !currentProviders ||
       JSON.stringify(providers) !== JSON.stringify(currentProviders) ||
       (source === "confirmed" && lastPublishedSource !== "confirmed");
@@ -550,9 +552,13 @@ export function createT3ProviderAdmin(options: {
   const updateProviderConfig = (
     config: ProviderConfigSnapshot,
     source: ProviderStatusSource = "confirmed",
+    force = false,
   ): void => {
     providerConfig = config;
     providerConfigVersion += 1;
+    if (source === "confirmed") {
+      confirmedProvidersVersion += 1;
+    }
     providerIdByInstanceId.clear();
     providerModelsByInstanceId.clear();
     for (const [id, instance] of Object.entries(config.settings.providerInstances)) {
@@ -585,15 +591,28 @@ export function createT3ProviderAdmin(options: {
         }
       }
     }
-    publishProviderStatus(source);
+    publishProviderStatus(source, force);
   };
 
-  const refreshProviderStatus = async (): Promise<void> => {
+  const refreshProviderStatus = async (force = false): Promise<void> => {
     const version = providerConfigVersion;
+    const providersVersion = confirmedProvidersVersion;
     try {
       const config = await rpc.getServerConfig();
       // An in-flight admin refresh must not replace a newer stream update or revive disposal.
-      if (!disposed && version === providerConfigVersion) updateProviderConfig(config);
+      if (disposed) return;
+      if (version === providerConfigVersion) {
+        updateProviderConfig(config, "confirmed", force);
+      } else if (providersVersion === confirmedProvidersVersion) {
+        // Only a settings-only ("clock") update intervened; keep newer settings with fresh confirmed providers.
+        updateProviderConfig(
+          providerConfig ? { ...config, settings: providerConfig.settings } : config,
+          "confirmed",
+          force,
+        );
+      } else if (force) {
+        publishProviderStatus("confirmed", true);
+      }
     } catch {
       // Keep the last observed providers; the engine streams own connection state.
     }
@@ -1123,6 +1142,7 @@ export function createT3ProviderAdmin(options: {
         instanceId: ProviderInstanceId.make(trimmed),
         fresh: true,
       });
+      await refreshProviderStatus(true);
     },
     resolveValidatedProviderTarget,
     async resolveLaunchModel(providerId, instanceId, selection) {
