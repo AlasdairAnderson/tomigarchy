@@ -2,7 +2,7 @@ import Quickshell
 import QtQuick
 import qs.Commons as Commons
 import qs.Ui
-import "AvatarLoader.js" as Helpers
+import "SessionState.js" as SessionState
 import "ChatListHelpers.js" as ChatHelpers
 import "WorkspaceLauncher.js" as Launcher
 
@@ -258,7 +258,7 @@ ShellRoot {
     // 2. Seed 4 sessions (>3): urgency ordering holds
     widget.snapshot = makeSnapshot(true);
 
-    var activeOrdered = Helpers.getActiveChats(widget.snapshot);
+    var activeOrdered = SessionState.getActiveChats(widget.snapshot);
     if (activeOrdered.length !== 4 ||
         activeOrdered[0].id !== "env:agent-thread:claudeAgent:claude:personal:attn-1" ||
         activeOrdered[1].id !== "env:agent-thread:codex:main:fail-1" ||
@@ -572,10 +572,10 @@ ShellRoot {
       };
     }
 
-    if (!Helpers.isActiveChat(soleUnreadSubject) || Helpers.isHistoricSession(soleUnreadSubject)) {
+    if (!SessionState.isActiveChat(soleUnreadSubject) || SessionState.isHistoricSession(soleUnreadSubject)) {
       fail("Managed unread thread must be active and not historical");
     }
-    if (Helpers.isActiveChat(histSubject) || !Helpers.isHistoricSession(histSubject)) {
+    if (SessionState.isActiveChat(histSubject) || !SessionState.isHistoricSession(histSubject)) {
       fail("Historical thread must be historical and not active");
     }
     widget.snapshot = makeSoleSnapshot(20, true);
@@ -631,11 +631,11 @@ ShellRoot {
 
     // Going back to the list after daemon settles unread: false keeps the chat accessible
     widget.goBackToMenu();
-    if (!Helpers.isActiveChat(soleAckedSubject)) {
+    if (!SessionState.isActiveChat(soleAckedSubject)) {
       fail("Acknowledged managed thread must remain active in isActiveChat()");
     }
     widget.snapshot = makeSoleSnapshot(21, false);
-    var afterAckList = Helpers.getActiveChats(widget.snapshot);
+    var afterAckList = SessionState.getActiveChats(widget.snapshot);
     if (afterAckList.length !== 1 || afterAckList[0].id !== ackSubjectId) {
       fail("After acknowledge, getActiveChats must still include the acknowledged chat and exclude historical ones");
     }

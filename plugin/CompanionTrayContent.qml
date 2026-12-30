@@ -1,7 +1,8 @@
 import QtQuick
 import QtQuick.Controls
 import qs.Commons as Commons
-import "AvatarLoader.js" as Helpers
+import "AvatarLoader.js" as AvatarLoader
+import "SessionState.js" as SessionState
 import "ProviderHelpers.js" as ProviderHelpers
 
 FocusScope {
@@ -17,7 +18,7 @@ FocusScope {
     id: defaultStore
     snapshot: root.snapshot
     detached: root.detached
-    activeChats: Helpers.getActiveChats(root.snapshot)
+    activeChats: SessionState.getActiveChats(root.snapshot)
   }
 
   readonly property var effectiveController: root.controller || defaultStore
@@ -36,7 +37,7 @@ FocusScope {
   readonly property string requestedTab: effectiveController && typeof effectiveController.activeTab === "string"
     ? effectiveController.activeTab
     : "chats"
-  readonly property string effectiveTab: Helpers.resolveEffectiveTab(root.detached, root.requestedTab)
+  readonly property string effectiveTab: SessionState.resolveEffectiveTab(root.detached, root.requestedTab)
   readonly property string selectedSubjectId: effectiveController && typeof effectiveController.selectedSubjectId === "string"
     ? effectiveController.selectedSubjectId
     : ""
@@ -110,7 +111,7 @@ FocusScope {
   Component.onCompleted: root.schedulePendingFocus()
 
   function selectTab(tabName) {
-    var nextTab = Helpers.resolveEffectiveTab(root.detached, tabName)
+    var nextTab = SessionState.resolveEffectiveTab(root.detached, tabName)
     if (effectiveController && typeof effectiveController.selectTab === "function") {
       effectiveController.selectTab(nextTab)
     }
@@ -197,7 +198,7 @@ FocusScope {
               anchors.right: heroSurfaceToggle.left
               anchors.rightMargin: Commons.Style.space(8)
               anchors.verticalCenter: parent.verticalCenter
-              text: root.activeAvatarManifest ? root.activeAvatarManifest.name : Helpers.DEFAULT_FALLBACK_AVATAR_NAME
+              text: root.activeAvatarManifest ? root.activeAvatarManifest.name : AvatarLoader.DEFAULT_FALLBACK_AVATAR_NAME
               color: Commons.Color.foreground
               font.family: root.uiFont
               font.pixelSize: Commons.Style.font.heading

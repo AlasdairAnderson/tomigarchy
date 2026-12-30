@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import qs.Commons as Commons
-import "AvatarLoader.js" as Helpers
+import "SessionState.js" as SessionState
 
 Column {
   id: root
@@ -11,7 +11,7 @@ Column {
   property var attentionList: []
   property string uiFont: Commons.Style.font.family
 
-  readonly property var liveAttentionList: Helpers.filterLiveAttention(root.attentionList)
+  readonly property var liveAttentionList: SessionState.filterLiveAttention(root.attentionList)
 
   visible: root.liveAttentionList.length > 0
   spacing: Commons.Style.space(6)
@@ -25,11 +25,11 @@ Column {
 
       readonly property string reqId: attnCard.modelData && attnCard.modelData.requestId ? String(attnCard.modelData.requestId) : ""
       readonly property var pendingMap: root.controller && root.controller.pendingActions ? root.controller.pendingActions : ({})
-      readonly property var pendingEntry: Helpers.findPendingAttentionAction(attnCard.pendingMap, root.subjectId, attnCard.reqId)
+      readonly property var pendingEntry: SessionState.findPendingAttentionAction(attnCard.pendingMap, root.subjectId, attnCard.reqId)
       readonly property bool isBusy: attnCard.pendingEntry !== null
       readonly property string busyLabel: attnCard.pendingEntry && attnCard.pendingEntry.label ? String(attnCard.pendingEntry.label) : ""
       readonly property var inlineErrorsMap: root.controller && root.controller.inlineErrors ? root.controller.inlineErrors : ({})
-      readonly property string inlineErrorText: Helpers.findInlineError(attnCard.inlineErrorsMap, root.subjectId, attnCard.reqId ? ("attention:" + attnCard.reqId) : "")
+      readonly property string inlineErrorText: SessionState.findInlineError(attnCard.inlineErrorsMap, root.subjectId, attnCard.reqId ? ("attention:" + attnCard.reqId) : "")
 
       function submitAnswer(value, onResult) {
         if (attnCard.isBusy) return
@@ -64,7 +64,7 @@ Column {
           spacing: Commons.Style.space(6)
 
           Text {
-            text: Helpers.attentionKindMeta(attnCard.modelData.kind).liveTitle
+            text: SessionState.attentionKindMeta(attnCard.modelData.kind).liveTitle
             color: Commons.Color.urgent
             font.family: root.uiFont
             font.pixelSize: Commons.Style.font.caption
@@ -117,11 +117,11 @@ Column {
               horizontalPadding: Commons.Style.space(16)
               uiFont: root.uiFont
               disabled: attnCard.isBusy
-              busy: attnCard.isBusy && Helpers.isChoicePending(attnCard.pendingEntry, choiceBtn.modelData ? choiceBtn.modelData.id : "")
+              busy: attnCard.isBusy && SessionState.isChoicePending(attnCard.pendingEntry, choiceBtn.modelData ? choiceBtn.modelData.id : "")
               busyText: attnCard.busyLabel
               onClicked: {
                 if (attnCard.isBusy) return
-                Helpers.dispatchAttentionChoice(
+                SessionState.dispatchAttentionChoice(
                   root.controller,
                   root.subjectId,
                   attnCard.modelData,

@@ -1,6 +1,6 @@
 import QtQuick
 import qs.Commons as Commons
-import "AvatarLoader.js" as Helpers
+import "SessionState.js" as SessionState
 import "ProviderHelpers.js" as ProviderHelpers
 
 Flow {
@@ -11,7 +11,7 @@ Flow {
   property bool showCoverageBadge: true
   property string uiFont: Commons.Style.font.family
 
-  readonly property var liveAttn: Helpers.filterLiveAttention(root.subject ? root.subject.attention : null)
+  readonly property var liveAttn: SessionState.filterLiveAttention(root.subject ? root.subject.attention : null)
 
   spacing: Commons.Style.space(4)
 

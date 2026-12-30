@@ -1,6 +1,6 @@
 // Pure JS helpers for active chat card density, filtering/grouping, and per-chat action menu projection.
 .pragma library
-.import "AvatarLoader.js" as Helpers
+.import "SessionState.js" as SessionState
 .import "ProviderHelpers.js" as ProviderHelpers
 .import "SessionPresentation.js" as SessionPresentation
 
@@ -92,8 +92,8 @@ function emptyFilterMessage(searchQuery, statusFilter) {
 }
 
 function isChatCardExpanded(subject) {
-  if (Helpers.isHistoricSession(subject)) return false;
-  var tier = Helpers.chatUrgencyTier(subject);
+  if (SessionState.isHistoricSession(subject)) return false;
+  var tier = SessionState.chatUrgencyTier(subject);
   return tier === "attention" || tier === "failed" || tier === "unread_outcome";
 }
 
@@ -112,10 +112,10 @@ function matchesStatusFilter(subject, status, providers) {
 
 function filterSessions(sessions, options) {
   var opts = options && typeof options === "object" ? options : {};
-  var list = Helpers.toList(sessions);
+  var list = SessionState.toList(sessions);
   var q = typeof opts.query === "string" ? opts.query.trim().toLowerCase() : "";
   var status = normalizeStatusFilter(opts.statusFilter);
-  var providerList = Helpers.toList(opts.providers);
+  var providerList = SessionState.toList(opts.providers);
   var workspaceContext = opts.workspaceContext;
   if (q === "" && status === "any") return list.slice();
   var out = [];
@@ -153,7 +153,7 @@ function filterSessions(sessions, options) {
 
 function activityTimestamp(subject) {
   if (!subject || typeof subject !== "object") return 0;
-  var raw = Helpers.isHistoricSession(subject)
+  var raw = SessionState.isHistoricSession(subject)
     ? (subject.settledAt || subject.observedAt || subject.updatedAt || "")
     : (subject.observedAt || subject.updatedAt || subject.settledAt || "");
   if (!raw) return 0;
@@ -218,7 +218,7 @@ var SORT_COMPARATORS = {
 };
 
 function sortSessionsByMode(sessions, sortMode) {
-  var list = Helpers.toList(sessions);
+  var list = SessionState.toList(sessions);
   var mode = normalizeSortMode(sortMode);
   var tagged = [];
   for (var i = 0; i < list.length; i++) {
@@ -226,7 +226,7 @@ function sortSessionsByMode(sessions, sortMode) {
     tagged.push({
       item: item,
       ts: activityTimestamp(item),
-      rank: Helpers.chatPriorityRank(item),
+      rank: SessionState.chatPriorityRank(item),
       index: i
     });
   }
@@ -240,13 +240,13 @@ function sortSessionsByMode(sessions, sortMode) {
 
 function groupSessions(sessions, options) {
   var opts = options && typeof options === "object" ? options : {};
-  var providerList = Helpers.toList(opts.providers);
+  var providerList = SessionState.toList(opts.providers);
   var workspaceContext = opts.workspaceContext;
   var modeGroup = normalizeGroupMode(opts.groupMode);
   var modeSort = normalizeSortMode(opts.sortMode);
 
   // Mute card warnings for disabled accounts before pinning/sorting. Detail view keeps original thread.
-  var cards = Helpers.toList(sessions).map(function(subject) {
+  var cards = SessionState.toList(sessions).map(function(subject) {
     if (!ProviderHelpers.isSubjectProviderDisabled(providerList, subject)) return subject;
     return Object.assign({}, subject, { attention: [], unreadOutcome: null });
   });
@@ -306,7 +306,7 @@ function groupSessions(sessions, options) {
     var rawLabel = String(wsInfo.detailName || "").trim();
     var label = rawLabel !== "" ? rawLabel : "Other";
     var key = label.toLowerCase();
-    var rank = Helpers.chatPriorityRank(subj);
+    var rank = SessionState.chatPriorityRank(subj);
     var ts = activityTimestamp(subj);
     if (!byKey[key]) {
       byKey[key] = {
@@ -345,8 +345,8 @@ function groupSessions(sessions, options) {
 
 function buildChatMenuActions(subject, options) {
   var opts = options && typeof options === "object" ? options : {};
-  var caps = subject ? Helpers.toList(subject.capabilities) : [];
-  var reported = Helpers.toList(opts.providers);
+  var caps = subject ? SessionState.toList(subject.capabilities) : [];
+  var reported = SessionState.toList(opts.providers);
   var providers = reported.filter(ProviderHelpers.isEnabled);
   var canFork = Boolean(
     (reported.length === 0 || providers.length > 0) &&
@@ -357,7 +357,7 @@ function buildChatMenuActions(subject, options) {
   );
   var canStop = Boolean(subject && caps.indexOf("stop") !== -1);
   var canSettle = Boolean(subject && caps.indexOf("settle") !== -1);
-  var restoreAction = Helpers.restoreActionForSubject(subject);
+  var restoreAction = SessionState.restoreActionForSubject(subject);
   var isScratch = SessionPresentation.isScratchSession(subject, opts.scratchWorkspaceDir);
   var canPromote = Boolean(
     isScratch &&

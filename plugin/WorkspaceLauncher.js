@@ -1,6 +1,6 @@
 // Pure JS helpers for plugin-local workspace developer shortcut command generation.
 .pragma library
-.import "AvatarLoader.js" as Helpers
+.import "SessionState.js" as SessionState
 
 var DIR_GUARD = '[[ -n "$DIR" && -d "$DIR" ]] || exit 1; ';
 
@@ -86,7 +86,7 @@ var SHORTCUT_BUILDERS = {
   open_diff: function(ctx) {
     var raw = ctx.rawOverride;
     if (raw && typeof raw === "object" && (Array.isArray(raw) || typeof raw.length === "number")) {
-      var parts = Helpers.toList(raw);
+      var parts = SessionState.toList(raw);
       var cleanParts = [];
       for (var p = 0; p < parts.length; p++) {
         if (typeof parts[p] === "string" && parts[p].trim() !== "") {

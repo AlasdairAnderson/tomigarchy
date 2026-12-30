@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Quickshell
 import qs.Commons as Commons
-import "AvatarLoader.js" as Helpers
+import "SessionState.js" as SessionState
 import "ChatListHelpers.js" as ChatHelpers
 import "ProviderHelpers.js" as ProviderHelpers
 import "SessionPresentation.js" as SessionPresentation
@@ -59,7 +59,7 @@ Item {
     scratchDir: root.scratchWorkspaceDir
   })
 
-  readonly property var subjectsList: Helpers.getSessionsByFilter(root.snapshot, root.sessionFilter)
+  readonly property var subjectsList: SessionState.getSessionsByFilter(root.snapshot, root.sessionFilter)
   readonly property var filteredSubjects: ChatHelpers.filterSessions(root.subjectsList, {
     query: root.searchQuery,
     statusFilter: root.statusFilter,
@@ -78,8 +78,8 @@ Item {
     || root.sortMode !== "recent"
   readonly property bool hasDiffCommand: root.controller ? Boolean(root.controller.hasDiffCommand) : false
 
-  readonly property var selectedSubject: Helpers.findSubjectById(root.subjectsList, root.selectedSubjectId)
-    || Helpers.findSubjectById(root.snapshot && Array.isArray(root.snapshot.subjects) ? root.snapshot.subjects : [], root.selectedSubjectId)
+  readonly property var selectedSubject: SessionState.findSubjectById(root.subjectsList, root.selectedSubjectId)
+    || SessionState.findSubjectById(root.snapshot && Array.isArray(root.snapshot.subjects) ? root.snapshot.subjects : [], root.selectedSubjectId)
   readonly property bool inConversationView: root.selectedSubjectId !== ""
   readonly property bool inDetailOrDraftView: root.inConversationView || root.inNewSessionView
   readonly property var providersList: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers
@@ -614,10 +614,10 @@ Item {
             id: subjectCard
             required property var modelData
             property bool forceHovered: false
-            readonly property bool isHistoric: Helpers.isHistoricSession(subjectCard.modelData)
-            readonly property bool canRestore: Helpers.canRestoreSubject(subjectCard.modelData)
+            readonly property bool isHistoric: SessionState.isHistoricSession(subjectCard.modelData)
+            readonly property bool canRestore: SessionState.canRestoreSubject(subjectCard.modelData)
             readonly property bool expanded: ChatHelpers.isChatCardExpanded(subjectCard.modelData)
-            readonly property string urgencyTier: Helpers.chatUrgencyTier(subjectCard.modelData)
+            readonly property string urgencyTier: SessionState.chatUrgencyTier(subjectCard.modelData)
             readonly property var statusInfo: SessionPresentation.resolveSessionStatus(subjectCard.modelData, root.providersList)
             readonly property string statusKind: subjectCard.statusInfo.kind
             readonly property string statusLabel: subjectCard.statusInfo.label
@@ -631,7 +631,7 @@ Item {
               subjectCard.workspaceInfo,
               { detail: false }
             )
-            readonly property bool hasResumeCap: Helpers.hasCapability(subjectCard.modelData, "resume")
+            readonly property bool hasResumeCap: SessionState.hasCapability(subjectCard.modelData, "resume")
             readonly property bool menuOpenForCard: Boolean(
               chatActionMenu.open && chatActionMenu.subject && subjectCard.modelData &&
               chatActionMenu.subject.id === subjectCard.modelData.id

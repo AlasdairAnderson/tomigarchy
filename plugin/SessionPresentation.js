@@ -1,6 +1,6 @@
 // Pure JS helpers for session workspace identity, subtitle formatting, and status presentation.
 .pragma library
-.import "AvatarLoader.js" as Helpers
+.import "SessionState.js" as SessionState
 .import "ProviderHelpers.js" as ProviderHelpers
 
 var SCRATCH_ICON = "\udb83\uddc9"; // nf-md-file_document_edit_outline (scratch / doodle page)
@@ -52,7 +52,7 @@ function isScratchSession(subject, scratchWorkspaceDir) {
 function findWorkspaceEntry(workspaceEntries, workspaceDir) {
   var target = normalizePath(workspaceDir);
   if (!target) return null;
-  var entries = Helpers.toList(workspaceEntries);
+  var entries = SessionState.toList(workspaceEntries);
   for (var i = 0; i < entries.length; i++) {
     var entry = entries[i];
     if (!entry || typeof entry !== "object") continue;
@@ -116,15 +116,15 @@ function formatSessionSubtitle(subject, workspaceInfo, options) {
 }
 
 function isProviderDisabled(subject, providers) {
-  var providerList = Helpers.toList(providers);
+  var providerList = SessionState.toList(providers);
   return providerList.length > 0 && ProviderHelpers.isSubjectProviderDisabled(providerList, subject);
 }
 
 function liveSessionAttention(subject, providers) {
   if (!subject || typeof subject !== "object") return [];
-  if (Helpers.isHistoricSession(subject)) return [];
+  if (SessionState.isHistoricSession(subject)) return [];
   if (isProviderDisabled(subject, providers)) return [];
-  return Helpers.filterLiveAttention(subject.attention);
+  return SessionState.filterLiveAttention(subject.attention);
 }
 
 function hasLiveAttentionKind(subject, providers, kind) {
@@ -140,9 +140,9 @@ function hasLiveAttentionKind(subject, providers, kind) {
 }
 
 function resolveSessionStatus(subject, providers) {
-  if (Helpers.isHistoricSession(subject)) return STATUS_META.historic;
+  if (SessionState.isHistoricSession(subject)) return STATUS_META.historic;
   if (!isProviderDisabled(subject, providers)) {
-    var liveAttn = Helpers.filterLiveAttention(subject && subject.attention);
+    var liveAttn = SessionState.filterLiveAttention(subject && subject.attention);
     if (liveAttn.length > 0) {
       var kind = String((liveAttn[0] && liveAttn[0].kind) || "").toLowerCase();
       if (kind === "answer") return STATUS_META.question;

@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import qs.Commons as Commons
-import "AvatarLoader.js" as Helpers
+import "SessionState.js" as SessionState
 import "NotificationRouter.js" as Router
 
 FocusScope {
@@ -20,10 +20,10 @@ FocusScope {
   readonly property string subjectId: bubble && bubble.subjectId ? String(bubble.subjectId) : ""
   readonly property string requestId: bubble && bubble.requestId ? String(bubble.requestId) : ""
   readonly property var pendingMap: root.controller && root.controller.pendingActions ? root.controller.pendingActions : ({})
-  readonly property var pendingEntry: Helpers.findPendingAttentionAction(root.pendingMap, root.subjectId, root.requestId)
+  readonly property var pendingEntry: SessionState.findPendingAttentionAction(root.pendingMap, root.subjectId, root.requestId)
   readonly property bool isBusy: root.pendingEntry !== null
   readonly property string busyLabel: root.pendingEntry && root.pendingEntry.label ? String(root.pendingEntry.label) : ""
-  readonly property var choicesList: Helpers.toList(bubble && bubble.choices)
+  readonly property var choicesList: SessionState.toList(bubble && bubble.choices)
   readonly property bool hasDiscreteChoices: Router.hasDiscreteBubbleChoices(root.bubble)
   readonly property bool isUrgentTier: root.tier === "attention" || root.tier === "failed"
   readonly property color accentTone: root.isUrgentTier ? Commons.Color.urgent : Commons.Color.accent
@@ -147,7 +147,7 @@ FocusScope {
         )
       }
     } else if (choice.action === "fork" || choice.action === "wait") {
-      Helpers.dispatchRemediationChoice(
+      SessionState.dispatchRemediationChoice(
         root.controller,
         root.subjectId,
         root.bubble.requestId || "",
@@ -307,7 +307,7 @@ FocusScope {
             required property var modelData
             required property int index
             readonly property bool isFocusedChoice: root.isChoicesFocused && root.focusedChoiceIndex === index
-            readonly property bool isTriggeredChoice: root.isBusy && Helpers.isChoicePending(root.pendingEntry, choiceBtn.modelData ? choiceBtn.modelData.id : "")
+            readonly property bool isTriggeredChoice: root.isBusy && SessionState.isChoicePending(root.pendingEntry, choiceBtn.modelData ? choiceBtn.modelData.id : "")
             objectName: "speechBubbleChoice_" + root.bubbleKey + "_" + modelData.id
             mouseAreaObjectName: "speechBubbleChoiceMouse_" + root.bubbleKey + "_" + choiceBtn.modelData.id
             choiceData: choiceBtn.modelData

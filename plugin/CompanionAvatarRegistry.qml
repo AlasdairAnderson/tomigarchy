@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell.Io
 import "AvatarLoader.js" as Helpers
+import "SessionState.js" as SessionState
 
 QtObject {
   id: registry
@@ -134,7 +135,7 @@ QtObject {
       return null
     }
     var base = String(dirPath || "").replace(/\/$/, "")
-    var out = Helpers.cloneObj(raw)
+    var out = SessionState.cloneObj(raw)
     if (base !== "" && String(out.spriteSheet).indexOf("/") !== 0 && String(out.spriteSheet).indexOf("file://") !== 0) {
       out.spriteSheet = base + "/" + out.spriteSheet
     }
@@ -154,7 +155,7 @@ QtObject {
   function hydrateCliPack(entry) {
     if (!entry || !entry.manifest || !entry.manifest.id) return null
     var m = entry.manifest
-    var hydrated = Helpers.cloneObj(m)
+    var hydrated = SessionState.cloneObj(m)
     if (typeof entry.absoluteSpriteSheetPath === "string" && entry.absoluteSpriteSheetPath !== "") {
       hydrated.spriteSheet = entry.absoluteSpriteSheetPath
     }
@@ -180,7 +181,7 @@ QtObject {
       var rawText = (code === 0 && collector.text) ? String(collector.text) : ""
       proc.destroy()
       if (!rawText) return
-      var hydrated = registry.hydrateStarterFallback(Helpers.safeJsonParse(rawText, null), starterDir)
+      var hydrated = registry.hydrateStarterFallback(SessionState.safeJsonParse(rawText, null), starterDir)
       if (hydrated) {
         registry._bundledStarterPack = { manifest: hydrated, isBundled: true }
         registry.addPack(hydrated, true)

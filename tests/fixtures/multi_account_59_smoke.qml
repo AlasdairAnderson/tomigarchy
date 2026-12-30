@@ -3,6 +3,7 @@ import QtQuick
 import qs.Commons as Commons
 import qs.Ui
 import "AvatarLoader.js" as Helpers
+import "SessionState.js" as SessionState
 import "ProviderHelpers.js" as ProviderHelpers
 
 ShellRoot {
@@ -307,8 +308,8 @@ ShellRoot {
     };
 
     widget.snapshot = multiAccountSnapshot;
-    widget.companionState = Helpers.resolveCompanionState(multiAccountSnapshot);
-    widget.companionSummary = Helpers.statusSummary(multiAccountSnapshot);
+    widget.companionState = SessionState.resolveCompanionState(multiAccountSnapshot);
+    widget.companionSummary = SessionState.statusSummary(multiAccountSnapshot);
 
     var tray = trayComp.createObject(scene, { controller: widget, width: 440, height: 600 });
     if (!tray) {

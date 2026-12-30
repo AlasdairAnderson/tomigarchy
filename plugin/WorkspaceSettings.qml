@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Dialogs
 import Quickshell
 import qs.Commons as Commons
-import "AvatarLoader.js" as Helpers
 import "ProviderHelpers.js" as ProviderHelpers
 
 Column {
@@ -92,7 +91,7 @@ Column {
   }
 
   function toggleDraftFavourite(instanceId, modelSlug) {
-    root.draftFavourites = Helpers.withToggledFavouriteModel(root.draftFavourites, instanceId, modelSlug)
+    root.draftFavourites = ProviderHelpers.withToggledFavouriteModel(root.draftFavourites, instanceId, modelSlug)
   }
 
   function toggleMenu(name) {
@@ -107,7 +106,7 @@ Column {
     iconIndex = entry.icon ? icons.indexOf(entry.icon) : 0;
     colourIndex = colours.indexOf(entry.colour);
     overrideFavourites = ProviderHelpers.hasWorkspaceFavouriteOverride(entry)
-    draftFavourites = overrideFavourites ? Helpers.normalizeFavouriteModels(entry.favouriteModelsOverride) : []
+    draftFavourites = overrideFavourites ? ProviderHelpers.normalizeFavouriteModels(entry.favouriteModelsOverride) : []
     draftThinkingOverride = ProviderHelpers.workspaceThinkingOverride(entry)
     openMenu = ""
     removing = false;

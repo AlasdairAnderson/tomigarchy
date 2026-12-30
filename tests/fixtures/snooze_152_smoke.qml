@@ -2,7 +2,7 @@ import Quickshell
 import QtQuick
 import QtQuick.Window
 import qs.Commons as Commons
-import "AvatarLoader.js" as Helpers
+import "SessionState.js" as SessionState
 
 ShellRoot {
   id: harness
@@ -446,8 +446,8 @@ ShellRoot {
       }
       realStore.snoozeSubject(snapQueued.subjects[0].id, "auto_send", "Draft")
       realStore.cancelSnooze(snapQueued.subjects[0].id)
-      var snoozeErr = Helpers.findInlineError(realStore.inlineErrors, snapQueued.subjects[0].id, "snooze")
-      var cancelErr = Helpers.findInlineError(realStore.inlineErrors, snapQueued.subjects[0].id, "cancel-snooze")
+      var snoozeErr = SessionState.findInlineError(realStore.inlineErrors, snapQueued.subjects[0].id, "snooze")
+      var cancelErr = SessionState.findInlineError(realStore.inlineErrors, snapQueued.subjects[0].id, "cancel-snooze")
       if (snoozeErr !== "snooze failed on daemon") {
         harness.fail("Real CompanionClientStore.snoozeSubject must populate inline error under 'snooze'; got: " + snoozeErr)
       }

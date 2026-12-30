@@ -1,6 +1,6 @@
 import QtQuick
 import qs.Commons as Commons
-import "AvatarLoader.js" as Helpers
+import "SessionState.js" as SessionState
 
 Column {
   id: root
@@ -12,8 +12,8 @@ Column {
   readonly property string subjectId: root.subject && root.subject.id ? String(root.subject.id) : ""
   readonly property var pendingMap: root.controller && root.controller.pendingActions ? root.controller.pendingActions : ({})
   readonly property var inlineErrorsMap: root.controller && root.controller.inlineErrors ? root.controller.inlineErrors : ({})
-  readonly property var resumePending: Helpers.findPendingAction(root.pendingMap, root.subjectId, "resume")
-  readonly property string resumeErrorText: Helpers.findInlineError(root.inlineErrorsMap, root.subjectId, "resume")
+  readonly property var resumePending: SessionState.findPendingAction(root.pendingMap, root.subjectId, "resume")
+  readonly property string resumeErrorText: SessionState.findInlineError(root.inlineErrorsMap, root.subjectId, "resume")
 
   spacing: Commons.Style.space(4)
 
