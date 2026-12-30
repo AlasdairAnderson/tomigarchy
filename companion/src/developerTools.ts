@@ -177,18 +177,30 @@ function friendlyLabelForCommand(
   if (!cleaned) return "";
   const lower = cleaned.toLowerCase();
   const base = extractCommandBinaryBase(cleaned).toLowerCase();
+  const isDesktopId = lower.endsWith(".desktop");
+  const desktopTokens = isDesktopId
+    ? lower
+        .slice(0, -".desktop".length)
+        .split(/[._-]+/u)
+        .filter((token) => token.length > 0)
+    : [];
 
   for (const entry of DEVELOPER_TOOL_CATALOG[category]) {
+    const entryIdLower = entry.id.toLowerCase();
     if (
-      entry.id.toLowerCase() === lower ||
+      entryIdLower === lower ||
       entry.binaries.some((bin) => bin.toLowerCase() === base) ||
-      lower.includes(entry.id.toLowerCase())
+      (isDesktopId &&
+        desktopTokens.some(
+          (token) =>
+            token === entryIdLower || entry.binaries.some((bin) => bin.toLowerCase() === token),
+        ))
     ) {
       return entry.label;
     }
   }
 
-  if (lower.endsWith(".desktop")) {
+  if (isDesktopId) {
     const stem = cleaned.slice(0, -".desktop".length);
     const parts = stem.split(".");
     const tail = parts[parts.length - 1] ?? stem;
