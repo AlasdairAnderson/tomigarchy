@@ -4,7 +4,6 @@ import Quickshell
 import qs.Commons as Commons
 import "SessionState.js" as SessionState
 import "ChatListHelpers.js" as ChatHelpers
-import "ProviderHelpers.js" as ProviderHelpers
 import "SessionPresentation.js" as SessionPresentation
 
 Item {

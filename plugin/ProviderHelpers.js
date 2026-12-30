@@ -67,7 +67,7 @@ function savedDefaultThinking(defaultThinkingByModel, instanceId, modelSlug) {
 }
 
 function normalizeFavouriteModels(raw) {
-  if (!Array.isArray(raw)) return [];
+  if (!isList(raw)) return [];
   var seen = {};
   var out = [];
   for (var i = 0; i < raw.length; i++) {
