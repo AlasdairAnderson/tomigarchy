@@ -1226,7 +1226,9 @@ export function parseAuthCliArgs(
     };
   }
 
-  const socketCommand = AUTH_SOCKET_COMMANDS[subcommand];
+  const socketCommand = Object.hasOwn(AUTH_SOCKET_COMMANDS, subcommand)
+    ? AUTH_SOCKET_COMMANDS[subcommand]
+    : undefined;
   if (socketCommand) {
     return {
       ok: true,

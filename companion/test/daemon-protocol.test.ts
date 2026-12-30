@@ -187,5 +187,10 @@ describe("daemonProtocol handleDaemonRequest in-process seam", () => {
       ok: false,
       usage: 'Invalid subject ID format: "bad-id".\nUsage: tomigarchy [companion] stop <subjectId>',
     });
+    expect(parseCliSocketCommand("auth", ["toString"])).toEqual({
+      ok: false,
+      usage:
+        "Usage: tomigarchy [companion] auth <status|setup|login|cancel|logout> [--provider=ID] [--instance=ID]",
+    });
   });
 });
