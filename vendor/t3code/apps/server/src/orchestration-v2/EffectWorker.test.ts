@@ -377,10 +377,7 @@ it.effect("a steer never reads every run of the thread", () =>
   }),
 );
 
-it.effect.each([
-  ["locked", new SqlError.LockTimeoutError({ cause: null })],
-  ["full", SqlError.classifySqliteError({ errcode: 13, errno: 13 })],
-] as const)("keeps requeueing a failed claim while the database is %s", ([state, reason]) =>
+it.effect("keeps requeueing a failed claim while the database is locked", () =>
   Effect.gen(function* () {
     const outbox = yield* EffectOutbox.EffectOutboxV2;
     const effectId = "effect:worker-requeue-lock-timeout";
@@ -408,7 +405,9 @@ it.effect.each([
               return yield* new EffectOutbox.EffectOutboxError({
                 operation: "retry",
                 effectId,
-                cause: new SqlError.SqlError({ reason }),
+                cause: new SqlError.SqlError({
+                  reason: new SqlError.LockTimeoutError({ cause: null }),
+                }),
               });
             }
             const result = yield* outbox.retry(input);
@@ -425,7 +424,7 @@ it.effect.each([
             new EffectWorker.OrchestrationEffectExecutionError({
               effectId,
               effectType: "provider-runtime.continue",
-              cause: `simulated database is ${state}`,
+              cause: "simulated database is locked",
             }),
           ),
       }),

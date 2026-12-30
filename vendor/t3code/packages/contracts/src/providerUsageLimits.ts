@@ -59,10 +59,8 @@ export const ServerProviderUsageLimits = Schema.Struct({
       url: TrimmedNonEmptyString,
     }),
   ),
-  /** Limits need T3 to read the provider's sign-in, and the user has not allowed usage access. */
+  /** Limits need T3 to read the provider's sign-in, and the user has not allowed usage access yet. */
   needsUsageAccess: Schema.optional(Schema.Literal(true)),
-  /** Set with `needsUsageAccess` when the user turned usage access off instead of not answering. */
-  usageAccessDenied: Schema.optional(Schema.Literal(true)),
   unavailable: Schema.optional(
     Schema.Struct({
       reason: Schema.Literals(["unsupported", "probeFailed"]),

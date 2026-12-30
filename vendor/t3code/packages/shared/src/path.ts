@@ -2,11 +2,6 @@ export function isWindowsDrivePath(value: string): boolean {
   return /^[a-zA-Z]:([/\\]|$)/.test(value);
 }
 
-/** Git Bash, which runs Claude Code's Bash tool on Windows, writes `C:\x` as `/c/x`. */
-export function gitBashPathToWindows(path: string): string {
-  return path.replace(/^\/([a-zA-Z])(?:\/|$)/, (_, drive: string) => `${drive.toUpperCase()}:/`);
-}
-
 export function isUncPath(value: string): boolean {
   return value.startsWith("\\\\");
 }
@@ -139,20 +134,14 @@ export function foldLatinLowercase(text: string): string {
     .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter));
 }
 
-/**
- * `foldLatinLowercase` for matching: a query ending in Σ lowercases to final ς, names keep σ, and
- * smart punctuation types a curly apostrophe where a name has a straight one.
- */
+/** `foldLatinLowercase` for matching: a query ending in Σ lowercases to final ς, names keep σ. */
 export function foldSearchText(text: string): string {
-  return foldLatinLowercase(text)
-    .replace(/ς/g, "σ")
-    .replace(/[\u2018\u2019]/g, "'");
+  return foldLatinLowercase(text).replace(/ς/g, "σ");
 }
 
 export function newProjectFolderName(name: string): string {
   const slug = foldLatinDiacritics(name)
     .toLowerCase()
-    .replace(/['‘’]/g, "")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+/, "")
     .slice(0, 64)

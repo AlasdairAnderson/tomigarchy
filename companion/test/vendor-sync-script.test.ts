@@ -51,7 +51,11 @@ function writeFile(root: string, relPath: string, content: string): void {
  * - every file targeted by TEXT_OVERLAY_RULES with exact upstream anchors
  * - excluded non-headless apps (desktop, web, mobile, mobile-nitro, marketing, docs, evals, infra)
  */
-function createUpstreamFixtureRepo(): { repoDir: string; mainHeadSha: string } {
+function createUpstreamFixtureRepo(): {
+  repoDir: string;
+  stableTag: string;
+  stableSha: string;
+} {
   const repoDir = makeTempDir("tomigarchy-upstream-fixture-");
   git(repoDir, ["init", "-b", "main"]);
 
@@ -127,18 +131,31 @@ catalog:
   }
 
   git(repoDir, ["add", "."]);
-  git(repoDir, ["commit", "-m", "initial upstream main"]);
-  const mainHeadSha = git(repoDir, ["rev-parse", "HEAD"]);
+  git(repoDir, ["commit", "-m", "initial stable release"]);
+  git(repoDir, ["tag", "v0.1.9"]);
 
-  // Add an older tag and a side branch to verify sync resolves strictly from main HEAD
-  git(repoDir, ["tag", "v0.1.0"]);
+  writeFile(repoDir, "apps/server/src/stable-marker.ts", "export const stable = true;\n");
+  git(repoDir, ["add", "."]);
+  git(repoDir, ["commit", "-m", "latest stable release"]);
+  const stableTag = "v0.1.18";
+  git(repoDir, ["tag", stableTag]);
+  const stableSha = git(repoDir, ["rev-parse", "HEAD"]);
+
+  // Add newer untagged/prerelease commits on main to verify sync ignores them
+  writeFile(repoDir, "apps/server/src/nightly-only.ts", "export const nightly = true;\n");
+  git(repoDir, ["add", "."]);
+  git(repoDir, ["commit", "-m", "nightly commit ahead of stable"]);
+  git(repoDir, ["tag", "v0.1.19-nightly.20261230"]);
+  git(repoDir, ["tag", "v0.1.19-preview.1"]);
+
+  // Add a side branch commit as well
   git(repoDir, ["checkout", "-b", "other-branch"]);
   writeFile(repoDir, "apps/server/src/other-branch-only.ts", "export const x = 1;\n");
   git(repoDir, ["add", "."]);
   git(repoDir, ["commit", "-m", "side branch commit"]);
   git(repoDir, ["checkout", "main"]);
 
-  return { repoDir, mainHeadSha };
+  return { repoDir, stableTag, stableSha };
 }
 
 afterEach(() => {
@@ -149,11 +166,11 @@ afterEach(() => {
 });
 
 describe("Vendor sync script (scripts/sync-vendor-t3code.mjs)", () => {
-  it("resolves main HEAD, copies headless scope excluding non-headless apps, applies Tier 1 + Tier 2 overlay, updates UPSTREAM.json, and fails loudly on conflict", () => {
-    const { repoDir, mainHeadSha } = createUpstreamFixtureRepo();
+  it("resolves latest stable v*.*.* tag, copies headless scope excluding non-headless apps, applies Tier 1 + Tier 2 overlay, updates UPSTREAM.json, and fails loudly on conflict", () => {
+    const { repoDir, stableTag, stableSha } = createUpstreamFixtureRepo();
     const targetDir = makeTempDir("tomigarchy-vendor-target-");
 
-    // 1. Clean sync from local fixture repo's main HEAD
+    // 1. Clean sync from local fixture repo's latest stable tag (ignoring nightly/preview/main)
     const runResult = NodeChildProcess.spawnSync(
       process.execPath,
       [SYNC_SCRIPT, "--repo", `file://${repoDir}`, "--target", targetDir, "--skip-install"],
@@ -161,7 +178,13 @@ describe("Vendor sync script (scripts/sync-vendor-t3code.mjs)", () => {
     );
     expect(runResult.status, runResult.stderr).toBe(0);
 
-    // (a) Resolved strictly from main HEAD (not side branch)
+    // (a) Resolved strictly from latest stable tag (not nightly, preview, untagged main, or side branch)
+    expect(NodeFS.existsSync(NodePath.join(targetDir, "apps/server/src/stable-marker.ts"))).toBe(
+      true,
+    );
+    expect(NodeFS.existsSync(NodePath.join(targetDir, "apps/server/src/nightly-only.ts"))).toBe(
+      false,
+    );
     expect(NodeFS.existsSync(NodePath.join(targetDir, "apps/server/src/other-branch-only.ts"))).toBe(
       false,
     );
@@ -222,16 +245,17 @@ describe("Vendor sync script (scripts/sync-vendor-t3code.mjs)", () => {
     );
     expect(antigravityProvider).toContain('"Antigravity is disabled in Tomigarchy settings."');
 
-    // (d) UPSTREAM.json updated with exact main HEAD SHA and without stale Codex-only policy note
+    // (d) UPSTREAM.json updated with exact stable release tag + commit SHA
     const upstreamManifest = JSON.parse(
       NodeFS.readFileSync(NodePath.join(targetDir, "UPSTREAM.json"), "utf8"),
     );
-    expect(upstreamManifest.commit).toBe(mainHeadSha);
+    expect(upstreamManifest.release).toBe(stableTag);
+    expect(upstreamManifest.commit).toBe(stableSha);
     expect(upstreamManifest.excluded).toEqual(EXCLUDED_PATHS);
     expect(JSON.stringify(upstreamManifest.tomigarchyChanges)).not.toContain("Codex-only");
 
-    // (e) Conflict detection: break an upstream overlay anchor and verify loud non-zero failure
-    //     while leaving the previously synced targetDir intact.
+    // (e) Conflict detection: break an upstream overlay anchor on a newer stable tag and verify
+    //     loud non-zero failure while leaving the previously synced targetDir intact.
     writeFile(
       repoDir,
       "apps/server/src/provider/CodexChatGptAuth.ts",
@@ -239,6 +263,7 @@ describe("Vendor sync script (scripts/sync-vendor-t3code.mjs)", () => {
     );
     git(repoDir, ["add", "apps/server/src/provider/CodexChatGptAuth.ts"]);
     git(repoDir, ["commit", "-m", "break overlay anchor"]);
+    git(repoDir, ["tag", "v0.1.19"]);
 
     const conflictResult = NodeChildProcess.spawnSync(
       process.execPath,
@@ -253,6 +278,7 @@ describe("Vendor sync script (scripts/sync-vendor-t3code.mjs)", () => {
     const preservedManifest = JSON.parse(
       NodeFS.readFileSync(NodePath.join(targetDir, "UPSTREAM.json"), "utf8"),
     );
-    expect(preservedManifest.commit).toBe(mainHeadSha);
+    expect(preservedManifest.release).toBe(stableTag);
+    expect(preservedManifest.commit).toBe(stableSha);
   });
 });

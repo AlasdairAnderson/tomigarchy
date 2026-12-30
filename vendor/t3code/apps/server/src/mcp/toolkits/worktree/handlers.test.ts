@@ -405,6 +405,7 @@ it.live(
         Effect.gen(function* () {
           const result = yield* handoff;
 
+          assert.isString(result.worktreePath, result.message);
           const taskFolder = yield* (yield* TaskFolders.TaskFolders).find(result.worktreePath);
           assert.lengthOf(taskFolder?.repositories ?? [], 9);
         }),

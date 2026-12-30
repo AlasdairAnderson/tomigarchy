@@ -2,16 +2,13 @@
   let keying = false;
   // One entry per copy or cut key, oldest first, so a later key cannot overwrite an unread copy.
   const copies = [];
-  // Match the copy and cut keys tracked by ServerBrowser, including native Shift+Delete.
+  // The same Ctrl or Cmd + C or X that editingCommand sends as copy or cut.
   addEventListener(
     "keydown",
     (event) => {
-      if (!event.isTrusted || event.altKey) return;
+      if (!event.isTrusted || event.altKey || event.ctrlKey === event.metaKey) return;
       const key = event.key.toLowerCase();
-      const shortcut = event.ctrlKey !== event.metaKey && (key === "c" || key === "x");
-      const shiftDelete =
-        event.key === "Delete" && event.shiftKey && !event.ctrlKey && !event.metaKey;
-      if (!shortcut && !shiftDelete) return;
+      if (key !== "c" && key !== "x") return;
       keying = true;
       copies.push({ at: Date.now(), text: "" });
       setTimeout(() => {

@@ -6,7 +6,6 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import {
   homebrewOwnershipFromCommandPath,
   isNixStoreCommandPath,
-  lookUpLatestVersion,
   makeManualOnlyProviderMaintenanceCapabilities,
   makeProviderMaintenanceCapabilities,
   resolveHomebrewProviderMaintenance,
@@ -26,7 +25,8 @@ export const fetchLatestFxVersion = Effect.fn("fetchLatestFxVersion")(function* 
       response.status >= 200 && response.status < 300 ? response.text : Effect.succeed(""),
     ),
     Effect.map((body) => body.trim().match(/^v?(\d+\.\d+\.\d+)$/)?.[1] ?? null),
-    lookUpLatestVersion,
+    Effect.timeout(4_000),
+    Effect.orElseSucceed(() => null),
   );
 });
 

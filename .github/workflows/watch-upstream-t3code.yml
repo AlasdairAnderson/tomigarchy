@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   check-upstream:
-    name: Check upstream pingdotgg/t3code main HEAD
+    name: Check upstream pingdotgg/t3code latest stable release
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -27,7 +27,7 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Check upstream t3code HEAD and sync issue
+      - name: Check upstream t3code latest stable release and sync issue
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}

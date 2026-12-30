@@ -150,7 +150,7 @@ const Pull = Schema.Struct({
   title: TrimmedNonEmptyString,
   state: Schema.Literals(["open", "closed", "merged"]),
   draft: Schema.Boolean,
-  sourceBranch: GitRefName,
+  sourceBranch: TrimmedNonEmptyString,
   targetBranch: GitRefName,
   headOid: Schema.optional(Schema.NullOr(Schema.String)),
   updatedAt: Schema.OptionFromNullOr(Schema.DateTimeUtcFromString),

@@ -55,7 +55,7 @@ export class ConnectionResolver extends Context.Service<
   {
     readonly prepare: (
       entry: ConnectionCatalogEntry,
-    ) => Effect.Effect<PreparedSocket, ConnectionAttemptError>;
+    ) => Effect.Effect<PreparedConnection, ConnectionAttemptError>;
     /**
      * Authorizes a socket without the orchestration protocol gate, for hosts
      * too old to connect normally. Only update RPCs may run over it.
@@ -69,13 +69,6 @@ export class ConnectionResolver extends Context.Service<
     >;
   }
 >()("@t3tools/client-runtime/connection/resolver/ConnectionResolver") {}
-
-type HeadersOrTicketOr<A> = A | RemoteEnvironmentAuthorization.HeadersOrTicket<A>;
-export type PreparedSocket = HeadersOrTicketOr<PreparedConnection>;
-
-/** Prepares a socket the host is known to accept: its ticket request asks about the credential. */
-export const withTicket = (socket: PreparedSocket) =>
-  "withTicket" in socket ? socket.withTicket : Effect.succeed(socket);
 
 const isBearerProfile = Schema.is(BearerConnectionProfile);
 const isSshProfile = Schema.is(SshConnectionProfile);
@@ -147,7 +140,7 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
         expectedEnvironmentId: target.environmentId,
         directEndpoint: { httpBaseUrl: profile.httpBaseUrl, wsBaseUrl: profile.wsBaseUrl },
       });
-      return authorized;
+      return { ...authorized, target } satisfies PreparedConnection;
     }
     const credential = yield* credentials.get(credentialConnectionId(target.connectionId)).pipe(
       Effect.flatMap(
@@ -157,20 +150,25 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
         }),
       ),
     );
-    return credential._tag === "DpopConnectionCredential"
-      ? yield* remote.authorizeDirectDpop({
-          expectedEnvironmentId: target.environmentId,
-          connectionId: credentialConnectionId(target.connectionId),
-          httpBaseUrl: profile.httpBaseUrl,
-          wsBaseUrl: profile.wsBaseUrl,
-        })
-      : yield* remote.authorizeBearer({
-          expectedEnvironmentId: target.environmentId,
-          httpBaseUrl: profile.httpBaseUrl,
-          wsBaseUrl: profile.wsBaseUrl,
-          bearerToken: credential.token,
-          connectionMethod: "direct",
-        });
+    const authorized =
+      credential._tag === "DpopConnectionCredential"
+        ? yield* remote.authorizeDirectDpop({
+            expectedEnvironmentId: target.environmentId,
+            connectionId: credentialConnectionId(target.connectionId),
+            httpBaseUrl: profile.httpBaseUrl,
+            wsBaseUrl: profile.wsBaseUrl,
+          })
+        : yield* remote.authorizeBearer({
+            expectedEnvironmentId: target.environmentId,
+            httpBaseUrl: profile.httpBaseUrl,
+            wsBaseUrl: profile.wsBaseUrl,
+            bearerToken: credential.token,
+            connectionMethod: "direct",
+          });
+    return {
+      ...authorized,
+      target,
+    } satisfies PreparedConnection;
   });
 });
 
@@ -179,7 +177,13 @@ const makeRelayBroker = Effect.fn("clientRuntime.connection.broker.makeRelay")(f
 
   return Effect.fnUntraced(
     function* (target: RelayConnectionTarget) {
-      return yield* remote.authorizeDpop({ expectedEnvironmentId: target.environmentId });
+      const authorized = yield* remote.authorizeDpop({
+        expectedEnvironmentId: target.environmentId,
+      });
+      return {
+        ...authorized,
+        target,
+      } satisfies PreparedConnection;
     },
     Effect.withSpan("clientRuntime.connection.broker.relay"),
     withRelayClientTracing,
@@ -266,16 +270,15 @@ export const make = Effect.gen(function* () {
 
   const authorize = Effect.fn("clientRuntime.connection.broker.authorize")(function* (
     entry: ConnectionCatalogEntry,
-  ): Effect.fn.Return<
-    HeadersOrTicketOr<Omit<PreparedConnection, "target">>,
-    ConnectionAttemptError
-  > {
+  ) {
     const target: ConnectionTarget = entry.target;
     yield* Effect.annotateCurrentSpan({
       "connection.environment.id": target.environmentId,
       "connection.target.kind": target._tag,
     });
-    return yield* (() => {
+    const authorized: PreparedConnection & {
+      readonly descriptor?: ExecutionEnvironmentDescriptor;
+    } = yield* (() => {
       switch (target._tag) {
         case "PrimaryConnectionTarget":
           return primary(target);
@@ -287,12 +290,6 @@ export const make = Effect.gen(function* () {
           return ssh({ ...entry, target });
       }
     })();
-  });
-
-  const complete = Effect.fnUntraced(function* (
-    target: ConnectionTarget,
-    authorized: Omit<PreparedConnection, "target">,
-  ) {
     const { descriptor: authorizedDescriptor, ...prepared } = authorized;
     const descriptor =
       authorizedDescriptor ??
@@ -310,14 +307,13 @@ export const make = Effect.gen(function* () {
     }
     // The descriptor fetch takes time, and the user can turn telemetry off during it.
     const socketUrl = yield* currentClientAnalyticsParams(prepared.socketUrl);
-    return { prepared: { ...prepared, target, socketUrl }, descriptor };
+    return { prepared: { ...prepared, socketUrl }, descriptor };
   });
 
-  const completeForOrchestration = Effect.fnUntraced(function* (
-    target: ConnectionTarget,
-    authorized: Omit<PreparedConnection, "target">,
+  const prepare = Effect.fn("clientRuntime.connection.broker.prepare")(function* (
+    entry: ConnectionCatalogEntry,
   ) {
-    const { prepared, descriptor } = yield* complete(target, authorized);
+    const { prepared, descriptor } = yield* authorize(entry);
     const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
     if (compatibilityError !== null) {
       return yield* compatibilityError;
@@ -329,31 +325,7 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const prepare = Effect.fn("clientRuntime.connection.broker.prepare")(function* (
-    entry: ConnectionCatalogEntry,
-  ) {
-    const authorized = yield* authorize(entry);
-    const finish = (socket: Omit<PreparedConnection, "target">) =>
-      completeForOrchestration(entry.target, socket);
-    return "withTicket" in authorized
-      ? {
-          withHeaders: Effect.flatMap(authorized.withHeaders, finish),
-          withTicket: Effect.flatMap(authorized.withTicket, finish),
-        }
-      : yield* finish(authorized);
-  });
-
-  return ConnectionResolver.of({
-    prepare,
-    // The updater opens one socket and has no second attempt for a refused upgrade.
-    prepareForUpdate: Effect.fnUntraced(function* (entry) {
-      const authorized = yield* authorize(entry);
-      return yield* complete(
-        entry.target,
-        "withTicket" in authorized ? yield* authorized.withTicket : authorized,
-      );
-    }),
-  });
+  return ConnectionResolver.of({ prepare, prepareForUpdate: authorize });
 });
 
 export const layer = Layer.effect(ConnectionResolver, make);

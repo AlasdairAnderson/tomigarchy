@@ -64,15 +64,12 @@ describe("togglePendingUserInputOptionSelection", () => {
       result: [" first\t", "second"],
     });
 
-    const limited = { ...question, maxSelections: 1 };
-    expect(buildPendingUserInputAnswers([limited], { result: bothSelected })).toBeNull();
-
     const secondSelected = togglePendingUserInputOptionSelection(
       question,
       bothSelected,
       " first\t",
     );
-    expect(buildPendingUserInputAnswers([limited], { result: secondSelected })).toEqual({
+    expect(buildPendingUserInputAnswers([question], { result: secondSelected })).toEqual({
       result: ["second"],
     });
   });

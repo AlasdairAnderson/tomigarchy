@@ -1,6 +1,5 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { latestResultCompletedAt } from "@t3tools/contracts/orchestrationV2";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -40,7 +39,6 @@ interface VisitedShell {
   readonly lastVisitedAt?: string | null | undefined;
   readonly opens?: { readonly openedAt: number } | null | undefined;
   readonly latestRun: { readonly completedAt: string | null } | null;
-  readonly source?: Parameters<typeof latestResultCompletedAt>[0] | undefined;
   /**
    * When a wake the user is looking at took effect. Any wake newer than
    * `lastVisitedAt` bypasses the streaming throttle (and advances the watermark
@@ -135,14 +133,14 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
   };
 
   // A lost-ack open followed by a mark-unread looks like another device's open of an
-  // older shell; only the server's rewind to 1ms before the latest result tells them apart.
+  // older shell; only the server's rewind to 1ms before the latest completion tells them apart.
   const markedUnread = (currentShell: VisitedShell | null) => {
-    const resultAt = currentShell?.source ? latestResultCompletedAt(currentShell.source) : null;
+    const completedAt = currentShell?.latestRun?.completedAt;
     const lastVisitedAt = currentShell?.lastVisitedAt;
     return (
-      resultAt !== null &&
+      completedAt != null &&
       lastVisitedAt != null &&
-      Date.parse(lastVisitedAt) === resultAt.epochMilliseconds - 1
+      Date.parse(lastVisitedAt) === Date.parse(completedAt) - 1
     );
   };
 

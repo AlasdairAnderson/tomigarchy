@@ -20,7 +20,6 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
 } from "./runtime.ts";
-import { createEnvironmentQueriesAtom } from "./environmentQueries.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
 
@@ -47,7 +46,6 @@ export function createIssueTrackerEnvironmentAtoms<R, E>(
   };
   return {
     connections,
-    connectionLists: createEnvironmentQueriesAtom(connections),
     /** Saves a credential the tracker accepted, or removes the stored one with a null token. */
     connect: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issue-trackers:connect",

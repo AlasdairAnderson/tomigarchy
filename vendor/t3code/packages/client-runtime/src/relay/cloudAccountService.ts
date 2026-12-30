@@ -8,13 +8,7 @@ import { reportAtomCommandResult, settlePromise } from "../state/runtime.ts";
 export interface CloudAccountSource {
   readonly addListener: (
     listener: (resources: {
-      readonly client?:
-        | {
-            readonly id?: string | null | undefined;
-            readonly signedInSessions?: ReadonlyArray<unknown> | undefined;
-          }
-        | null
-        | undefined;
+      readonly client?: { readonly id?: string | null | undefined } | null | undefined;
       readonly user?: { readonly id: string } | null | undefined;
     }) => void,
   ) => () => void;
@@ -27,7 +21,7 @@ export interface CloudAccountSource {
  * "client_DUMMY_ID" placeholder. Only a real /v1/client response has an id.
  */
 const PLACEHOLDER_CLIENT_IDS = new Set(["client_init", "client_DUMMY_ID"]);
-export const isClientFromClerkApi = (
+const isClientFromClerkApi = (
   client: { readonly id?: string | null | undefined } | null | undefined,
 ) => Boolean(client?.id) && !PLACEHOLDER_CLIENT_IDS.has(client?.id ?? "");
 
@@ -224,11 +218,10 @@ export function createCloudAccountService<S extends CloudAccountSource>(
           const next = resources.user?.id ?? null;
           // An unreachable Clerk API at launch looks signed out; stay unobserved
           // until Clerk confirms it, so saved environments survive offline starts.
-          // A client that loads later emits before one of its sessions is selected.
           if (
             next === null &&
             state._tag === "Unobserved" &&
-            (!isClientFromClerkApi(resources.client) || resources.client?.signedInSessions?.length)
+            !isClientFromClerkApi(resources.client)
           ) {
             return;
           }

@@ -27,16 +27,10 @@ describe("adf", () => {
     const document = markdownToAdf(MARKDOWN);
     expect(adfToMarkdown(document)).toBe(MARKDOWN);
     // https://github.com/pingdotgg/t3code/pull/38003#issuecomment-7101618257
-    const checklist = document.content?.find((node) => node.type === "taskList");
-    expect(checklist?.content).toMatchObject([
+    expect(document.content?.find((node) => node.type === "taskList")?.content).toMatchObject([
       { type: "taskItem", attrs: { state: "DONE" }, content: [{ text: "shipped" }] },
       { type: "taskItem", attrs: { state: "TODO" }, content: [{ text: "review" }] },
     ]);
-    const taskIds = [
-      checklist?.attrs?.["localId"],
-      ...(checklist?.content ?? []).map((item) => item.attrs?.["localId"]),
-    ];
-    expect(new Set(taskIds).size).toBe(taskIds.length);
   });
 
   it("reads what markdown cannot say as text and reports it as unwritable", () => {

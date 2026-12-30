@@ -1,4 +1,3 @@
-import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
@@ -147,13 +146,12 @@ export function parsePullRequestReference(
   | { readonly kind: "number"; readonly number: number }
   | { readonly kind: "url"; readonly locator: GitHubRepositoryLocator; readonly number: number }
   | { readonly kind: "branch"; readonly headSelector: string } {
-  const headSelector = trimAsciiWhitespace(reference);
-  const numbered = /^#?([1-9]\d*)$/.exec(headSelector);
+  const trimmed = reference.trim();
+  const numbered = /^#?([1-9]\d*)$/.exec(trimmed);
   if (numbered) return { kind: "number", number: Number(numbered[1]) };
-  const urlText = reference.trim();
-  if (/^https?:\/\//i.test(urlText)) {
+  if (/^https?:\/\//i.test(trimmed)) {
     try {
-      const url = new URL(urlText);
+      const url = new URL(trimmed);
       const match = /^\/([^/]+)\/([^/]+)\/pull\/([1-9]\d*)(?:\/.*)?$/.exec(url.pathname);
       if (match) {
         return {
@@ -164,7 +162,7 @@ export function parsePullRequestReference(
       }
     } catch {}
   }
-  return { kind: "branch", headSelector };
+  return { kind: "branch", headSelector: trimmed };
 }
 
 // An additional dot is a real DNS host, never a github.com SSH alias.

@@ -102,14 +102,6 @@ export function resolveProjectPathForDispatch(
   cwd: string | null | undefined,
   platform: string,
 ): string {
-  return normalizeProjectPathForDispatch(resolveProjectPath(value, cwd, platform));
-}
-
-function resolveProjectPath(
-  value: string,
-  cwd: string | null | undefined,
-  platform: string,
-): string {
   const trimmedValue = collapsePosixRoot(value.trim(), platform);
   const relativeTo = isExplicitRelativePath(trimmedValue) ? cwd : null;
   // The destination server expands `~/`, so it is a root of its own, and `..` cannot leave it here.
@@ -122,13 +114,13 @@ function resolveProjectPath(
         }
       : splitAbsolutePath(normalizeProjectPathForDispatch(relativeTo || trimmedValue));
   if (!base) {
-    return trimmedValue;
+    return normalizeProjectPathForDispatch(trimmedValue);
   }
   const segments = relativeTo
     ? [...base.segments, ...splitPathSegments(trimmedValue, base.separator)]
     : base.segments;
   if (!relativeTo && !segments.some((segment) => segment === "." || segment === "..")) {
-    return trimmedValue;
+    return normalizeProjectPathForDispatch(trimmedValue);
   }
 
   const nextSegments: string[] = [];
@@ -144,27 +136,19 @@ function resolveProjectPath(
     nextSegments.push(segment);
   }
 
-  return `${base.root}${nextSegments.join(base.separator)}`;
+  return normalizeProjectPathForDispatch(`${base.root}${nextSegments.join(base.separator)}`);
 }
 
 /**
- * Project roots are stored trimmed. Trimming a POSIX path can name its sibling.
- * Windows file names cannot end in whitespace. Trim typed text first: a space after the
- * whole path is a typing slip, while in a picked path it belongs to the folder's name.
+ * A folder picked in a native dialog is a physical path, so trimming it can name its sibling.
+ * Project roots are stored trimmed, so POSIX paths ending in whitespace cannot be added as picked.
+ * Windows file names cannot end in whitespace, so a picked Windows path keeps its usual handling.
  */
-export function hasUnrepresentableProjectPathWhitespace(
-  value: string,
-  platform: string,
-  cwd?: string | null,
-): boolean {
+export function isUnrepresentablePickedProjectPath(value: string, platform: string): boolean {
   if (isWindowsPlatform(platform)) return false;
-  // A separator or a dot segment can follow the whitespace in the final folder name.
-  const endsInWhitespace = (path: string) => /\s\/*$/.test(path);
-  // The server resolves `demo` like `./demo`; without a cwd any base shows the last name.
-  const resolved = /^~?\//.test(value)
-    ? resolveProjectPath(value, null, platform)
-    : resolveProjectPath(`./${value}`, cwd || "/", platform);
-  return endsInWhitespace(value) || endsInWhitespace(resolved);
+  // Some pickers append a separator: `/srv/demo /` still ends at a folder named `demo `.
+  const path = value.replace(/\/+$/, "");
+  return path !== path.trim();
 }
 
 export function findProjectByPath<T extends { workspaceRoot?: string; cwd?: string }>(

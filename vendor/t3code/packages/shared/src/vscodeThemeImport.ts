@@ -1,9 +1,8 @@
 import { graphemeBounds } from "./graphemes.ts";
-import * as Exit from "effect/Exit";
+import { parse, type ParseError } from "jsonc-parser";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { decodeLenientUnknown } from "./schemaJson.ts";
 import {
   createVividThemeColors,
   getStandardThemeColors,
@@ -146,7 +145,7 @@ function hexToRgb(value: string): VsCodeRgb {
 // An unmatched subtype such as `keyword.import` inherits its parent's style.
 const SYNTAX_SCOPES: ReadonlyArray<readonly [string, ...string[]]> = [
   ["comment", "comment"],
-  ["string", "string.quoted"],
+  ["string", "string"],
   ["string.escape", "constant.character.escape"],
   ["string.regex", "string.regexp"],
   ["number", "constant.numeric"],
@@ -162,9 +161,6 @@ const SYNTAX_SCOPES: ReadonlyArray<readonly [string, ...string[]]> = [
   ["variable.parameter", "variable.parameter"],
   ["variable.special", "variable.language"],
   ["property", "variable.other.property", "support.type.property-name"],
-  ["selector.class", "entity.other.attribute-name.class.css"],
-  ["selector.id", "entity.other.attribute-name.id.css"],
-  ["selector.pseudo", "entity.other.attribute-name.pseudo-class.css"],
   ["punctuation", "punctuation"],
   ["tag", "entity.name.tag"],
   ["attribute", "entity.other.attribute-name"],
@@ -240,11 +236,11 @@ export function isVsCodeThemeFile(value: unknown): boolean {
 }
 
 export function parseThemeImport(source: string, resolve: M = mSource): ThemeDefinition {
-  const decoded = decodeLenientUnknown(source);
-  if (Exit.isFailure(decoded))
-    throw localizedError(resolve, msg("That theme file is not valid JSON."));
-  return isVsCodeThemeFile(decoded.value)
-    ? parseVsCodeThemeFile(decoded.value, resolve)
+  const errors: ParseError[] = [];
+  const value: unknown = parse(source, errors, { allowTrailingComma: true });
+  if (errors.length > 0) throw localizedError(resolve, msg("That theme file is not valid JSON."));
+  return isVsCodeThemeFile(value)
+    ? parseVsCodeThemeFile(value, resolve)
     : parseThemeFile(JSON.parse(source), resolve);
 }
 

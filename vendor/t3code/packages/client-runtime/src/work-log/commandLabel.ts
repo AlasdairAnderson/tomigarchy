@@ -505,8 +505,7 @@ function tokenizeShellCommand(command: string, syntax?: ShellSyntax): string[] |
             WINDOWS_SHELL_PROGRAMS.has(tokens[0]?.split(/[\\/]/u).at(-1)?.toLowerCase() ?? "")));
       if (
         (quote === '"' || isWindowsPath) &&
-        // On Windows, the last `\` of `dir src\` is part of the path, not an unfinished escape.
-        (nextCharacter !== undefined || payloadShell === "windows") &&
+        nextCharacter !== undefined &&
         nextCharacter !== '"' &&
         nextCharacter !== "\\" &&
         nextCharacter !== "$" &&

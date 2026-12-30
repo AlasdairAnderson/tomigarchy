@@ -1,6 +1,7 @@
 {
   "repository": "https://github.com/pingdotgg/t3code",
-  "commit": "91d2928b01cb76108ff86a165b2785b6e7ad55fc",
+  "release": "v0.1.18",
+  "commit": "54edf6af83e72fefa86c2977afdd762b9075101c",
   "license": "MIT",
   "licenseFile": "LICENSE",
   "scope": [

@@ -236,7 +236,7 @@ it("filters out subagents, remote delegates, side chats, workflow steps, archive
     parentThreadId: null,
     relationshipToParent: null,
   } as const;
-  const rows = [
+  const threads = [
     { id: "ok", archivedAt: null, lineage: listedLineage },
     { id: "archived", archivedAt: "2026-10-01T00:00:00.000Z", lineage: listedLineage },
     {
@@ -273,13 +273,6 @@ it("filters out subagents, remote delegates, side chats, workflow steps, archive
         title: "Parent",
       },
     },
-    { id: "stale-copy", archivedAt: null, lineage: listedLineage },
-    {
-      id: "moved-here",
-      archivedAt: null,
-      lineage: listedLineage,
-      movedFrom: { environmentId: envA, threadId: ThreadId.make("stale-copy") },
-    },
     {
       id: "departed",
       archivedAt: null,
@@ -293,12 +286,7 @@ it("filters out subagents, remote delegates, side chats, workflow steps, archive
       },
     },
   ];
-  const threads = rows.map((row) => ({
-    ...row,
-    id: ThreadId.make(row.id),
-    environmentId: row.id === "moved-here" ? envB : envA,
-  }));
-  expect(filterSearchableThreads(threads).map((thread) => thread.id)).toEqual(["ok", "moved-here"]);
+  expect(filterSearchableThreads(threads).map((thread) => thread.id)).toEqual(["ok"]);
 });
 
 it("skips environments outside projectIdsByEnvironment", () => {

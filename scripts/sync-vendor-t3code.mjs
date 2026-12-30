@@ -2,7 +2,8 @@
 /**
  * Dev-only repository sync script for vendor/t3code (ADR-0009).
  *
- * Fetches strictly from upstream pingdotgg/t3code `main` HEAD, copies the
+ * Fetches strictly from the latest stable release tag (`v*.*.*`, excluding
+ * `-nightly.*` / `-preview.*` prereleases) of upstream pingdotgg/t3code, copies the
  * headless engine scope (excluding desktop/web/mobile/docs/marketing/evals/infra),
  * applies the tracked Tier 1 + Tier 2 Vendor Overlay (failing loudly on any
  * conflict), updates vendor/t3code/UPSTREAM.json, and installs workspace
@@ -28,10 +29,47 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
 
+const STABLE_RELEASE_TAG_RE = /^v(\d+)\.(\d+)\.(\d+)$/;
+
+function parseStableTag(tag) {
+  const match = STABLE_RELEASE_TAG_RE.exec(String(tag ?? "").trim());
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function compareSemverDesc(a, b) {
+  for (let i = 0; i < 3; i += 1) {
+    if (a.parts[i] !== b.parts[i]) return b.parts[i] - a.parts[i];
+  }
+  return 0;
+}
+
+function resolveLatestStableTag(repo) {
+  const raw = execCommand("git", ["ls-remote", "--tags", "--refs", repo], { capture: true });
+  const candidates = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const [, ref] = trimmed.split(/\s+/);
+    if (!ref || !ref.startsWith("refs/tags/")) continue;
+    const tag = ref.slice("refs/tags/".length);
+    const parts = parseStableTag(tag);
+    if (parts) {
+      candidates.push({ tag, parts });
+    }
+  }
+  if (candidates.length === 0) {
+    throw new Error(`No stable v*.*.* release tags found in ${repo}`);
+  }
+  candidates.sort(compareSemverDesc);
+  return candidates[0].tag;
+}
+
 function parseArgs(argv) {
   const args = {
     repo: `${UPSTREAM_REPO_URL}.git`,
     target: path.join(REPO_ROOT, "vendor", "t3code"),
+    tag: null,
     skipInstall: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -40,6 +78,8 @@ function parseArgs(argv) {
       args.repo = argv[++i];
     } else if (flag === "--target" && argv[i + 1]) {
       args.target = path.resolve(argv[++i]);
+    } else if (flag === "--tag" && argv[i + 1]) {
+      args.tag = argv[++i].trim();
     } else if (flag === "--skip-install") {
       args.skipInstall = true;
     } else if (flag === "--help" || flag === "-h") {
@@ -48,6 +88,7 @@ function parseArgs(argv) {
 Options:
   --repo <url-or-path>   Upstream git repository (default: ${UPSTREAM_REPO_URL}.git)
   --target <dir>         Target vendor directory (default: vendor/t3code)
+  --tag <vX.Y.Z>         Explicit stable release tag to sync (default: latest v*.*.* tag)
   --skip-install         Skip pnpm install inside the vendor workspace
   -h, --help             Show this help message
 `);
@@ -55,6 +96,9 @@ Options:
     } else {
       throw new Error(`Unknown argument: ${flag}`);
     }
+  }
+  if (args.tag !== null && !parseStableTag(args.tag)) {
+    throw new Error(`Invalid stable release tag "${args.tag}": expected v<major>.<minor>.<patch>`);
   }
   return args;
 }
@@ -124,9 +168,10 @@ function syncHeadlessScope(upstreamDir, targetDir) {
   }
 }
 
-function writeUpstreamManifest(targetDir, commitSha) {
+function writeUpstreamManifest(targetDir, releaseTag, commitSha) {
   const manifest = {
     repository: UPSTREAM_REPO_URL,
+    release: releaseTag,
     commit: commitSha,
     license: "MIT",
     licenseFile: "LICENSE",
@@ -147,19 +192,20 @@ function main() {
   const cloneDir = path.join(tempRoot, "t3code");
 
   try {
-    console.log(`[sync-vendor] Cloning upstream main HEAD from ${args.repo}...`);
+    const releaseTag = args.tag ?? resolveLatestStableTag(args.repo);
+    console.log(`[sync-vendor] Cloning upstream stable release ${releaseTag} from ${args.repo}...`);
     execCommand("git", [
       "clone",
       "--depth",
       "1",
       "--branch",
-      "main",
+      releaseTag,
       "--single-branch",
       args.repo,
       cloneDir,
     ]);
     const commitSha = execCommand("git", ["-C", cloneDir, "rev-parse", "HEAD"], { capture: true });
-    console.log(`[sync-vendor] Resolved upstream main HEAD: ${commitSha}`);
+    console.log(`[sync-vendor] Resolved upstream stable release ${releaseTag}: ${commitSha}`);
 
     // Stage into a temp directory first so a conflict never leaves targetDir half-mutated
     const stageDir = path.join(tempRoot, "stage");
@@ -170,7 +216,7 @@ function main() {
     const { appliedCount } = applyVendorOverlay(stageDir);
     console.log(`[sync-vendor] Applied ${appliedCount} Vendor Overlay rules cleanly.`);
 
-    writeUpstreamManifest(stageDir, commitSha);
+    writeUpstreamManifest(stageDir, releaseTag, commitSha);
 
     // Move staged files into targetDir (preserving targetDir/node_modules if present)
     cleanTargetDir(args.target);
@@ -181,7 +227,7 @@ function main() {
         force: true,
       });
     }
-    console.log(`[sync-vendor] Synced ${args.target} to upstream ${commitSha}.`);
+    console.log(`[sync-vendor] Synced ${args.target} to upstream ${releaseTag} (${commitSha}).`);
 
     if (!args.skipInstall) {
       console.log("[sync-vendor] Running pnpm install inside repository vendor workspace...");

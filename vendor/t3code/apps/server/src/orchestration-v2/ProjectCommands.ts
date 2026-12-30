@@ -134,7 +134,7 @@ export function planProjectCommand(input: {
           workspaceRoot,
           conflictingProjectId: state.workspaceOwner.projectId,
         });
-  const invalidScripts = (
+  const invalidScriptId = (
     scripts: ReadonlyArray<ProjectScript> | undefined,
     existingIds?: ReadonlySet<string>,
   ) => {
@@ -146,11 +146,6 @@ export function planProjectCommand(input: {
         );
       }
     }
-    // Setup and settle run only the first action that claims the role.
-    if (scripts.filter((script) => script.runOnWorktreeCreate).length > 1)
-      return invariant("A project can have only one action that runs on worktree creation.");
-    if (scripts.filter((script) => script.runOnSettle === true).length > 1)
-      return invariant("A project can have only one action that runs on settle.");
     return undefined;
   };
   const occurredAt = DateTime.formatIso(input.now);
@@ -172,7 +167,7 @@ export function planProjectCommand(input: {
           `Project '${command.projectId}' already exists and cannot be created twice.`,
         );
       }
-      const scriptError = invalidScripts(command.scripts);
+      const scriptError = invalidScriptId(command.scripts);
       if (scriptError !== undefined) return scriptError;
       const conflict = requireWorkspaceAvailable(command.workspaceRoot);
       if (conflict !== undefined) return Result.fail(conflict);
@@ -207,7 +202,7 @@ export function planProjectCommand(input: {
       }
       if (command.scripts !== undefined) {
         // Allow editing or removing persisted invalid script ids, while rejecting new invalid ids.
-        const scriptError = invalidScripts(
+        const scriptError = invalidScriptId(
           command.scripts,
           new Set(project.scripts.map((script) => script.id)),
         );

@@ -26,11 +26,7 @@ const settle = (work: Promise<unknown>) =>
 export class SessionControl {
   readonly agentId: string | null;
   private readonly onGenerationChange: () => void;
-  private readonly around: <A>(
-    run: () => Promise<A>,
-    agent: boolean,
-    leavesPage: boolean,
-  ) => Promise<A>;
+  private readonly around: <A>(run: () => Promise<A>, agent: boolean) => Promise<A>;
   private tail: Promise<unknown> = Promise.resolve();
   private latestHuman: {
     entry: { viewerId: string; key: string; input: unknown; run: (input: never) => Promise<void> };
@@ -46,8 +42,7 @@ export class SessionControl {
     agentId: string | null,
     onGenerationChange: () => void = () => {},
     /** Wraps each piece of work once its turn comes, so the page paints for it. */
-    around: <A>(run: () => Promise<A>, agent: boolean, leavesPage: boolean) => Promise<A> = (run) =>
-      run(),
+    around: <A>(run: () => Promise<A>, agent: boolean) => Promise<A> = (run) => run(),
   ) {
     this.agentId = agentId;
     this.onGenerationChange = onGenerationChange;
@@ -66,9 +61,9 @@ export class SessionControl {
     return this.epoch;
   }
 
-  private enqueue<A>(run: () => Promise<A>, agent = false, leavesPage = false): Promise<A> {
+  private enqueue<A>(run: () => Promise<A>, agent = false): Promise<A> {
     this.latestHuman = null;
-    const result = this.tail.then(() => this.around(run, agent, leavesPage));
+    const result = this.tail.then(() => this.around(run, agent));
     this.tail = result.then(
       () => this.pending,
       () => this.pending,
@@ -104,41 +99,31 @@ export class SessionControl {
     this.onGenerationChange();
   }
 
-  private async action<A>(
-    allowed: () => boolean,
-    run: () => Promise<A>,
-    deadlineMs?: number,
-    leavesPage = false,
-  ) {
+  private async action<A>(allowed: () => boolean, run: () => Promise<A>, deadlineMs?: number) {
     this.assertOpen();
     if (!allowed())
       throw new BrowserControlInterrupted({ message: "You do not control this browser tab." });
     const epoch = this.epoch;
     // Only agents act while nobody controls the tab.
     const agent = this.owner === null;
-    return this.enqueue(
-      async () => {
-        this.assertOpen();
-        if (epoch !== this.epoch || !allowed()) throw new BrowserControlInterrupted();
-        if (deadlineMs !== undefined && performance.now() >= deadlineMs) {
-          throw new DOMException(
-            "This browser request expired before it could start.",
-            "TimeoutError",
-          );
-        }
-        return run();
-      },
-      agent,
-      leavesPage,
-    );
+    return this.enqueue(async () => {
+      this.assertOpen();
+      if (epoch !== this.epoch || !allowed()) throw new BrowserControlInterrupted();
+      if (deadlineMs !== undefined && performance.now() >= deadlineMs) {
+        throw new DOMException(
+          "This browser request expired before it could start.",
+          "TimeoutError",
+        );
+      }
+      return run();
+    }, agent);
   }
 
   agentMayAct(agentId: string) {
     return this.agentId === null || this.agentId === agentId;
   }
 
-  /** `leavesPage` says the work navigates away, so it needs nothing from the page shown now. */
-  agent<A>(agentId: string, run: () => Promise<A>, deadlineMs?: number, leavesPage = false) {
+  agent<A>(agentId: string, run: () => Promise<A>, deadlineMs?: number) {
     if (!this.agentMayAct(agentId))
       return Promise.reject(
         new BrowserControlInterrupted({
@@ -153,12 +138,7 @@ export class SessionControl {
           reason: "humanControl",
         }),
       );
-    return this.action(
-      () => this.agentMayAct(agentId) && this.owner === null,
-      run,
-      deadlineMs,
-      leavesPage,
-    );
+    return this.action(() => this.agentMayAct(agentId) && this.owner === null, run, deadlineMs);
   }
 
   agentCanActNow(agentId: string) {
@@ -168,7 +148,7 @@ export class SessionControl {
   /** Read without control or queueing so agents can observe without delaying human input. */
   observe<A>(run: () => Promise<A>) {
     this.assertOpen();
-    return this.around(run, true, false);
+    return this.around(run, true);
   }
 
   system<A>(run: () => Promise<A>) {

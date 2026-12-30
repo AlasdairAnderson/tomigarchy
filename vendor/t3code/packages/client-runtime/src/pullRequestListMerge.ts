@@ -105,7 +105,7 @@ export function mergePullRequestLists(
       const held = entries.get(entry.url);
       if (
         held === undefined ||
-        (held.environmentId === environmentId && comparePullRequestsByRecency(entry, held) < 0)
+        (held.environmentId === environmentId && entry.updatedAt > held.updatedAt)
       ) {
         entries.set(entry.url, { ...entry, environmentId });
       }

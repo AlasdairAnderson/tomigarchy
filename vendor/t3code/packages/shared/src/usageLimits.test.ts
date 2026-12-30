@@ -154,14 +154,18 @@ describe("new thread model fallback", () => {
       ),
     ).toBeUndefined();
   });
-  it("treats an unknown reset as exhausted", () => {
-    const exhausted = { ...window, usedPercent: 100, resetsAt: undefined };
+  it.each([undefined])("treats an unknown reset as exhausted: %s", (resetsAt) => {
     expect(
       exhaustedUsageWindow(
-        provider({ usageLimits: { checkedAt: limited.checkedAt, windows: [exhausted] } }),
+        provider({
+          usageLimits: {
+            checkedAt: limited.checkedAt,
+            windows: [{ ...window, usedPercent: 100, resetsAt }],
+          },
+        }),
         now,
       ),
-    ).toEqual(exhausted);
+    ).toBeDefined();
   });
   it.each([
     ["cursor", ["autoPercentUsed"], "claude-opus-5-5", false, undefined, undefined],

@@ -201,9 +201,7 @@ export function renderWebhookPrompt(
     const expression = rawExpression.trim();
     const value = resolve(expression);
     const text = value === undefined || value === null ? undefined : stringify(value);
-    // A list with nothing in it identifies no request, so a dedupe key built from it is empty.
-    const empty = text === "" || (Array.isArray(value) && value.length === 0);
-    if (text === undefined || (raw && empty)) {
+    if (text === undefined || (raw && text === "")) {
       if (!missing.includes(expression)) missing.push(expression);
       return "";
     }

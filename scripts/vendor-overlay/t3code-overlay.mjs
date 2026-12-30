@@ -16,7 +16,6 @@ export const HEADLESS_ROOT_ENTRIES = [
   "third-party-licenses.config.json",
   "tsconfig.base.json",
   "tsconfig.effect.json",
-  "vite.package.config.ts",
 ];
 
 export const HEADLESS_SCOPE = ["apps/server", "packages/*", "scripts/lib"];
@@ -932,10 +931,6 @@ export const resolveBaseDir = Effect.fn(function* (raw: string | undefined) {
       {
         find: "in T3 Code settings; to keep them off without this notice",
         replace: "in Tomigarchy settings; to keep them off without this notice",
-      },
-      {
-        find: '"Tell T3 Code\'s skill loader how much of the next prompt is earlier conversation"',
-        replace: '"Tell Tomigarchy\'s skill loader how much of the next prompt is earlier conversation"',
       },
       {
         find: '"Set the service tier T3 Code sends with provider requests"',

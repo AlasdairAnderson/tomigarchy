@@ -2,11 +2,10 @@
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import JSZip from "jszip";
-import * as Exit from "effect/Exit";
+import { parse, type ParseError } from "jsonc-parser";
 import { mSource, msg } from "gt-i18n";
 import type { M, Msg } from "gt-i18n";
 
-import { decodeLenientUnknown } from "./schemaJson.ts";
 import { themeIdFromName } from "./themeFile.ts";
 import type { ThemeDefinition } from "./themePalettes.ts";
 import {
@@ -360,10 +359,11 @@ function parseJsoncObject(
   description: string,
   resolve: M,
 ): Record<string, unknown> {
-  const decoded = decodeLenientUnknown(source);
-  if (Exit.isFailure(decoded) || !isRecord(decoded.value))
+  const errors: ParseError[] = [];
+  const value: unknown = parse(source, errors, { allowTrailingComma: true });
+  if (errors.length > 0 || !isRecord(value))
     throw localizedError(resolve, msg`${{ description }} is not valid JSON.`);
-  return decoded.value;
+  return value;
 }
 
 function sanitizeThemeObject(value: Record<string, unknown>): Record<string, unknown> {

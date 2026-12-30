@@ -117,7 +117,7 @@ const layerInstallRuntime = (platform: NodeJS.Platform) =>
   );
 
 describe("RelayClient", () => {
-  it.effect("keeps a lock with a live owner", () =>
+  it.effect.each(["live owner"] as const)("keeps a lock with a %s", (kind) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-cloudflared-test-" });
@@ -126,10 +126,16 @@ describe("RelayClient", () => {
       yield* fileSystem.makeDirectory(lockPath.slice(0, lockPath.lastIndexOf("/")), {
         recursive: true,
       });
-      yield* fileSystem.makeDirectory(lockPath);
-      yield* fileSystem.writeFileString(`${lockPath}/${owner}`, "");
+      if (kind === "live owner") {
+        yield* fileSystem.makeDirectory(lockPath);
+        yield* fileSystem.writeFileString(`${lockPath}/${owner}`, "");
+      } else {
+        yield* fileSystem.writeFileString(lockPath, "");
+      }
       const written = yield* fileSystem.stat(lockPath);
-      yield* TestClock.setTime(Option.getOrThrow(written.mtime).getTime() + 3_600_000);
+      yield* TestClock.setTime(
+        Option.getOrThrow(written.mtime).getTime() + (kind === "live owner" ? 3_600_000 : 6_000),
+      );
       const waiting = yield* Deferred.make<void>();
       const clock = yield* Clock.Clock;
       const manager = yield* RelayClient.makeCloudflaredRelayClient({
@@ -145,7 +151,11 @@ describe("RelayClient", () => {
       );
       yield* Deferred.await(waiting);
       yield* Fiber.interrupt(installing);
-      expect(yield* fileSystem.readDirectory(lockPath)).toEqual([owner]);
+      if (kind === "live owner") {
+        expect(yield* fileSystem.readDirectory(lockPath)).toEqual([owner]);
+      } else {
+        expect(yield* fileSystem.readFileString(lockPath)).toBe("");
+      }
     }).pipe(Effect.scoped, Effect.provide(layerInstallRuntime("linux"))),
   );
 

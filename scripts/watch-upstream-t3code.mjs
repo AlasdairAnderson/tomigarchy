@@ -2,9 +2,10 @@
 /**
  * Upstream watcher for vendor/t3code (Issue #143 / ADR-0009).
  *
- * Compares the pinned commit in vendor/t3code/UPSTREAM.json against upstream
- * pingdotgg/t3code `main` HEAD via the GitHub REST API and opens (or updates)
- * a single deduplicated GitHub issue when upstream has moved ahead.
+ * Compares the pinned commit/release in vendor/t3code/UPSTREAM.json against the
+ * latest stable release (`v*.*.*`) of upstream pingdotgg/t3code via the GitHub
+ * REST API and opens (or updates) a single deduplicated GitHub issue when a
+ * newer stable release is available.
  *
  * Zero external dependencies: uses built-in Node fetch + fs + path.
  */
@@ -23,8 +24,13 @@ const DEFAULT_REPO_ROOT = path.resolve(__dirname, "..");
 
 export const SYNC_LABEL = "upstream-sync";
 export const SYNC_TITLE_PREFIX = "[upstream-sync]";
+const STABLE_RELEASE_TAG_RE = /^v(\d+)\.(\d+)\.(\d+)$/;
 const MAX_DISPLAYED_COMMITS = 30;
 const GITHUB_API_BASE = "https://api.github.com";
+
+export function isStableReleaseTag(tag) {
+  return STABLE_RELEASE_TAG_RE.test(String(tag ?? "").trim());
+}
 
 export function shortSha(sha) {
   return String(sha ?? "").slice(0, 7);
@@ -65,16 +71,15 @@ export function readPinnedUpstream(manifestPath) {
     typeof manifest.repository === "string" && manifest.repository.trim().length > 0
       ? manifest.repository.trim()
       : UPSTREAM_REPO_URL;
-  // Issue #143: read optional branch from UPSTREAM.json, defaulting to ADR-0009's "main".
-  const branch =
-    typeof manifest.branch === "string" && manifest.branch.trim().length > 0
-      ? manifest.branch.trim()
-      : "main";
+  const release =
+    typeof manifest.release === "string" && manifest.release.trim().length > 0
+      ? manifest.release.trim()
+      : null;
   const parsed = parseRepoSlug(repository);
 
   return {
     ...parsed,
-    branch,
+    release,
     commit,
   };
 }
@@ -145,9 +150,11 @@ export function extractSyncMetadata(body) {
   const text = String(body ?? "");
   const pinnedMatch = text.match(/<!--\s*tomigarchy-upstream-sync-pinned:([0-9a-f]{7,40})\s*-->/i);
   const headMatch = text.match(/<!--\s*tomigarchy-upstream-sync-head:([0-9a-f]{7,40})\s*-->/i);
+  const releaseMatch = text.match(/<!--\s*tomigarchy-upstream-sync-release:(v\d+\.\d+\.\d+)\s*-->/i);
   return {
     pinnedSha: pinnedMatch ? pinnedMatch[1] : null,
     headSha: headMatch ? headMatch[1] : null,
+    releaseTag: releaseMatch ? releaseMatch[1] : null,
   };
 }
 
@@ -172,12 +179,13 @@ export function findExistingSyncIssue(openIssues, upstreamSlug) {
   return matching[0] ?? null;
 }
 
-export function buildIssueTitle({ upstreamSlug, headSha, aheadBy }) {
+export function buildIssueTitle({ upstreamSlug, releaseTag, headSha, aheadBy }) {
+  const refLabel = releaseTag ? `${releaseTag} (${shortSha(headSha)})` : shortSha(headSha);
   const countSuffix =
     typeof aheadBy === "number" && aheadBy > 0
-      ? ` (${aheadBy} commit${aheadBy === 1 ? "" : "s"} ahead)`
+      ? ` — ${aheadBy} commit${aheadBy === 1 ? "" : "s"} ahead`
       : "";
-  return `${SYNC_TITLE_PREFIX} Update vendor/t3code to ${upstreamSlug}@${shortSha(headSha)}${countSuffix}`;
+  return `${SYNC_TITLE_PREFIX} Update vendor/t3code to ${upstreamSlug}@${refLabel}${countSuffix}`;
 }
 
 function formatCommitLine(upstreamUrl, commit) {
@@ -193,29 +201,52 @@ function formatCommitLine(upstreamUrl, commit) {
   return `- [\`${short}\`](${commitUrl}) ${subject} (${author})`;
 }
 
-export function buildIssueBody({ upstream, pinnedSha, headSha, compare, overlaps }) {
+export function buildIssueBody({
+  upstream,
+  pinnedSha,
+  pinnedRelease = upstream.release ?? null,
+  releaseTag = null,
+  releaseUrl = null,
+  headSha,
+  compare,
+  overlaps,
+}) {
   const compareUrl =
     compare?.htmlUrl ?? `${upstream.url}/compare/${pinnedSha}...${headSha}`;
   const pinnedUrl = `${upstream.url}/commit/${pinnedSha}`;
   const headUrl = `${upstream.url}/commit/${headSha}`;
+  const targetReleaseUrl =
+    releaseUrl ?? (releaseTag ? `${upstream.url}/releases/tag/${releaseTag}` : headUrl);
 
   const introAction =
     compare?.status === "diverged"
       ? "has diverged from"
       : compare?.compareUnavailableReason
         ? "differs from"
-        : "has moved ahead of";
+        : "has published a newer stable release ahead of";
+
+  const releaseDescriptor = releaseTag
+    ? `stable release [\`${releaseTag}\`](${targetReleaseUrl})`
+    : "stable release";
 
   const lines = [
-    `Upstream [\`${upstream.slug}\`](${upstream.url}) (\`${upstream.branch}\`) ${introAction} the commit pinned in \`vendor/t3code/UPSTREAM.json\`.`,
+    `Upstream [\`${upstream.slug}\`](${upstream.url}) ${introAction} the commit pinned in \`vendor/t3code/UPSTREAM.json\` (${releaseDescriptor}).`,
     "",
     "## Upstream Delta",
     "",
     "| Field | Value |",
     "| --- | --- |",
-    `| **Upstream repository** | [\`${upstream.slug}\`](${upstream.url}) (\`${upstream.branch}\`) |`,
+    `| **Upstream repository** | [\`${upstream.slug}\`](${upstream.url}) (stable releases \`v*.*.*\`) |`,
+    ...(pinnedRelease
+      ? [
+          `| **Pinned release** (\`vendor/t3code/UPSTREAM.json\`) | [\`${pinnedRelease}\`](${upstream.url}/releases/tag/${pinnedRelease}) |`,
+        ]
+      : []),
     `| **Pinned SHA** (\`vendor/t3code/UPSTREAM.json\`) | [\`${pinnedSha}\`](${pinnedUrl}) |`,
-    `| **Upstream \`${upstream.branch}\` \`HEAD\`** | [\`${headSha}\`](${headUrl}) |`,
+    ...(releaseTag
+      ? [`| **Latest stable release** | [\`${releaseTag}\`](${targetReleaseUrl}) |`]
+      : []),
+    `| **Stable release commit** | [\`${headSha}\`](${headUrl}) |`,
   ];
 
   if (typeof compare?.aheadBy === "number") {
@@ -299,7 +330,7 @@ export function buildIssueBody({ upstream, pinnedSha, headSha, compare, overlaps
   // Runbook section
   lines.push("## Sync Runbook");
   lines.push("");
-  lines.push("1. Refresh `vendor/t3code/` from upstream `main` `HEAD`:");
+  lines.push("1. Refresh `vendor/t3code/` to the latest upstream stable release:");
   lines.push("   ```bash");
   lines.push("   npm run sync:vendor");
   lines.push("   ```");
@@ -319,19 +350,33 @@ export function buildIssueBody({ upstream, pinnedSha, headSha, compare, overlaps
   lines.push(buildSyncMarker(upstream.slug));
   lines.push(`<!-- tomigarchy-upstream-sync-pinned:${pinnedSha} -->`);
   lines.push(`<!-- tomigarchy-upstream-sync-head:${headSha} -->`);
+  if (releaseTag) {
+    lines.push(`<!-- tomigarchy-upstream-sync-release:${releaseTag} -->`);
+  }
   lines.push("");
 
   return lines.join("\n");
 }
 
-export function buildUpdateComment({ upstream, previousHeadSha, headSha, aheadBy }) {
+export function buildUpdateComment({
+  upstream,
+  previousReleaseTag = null,
+  releaseTag = null,
+  previousHeadSha,
+  headSha,
+  aheadBy,
+}) {
   const stepCompareUrl = previousHeadSha
     ? `${upstream.url}/compare/${previousHeadSha}...${headSha}`
     : `${upstream.url}/commit/${headSha}`;
   const headUrl = `${upstream.url}/commit/${headSha}`;
+  const prevLabel = previousReleaseTag
+    ? `${previousReleaseTag} (${shortSha(previousHeadSha)})`
+    : shortSha(previousHeadSha);
+  const nextLabel = releaseTag ? `${releaseTag} (${shortSha(headSha)})` : shortSha(headSha);
   const deltaText = previousHeadSha
-    ? `Upstream \`${upstream.slug}\` (\`${upstream.branch}\`) moved from [\`${shortSha(previousHeadSha)}\`](${upstream.url}/commit/${previousHeadSha}) to [\`${shortSha(headSha)}\`](${headUrl}) ([diff](${stepCompareUrl})).`
-    : `Upstream \`${upstream.slug}\` (\`${upstream.branch}\`) is now at [\`${shortSha(headSha)}\`](${headUrl}).`;
+    ? `Upstream \`${upstream.slug}\` stable release moved from [\`${prevLabel}\`](${upstream.url}/commit/${previousHeadSha}) to [\`${nextLabel}\`](${headUrl}) ([diff](${stepCompareUrl})).`
+    : `Upstream \`${upstream.slug}\` stable release is now [\`${nextLabel}\`](${headUrl}).`;
   const countText =
     typeof aheadBy === "number"
       ? ` Total distance from pinned \`vendor/t3code/UPSTREAM.json\`: **${aheadBy}** commit${aheadBy === 1 ? "" : "s"} ahead.`
@@ -376,15 +421,27 @@ async function githubRequest(fetchImpl, url, { method = "GET", token, body, allo
   return { status: response.status, ok: response.ok, data: json };
 }
 
-async function fetchUpstreamHead({ upstream, fetchImpl, token }) {
-  const url = `${GITHUB_API_BASE}/repos/${upstream.owner}/${upstream.repo}/commits/${encodeURIComponent(upstream.branch)}`;
-  const { data } = await githubRequest(fetchImpl, url, { token });
-  if (!data?.sha) {
-    throw new Error(`GitHub API returned no commit SHA for ${upstream.slug}@${upstream.branch}`);
+async function fetchUpstreamStableRelease({ upstream, fetchImpl, token }) {
+  const releaseApiUrl = `${GITHUB_API_BASE}/repos/${upstream.owner}/${upstream.repo}/releases/latest`;
+  const { data: release } = await githubRequest(fetchImpl, releaseApiUrl, { token });
+  const tagName = typeof release?.tag_name === "string" ? release.tag_name.trim() : "";
+  if (!isStableReleaseTag(tagName)) {
+    throw new Error(
+      `GitHub API latest release for ${upstream.slug} is not a stable v*.*.* tag: "${tagName}"`,
+    );
   }
+
+  const commitUrl = `${GITHUB_API_BASE}/repos/${upstream.owner}/${upstream.repo}/commits/${encodeURIComponent(tagName)}`;
+  const { data: commit } = await githubRequest(fetchImpl, commitUrl, { token });
+  if (!commit?.sha) {
+    throw new Error(`GitHub API returned no commit SHA for ${upstream.slug}@${tagName}`);
+  }
+
   return {
-    sha: data.sha,
-    htmlUrl: data.html_url ?? `${upstream.url}/commit/${data.sha}`,
+    tagName,
+    releaseUrl: release.html_url ?? `${upstream.url}/releases/tag/${tagName}`,
+    sha: commit.sha,
+    htmlUrl: commit.html_url ?? `${upstream.url}/commit/${commit.sha}`,
   };
 }
 
@@ -462,17 +519,19 @@ export async function runWatchUpstream({
 } = {}) {
   const upstream = readPinnedUpstream(manifestPath);
   const pinnedSha = upstream.commit;
+  const pinnedLabel = upstream.release ? `${upstream.release} (${pinnedSha})` : pinnedSha;
 
-  log(`[watch-upstream] Pinned ${upstream.slug}@${upstream.branch}: ${pinnedSha}`);
-  const head = await fetchUpstreamHead({ upstream, fetchImpl, token });
-  log(`[watch-upstream] Upstream ${upstream.slug}@${upstream.branch} HEAD: ${head.sha}`);
+  log(`[watch-upstream] Pinned ${upstream.slug}: ${pinnedLabel}`);
+  const stable = await fetchUpstreamStableRelease({ upstream, fetchImpl, token });
+  log(`[watch-upstream] Upstream ${upstream.slug} latest stable release: ${stable.tagName} (${stable.sha})`);
 
-  if (head.sha === pinnedSha) {
-    log("[watch-upstream] Pinned commit matches upstream HEAD. No action needed.");
+  if (stable.sha === pinnedSha) {
+    log("[watch-upstream] Pinned commit matches latest stable release. No action needed.");
     return {
       action: "noop",
       pinnedSha,
-      headSha: head.sha,
+      headSha: stable.sha,
+      releaseTag: stable.tagName,
       issueNumber: null,
       overlaps: [],
     };
@@ -481,19 +540,20 @@ export async function runWatchUpstream({
   const compare = await fetchUpstreamCompare({
     upstream,
     pinnedSha,
-    headSha: head.sha,
+    headSha: stable.sha,
     fetchImpl,
     token,
   });
 
   if (compare.status === "identical" || compare.status === "behind") {
     log(
-      `[watch-upstream] Upstream ${upstream.slug}@${upstream.branch} is ${compare.status} relative to pinned commit (${pinnedSha}). No action needed.`,
+      `[watch-upstream] Upstream ${upstream.slug} stable release ${stable.tagName} is ${compare.status} relative to pinned commit (${pinnedSha}). No action needed.`,
     );
     return {
       action: "noop",
       pinnedSha,
-      headSha: head.sha,
+      headSha: stable.sha,
+      releaseTag: stable.tagName,
       issueNumber: null,
       overlaps: [],
     };
@@ -502,18 +562,22 @@ export async function runWatchUpstream({
   const overlaps = findOverlayOverlaps(compare.files);
 
   log(
-    `[watch-upstream] Upstream ${compare.status === "diverged" ? "diverged" : "moved ahead"} (${compare.aheadBy ?? "?"} commits, ${overlaps.length} overlay overlap(s)).`,
+    `[watch-upstream] Upstream stable release ${stable.tagName} ${compare.status === "diverged" ? "diverged" : "moved ahead"} (${compare.aheadBy ?? "?"} commits, ${overlaps.length} overlay overlap(s)).`,
   );
 
   const title = buildIssueTitle({
     upstreamSlug: upstream.slug,
-    headSha: head.sha,
+    releaseTag: stable.tagName,
+    headSha: stable.sha,
     aheadBy: compare.aheadBy,
   });
   const body = buildIssueBody({
     upstream,
     pinnedSha,
-    headSha: head.sha,
+    pinnedRelease: upstream.release,
+    releaseTag: stable.tagName,
+    releaseUrl: stable.releaseUrl,
+    headSha: stable.sha,
     compare,
     overlaps,
   });
@@ -528,14 +592,15 @@ export async function runWatchUpstream({
 
   if (existingIssue) {
     const prev = extractSyncMetadata(existingIssue.body);
-    if (prev.headSha === head.sha && prev.pinnedSha === pinnedSha) {
+    if (prev.headSha === stable.sha && prev.pinnedSha === pinnedSha) {
       log(
-        `[watch-upstream] Open sync issue #${existingIssue.number} already reflects ${shortSha(pinnedSha)}...${shortSha(head.sha)}. No update needed.`,
+        `[watch-upstream] Open sync issue #${existingIssue.number} already reflects ${shortSha(pinnedSha)}...${stable.tagName} (${shortSha(stable.sha)}). No update needed.`,
       );
       return {
         action: "unchanged",
         pinnedSha,
-        headSha: head.sha,
+        headSha: stable.sha,
+        releaseTag: stable.tagName,
         issueNumber: existingIssue.number,
         overlaps,
       };
@@ -555,11 +620,13 @@ export async function runWatchUpstream({
       },
     );
 
-    if (prev.headSha !== head.sha) {
+    if (prev.headSha !== stable.sha) {
       const commentBody = buildUpdateComment({
         upstream,
+        previousReleaseTag: prev.releaseTag,
+        releaseTag: stable.tagName,
         previousHeadSha: prev.headSha,
-        headSha: head.sha,
+        headSha: stable.sha,
         aheadBy: compare.aheadBy,
       });
       await githubRequest(
@@ -573,11 +640,14 @@ export async function runWatchUpstream({
       );
     }
 
-    log(`[watch-upstream] Updated existing sync issue #${existingIssue.number} for ${shortSha(head.sha)}.`);
+    log(
+      `[watch-upstream] Updated existing sync issue #${existingIssue.number} for ${stable.tagName} (${shortSha(stable.sha)}).`,
+    );
     return {
       action: "updated",
       pinnedSha,
-      headSha: head.sha,
+      headSha: stable.sha,
+      releaseTag: stable.tagName,
       issueNumber: existingIssue.number,
       overlaps,
     };
@@ -609,7 +679,8 @@ export async function runWatchUpstream({
   return {
     action: "created",
     pinnedSha,
-    headSha: head.sha,
+    headSha: stable.sha,
+    releaseTag: stable.tagName,
     issueNumber,
     overlaps,
   };

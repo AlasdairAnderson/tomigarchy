@@ -12,7 +12,7 @@
     "clean": "rm -rf node_modules apps/*/node_modules packages/*/node_modules ../../companion/node_modules apps/*/dist packages/*/dist .vite-plus apps/*/.vite-plus packages/*/.vite-plus"
   },
   "devDependencies": {
-    "@effect/tsgo": "0.80.0",
+    "@effect/tsgo": "0.76.2",
     "@types/node": "catalog:",
     "vite-plus": "catalog:"
   },

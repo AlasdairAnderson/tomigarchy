@@ -307,12 +307,9 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
   const timestampMs = parseTimestampMs(record["timestamp"]);
   if (timestampMs === null || state.model.length === 0) return [];
 
-  const rawLast = infoRecord["last_token_usage"];
+  const last = readCodexTokenUsage(infoRecord["last_token_usage"]);
   const rawCumulative = infoRecord["total_token_usage"];
   const hasCumulative = rawCumulative !== undefined && rawCumulative !== null;
-  // An event without counters reports no usage, so nothing was skipped.
-  if ((rawLast === undefined || rawLast === null) && !hasCumulative) return [];
-  const last = readCodexTokenUsage(rawLast);
   const cumulative = hasCumulative ? readCodexTokenUsage(rawCumulative) : null;
 
   if (isForkCopy(state, timestampMs)) {
@@ -336,14 +333,8 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
   const previous = state.lastCumulativeUsage;
   const latestCumulativeAtMs = state.latestCumulativeAtMs;
   const pending = state.unreportedRequests;
-  const unchangedCumulative =
-    cumulative !== null &&
-    previous !== null &&
-    CODEX_USAGE_FIELDS.every((key) => cumulative[key] === previous[key]);
   // A valid snapshot remains the next baseline even when its paired request is malformed.
   if (cumulative !== null) rebaseCodexUsage(state, cumulative, timestampMs);
-  // Codex repeats a snapshot on rate-limit refreshes; it still does not report the pending requests.
-  if (unchangedCumulative && pending !== undefined) state.unreportedRequests = pending;
   if (last === null || (hasCumulative && cumulative === null)) {
     noteMalformedRecord(state, timestampMs);
     return [];
@@ -356,7 +347,13 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
     return [];
   }
 
-  if (unchangedCumulative) return [];
+  if (
+    cumulative !== null &&
+    previous !== null &&
+    CODEX_USAGE_FIELDS.every((key) => cumulative[key] === previous[key])
+  ) {
+    return [];
+  }
 
   if (last.total_tokens !== last.input_tokens + last.output_tokens) {
     noteMalformedRecord(state, timestampMs);
@@ -372,7 +369,6 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
     // Only the same event is a replay; a later request can restart with identical counters.
     if (restarted && sequenceStart === state.sequenceStartSignature) {
       state.lastCumulativeUsage = previous;
-      if (pending !== undefined) state.unreportedRequests = pending;
       // The retained baseline keeps its own age; one of unknown age must not take the replay's.
       if (latestCumulativeAtMs === undefined) delete state.latestCumulativeAtMs;
       return [];

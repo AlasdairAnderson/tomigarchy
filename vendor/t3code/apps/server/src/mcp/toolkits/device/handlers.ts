@@ -326,12 +326,9 @@ const handlers = {
       const scope = yield* requireDeviceAccess;
       const devices = yield* DeviceService.DeviceService;
       const known = yield* devices.state;
-      const knownHostId = yield* resolveHostId(known.hosts, input.hostId).pipe(
-        Effect.orElseSucceed(() => undefined),
-      );
       // open checks the device itself; list only to find it, as listing waits on every host.
       const listed = known.devices.some(
-        (device) => device.id === input.deviceId && device.hostId === knownHostId,
+        (device) => device.id === input.deviceId && device.hostId === input.hostId,
       );
       const state = listed ? known : yield* devices.list;
       if (state.hostStatus === "disabled") {

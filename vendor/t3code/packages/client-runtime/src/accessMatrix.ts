@@ -16,7 +16,6 @@ import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, msg, type Msg, part, plural } from "gt-i18n";
 
 import { toServerClock } from "./clock.ts";
@@ -66,7 +65,9 @@ export interface AccessEnvironment extends MatrixEnvironment {
   readonly scopes: ReadonlyArray<AuthEnvironmentScope> | null;
 }
 
-interface AccessReads {
+/** Who can reach each environment that is switched on, whatever the Settings filter shows. */
+export function createAccessEnvironmentsAtom(input: {
+  readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>;
   readonly sessionStateAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<AsyncResult.AsyncResult<AuthSessionState, unknown>>;
@@ -74,25 +75,7 @@ interface AccessReads {
     readonly environmentId: EnvironmentId;
     readonly input: null;
   }) => Atom.Atom<AsyncResult.AsyncResult<AuthAccessStreamEvent, unknown>>;
-}
-
-/** Repeats the read behind an environment's "failed": this client's session check, or the list. */
-export function refreshAccessEnvironment(
-  registry: AtomRegistry.AtomRegistry,
-  reads: AccessReads,
-  environmentId: EnvironmentId,
-): void {
-  const session = reads.sessionStateAtom(environmentId);
-  if (registry.get(session)._tag === "Failure") registry.refresh(session);
-  else registry.refresh(reads.accessChanges({ environmentId, input: null }));
-}
-
-/** Who can reach each environment that is switched on, whatever the Settings filter shows. */
-export function createAccessEnvironmentsAtom(
-  input: AccessReads & {
-    readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>;
-  },
-): Atom.Atom<ReadonlyArray<AccessEnvironment>> {
+}): Atom.Atom<ReadonlyArray<AccessEnvironment>> {
   const listsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       // Lost connections are retried within the stream, so a failure is final and the snapshot it

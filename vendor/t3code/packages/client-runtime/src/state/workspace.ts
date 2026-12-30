@@ -15,9 +15,12 @@ import {
   createEnvironmentSummaryAtoms,
   type EnvironmentConnectionSummary as WorkspaceEnvironment,
 } from "./presentation.ts";
-import type { EnvironmentShellSummary } from "./shell.ts";
+import {
+  EMPTY_SHELL_STATE,
+  type EnvironmentShellState,
+  type EnvironmentShellSummary,
+} from "./shell.ts";
 
-export { isEnvironmentShellPending } from "./environmentShells.ts";
 export type { EnvironmentConnectionSummary as WorkspaceEnvironment } from "./presentation.ts";
 
 export interface WorkspaceConnectionState {
@@ -148,6 +151,11 @@ export function projectWorkspaceState(input: {
   };
 }
 
+// The atom starts at EMPTY_SHELL_STATE itself; any state after the cache read is a new object.
+export function isEnvironmentShellPending(state: EnvironmentShellState): boolean {
+  return state === EMPTY_SHELL_STATE || state.status === "synchronizing";
+}
+
 // Reconnecting environments keep their last failure, so an error alone does not end the wait.
 function isWorkspaceCatalogPending(state: WorkspaceState): boolean {
   return (
@@ -187,9 +195,9 @@ export interface WorkspaceConnectionStatusPresentation {
   readonly syncing: boolean;
 }
 
-function shouldShowWorkspaceConnectionStatus(state: WorkspaceState, quietSync: boolean): boolean {
+function shouldShowWorkspaceConnectionStatus(state: WorkspaceState): boolean {
   if (state.networkStatus === "offline") return true;
-  if (state.hasReadyEnvironment) return state.hasSyncingConnectedEnvironment && !quietSync;
+  if (state.hasReadyEnvironment) return state.hasSyncingConnectedEnvironment;
   return (
     state.connectionError !== null ||
     state.hasConnectingEnvironment ||
@@ -239,16 +247,15 @@ function workspaceConnectionStatusLabel(state: WorkspaceState, resolve: M): stri
 
 /**
  * What a header shows in place of its title while the workspace connects, if anything.
- * `syncingRows` (`syncingEnvironmentIdsAtom` is not empty) replaces the plain sync status and
- * `quietSync` (`quietSyncAtom`) hides it. Offline, reconnect and error statuses keep their place.
+ * `syncingRows`: listed rows are checking in (`syncingEnvironmentIdsAtom` is not empty). That
+ * replaces the plain sync status, and offline, reconnect and error statuses keep their place.
  */
 export function workspaceConnectionStatusPresentation(
   state: WorkspaceState,
   resolve: M = mSource,
   syncingRows = false,
-  quietSync = false,
 ): WorkspaceConnectionStatusPresentation | null {
-  const shown = shouldShowWorkspaceConnectionStatus(state, quietSync);
+  const shown = shouldShowWorkspaceConnectionStatus(state);
   if (
     syncingRows &&
     state.networkStatus !== "offline" &&

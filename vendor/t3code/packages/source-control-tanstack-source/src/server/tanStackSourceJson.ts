@@ -498,10 +498,10 @@ export function toReviewComment(draft: PullRequestReviewCommentDraft, commitId: 
   };
 }
 
-/** The sections of a unified patch, by the path each one changes. Git ends lines only at LF. */
+/** The sections of a unified patch, by the path each one changes. */
 export function patchSections(patch: string): ReadonlyMap<string, string> {
   const sections = new Map<string, string>();
-  const starts = [...patch.matchAll(/(?<=^|\n)diff --git a\/([^\n]*) b\/([^\n]*?)\r?(?=\n|$)/gu)];
+  const starts = [...patch.matchAll(/^diff --git a\/(.*) b\/(.*)$/gmu)];
   for (const [index, match] of starts.entries()) {
     const end = starts[index + 1]?.index ?? patch.length;
     const section = patch.slice(match.index, end);

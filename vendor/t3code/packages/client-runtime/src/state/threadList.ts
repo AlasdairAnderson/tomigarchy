@@ -44,7 +44,6 @@ export type VisibleThreadListThread = Pick<
 > & {
   readonly projectId: string;
   readonly handoff?: EnvironmentThreadShell["handoff"];
-  readonly movedFrom?: EnvironmentThreadShell["movedFrom"];
 };
 
 export interface FilterVisibleThreadListOptions {
@@ -182,7 +181,6 @@ export type PartitionableThread = Pick<
   | "latestUserAuthoredMessageAt"
   | "latestUserMessageAt"
   | "lineage"
-  | "movedFrom"
   | "pendingGuestMessageCount"
   | "pendingSubagentRequest"
   | "pendingUserInputAt"
@@ -223,11 +221,6 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
         threadKey: string,
       ) => { readonly section: ThreadListSection; readonly thread: T } | null)
     | undefined;
-  /** A row being edited in place: it stays in this section whatever its thread does. */
-  readonly heldRow?:
-    | { readonly key: string; readonly section: ThreadListSection }
-    | null
-    | undefined;
 }
 
 export interface ThreadListPartition<T> {
@@ -261,11 +254,10 @@ export function partitionThreadList<T extends PartitionableThread>(
   for (const thread of visibleThreads) {
     const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
     const overridden = input.overrideThread?.(thread, key) ?? null;
-    const section = input.heldRow?.key === key ? input.heldRow.section : overridden?.section;
-    if (section !== undefined) {
+    if (overridden !== null) {
       pushToSection(
-        section,
-        overridden?.thread ?? thread,
+        overridden.section,
+        overridden.thread,
         pinned,
         active,
         working,
@@ -277,7 +269,7 @@ export function partitionThreadList<T extends PartitionableThread>(
     const isSnoozed = effectiveSnoozed(thread, { now: input.now });
     const isSettled = thread.settledOverride === "settled" && queuedThreadKeys?.has(key) !== true;
     const isPinned = thread.pinnedAt != null;
-    const ownSection = resolveThreadListSection({
+    const section = resolveThreadListSection({
       snoozed: isSnoozed,
       settled: isSettled,
       pinned: isPinned,
@@ -290,7 +282,7 @@ export function partitionThreadList<T extends PartitionableThread>(
         !thread.group &&
         checkWorking(thread),
     });
-    pushToSection(ownSection, thread, pinned, active, working, snoozed, settled);
+    pushToSection(section, thread, pinned, active, working, snoozed, settled);
   }
 
   placePinnedGroups(pinned, active);

@@ -159,11 +159,7 @@ export function skipTerminalSnapshotContinuation(state: number, data: string) {
  * The final `maxBytes` of UTF-8 a client retains, starting at a code point boundary and
  * outside any control sequence the cut went through.
  */
-export function retainedTerminalHistory(
-  history: string,
-  maxBytes: number,
-  initialState = TERMINAL_SEQUENCE_GROUND,
-): string {
+export function retainedTerminalHistory(history: string, maxBytes: number): string {
   if (maxBytes <= 0) {
     return "";
   }
@@ -171,11 +167,7 @@ export function retainedTerminalHistory(
   // Each UTF-16 unit encodes to at least one UTF-8 byte; +1 ensures a split leading surrogate falls outside maxBytes.
   const suffix = history.length > maxBytes + 1 ? history.slice(-(maxBytes + 1)) : history;
   const encoded = historyEncoder.encode(suffix);
-  if (
-    initialState === TERMINAL_SEQUENCE_GROUND &&
-    suffix.length === history.length &&
-    encoded.byteLength <= maxBytes
-  ) {
+  if (suffix.length === history.length && encoded.byteLength <= maxBytes) {
     return history;
   }
 
@@ -190,7 +182,7 @@ export function retainedTerminalHistory(
 
   const retained = historyDecoder.decode(encoded.subarray(start));
   const state = terminalSequenceStateAfter(
-    initialState,
+    TERMINAL_SEQUENCE_GROUND,
     history,
     0,
     history.length - retained.length,
@@ -214,16 +206,13 @@ export function retainedTerminalHistory(
 }
 
 /** Keep a whole unfinished prefix when possible, or skip its continuation during replay. */
-export function retainTerminalSnapshotHistory(
-  history: string,
-  maxBytes: number,
-  initialState = TERMINAL_SEQUENCE_GROUND,
-) {
-  const retained = retainedTerminalHistory(history, maxBytes, initialState);
+export function retainTerminalSnapshotHistory(history: string, maxBytes: number) {
+  const retained = retainedTerminalHistory(history, maxBytes);
   // The last ESC starts a sequence independently of the discarded prefix. Without one in
   // the retained text, a history ending outside ground was cut inside its final sequence.
-  if (retained.includes("\u001b")) return { history: retained };
-  const state = terminalSequenceStateAfter(initialState, history);
+  const start = history.lastIndexOf("\u001b");
+  if (start < 0 || retained.includes("\u001b")) return { history: retained };
+  const state = terminalSequenceStateAfter(TERMINAL_SEQUENCE_GROUND, history, start);
   if (state === TERMINAL_SEQUENCE_GROUND) return { history: retained };
   return { history: retained, historySequenceState: state };
 }

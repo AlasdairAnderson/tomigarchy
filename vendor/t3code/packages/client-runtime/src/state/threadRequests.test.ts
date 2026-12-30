@@ -67,17 +67,26 @@ describe("declining approvals before sending", () => {
     const respond = vi.fn<ApprovalResponder>(async (id) =>
       id === requestId ? firstResponse : AsyncResult.success(undefined),
     );
-    const submission = declinePendingApprovals([approval, second], respond);
-    expect(respond.mock.calls).toEqual([[requestId, "decline"]]);
+    const send = vi.fn();
+    const submission = (async () => {
+      if (await declinePendingApprovals([approval, second], respond)) send();
+    })();
+    expect(respond).toHaveBeenCalledWith(requestId, "decline");
+    expect(send).not.toHaveBeenCalled();
     resolve(AsyncResult.success(undefined));
-    await expect(submission).resolves.toBe(true);
-    expect(respond).toHaveBeenNthCalledWith(2, second.requestId, "decline");
+    await submission;
+    expect(respond).toHaveBeenCalledWith(second.requestId, "decline");
+    expect(send).toHaveBeenCalledOnce();
   });
 
-  it("blocks submission when a decline fails", async () => {
-    const failure = AsyncResult.failure(Cause.fail("decline failed"));
-    expect(await declinePendingApprovals([approval], async () => failure)).toBe(false);
-  });
+  it.each([AsyncResult.failure(Cause.fail("decline failed"))])(
+    "does not send when a decline is unsuccessful: %s",
+    async (response) => {
+      const send = vi.fn();
+      if (await declinePendingApprovals([approval], async () => response)) send();
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
 
   it("skips approvals the provider can no longer answer", async () => {
     const respond = vi.fn(async () => AsyncResult.success(undefined));

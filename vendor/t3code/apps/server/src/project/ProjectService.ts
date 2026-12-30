@@ -13,7 +13,6 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
 import { isWslSharePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
-import * as CliError from "effect/cli/CliError";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -119,10 +118,6 @@ export class ProjectInvalidError extends Schema.TaggedError<ProjectInvalidError>
 ) {
   override get message(): string {
     return this.detail;
-  }
-
-  override get [CliError.userMessage]() {
-    return this.message;
   }
 }
 
@@ -786,9 +781,7 @@ export const make = Effect.gen(function* () {
             const root = yield* fileSystem.stat(current.workspaceRoot).pipe(
               Effect.map((stat) => (stat.type === "Directory" ? "present" : "missing")),
               Effect.catch((error) =>
-                Effect.succeed(
-                  WorkspacePaths.isUnreachableFolder(error) ? "missing" : "unreadable",
-                ),
+                Effect.succeed(error.reason._tag === "NotFound" ? "missing" : "unreadable"),
               ),
             );
             if (root === "unreadable") {
@@ -808,14 +801,14 @@ export const make = Effect.gen(function* () {
             }
           }
           const root = command.workspaceRoot ?? current.workspaceRoot;
-          // An empty relative path also matches spellings that differ only in case on Windows.
-          const sameFolder = (left: string, right: string) => path.relative(left, right) === "";
           // Moving the project's folder re-checks the folders it keeps tracking.
-          const untracked = input.untrackFolders ?? [];
+          const untracked = new Set(
+            (input.untrackFolders ?? []).map((entry) => path.resolve(entry)),
+          );
           const tracking = input.trackFolders ?? [];
           if (
             input.trackedFolders === undefined &&
-            untracked.length === 0 &&
+            untracked.size === 0 &&
             tracking.length === 0 &&
             root === current.workspaceRoot
           )
@@ -823,9 +816,7 @@ export const make = Effect.gen(function* () {
           const listed: ReadonlyArray<ProjectTrackedFolder> =
             input.trackedFolders ?? current.trackedFolders;
           const kept = listed.filter(
-            (folder) =>
-              folder.discovered !== true &&
-              !untracked.some((entry) => sameFolder(entry, folder.path)),
+            (folder) => folder.discovered !== true && !untracked.has(path.resolve(folder.path)),
           );
           const trackedFolders = yield* normalizeTrackedFolders(
             input.projectId,
@@ -833,7 +824,8 @@ export const make = Effect.gen(function* () {
             [
               ...kept,
               ...tracking.filter(
-                (folder) => !kept.some((entry) => sameFolder(entry.path, folder.path)),
+                (folder) =>
+                  !kept.some((entry) => path.resolve(entry.path) === path.resolve(folder.path)),
               ),
             ],
             current.trackedFolders,
@@ -1071,17 +1063,14 @@ export const make = Effect.gen(function* () {
     return yield* Effect.forEach(shells, enrichShell, { concurrency: 16 });
   });
 
-  const listRows = (options?: Parameters<typeof projects.list>[0]) =>
-    projects
-      .list(options)
-      .pipe(
-        Effect.mapError(
-          (cause) => new ProjectOperationError({ operation: "list-projects", cause }),
-        ),
-      );
+  const listRows = projects
+    .list()
+    .pipe(
+      Effect.mapError((cause) => new ProjectOperationError({ operation: "list-projects", cause })),
+    );
 
   const snapshot = Effect.gen(function* () {
-    const rows = yield* listRows();
+    const rows = yield* listRows;
     const hydrated = yield* Effect.forEach(rows, hydrate, { concurrency: 8 });
     return {
       projects: hydrated,
@@ -1091,9 +1080,9 @@ export const make = Effect.gen(function* () {
 
   const listPage: ProjectService["Service"]["listPage"] = Effect.fn("ProjectService.listPage")(
     function* ({ cursor, limit }) {
-      const rows = yield* listRows({ page: { cursor, limit: limit + 1 } });
+      const rows = (yield* listRows).filter((project) => project.deletedAt === null);
       const projects = yield* Effect.forEach(
-        rows.slice(0, limit),
+        rows.slice(cursor, cursor + limit),
         (row) =>
           // A catalog lookup needs repository identities. Refreshing every project's folders
           // here competes with turn startup for the same filesystem workers.
@@ -1109,7 +1098,7 @@ export const make = Effect.gen(function* () {
           ),
         { concurrency: 8 },
       );
-      return { projects, nextCursor: rows.length > limit ? cursor + limit : null };
+      return { projects, nextCursor: cursor + limit < rows.length ? cursor + limit : null };
     },
   );
 

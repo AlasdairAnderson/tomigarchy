@@ -1,7 +1,6 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
-import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import type {
   ChangeRequest,
@@ -12,7 +11,6 @@ import type {
   SourceControlRepositoryCloneUrls,
   SourceControlRepositoryVisibility,
 } from "@t3tools/contracts/sourceControl";
-import { decodeGitRemotePathSeparators } from "@t3tools/shared/git";
 
 export interface SourceControlLinkSubject {
   readonly title: string;
@@ -91,14 +89,14 @@ export function transportSafeSourceControlErrorValue(value: string): string {
 export function parseSourceControlOwnerRef(
   headSelector: string,
 ): SourceControlRefSelector | undefined {
-  const match = /^([^:/\s]+):([^\r\n]+)$/u.exec(trimAsciiWhitespace(headSelector));
-  const owner = match?.[1];
-  const refName = trimAsciiWhitespace(match?.[2] ?? "");
+  const match = /^([^:/\s]+):(.+)$/u.exec(headSelector.trim());
+  const owner = match?.[1]?.trim();
+  const refName = match?.[2]?.trim();
   return owner && refName ? { owner, refName } : undefined;
 }
 
 function normalizeSourceBranch(headSelector: string): string {
-  return parseSourceControlOwnerRef(headSelector)?.refName ?? trimAsciiWhitespace(headSelector);
+  return parseSourceControlOwnerRef(headSelector)?.refName ?? headSelector.trim();
 }
 
 export function sourceBranch(input: {
@@ -116,12 +114,8 @@ export function sourceControlRefFromInput(input: {
 }
 
 export function repositoryPathFromRemoteUrl(url: string | null): string | null {
-  const remote = decodeGitRemotePathSeparators(url?.trim() ?? "");
-  const trimmed = /^(?:ssh|git):\/\//iu.test(remote)
-    ? remote.split("?", 1)[0]!
-    : /^https?:\/\//iu.test(remote)
-      ? remote.split(/[?#]/u, 1)[0]!
-      : remote;
+  const remote = url?.trim() ?? "";
+  const trimmed = /^(?:ssh|https?|git):\/\//iu.test(remote) ? remote.split(/[?#]/u, 1)[0]! : remote;
   if (trimmed.length === 0) {
     return null;
   }
@@ -138,15 +132,6 @@ export interface CreatedChangeRequest extends ChangeRequest {
   /** Whether the base is the repository's default branch; absent when the reply does not say. */
   readonly intoDefaultBranch?: boolean;
 }
-
-/**
- * Identifies one branch lookup. A provider may hand what `createsChangeRequestsIn` read from git to
- * the listing that follows in the same lookup; null means every call reads git itself.
- */
-export const BranchLookup = Context.Reference<object | null>(
-  "@t3tools/source-control-core/server/SourceControlProvider/BranchLookup",
-  { defaultValue: () => null },
-);
 
 export class SourceControlProvider extends Context.Service<
   SourceControlProvider,

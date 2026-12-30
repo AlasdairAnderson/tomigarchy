@@ -379,10 +379,11 @@ export function decodeLine(
     settings.minSpanProb,
   );
   const actions = states.map(actionOf);
+  const paired = states.map((state) => state >= 11);
   const restored = enforce(
     atoms.items.map((atom) => atom.core),
     actions,
-    states,
+    paired,
     terms,
   );
   actions.forEach((action, i) => {

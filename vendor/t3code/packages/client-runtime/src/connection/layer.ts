@@ -121,9 +121,8 @@ const wakeBackedOffDiscoveredEnvironments = Effect.fn(
 
 /**
  * Saves every compatible environment the T3 Connect account lists, so a signed-in client
- * connects to all of them, and drops the T3 Connect routes of those it no longer lists. Each state
- * carries the relay generation captured when its refresh started, so a listing queued across
- * sign-out changes nothing.
+ * connects to all of them. Each state carries the relay generation captured when its refresh
+ * started, so a listing queued across sign-out cannot re-adopt old environments.
  */
 const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(
   function* () {
@@ -143,7 +142,6 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
           }
           const generation = current.relayGeneration;
           if (!current.listed || generation === undefined) return;
-          yield* registry.dropUnlisted(current.environments, { adopt: generation });
           const saved = yield* SubscriptionRef.get(registry.entries);
           for (const { environment, availability, status } of current.environments.values()) {
             const environmentId = environment.environmentId;
@@ -246,9 +244,7 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
     Layer.provideMerge(layerServerConfigSubscription),
     Layer.provideMerge(
       RemoteEnvironmentAuthorization.layerWithOptions(
-        options.directWebSocketHeaders === undefined
-          ? {}
-          : { directWebSocketHeaders: options.directWebSocketHeaders },
+        options.directWebSocketHeaders === true ? { directWebSocketHeaders: true } : {},
       ),
     ),
   );

@@ -44,8 +44,6 @@ const decodeNoticeUpdate = Schema.decodeUnknownOption(
 );
 
 export interface AcpClientOptions {
-  /** Set to false to receive notifications through handlers only. */
-  readonly rawNotifications?: boolean;
   readonly logIncoming?: boolean;
   readonly logOutgoing?: boolean;
   readonly logger?: (event: AcpProtocol.AcpProtocolLogEvent) => Effect.Effect<void, never>;
@@ -66,7 +64,7 @@ type AcpClientRaw = {
   /**
    * Inbound notifications. Unread ones are kept best-effort: the newest 32 whose
    * JSON lines fit in 16Mi characters, always including the latest. Ends with the
-   * connection. With `rawNotifications: false` the stream is empty.
+   * connection.
    */
   readonly notifications: Stream.Stream<AcpProtocol.AcpIncomingNotification>;
   readonly request: (method: string, payload: unknown) => Effect.Effect<unknown, AcpError.AcpError>;
@@ -929,7 +927,6 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
 
   const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
     stdio: stdio,
-    rawNotifications: options.rawNotifications ?? true,
     ...(terminationError ? { terminationError } : {}),
     serverRequestMethods: new Set(AcpRpcs.CompatClientRpcs.requests.keys()),
     ...(options.logIncoming !== undefined ? { logIncoming: options.logIncoming } : {}),

@@ -55,8 +55,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import { QUIET_AFTER_MS, QUIET_SYNC_INTERVAL_MS } from "./PullRequestSyncReactor.ts";
 
 type SettlementPullRequest = Pick<ThreadPullRequestSnapshot, "state" | "closedAt" | "mergedAt"> & {
-  readonly key?: string;
-  readonly explicitlyLinked?: boolean;
+  readonly explicitlyLinkedKey?: string;
 };
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
@@ -114,19 +113,15 @@ function branchPullRequestKey(pullRequest: GitManager.GitBranchPullRequest): str
   });
 }
 
-const branchSettlementResult = <E, R>(
+function branchSettlementResult(
   pullRequest: GitManager.GitBranchPullRequest | null,
-  explicitlyLinked: Effect.Effect<ReadonlySet<string>, E, R>,
-): Effect.Effect<SettlementPullRequest | null, E, R> => {
-  if (pullRequest === null || pullRequest.state === "open") return Effect.succeed(pullRequest);
+  explicitlyLinked: ReadonlySet<string>,
+): SettlementPullRequest | null {
+  if (pullRequest === null || pullRequest.state === "open") return pullRequest;
   const key = branchPullRequestKey(pullRequest);
-  if (key === null) return Effect.succeed(pullRequest);
-  return Effect.map(explicitlyLinked, (linked) => ({
-    ...pullRequest,
-    key,
-    explicitlyLinked: linked.has(key),
-  }));
-};
+  if (key === null || !explicitlyLinked.has(key)) return pullRequest;
+  return { ...pullRequest, explicitlyLinkedKey: key };
+}
 
 type SettlementPullRequestLink = NonNullable<
   ProjectionStore.ProjectionSettlementCandidate["pullRequests"]
@@ -166,8 +161,6 @@ function threadOwnsPullRequest(
     link.source === "created" ||
     link.source === "manual" ||
     link.reviewTarget === true ||
-    (link.snapshot?.state === "merged" &&
-      thread.settleOnMerge?.[threadPullRequestKeyOf(link)] === true) ||
     (branch != null && threadPullRequestKeysEqual(link, branch));
 }
 
@@ -183,10 +176,9 @@ function latestOwnedPullRequest(
     : resolveThreadPullRequestChains(links).flatMap(({ layers }) =>
         layers.some(owns) ? layers : [],
       );
-  const latest = candidates.reduce((current, candidate) =>
+  return candidates.reduce((current, candidate) =>
     linkTerminalAtMs(candidate) > linkTerminalAtMs(current) ? candidate : current,
-  );
-  return latest.snapshot && { ...latest.snapshot, key: threadPullRequestKeyOf(latest) };
+  ).snapshot;
 }
 
 function needsPullRequestLookup(thread: ProjectionStore.ProjectionSettlementCandidate): boolean {
@@ -228,16 +220,13 @@ export function threadHasQueuedTurnStart(
 function pullRequestSettles(
   thread: Pick<
     ProjectionStore.ProjectionSettlementCandidate,
-    "createdAt" | "latestResumingMessageAt" | "settledOverride" | "snoozedAt" | "settleOnMerge"
+    "createdAt" | "latestResumingMessageAt" | "settledOverride" | "snoozedAt"
   >,
   pullRequest: SettlementPullRequest,
   autoSettleOnMerge: boolean,
 ): boolean {
-  if (pullRequest.state === "open") return false;
-  if (pullRequest.state === "merged") {
-    if (!autoSettleOnMerge) return false;
-    if (pullRequest.key !== undefined && thread.settleOnMerge?.[pullRequest.key] === false)
-      return false;
+  if (pullRequest.state !== "closed" && (pullRequest.state !== "merged" || !autoSettleOnMerge)) {
+    return false;
   }
   const terminalAt = pullRequest.state === "merged" ? pullRequest.mergedAt : pullRequest.closedAt;
   if (terminalAt == null) return false;
@@ -265,9 +254,6 @@ export function isAutoSettlementCandidate(
   }
   if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null) return false;
   if (thread.pendingRuntimeRequest !== null) return false;
-  // Blocked tool calls wait until the user has seen them. A delegated thread's outcome goes to
-  // its parent instead.
-  if (thread.hasUnseenPermissionDenial === true && !isDelegatedAppThread(thread)) return false;
   // A guest is waiting on the owner; settling would hide the Request.
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
   if (thread.activityRunStatus != null) return false;
@@ -315,10 +301,10 @@ export function resolveAutoSettlementAt(input: {
   let pullRequest = input.pullRequest;
   let savedLinks = thread.pullRequests ?? [];
   let branchLink: SettlementPullRequestLink | undefined;
-  if (pullRequest?.explicitlyLinked) {
+  if (pullRequest?.explicitlyLinkedKey !== undefined) {
     // Threads share a branch lookup, not its ownership. Use the lookup's terminal
     // time before filtering late links: the saved snapshot may not have it yet.
-    const key = pullRequest.key;
+    const key = pullRequest.explicitlyLinkedKey;
     const index = savedLinks.findIndex((link) => threadPullRequestKeyOf(link) === key);
     const link = savedLinks[index];
     if (!link?.snapshot || link.snapshot.state === "open") return null;
@@ -647,21 +633,15 @@ export const make = Effect.gen(function* () {
     };
     const groups = Map.groupBy(lookupCandidates, lookupKey);
     // A thread with no link of its own does not settle from a pull request another thread links,
-    // archived threads included. This reads every thread's links, and most lookups find no
-    // finished pull request to compare, so only the first one that does pays for it.
-    const explicitlyLinked = yield* Effect.cached(
-      projections
-        .getThreadsWithPullRequests(undefined, { includeArchived: true })
-        .pipe(
-          Effect.map(
-            (threads): ReadonlySet<string> =>
-              new Set(
-                threads.flatMap((thread) =>
-                  visibleThreadPullRequests(thread.pullRequests ?? []).map(threadPullRequestKeyOf),
-                ),
-              ),
+    // archived threads included.
+    const explicitlyLinked = new Set(
+      groups.size === 0
+        ? []
+        : (yield* projections.getThreadsWithPullRequests(undefined, {
+            includeArchived: true,
+          })).flatMap((thread) =>
+            visibleThreadPullRequests(thread.pullRequests ?? []).map(threadPullRequestKeyOf),
           ),
-        ),
     );
 
     // wouldSettle and pullRequestFor run per lookup group; the git and pull request reads they make carry the spans.
@@ -694,7 +674,7 @@ export const make = Effect.gen(function* () {
       if (
         thread.linkedPullRequest == null &&
         reference != null &&
-        (yield* explicitlyLinked).has(threadPullRequestKeyOf(legacyThreadPullRequestKey(reference)))
+        explicitlyLinked.has(threadPullRequestKeyOf(legacyThreadPullRequestKey(reference)))
       ) {
         return undefined;
       }
@@ -738,7 +718,6 @@ export const make = Effect.gen(function* () {
           quietOpenReadAt.set(readKey, nowMs);
         }
         const terminal = {
-          key: threadPullRequestKeyOf(legacyThreadPullRequestKey(reference)),
           state: summary.state,
           closedAt: summary.closedAt ?? null,
           mergedAt: summary.mergedAt ?? null,
@@ -781,7 +760,7 @@ export const make = Effect.gen(function* () {
         { refresh, confirmTerminal: false },
       );
       noPullRequestRechecks.record(key, nowMs, remembered !== null);
-      const result = yield* branchSettlementResult(remembered, explicitlyLinked);
+      const result = branchSettlementResult(remembered, explicitlyLinked);
       if (refresh || result === null || result.state === "open") return result;
       // A deferred thread confirms first: a reused branch can have a new open PR.
       if (!hasDeferred && !(yield* wouldSettle(group, result))) {
@@ -791,7 +770,7 @@ export const make = Effect.gen(function* () {
         { cwd, branch: thread.branch },
         { freshGitState: true },
       );
-      return yield* branchSettlementResult(fresh, explicitlyLinked);
+      return branchSettlementResult(fresh, explicitlyLinked);
     });
 
     // A merge, a shell close and a thread's own events read at once; only scheduled sweeps wait.
