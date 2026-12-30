@@ -9,7 +9,7 @@ export interface ParsedRepoSlug {
 }
 
 export interface PinnedUpstream extends ParsedRepoSlug {
-  readonly branch: string;
+  readonly release: string | null;
   readonly commit: string;
 }
 
@@ -37,11 +37,13 @@ export interface WatchUpstreamResult {
   readonly action: "noop" | "unchanged" | "created" | "updated";
   readonly pinnedSha: string;
   readonly headSha: string;
+  readonly releaseTag: string;
   readonly issueNumber: number | null;
   readonly overlaps: readonly OverlayOverlap[];
 }
 
 export declare function shortSha(sha: string): string;
+export declare function isStableReleaseTag(tag: string): boolean;
 export declare function parseRepoSlug(raw: string): ParsedRepoSlug;
 export declare function readPinnedUpstream(manifestPath: string): PinnedUpstream;
 export declare function getVendorOverlayTargets(): OverlayTarget[];
@@ -56,6 +58,7 @@ export declare function buildSyncMarker(upstreamSlug: string): string;
 export declare function extractSyncMetadata(body: string): {
   readonly pinnedSha: string | null;
   readonly headSha: string | null;
+  readonly releaseTag: string | null;
 };
 export declare function findExistingSyncIssue(
   openIssues: readonly Record<string, unknown>[],
@@ -63,18 +66,24 @@ export declare function findExistingSyncIssue(
 ): Record<string, unknown> | null;
 export declare function buildIssueTitle(params: {
   readonly upstreamSlug: string;
+  readonly releaseTag?: string | null;
   readonly headSha: string;
   readonly aheadBy: number | null;
 }): string;
 export declare function buildIssueBody(params: {
-  readonly upstream: ParsedRepoSlug & { readonly branch: string };
+  readonly upstream: ParsedRepoSlug & { readonly release?: string | null };
   readonly pinnedSha: string;
+  readonly pinnedRelease?: string | null;
+  readonly releaseTag?: string | null;
+  readonly releaseUrl?: string | null;
   readonly headSha: string;
   readonly compare: Record<string, unknown>;
   readonly overlaps: readonly OverlayOverlap[];
 }): string;
 export declare function buildUpdateComment(params: {
-  readonly upstream: ParsedRepoSlug & { readonly branch: string };
+  readonly upstream: ParsedRepoSlug & { readonly release?: string | null };
+  readonly previousReleaseTag?: string | null;
+  readonly releaseTag?: string | null;
   readonly previousHeadSha: string | null;
   readonly headSha: string;
   readonly aheadBy: number | null;

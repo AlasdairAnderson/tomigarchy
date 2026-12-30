@@ -90,12 +90,20 @@ describe("Upstream watcher (scripts/watch-upstream-t3code.mjs)", () => {
     expect(workflow).toContain("node scripts/watch-upstream-t3code.mjs");
   });
 
-  it("exits cleanly as a no-op when UPSTREAM.json already matches upstream main HEAD", async () => {
+  it("exits cleanly as a no-op when UPSTREAM.json already matches latest upstream stable release", async () => {
     const pinnedSha = "1b1564225e3c7482aa0bfe4ffd46ff75eadbc38f";
-    const manifestPath = makeManifest(pinnedSha);
+    const manifestPath = makeManifest(pinnedSha, { release: "v0.1.18" });
 
     const { fetchImpl, requests } = createMockFetch((req) => {
-      if (req.url.endsWith("/repos/pingdotgg/t3code/commits/main")) {
+      if (req.url.endsWith("/repos/pingdotgg/t3code/releases/latest")) {
+        return {
+          body: {
+            tag_name: "v0.1.18",
+            html_url: "https://github.com/pingdotgg/t3code/releases/tag/v0.1.18",
+          },
+        };
+      }
+      if (req.url.endsWith("/repos/pingdotgg/t3code/commits/v0.1.18")) {
         return {
           body: {
             sha: pinnedSha,
@@ -117,17 +125,26 @@ describe("Upstream watcher (scripts/watch-upstream-t3code.mjs)", () => {
     expect(result.action).toBe("noop");
     expect(result.pinnedSha).toBe(pinnedSha);
     expect(result.headSha).toBe(pinnedSha);
+    expect(result.releaseTag).toBe("v0.1.18");
     expect(result.issueNumber).toBeNull();
-    expect(requests).toHaveLength(1);
+    expect(requests).toHaveLength(2);
   });
 
-  it("creates a sync issue with SHAs, compare URL, commits, overlay overlaps, runbook, and no bare @mentions", async () => {
+  it("creates a sync issue with release tag, SHAs, compare URL, commits, overlay overlaps, runbook, and no bare @mentions", async () => {
     const pinnedSha = "1b1564225e3c7482aa0bfe4ffd46ff75eadbc38f";
     const headSha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    const manifestPath = makeManifest(pinnedSha);
+    const manifestPath = makeManifest(pinnedSha, { release: "v0.1.17" });
 
     const { fetchImpl, requests } = createMockFetch((req) => {
-      if (req.method === "GET" && req.url.endsWith("/repos/pingdotgg/t3code/commits/main")) {
+      if (req.method === "GET" && req.url.endsWith("/repos/pingdotgg/t3code/releases/latest")) {
+        return {
+          body: {
+            tag_name: "v0.1.18",
+            html_url: "https://github.com/pingdotgg/t3code/releases/tag/v0.1.18",
+          },
+        };
+      }
+      if (req.method === "GET" && req.url.endsWith("/repos/pingdotgg/t3code/commits/v0.1.18")) {
         return { body: { sha: headSha } };
       }
       if (
@@ -200,10 +217,12 @@ describe("Upstream watcher (scripts/watch-upstream-t3code.mjs)", () => {
     expect(createReq).toBeDefined();
     const payload = createReq!.body as { title: string; body: string; labels: string[] };
     expect(payload.title).toContain(SYNC_TITLE_PREFIX);
+    expect(payload.title).toContain("v0.1.18");
     expect(payload.title).toContain("aaaaaaa");
     expect(payload.labels).toEqual([SYNC_LABEL]);
     expect(payload.body).toContain(pinnedSha);
     expect(payload.body).toContain(headSha);
+    expect(payload.body).toContain("v0.1.18");
     expect(payload.body).toContain(
       `https://github.com/pingdotgg/t3code/compare/${pinnedSha}...${headSha}`,
     );
@@ -233,10 +252,14 @@ describe("Upstream watcher (scripts/watch-upstream-t3code.mjs)", () => {
       buildSyncMarker("pingdotgg/t3code"),
       `<!-- tomigarchy-upstream-sync-pinned:${pinnedSha} -->`,
       `<!-- tomigarchy-upstream-sync-head:${headSha} -->`,
+      "<!-- tomigarchy-upstream-sync-release:v0.1.18 -->",
     ].join("\n");
 
     const { fetchImpl, requests } = createMockFetch((req) => {
-      if (req.method === "GET" && req.url.endsWith("/repos/pingdotgg/t3code/commits/main")) {
+      if (req.method === "GET" && req.url.endsWith("/repos/pingdotgg/t3code/releases/latest")) {
+        return { body: { tag_name: "v0.1.18" } };
+      }
+      if (req.method === "GET" && req.url.endsWith("/repos/pingdotgg/t3code/commits/v0.1.18")) {
         return { body: { sha: headSha } };
       }
       if (req.method === "GET" && req.url.includes("/compare/")) {
@@ -294,10 +317,14 @@ describe("Upstream watcher (scripts/watch-upstream-t3code.mjs)", () => {
       buildSyncMarker("pingdotgg/t3code"),
       `<!-- tomigarchy-upstream-sync-pinned:${pinnedSha} -->`,
       `<!-- tomigarchy-upstream-sync-head:${oldHeadSha} -->`,
+      "<!-- tomigarchy-upstream-sync-release:v0.1.18 -->",
     ].join("\n");
 
     const { fetchImpl, requests } = createMockFetch((req) => {
-      if (req.method === "GET" && req.url.endsWith("/repos/pingdotgg/t3code/commits/main")) {
+      if (req.method === "GET" && req.url.endsWith("/repos/pingdotgg/t3code/releases/latest")) {
+        return { body: { tag_name: "v0.1.19" } };
+      }
+      if (req.method === "GET" && req.url.endsWith("/repos/pingdotgg/t3code/commits/v0.1.19")) {
         return { body: { sha: newHeadSha } };
       }
       if (req.method === "GET" && req.url.includes("/compare/")) {
@@ -399,10 +426,14 @@ describe("Upstream watcher (scripts/watch-upstream-t3code.mjs)", () => {
       buildSyncMarker("pingdotgg/t3code"),
       `<!-- tomigarchy-upstream-sync-pinned:${oldPinnedSha} -->`,
       `<!-- tomigarchy-upstream-sync-head:${headSha} -->`,
+      "<!-- tomigarchy-upstream-sync-release:v0.1.19 -->",
     ].join("\n");
 
     const { fetchImpl, requests } = createMockFetch((req) => {
-      if (req.method === "GET" && req.url.endsWith("/repos/pingdotgg/t3code/commits/main")) {
+      if (req.method === "GET" && req.url.endsWith("/repos/pingdotgg/t3code/releases/latest")) {
+        return { body: { tag_name: "v0.1.19" } };
+      }
+      if (req.method === "GET" && req.url.endsWith("/repos/pingdotgg/t3code/commits/v0.1.19")) {
         return { body: { sha: headSha } };
       }
       if (req.method === "GET" && req.url.includes("/compare/")) {
@@ -468,9 +499,10 @@ describe("Upstream watcher (scripts/watch-upstream-t3code.mjs)", () => {
         repo: "t3code",
         slug: "pingdotgg/t3code",
         url: "https://github.com/pingdotgg/t3code",
-        branch: "main",
+        release: "v0.1.17",
       },
       pinnedSha: "1b1564225e3c7482aa0bfe4ffd46ff75eadbc38f",
+      releaseTag: "v0.1.18",
       headSha: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
       compare: {
         status: "ahead",
@@ -507,7 +539,10 @@ describe("Upstream watcher (scripts/watch-upstream-t3code.mjs)", () => {
     const manifestPath = makeManifest(pinnedSha);
 
     const { fetchImpl, requests } = createMockFetch((req) => {
-      if (req.method === "GET" && req.url.endsWith("/repos/pingdotgg/t3code/commits/main")) {
+      if (req.method === "GET" && req.url.endsWith("/repos/pingdotgg/t3code/releases/latest")) {
+        return { body: { tag_name: "v0.1.18" } };
+      }
+      if (req.method === "GET" && req.url.endsWith("/repos/pingdotgg/t3code/commits/v0.1.18")) {
         return { body: { sha: headSha } };
       }
       if (req.method === "GET" && req.url.includes("/compare/")) {

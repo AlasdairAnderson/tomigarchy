@@ -4,5 +4,12 @@
     "types": ["node"],
     "lib": ["ESNext", "esnext.disposable"]
   },
-  "include": ["src", "vite.config.ts", "integration"]
+  "include": [
+    "src",
+    "stories",
+    "replays",
+    "testkit",
+    "vite.config.ts",
+    "benchmarks"
+  ]
 }

@@ -5,9 +5,8 @@ import { fileURLToPath } from "node:url";
 import type {
   OrchestrationV2ThreadLaunchInput,
   OrchestrationV2ThreadLaunchResult,
-  ServerConfig,
-  ServerConfigStreamEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerConfig, ServerConfigStreamEvent } from "@t3tools/contracts/server";
 import { expect, it, vi } from "vite-plus/test";
 import { startCompanionRuntime } from "../src/index.ts";
 

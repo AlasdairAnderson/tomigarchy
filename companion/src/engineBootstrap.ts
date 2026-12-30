@@ -9,11 +9,13 @@ import {
   AuthAccessTokenType,
   AuthEnvironmentBootstrapTokenType,
   AuthTokenExchangeGrantType,
+} from "@t3tools/contracts/auth";
+import {
   ExecutionEnvironmentDescriptor,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
-  WsRpcGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
+import { WsRpcGroup } from "@t3tools/contracts/rpc";
 import type { WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
@@ -32,7 +34,7 @@ import * as Stream from "effect/Stream";
 
 import { resolveServerConfig } from "../../vendor/t3code/apps/server/src/cli/config.ts";
 import * as ServerConfig from "../../vendor/t3code/apps/server/src/config.ts";
-import { runServer } from "../../vendor/t3code/apps/server/src/server.ts";
+import { runServer } from "../../vendor/t3code/apps/server/src/serverStartup.ts";
 import {
   resolveHomeDir,
   resolveXdgBaseDir,

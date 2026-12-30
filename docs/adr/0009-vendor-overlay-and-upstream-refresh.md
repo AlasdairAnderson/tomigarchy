@@ -19,9 +19,9 @@ Without a tracked overlay or repeatable sync workflow, `vendor/t3code/` drifted 
      - **Tier 1 (functional isolation & primary identity)**: `TOMIGARCHY_*` environment variables, isolated `~/.config/tomigarchy`, `~/.local/share/tomigarchy`, `~/.local/state/tomigarchy`, and `~/.cache/tomigarchy` XDG roots (`0700` dirs, `0600` secrets), `tomigarchy://` deep links, and Tomigarchy OAuth, MCP, Codex callback, and Antigravity client identity.
      - **Tier 2 (branding hygiene)**: Tomigarchy branding in startup/auth logs, fallback git author/committer metadata, and secondary provider `clientInfo` headers so `"T3 Code"` strings do not leak into user-visible artifacts.
 
-2. **Strict Upstream Source Policy (`main` `HEAD`)**:
-   - Every vendor refresh pulls strictly from the current `HEAD` of upstream `pingdotgg/t3code` `main` (never release tags, forks, or ad-hoc cherry-picks).
-   - `vendor/t3code/UPSTREAM.json` records the exact pinned commit SHA, license reference, headless scope, excluded paths, and Vendor Overlay summary.
+2. **Strict Upstream Source Policy (Latest Stable Release `v*.*.*`)**:
+   - Every vendor refresh pulls strictly from the latest **stable** release tag (`v<major>.<minor>.<patch>`, excluding `-nightly.*` and `-preview.*` prereleases) of upstream `pingdotgg/t3code` (never untagged `main` commits, forks, or ad-hoc cherry-picks).
+   - `vendor/t3code/UPSTREAM.json` records the exact pinned release tag (`release`), commit SHA (`commit`), license reference, headless scope, excluded paths, and Vendor Overlay summary.
    - Upstream's default provider policy is preserved (Codex, Claude Code, and Antigravity are all first-class providers; stale Codex-only restriction notes are retired).
 
 3. **Headless-Only Workspace Scope**:
@@ -29,7 +29,7 @@ Without a tracked overlay or repeatable sync workflow, `vendor/t3code/` drifted 
    - Non-headless upstream apps and tooling (`apps/desktop`, `apps/web`, `apps/mobile`, `apps/mobile-nitro`, `apps/marketing`, `apps/docs`, `evals`, `infra`) are explicitly excluded.
 
 4. **Dev-Only Conflict-Checked Sync Script**:
-   - `scripts/sync-vendor-t3code.mjs` (`npm run sync:vendor`) automates the full repository refresh pipeline: shallow-clone upstream `main` `HEAD`, stage the headless scope, apply every declarative Vendor Overlay rule with exact-match verification (failing loudly with a non-zero exit code if any upstream target drifts), write `UPSTREAM.json`, and run `pnpm install` inside `vendor/t3code`.
+   - `scripts/sync-vendor-t3code.mjs` (`npm run sync:vendor`) automates the full repository refresh pipeline: resolve the latest stable `v*.*.*` release tag from upstream, shallow-clone that tag, stage the headless scope, apply every declarative Vendor Overlay rule with exact-match verification (failing loudly with a non-zero exit code if any upstream target drifts), write `UPSTREAM.json`, and run `pnpm install` inside `vendor/t3code`.
    - The script is strictly developer/repository-scoped and MUST NEVER touch the host's installed Tomigarchy service, user XDG directories, Quickshell plugin, or `systemctl`.
 
 5. **Default to Upstream Provider Implementations**:
@@ -38,5 +38,5 @@ Without a tracked overlay or repeatable sync workflow, `vendor/t3code/` drifted 
 ## Consequences
 
 - **No silent drift or branding leaks**: Any upstream refactor that touches an isolation or identity anchor fails loudly during `npm run sync:vendor` before mutating `vendor/t3code/`.
-- **Fast, repeatable upgrades**: Refreshing `vendor/t3code/` to upstream `main` `HEAD` is a single deterministic command backed by a fixture test.
+- **Fast, repeatable upgrades**: Refreshing `vendor/t3code/` to the latest upstream stable release is a single deterministic command backed by a fixture test.
 - **Clear documentation**: `CONTEXT.md` and `UPSTREAM.json` accurately reflect the unmodified-orchestration + tracked Vendor Overlay boundary.
