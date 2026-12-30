@@ -241,6 +241,17 @@ export {
   type ResolvedAvatarBuilderSpec,
 } from "./avatarBuilder.ts";
 export {
+  CLI_SOCKET_COMMANDS,
+  DAEMON_COMMANDS,
+  DAEMON_COMMAND_NAMES,
+  executeDaemonCommand,
+  getDaemonCommandSpec,
+  parseCliSocketCommand,
+  type DaemonCommandName,
+  type DaemonCommandSpec,
+  type ParsedCliCommand,
+} from "./commandRegistry.ts";
+export {
   createDaemonSocketServer,
   decodeAnswerRequest,
   handleDaemonRequest,
