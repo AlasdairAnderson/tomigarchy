@@ -6,6 +6,37 @@ export {
   parseSubjectIdToKey,
 } from "./companion.ts";
 export {
+  atomicWriteJsonFile,
+  createCompanionStore,
+  normalizeCompanionSettings,
+  normalizeLastLaunchConfig,
+  type CompanionCheckpointData,
+  type CompanionStore,
+  type CompanionStoreOptions,
+  type PersistedSourceCheckpoint,
+  type RestoredCompanionCheckpoint,
+  type RestoredCompanionSettings,
+  type StoredSubjectRecord,
+} from "./companionStore.ts";
+export {
+  createRateLimitRemediation,
+  type RateLimitRemediationContext,
+  type RateLimitRemediationTracker,
+  type RateLimitWindow,
+  type ResolvedRateLimitRemediation,
+} from "./remediation.ts";
+export {
+  createSnoozeScheduler,
+  normalizeStoredSnoozeRecord,
+  toSubjectSnoozeSummary,
+  type AutoSendDispatchContext,
+  type EngineStatusSnoozeUpdate,
+  type SnoozeCommandInput,
+  type SnoozeScheduler,
+  type SnoozeSchedulerOptions,
+  type StoredSnoozeRecord,
+} from "./snoozeScheduler.ts";
+export {
   DEVELOPER_TOOL_CATALOG,
   TUI_DIFF_BINARIES,
   createPathExecutableChecker,
@@ -240,6 +271,17 @@ export {
   type ProvisionedAvatarStudio,
   type ResolvedAvatarBuilderSpec,
 } from "./avatarBuilder.ts";
+export {
+  CLI_SOCKET_COMMANDS,
+  DAEMON_COMMANDS,
+  DAEMON_COMMAND_NAMES,
+  executeDaemonCommand,
+  getDaemonCommandSpec,
+  parseCliSocketCommand,
+  type DaemonCommandName,
+  type DaemonCommandSpec,
+  type ParsedCliCommand,
+} from "./commandRegistry.ts";
 export {
   createDaemonSocketServer,
   decodeAnswerRequest,
