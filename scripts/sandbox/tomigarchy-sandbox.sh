@@ -137,6 +137,7 @@ BLOCK_CLAUDE
     XDG_CACHE_HOME="$s_cache" \
     XDG_RUNTIME_DIR="$s_runtime" \
     OMARCHY_PATH="$OMARCHY_PATH" \
+    TOMIGARCHY_SANDBOX=1 \
     "$REPO_DIR/install-omarchy-plugin.sh" --install >"$s_logs/install.log" 2>&1
 
   # Seed deterministic Omarchy shell.json + theme
