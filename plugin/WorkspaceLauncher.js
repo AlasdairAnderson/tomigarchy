@@ -11,6 +11,7 @@ var TERMINAL_FALLBACK_HELPER =
     'if [[ $# -eq 0 ]]; then (cd "$dir" && setsid -f bash -lc "$term_cmd" >/dev/null 2>&1); return 0; fi; ' +
     'case "$base" in ' +
       'xdg-terminal-exec|foot|kitty) (cd "$dir" && setsid -f bash -c \'OV="$1"; shift; eval "exec $OV \\"\\$@\\""\' _ "$term_cmd" "$@" >/dev/null 2>&1) ;; ' +
+      'gnome-terminal) (cd "$dir" && setsid -f bash -c \'OV="$1"; shift; eval "exec $OV -- \\"\\$@\\""\' _ "$term_cmd" "$@" >/dev/null 2>&1) ;; ' +
       '*) (cd "$dir" && setsid -f bash -c \'OV="$1"; shift; eval "exec $OV -e \\"\\$@\\""\' _ "$term_cmd" "$@" >/dev/null 2>&1) ;; ' +
     'esac; ' +
   '}; ' +
@@ -27,6 +28,7 @@ var TERMINAL_FALLBACK_HELPER =
       'else setsid -f alacritty --working-directory "$dir" >/dev/null 2>&1; fi; ' +
     'elif command -v kitty >/dev/null 2>&1; then setsid -f kitty --directory "$dir" "$@" >/dev/null 2>&1; ' +
     'elif command -v foot >/dev/null 2>&1; then setsid -f foot --working-directory="$dir" "$@" >/dev/null 2>&1; ' +
+    'else return 1; ' +
     'fi; ' +
   '}; ' +
   'launch_app_or_tui() { ' +
