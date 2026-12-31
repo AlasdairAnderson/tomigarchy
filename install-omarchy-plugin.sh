@@ -14,6 +14,10 @@ REPO_DIR="$SCRIPT_DIR"
 PLUGIN_DIR="$REPO_DIR/plugin"
 PACKAGING_DIR="$REPO_DIR/packaging/systemd/user"
 AVATARS_SRC_DIR="$REPO_DIR/avatars"
+VENDOR_T3CODE_DIR="$REPO_DIR/vendor/t3code"
+VENDOR_LOCKFILE="$VENDOR_T3CODE_DIR/pnpm-lock.yaml"
+VENDOR_WORKSPACE_FILE="$VENDOR_T3CODE_DIR/pnpm-workspace.yaml"
+VENDOR_MODULES_STAMP="$VENDOR_T3CODE_DIR/node_modules/.modules.yaml"
 
 # Resolve XDG directories
 HOME_DIR="${HOME:-$(getent passwd "$UID" 2>/dev/null | cut -d: -f6)}"
@@ -46,6 +50,7 @@ Options:
   --restart-shell      Force reloading the running Omarchy shell after install/enable (alias: --reload)
   --reload             Alias for --restart-shell
   --no-restart-shell   Skip restarting the running Omarchy shell on upgrade
+  --no-install-deps    Skip syncing vendor/t3code workspace dependencies before restarting the daemon
   --help, -h           Show this help message
 HELP
 }
@@ -172,10 +177,77 @@ NODE_VAL
   fi
 }
 
+vendor_deps_need_sync() {
+  if [[ ! -d "$VENDOR_T3CODE_DIR" || ! -f "$VENDOR_LOCKFILE" ]]; then
+    return 1
+  fi
+
+  if [[ ! -f "$VENDOR_MODULES_STAMP" ]]; then
+    return 0
+  fi
+
+  if [[ "$VENDOR_LOCKFILE" -nt "$VENDOR_MODULES_STAMP" ]]; then
+    return 0
+  fi
+
+  if [[ -f "$VENDOR_WORKSPACE_FILE" && "$VENDOR_WORKSPACE_FILE" -nt "$VENDOR_MODULES_STAMP" ]]; then
+    return 0
+  fi
+
+  return 1
+}
+
+sync_workspace_dependencies() {
+  if [[ ! -d "$VENDOR_T3CODE_DIR" || ! -f "$VENDOR_LOCKFILE" ]]; then
+    return 0
+  fi
+
+  if [[ "$INSTALL_DEPS_MODE" == "never" ]]; then
+    if vendor_deps_need_sync; then
+      echo "  ! Skipped vendor/t3code dependency sync (--no-install-deps); dependencies appear missing or out of date (run 'npm run install:workspace' before restarting the daemon)"
+    else
+      echo "  ! Skipped vendor/t3code dependency sync (--no-install-deps)"
+    fi
+    return 0
+  fi
+
+  if is_sandboxed; then
+    echo "  ! Sandbox detected (TOMIGARCHY_SANDBOX=1); skipping vendor/t3code dependency sync"
+    return 0
+  fi
+
+  if ! vendor_deps_need_sync; then
+    echo "  ✓ vendor/t3code workspace dependencies are up to date"
+    return 0
+  fi
+
+  if ! command -v pnpm >/dev/null 2>&1; then
+    echo "Error: vendor/t3code workspace dependencies are missing or out of date, but 'pnpm' was not found in PATH." >&2
+    echo "Install pnpm and run 'pnpm --dir \"$VENDOR_T3CODE_DIR\" install --frozen-lockfile' (or 'npm run install:workspace')," >&2
+    echo "or re-run with --no-install-deps to skip dependency syncing." >&2
+    return 1
+  fi
+
+  echo "  Syncing vendor/t3code workspace dependencies..."
+  if ! pnpm --dir "$VENDOR_T3CODE_DIR" install --frozen-lockfile; then
+    echo "Error: Failed to sync vendor/t3code workspace dependencies via 'pnpm --dir \"$VENDOR_T3CODE_DIR\" install --frozen-lockfile'." >&2
+    echo "Run 'npm run install:workspace' to resolve workspace dependencies, or re-run with --no-install-deps to skip dependency syncing." >&2
+    return 1
+  fi
+
+  if [[ -f "$VENDOR_MODULES_STAMP" ]] && vendor_deps_need_sync; then
+    touch "$VENDOR_MODULES_STAMP"
+  fi
+  echo "  ✓ Synced vendor/t3code workspace dependencies"
+}
+
 install_core_artifacts() {
   validate_plugin
 
   echo "Installing Tomigarchy companion..."
+
+  # 0. Sync vendor/t3code workspace dependencies before restarting the daemon
+  sync_workspace_dependencies
 
   # 1. User binary in ~/.local/bin
   mkdir -p "$BIN_DIR"
@@ -385,6 +457,7 @@ check_status() {
 
 ACTION="install"
 RESTART_SHELL_MODE="auto"
+INSTALL_DEPS_MODE="auto"
 
 while (( $# > 0 )); do
   case "$1" in
@@ -418,6 +491,10 @@ while (( $# > 0 )); do
       ;;
     --no-restart-shell)
       RESTART_SHELL_MODE="never"
+      shift
+      ;;
+    --no-install-deps)
+      INSTALL_DEPS_MODE="never"
       shift
       ;;
     --help|-h)

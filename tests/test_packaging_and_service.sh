@@ -405,6 +405,190 @@ grep -qx "restarted" "$UPGRADE_RESTART_LOG" || { echo "FAIL: --reload on fresh i
 
 echo "  ✓ Upgrade reloads live Omarchy shell, restarts active companion service, and respects sandbox/headless/non-interactive/CI/no-restart guards"
 
+# 2.7 Test vendor/t3code workspace dependency syncing before restarting companion daemon
+DEPS_REPO="$SANDBOX_DIR/deps-repo"
+DEPS_HOME="$SANDBOX_DIR/deps-home"
+DEPS_MOCK_BIN="$SANDBOX_DIR/deps-mock-bin"
+DEPS_EVENTS_LOG="$SANDBOX_DIR/deps-events.log"
+DEPS_SYS_STATE="$SANDBOX_DIR/deps-service-active"
+DEPS_PLUGIN_LOG="$SANDBOX_DIR/deps-plugin.log"
+
+mkdir -p "$DEPS_REPO/vendor/t3code" "$DEPS_HOME/.local/bin" "$DEPS_MOCK_BIN"
+cp "$REPO_DIR/install-omarchy-plugin.sh" "$DEPS_REPO/install-omarchy-plugin.sh"
+chmod +x "$DEPS_REPO/install-omarchy-plugin.sh"
+cp -R "$REPO_DIR/plugin" "$DEPS_REPO/plugin"
+ln -s "$REPO_DIR/packaging" "$DEPS_REPO/packaging"
+ln -s "$REPO_DIR/avatars" "$DEPS_REPO/avatars"
+ln -s "$REPO_DIR/bin" "$DEPS_REPO/bin"
+
+printf 'lockfileVersion: 9.0\n' > "$DEPS_REPO/vendor/t3code/pnpm-lock.yaml"
+printf 'packages:\n  - apps/*\n' > "$DEPS_REPO/vendor/t3code/pnpm-workspace.yaml"
+
+cat > "$DEPS_MOCK_BIN/systemctl" <<EOF
+#!/usr/bin/env bash
+printf 'systemctl %s\n' "\$*" >> "$DEPS_EVENTS_LOG"
+case "\$*" in
+  "--user show-environment"|"--user is-system-running"|"--user daemon-reload")
+    exit 0
+    ;;
+  "--user enable --now tomigarchy-companion.service"|"--user restart tomigarchy-companion.service")
+    touch "$DEPS_SYS_STATE"
+    exit 0
+    ;;
+  "--user is-active --quiet tomigarchy-companion.service")
+    [[ -f "$DEPS_SYS_STATE" ]]
+    exit \$?
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+EOF
+chmod +x "$DEPS_MOCK_BIN/systemctl"
+write_plugin_mocks "$DEPS_MOCK_BIN" "$DEPS_PLUGIN_LOG"
+
+write_mock_pnpm() {
+  local exit_code="${1:-0}"
+  cat > "$DEPS_MOCK_BIN/pnpm" <<EOF
+#!/usr/bin/env bash
+printf 'pnpm %s\n' "\$*" >> "$DEPS_EVENTS_LOG"
+if [[ "$exit_code" != "0" ]]; then
+  exit "$exit_code"
+fi
+mkdir -p "$DEPS_REPO/vendor/t3code/node_modules"
+printf 'hoistPattern: []\n' > "$DEPS_REPO/vendor/t3code/node_modules/.modules.yaml"
+exit 0
+EOF
+  chmod +x "$DEPS_MOCK_BIN/pnpm"
+}
+
+run_deps_installer() {
+  local target_path="$1"
+  shift
+  run_installer_in_env "$DEPS_HOME" "$target_path" \
+    env -u DBUS_SESSION_BUS_ADDRESS -u TOMIGARCHY_SANDBOX -u CI -u WAYLAND_DISPLAY -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE \
+    "$DEPS_REPO/install-omarchy-plugin.sh" "$@"
+}
+
+# 2.7a Missing .modules.yaml: --install runs pnpm install --frozen-lockfile BEFORE restarting active service
+write_mock_pnpm 0
+touch "$DEPS_SYS_STATE"
+: > "$DEPS_EVENTS_LOG"
+
+run_deps_installer "$DEPS_MOCK_BIN:$PATH" --install >/dev/null
+EXPECTED_PNPM_LINE="pnpm --dir $DEPS_REPO/vendor/t3code install --frozen-lockfile"
+grep -qxF "$EXPECTED_PNPM_LINE" "$DEPS_EVENTS_LOG" || { echo "FAIL: missing .modules.yaml did not invoke pnpm install --frozen-lockfile"; cat "$DEPS_EVENTS_LOG"; exit 1; }
+PNPM_LINE_NO=$(grep -n -F "$EXPECTED_PNPM_LINE" "$DEPS_EVENTS_LOG" | head -n 1 | cut -d: -f1)
+RESTART_LINE_NO=$(grep -n -F "systemctl --user restart tomigarchy-companion.service" "$DEPS_EVENTS_LOG" | head -n 1 | cut -d: -f1)
+[[ -n "$PNPM_LINE_NO" && -n "$RESTART_LINE_NO" && "$PNPM_LINE_NO" -lt "$RESTART_LINE_NO" ]] || {
+  echo "FAIL: pnpm install must run before restarting tomigarchy-companion.service"
+  cat "$DEPS_EVENTS_LOG"
+  exit 1
+}
+
+# 2.7b Up-to-date .modules.yaml: --install skips pnpm (fast/offline-safe)
+touch -d "2025-01-01 00:00:00" "$DEPS_REPO/vendor/t3code/pnpm-lock.yaml" "$DEPS_REPO/vendor/t3code/pnpm-workspace.yaml"
+touch -d "2025-01-02 00:00:00" "$DEPS_REPO/vendor/t3code/node_modules/.modules.yaml"
+: > "$DEPS_EVENTS_LOG"
+
+UP_TO_DATE_OUT=$(run_deps_installer "$DEPS_MOCK_BIN:$PATH" --install)
+if grep -q "^pnpm " "$DEPS_EVENTS_LOG"; then
+  echo "FAIL: up-to-date .modules.yaml should not invoke pnpm"
+  cat "$DEPS_EVENTS_LOG"
+  exit 1
+fi
+echo "$UP_TO_DATE_OUT" | grep -q "up to date" || { echo "FAIL: expected up-to-date message"; echo "$UP_TO_DATE_OUT"; exit 1; }
+
+# 2.7c Stale .modules.yaml (older than pnpm-lock.yaml): --enable syncs BEFORE enabling/starting service
+touch -d "2025-01-03 00:00:00" "$DEPS_REPO/vendor/t3code/pnpm-lock.yaml"
+rm -f "$DEPS_SYS_STATE"
+: > "$DEPS_EVENTS_LOG"
+
+run_deps_installer "$DEPS_MOCK_BIN:$PATH" --enable >/dev/null
+grep -qxF "$EXPECTED_PNPM_LINE" "$DEPS_EVENTS_LOG" || { echo "FAIL: stale lockfile on --enable did not invoke pnpm install --frozen-lockfile"; cat "$DEPS_EVENTS_LOG"; exit 1; }
+PNPM_LINE_NO=$(grep -n -F "$EXPECTED_PNPM_LINE" "$DEPS_EVENTS_LOG" | head -n 1 | cut -d: -f1)
+ENABLE_LINE_NO=$(grep -n -F "systemctl --user enable --now tomigarchy-companion.service" "$DEPS_EVENTS_LOG" | head -n 1 | cut -d: -f1)
+[[ -n "$PNPM_LINE_NO" && -n "$ENABLE_LINE_NO" && "$PNPM_LINE_NO" -lt "$ENABLE_LINE_NO" ]] || {
+  echo "FAIL: pnpm install must run before systemctl enable --now"
+  cat "$DEPS_EVENTS_LOG"
+  exit 1
+}
+
+# 2.7d Stale .modules.yaml (older than pnpm-workspace.yaml): --install syncs
+touch -d "2025-01-04 00:00:00" "$DEPS_REPO/vendor/t3code/node_modules/.modules.yaml"
+touch -d "2025-01-05 00:00:00" "$DEPS_REPO/vendor/t3code/pnpm-workspace.yaml"
+: > "$DEPS_EVENTS_LOG"
+
+run_deps_installer "$DEPS_MOCK_BIN:$PATH" --install >/dev/null
+grep -qxF "$EXPECTED_PNPM_LINE" "$DEPS_EVENTS_LOG" || { echo "FAIL: stale pnpm-workspace.yaml did not invoke pnpm install --frozen-lockfile"; cat "$DEPS_EVENTS_LOG"; exit 1; }
+
+# 2.7e --no-install-deps skips pnpm even when stale and prints clear warning
+rm -f "$DEPS_REPO/vendor/t3code/node_modules/.modules.yaml"
+: > "$DEPS_EVENTS_LOG"
+
+SKIP_DEPS_OUT=$(run_deps_installer "$DEPS_MOCK_BIN:$PATH" --install --no-install-deps)
+if grep -q "^pnpm " "$DEPS_EVENTS_LOG"; then
+  echo "FAIL: --no-install-deps should not invoke pnpm"
+  cat "$DEPS_EVENTS_LOG"
+  exit 1
+fi
+echo "$SKIP_DEPS_OUT" | grep -q -- "--no-install-deps" || { echo "FAIL: --no-install-deps should print diagnostic"; echo "$SKIP_DEPS_OUT"; exit 1; }
+echo "$SKIP_DEPS_OUT" | grep -q "npm run install:workspace" || { echo "FAIL: --no-install-deps with stale deps should hint npm run install:workspace"; echo "$SKIP_DEPS_OUT"; exit 1; }
+
+# 2.7f TOMIGARCHY_SANDBOX=1 skips pnpm even when stale/missing
+: > "$DEPS_EVENTS_LOG"
+run_installer_in_env "$DEPS_HOME" "$DEPS_MOCK_BIN:$PATH" \
+  env -u DBUS_SESSION_BUS_ADDRESS -u CI TOMIGARCHY_SANDBOX=1 \
+  "$DEPS_REPO/install-omarchy-plugin.sh" --install >/dev/null
+if grep -q "^pnpm " "$DEPS_EVENTS_LOG"; then
+  echo "FAIL: TOMIGARCHY_SANDBOX=1 should never invoke pnpm"
+  cat "$DEPS_EVENTS_LOG"
+  exit 1
+fi
+
+# 2.7g Missing pnpm binary when deps are stale/missing: fails with clear diagnostic and does NOT restart daemon
+NO_PNPM_BIN="$SANDBOX_DIR/no-pnpm-bin"
+mkdir -p "$NO_PNPM_BIN"
+for tool in bash env dirname mkdir ln chmod cp rm rmdir readlink node getent cut grep cat touch; do
+  tool_path="$(command -v "$tool" || true)"
+  [[ -n "$tool_path" ]] && ln -sf "$tool_path" "$NO_PNPM_BIN/$tool"
+done
+ln -sf "$DEPS_MOCK_BIN/systemctl" "$NO_PNPM_BIN/systemctl"
+touch "$DEPS_SYS_STATE"
+: > "$DEPS_EVENTS_LOG"
+
+set +e
+MISSING_PNPM_OUT=$(run_deps_installer "$NO_PNPM_BIN" --install 2>&1)
+MISSING_PNPM_RC=$?
+set -e
+[[ "$MISSING_PNPM_RC" -ne 0 ]] || { echo "FAIL: missing pnpm with stale deps should exit non-zero"; echo "$MISSING_PNPM_OUT"; exit 1; }
+echo "$MISSING_PNPM_OUT" | grep -q "pnpm" || { echo "FAIL: missing pnpm diagnostic should mention pnpm"; echo "$MISSING_PNPM_OUT"; exit 1; }
+echo "$MISSING_PNPM_OUT" | grep -q -- "--no-install-deps" || { echo "FAIL: missing pnpm diagnostic should mention --no-install-deps"; echo "$MISSING_PNPM_OUT"; exit 1; }
+if grep -q "restart tomigarchy-companion.service" "$DEPS_EVENTS_LOG"; then
+  echo "FAIL: missing pnpm failure should abort before restarting companion daemon"
+  cat "$DEPS_EVENTS_LOG"
+  exit 1
+fi
+
+# 2.7h Failing pnpm install when deps are stale/missing: fails with clear diagnostic and does NOT restart daemon
+write_mock_pnpm 1
+touch "$DEPS_SYS_STATE"
+: > "$DEPS_EVENTS_LOG"
+
+set +e
+FAILED_PNPM_OUT=$(run_deps_installer "$DEPS_MOCK_BIN:$PATH" --install 2>&1)
+FAILED_PNPM_RC=$?
+set -e
+[[ "$FAILED_PNPM_RC" -ne 0 ]] || { echo "FAIL: failed pnpm install should exit non-zero"; echo "$FAILED_PNPM_OUT"; exit 1; }
+echo "$FAILED_PNPM_OUT" | grep -q "npm run install:workspace" || { echo "FAIL: failed pnpm diagnostic should mention npm run install:workspace"; echo "$FAILED_PNPM_OUT"; exit 1; }
+if grep -q "restart tomigarchy-companion.service" "$DEPS_EVENTS_LOG"; then
+  echo "FAIL: failed pnpm install should abort before restarting companion daemon"
+  cat "$DEPS_EVENTS_LOG"
+  exit 1
+fi
+
+echo "  ✓ Installer syncs stale/missing vendor/t3code deps before restarting daemon, skips when up-to-date/sandboxed/--no-install-deps, and fails cleanly when pnpm is missing or errors"
+
 echo "=== 3. Testing systemctl --user service lifecycle CLI (sandboxed mock, never touches host bus) ==="
 MOCK_SYS_BIN="$SANDBOX_DIR/mock-sys-bin"
 mkdir -p "$MOCK_SYS_BIN"
