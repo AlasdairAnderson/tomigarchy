@@ -247,6 +247,12 @@ export function buildTerminalWrappedCommandArgs(
         args: ["-c", 'OV="$1"; shift; eval "exec $OV \\"\\$@\\""', "_", termCmd, ...innerArgs],
       };
     }
+    if (base === "gnome-terminal") {
+      return {
+        bin: "bash",
+        args: ["-c", 'OV="$1"; shift; eval "exec $OV -- \\"\\$@\\""', "_", termCmd, ...innerArgs],
+      };
+    }
     return {
       bin: "bash",
       args: ["-c", 'OV="$1"; shift; eval "exec $OV -e \\"\\$@\\""', "_", termCmd, ...innerArgs],

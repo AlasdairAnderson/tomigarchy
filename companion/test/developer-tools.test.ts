@@ -13,6 +13,7 @@ import {
   isTuiDiffCommand,
   launchExternalDiffCommand,
   readTerminalCommandFromUserConfig,
+  type SubjectKey,
 } from "../src/index.ts";
 
 const REPO_ROOT = Path.resolve(Path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -119,7 +120,11 @@ describe("developerTools detection & TUI diff wrapping", () => {
     expect(isTuiDiffCommand("/usr/bin/gitui --watcher")).toBe(true);
     expect(isTuiDiffCommand("tig status")).toBe(true);
     expect(isTuiDiffCommand("meld .")).toBe(false);
+    expect(isTuiDiffCommand("smerge .")).toBe(false);
+    expect(isTuiDiffCommand("kdiff3")).toBe(false);
+    expect(isTuiDiffCommand("code .")).toBe(false);
     expect(isTuiDiffCommand(["kitty", "-e", "lazygit"])).toBe(false);
+    expect(isTuiDiffCommand(["lazygit"])).toBe(false);
 
     const customWrap = buildTerminalWrappedCommandArgs("lazygit", "/tmp/repo", {
       terminalCommand: "ghostty",
@@ -127,8 +132,65 @@ describe("developerTools detection & TUI diff wrapping", () => {
       isExecutable: () => false,
     });
     expect(customWrap?.bin).toBe("bash");
+    expect(customWrap?.args[1]).toContain("-e");
     expect(customWrap?.args).toContain("ghostty");
     expect(customWrap?.args).toContain("lazygit");
+
+    const customKittyWrap = buildTerminalWrappedCommandArgs("gitui", "/tmp/repo", {
+      terminalCommand: "kitty --single-instance",
+      env: {},
+      isExecutable: () => false,
+    });
+    expect(customKittyWrap?.bin).toBe("bash");
+    expect(customKittyWrap?.args[1]).not.toContain("-e");
+    expect(customKittyWrap?.args).toContain("kitty --single-instance");
+    expect(customKittyWrap?.args).toContain("gitui");
+
+    const customGnomeWrap = buildTerminalWrappedCommandArgs("lazygit", "/tmp/repo", {
+      terminalCommand: "gnome-terminal",
+      env: {},
+      isExecutable: () => false,
+    });
+    expect(customGnomeWrap?.bin).toBe("bash");
+    expect(customGnomeWrap?.args[1]).toContain("--");
+    expect(customGnomeWrap?.args[1]).not.toContain("-e");
+    expect(customGnomeWrap?.args).toContain("gnome-terminal");
+    expect(customGnomeWrap?.args).toContain("lazygit");
+
+    const xdgWrap = buildTerminalWrappedCommandArgs("tig", "/tmp/repo", {
+      env: { TERMINAL: "alacritty" },
+      isExecutable: (bin) => bin === "xdg-terminal-exec" || bin === "alacritty",
+    });
+    expect(xdgWrap).toEqual({
+      bin: "xdg-terminal-exec",
+      args: ["bash", "-lc", "tig"],
+    });
+
+    const envTermWrap = buildTerminalWrappedCommandArgs("lazygit", "/tmp/repo", {
+      env: { TERMINAL: "alacritty --class diff" },
+      isExecutable: (bin) => bin === "alacritty",
+    });
+    expect(envTermWrap?.bin).toBe("bash");
+    expect(envTermWrap?.args[1]).toContain("-e");
+    expect(envTermWrap?.args).toContain("alacritty --class diff");
+
+    const ghosttyWrap = buildTerminalWrappedCommandArgs("lazygit", "/tmp/repo", {
+      env: {},
+      isExecutable: (bin) => bin === "ghostty",
+    });
+    expect(ghosttyWrap).toEqual({
+      bin: "ghostty",
+      args: ["--working-directory=/tmp/repo", "-e", "bash", "-lc", "lazygit"],
+    });
+
+    const alacrittyWrap = buildTerminalWrappedCommandArgs("lazygit", "/tmp/repo", {
+      env: {},
+      isExecutable: (bin) => bin === "alacritty",
+    });
+    expect(alacrittyWrap).toEqual({
+      bin: "alacritty",
+      args: ["--working-directory", "/tmp/repo", "-e", "bash", "-lc", "lazygit"],
+    });
 
     const kittyWrap = buildTerminalWrappedCommandArgs("gitui", "/tmp/repo", {
       env: {},
@@ -139,6 +201,15 @@ describe("developerTools detection & TUI diff wrapping", () => {
       args: ["--directory", "/tmp/repo", "bash", "-lc", "gitui"],
     });
 
+    const footWrap = buildTerminalWrappedCommandArgs("tig", "/tmp/repo", {
+      env: {},
+      isExecutable: (bin) => bin === "foot",
+    });
+    expect(footWrap).toEqual({
+      bin: "foot",
+      args: ["--working-directory", "/tmp/repo", "bash", "-lc", "tig"],
+    });
+
     const noneWrap = buildTerminalWrappedCommandArgs("tig", "/tmp/repo", {
       env: {},
       isExecutable: () => false,
@@ -146,36 +217,143 @@ describe("developerTools detection & TUI diff wrapping", () => {
     expect(noneWrap).toBeUndefined();
   });
 
-  it("reads terminalCommand from companion-settings.json and launches TUI diff tools through it", async () => {
-    const tmp = makeTempDir("tomigarchy-dev-tools-");
+  it("Issue #170 AC1: Companion openDiff reads terminalCommand from user settings, wraps TUI diff tools, and keeps GUI/array diff commands direct", async () => {
+    const tmp = makeTempDir("tomigarchy-dev-tools-170-");
+    const workspaceDir = Path.join(tmp, "workspace");
+    FS.mkdirSync(workspaceDir, { recursive: true });
+    const realWorkspaceDir = FS.realpathSync(workspaceDir);
     const settingsFile = Path.join(tmp, "companion-settings.json");
-    const logFile = Path.join(tmp, "term-launch.log");
+    const termLogFile = Path.join(tmp, "term-launch.log");
+    const directLogFile = Path.join(tmp, "direct-launch.log");
     const fakeTerm = Path.join(tmp, "fake-term");
+    const fakeGnomeTerm = Path.join(tmp, "gnome-terminal");
+    const fakeDirectDiff = Path.join(tmp, "fake-gui-diff");
 
-    FS.writeFileSync(
-      fakeTerm,
-      `#!/usr/bin/env bash\nprintf '%s|%s\\n' "$PWD" "$*" > "${logFile}"\n`,
-      { mode: 0o755 },
-    );
-    FS.writeFileSync(
+    const writeLoggerStub = (binPath: string, logPath: string): void => {
+      FS.writeFileSync(
+        binPath,
+        `#!/usr/bin/env bash\nprintf '%s|%s\\n' "$PWD" "$*" >> "${logPath}"\n`,
+        { mode: 0o755 },
+      );
+    };
+    const readLogLines = (file: string): string[] =>
+      FS.existsSync(file)
+        ? FS.readFileSync(file, "utf8").trim().split("\n").filter(Boolean)
+        : [];
+
+    writeLoggerStub(fakeTerm, termLogFile);
+    writeLoggerStub(fakeGnomeTerm, termLogFile);
+    writeLoggerStub(fakeDirectDiff, directLogFile);
+
+    const waitForLines = async (file: string, count: number): Promise<string[]> => {
+      const deadline = Date.now() + 2000;
+      while (Date.now() < deadline) {
+        const lines = readLogLines(file);
+        if (lines.length >= count) return lines;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      return readLogLines(file);
+    };
+
+    const subjectKey: SubjectKey = {
+      environmentId: "env-local",
+      kind: "agent-thread",
+      providerId: "codex",
+      providerInstanceId: "codex-main",
+      nativeId: "thread-diff-170",
+    };
+    const companion = createCompanion({
+      stateFile: Path.join(tmp, "state.json"),
+      snapshotFile: Path.join(tmp, "snapshot.json"),
       settingsFile,
-      JSON.stringify({ terminalCommand: fakeTerm, diffCommand: "lazygit" }),
-      "utf8",
-    );
-
-    expect(readTerminalCommandFromUserConfig(settingsFile)).toBe(fakeTerm);
-
-    await launchExternalDiffCommand("lazygit", tmp, {
-      terminalCommand: readTerminalCommandFromUserConfig(settingsFile),
+      scratchWorkspaceDir: Path.join(tmp, "scratch"),
+    });
+    companion.ingestSourceSnapshot({
+      sourceId: "t3-engine",
+      epoch: 1,
+      sequence: 1,
+      subjects: [
+        {
+          key: subjectKey,
+          coverage: "managed",
+          freshness: "current",
+          execution: "idle",
+          attention: [],
+          capabilities: ["prompt"],
+          title: "TUI diff parity thread",
+          workspaceLabel: "workspace",
+        },
+      ],
+    });
+    companion.registerSourceHandlers("t3-engine", {
+      resolveWorkspaceDir: async () => workspaceDir,
     });
 
-    const deadline = Date.now() + 2000;
-    while (!FS.existsSync(logFile) && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 25));
+    try {
+      // 1. TUI diff commands (lazygit, gitui, tig) wrap inside configured terminalCommand with workspace cwd
+      for (const [idx, tuiCmd] of ["lazygit", "gitui", "tig"].entries()) {
+        FS.writeFileSync(
+          settingsFile,
+          JSON.stringify({ terminalCommand: fakeTerm, diffCommand: tuiCmd }),
+          "utf8",
+        );
+        expect(readTerminalCommandFromUserConfig(settingsFile)).toBe(fakeTerm);
+        await companion.openDiff({ subjectKey });
+        const lines = await waitForLines(termLogFile, idx + 1);
+        expect(lines).toHaveLength(idx + 1);
+        expect(lines[idx]).toBe(`${realWorkspaceDir}|-e bash -lc ${tuiCmd}`);
+      }
+
+      // 1b. gnome-terminal uses `--` instead of `-e` for multi-arg command wrapping
+      FS.writeFileSync(
+        settingsFile,
+        JSON.stringify({ terminalCommand: fakeGnomeTerm, diffCommand: "lazygit" }),
+        "utf8",
+      );
+      await companion.openDiff({ subjectKey });
+      const gnomeLines = await waitForLines(termLogFile, 4);
+      expect(gnomeLines).toHaveLength(4);
+      expect(gnomeLines[3]).toBe(`${realWorkspaceDir}|-- bash -lc lazygit`);
+
+      // 2. GUI diff string command launches directly without terminal wrapping even when terminalCommand is set
+      FS.writeFileSync(
+        settingsFile,
+        JSON.stringify({ terminalCommand: fakeTerm, diffCommand: `${fakeDirectDiff} .` }),
+        "utf8",
+      );
+      await companion.openDiff({ subjectKey });
+      const guiLines = await waitForLines(directLogFile, 1);
+      expect(guiLines).toEqual([`${realWorkspaceDir}|.`]);
+
+      // 3. Argument-array diffCommand launches directly without terminal wrapping even when terminalCommand is set
+      FS.writeFileSync(
+        settingsFile,
+        JSON.stringify({
+          terminalCommand: fakeTerm,
+          diffCommand: [fakeDirectDiff, "--array-mode", "lazygit"],
+        }),
+        "utf8",
+      );
+      await companion.openDiff({ subjectKey });
+      const arrayLines = await waitForLines(directLogFile, 2);
+      expect(arrayLines).toEqual([
+        `${realWorkspaceDir}|.`,
+        `${realWorkspaceDir}|--array-mode lazygit`,
+      ]);
+
+      // Confirm fakeTerm was NEVER invoked for GUI string or array diff commands
+      expect(readLogLines(termLogFile)).toHaveLength(4);
+
+      // 4. Rejects cleanly with capability_unavailable when TUI diff tool has no terminal emulator available
+      await expect(
+        launchExternalDiffCommand("lazygit", realWorkspaceDir, {
+          env: {},
+          isExecutable: () => false,
+        }),
+      ).rejects.toMatchObject({ code: "capability_unavailable" });
+    } finally {
+      await companion.dispose();
     }
-    expect(FS.existsSync(logFile)).toBe(true);
-    const logged = FS.readFileSync(logFile, "utf8").trim();
-    expect(logged).toContain(`${tmp}|-e bash -lc lazygit`);
   });
 
   it("AC1: probes injectable PATH for installed tools, Folio, alternate binaries, and GUI/TUI diff commands while omitting uninstalled entries", () => {
