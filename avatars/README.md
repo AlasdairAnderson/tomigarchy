@@ -47,8 +47,7 @@ Schema: [`avatars/schema.json`](schema.json) (`schemaVersion: 1`).
     "unread_outcome": { "row": 3, "frameCount": 4, "fps": 4, "loop": true },
     "unread": { "row": 3, "frameCount": 4, "fps": 4, "loop": true },
     "failed": { "row": 4, "frameCount": 4, "fps": 3, "loop": true },
-    "stale": { "row": 5, "frameCount": 4, "fps": 2, "loop": true },
-    "idle:blink": { "row": 6, "frameCount": 4, "frameDurations": [70, 90, 70, 60], "loop": false, "next": "idle" },
+    "idle:blink": { "row": 5, "frameCount": 4, "frameDurations": [70, 90, 70, 60], "loop": false, "next": "idle" },
     "idle:wake": { "row": 10, "frameCount": 4, "frameDurations": [110, 90, 90, 120], "loop": false, "next": "idle" },
     "unread_outcome:celebrate": { "row": 17, "frameCount": 4, "frameDurations": [100, 110, 110, 140], "loop": false, "next": "unread_outcome" },
     "failed:dizzy": { "row": 18, "frameCount": 4, "frameDurations": [110, 110, 110, 140], "loop": false, "next": "failed" },
@@ -103,10 +102,12 @@ Tomigarchy uses a hierarchical `<state>:<substate>` naming convention so packs c
 | `idle` | `loop: true` (optional `loopDelayMs`) | **Mandatory.** Calm resting state and base fallback for all states. |
 | `idle:blink` | `loop: false`, `next: "idle"` | Periodic eye blink triggered by the choreographer while idle. |
 | `idle:fidget` | `loop: false`, `next: "idle"` | Short playful idle fidget after extended inactivity. |
+| `idle:look` | `loop: false`, `next: "idle"` | Curious look-around animation in the idle activity rotation. |
 | `idle:read` | `loop: true` | Extended idle reading/studying pose (choreographer returns to `idle` automatically). |
+| `idle:music` | `loop: false`, `next: "idle"` | Rhythmic music/vibing idle animation in the idle activity rotation. |
+| `idle:stretch` | `loop: false`, `next: "idle"` | Playful stretch & hop idle animation in the idle activity rotation. |
 | `idle:sleep` | `loop: true` | Dozing pose after prolonged idle inactivity. |
 | `idle:wake` | `loop: false`, `next: "idle"` | One-shot wake-up transition played when leaving `idle:sleep` for a higher-priority state. |
-| `stale` | `loop: true` | Companion daemon disconnected, socket lost, or snapshot expired. |
 
 ### Running sub-states
 
@@ -160,7 +161,7 @@ When Tomigarchy requests an animation `requestedState`, both `@tomigarchy/compan
 3. **Base-state prefix fallback:** For any `<state>:<substate>` key, strips `:<substate>` and resolves `animations[<state>]` (preserving the `unread_outcome` <-> `unread` alias).
 4. **Mandatory `idle` fallback:** Falls back to `animations.idle`.
 5. **Safe built-in default:** If the manifest is missing or out of bounds against the loaded sprite sheet dimensions, clamps cleanly to row 0, frame 0 without crashing Quickshell.
-6. **Expressive procedural fallback avatar:** If the sprite sheet image fails to load or is absent, Tomigarchy renders a theme-tokenized procedural fallback character with periodic eye blinks during `idle`, closed horizontal slit eyes (`- -`) during `idle:sleep` and `stale`, and state-transition squash/stretch springs.
+6. **Expressive procedural fallback avatar:** If the sprite sheet image fails to load or is absent, Tomigarchy renders a theme-tokenized procedural fallback character with periodic eye blinks during `idle`, closed horizontal slit eyes (`- -`) during `idle:sleep`, and state-transition squash/stretch springs.
 
 ## Sandboxed `sounds` specification
 
@@ -174,4 +175,4 @@ Avatar packs may optionally bundle lightweight audio cues mapped by state or `<s
   - Parent traversal (`../escape.ogg`, `sfx/../../etc/passwd.ogg`) is rejected.
   - URI schemes (`file://...`, `https://...`) are rejected.
   - Symlinks that resolve outside the pack directory are rejected.
-- **Key lookup:** Top-level priority transitions look up exact `<state>:<substate>` first, then fall back to the base `<state>` key (supporting `unread_outcome` <-> `unread`). Sub-state choreography transitions only trigger exact `<state>:<substate>` sound keys, and `stale` never plays audio cues.
+- **Key lookup:** Top-level priority transitions look up exact `<state>:<substate>` first, then fall back to the base `<state>` key (supporting `unread_outcome` <-> `unread`). Sub-state choreography transitions only trigger exact `<state>:<substate>` sound keys.

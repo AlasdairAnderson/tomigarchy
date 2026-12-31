@@ -96,6 +96,37 @@ function hasExplicitAnimation(manifest, stateKey) {
 }
 
 var ACTIVITY_HINTS = ["typing", "searching", "pondering"];
+var IDLE_ACTIVITY_STATES = [
+  "idle:fidget",
+  "idle:look",
+  "idle:read",
+  "idle:music",
+  "idle:stretch"
+];
+
+function availableIdleActivities(manifest) {
+  var out = [];
+  for (var i = 0; i < IDLE_ACTIVITY_STATES.length; i++) {
+    if (hasExplicitAnimation(manifest, IDLE_ACTIVITY_STATES[i])) {
+      out.push(IDLE_ACTIVITY_STATES[i]);
+    }
+  }
+  return out;
+}
+
+function nextIdleActivityState(manifest, stepIndex) {
+  var available = availableIdleActivities(manifest);
+  if (available.length === 0) return "";
+  var step = typeof stepIndex === "number" && isFinite(stepIndex) && stepIndex >= 0
+    ? Math.floor(stepIndex)
+    : 0;
+  return available[step % available.length];
+}
+
+function isAnimationLooping(manifest, stateKey) {
+  if (!hasExplicitAnimation(manifest, stateKey)) return false;
+  return manifest.animations[stateKey].loop !== false;
+}
 
 function resolveActivityHint(snapshot) {
   if (!snapshot || typeof snapshot !== "object") return "";

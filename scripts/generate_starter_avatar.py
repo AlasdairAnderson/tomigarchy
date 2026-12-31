@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Generate the bundled Starter Tomigarchy sprite sheet and manifest directly from assets/logo.png.
-Outputs a 320x1360 RGBA PNG (4 frames x 80px wide, 17 rows x 80px high) and matching
+Outputs a 320x1600 RGBA PNG (4 frames x 80px wide, 20 rows x 80px high) and matching
 avatar.json manifest to both avatars/starter/ and plugin/avatars/starter/.
 
 Frame 0 of `idle` is a 1:1 pixel-exact render of assets/logo.png's 54x62 logical pixel art,
@@ -73,8 +73,7 @@ C_UNREAD_EYE: Color = (16, 185, 129, 255)     # Emerald 500
 C_UNREAD_STAR: Color = (52, 211, 153, 255)    # Emerald 400
 C_GOLD: Color = (250, 204, 21, 255)           # Yellow 400
 C_FAIL_EYE: Color = (225, 29, 72, 255)        # Rose 600
-C_STALE_EYE: Color = (100, 116, 139, 255)     # Slate 500
-C_STALE_ZZZ: Color = (148, 163, 184, 255)     # Slate 400
+C_SLEEP_ANTENNA: Color = (100, 116, 139, 255) # Slate 500
 
 
 def load_logo_logical_grid(logo_path: Path) -> list[list[Color]]:
@@ -324,6 +323,12 @@ class SpriteCanvas:
         self.rect(ox + zx + 1, oy + zy + 4, 2, 1, color)
         self.rect(ox + zx, oy + zy + 5, 6, 1, color)
 
+    def note_glyph(self, ox: int, oy: int, nx: int, ny: int, color: Color) -> None:
+        """Crisp 6x8 pixel eighth-note (♪) prop."""
+        self.rect(ox + nx, oy + ny + 5, 3, 3, color)
+        self.rect(ox + nx + 2, oy + ny, 2, 7, color)
+        self.rect(ox + nx + 4, oy + ny + 1, 2, 2, color)
+
     def star(self, ox: int, oy: int, sx: int, sy: int, color: Color) -> None:
         self.rect(ox + sx, oy + sy, 2, 2, C_WHITE)
         self.rect(ox + sx - 2, oy + sy, 2, 2, color)
@@ -354,7 +359,7 @@ class SpriteCanvas:
             self.pixel(lx0 + 30, ly0 + 29, C_WHITE)
             self.pixel(lx0 + 31, ly0 + 31, C_ATTN_EXCL)
 
-    def draw_waving_right_arm(self, lx0: int, ly0: int, frame: int) -> None:
+    def draw_waving_right_arm(self, lx0: int, ly0: int, frame: int, motion_color: Color = C_ATTN_EXCL) -> None:
         """Draw the Starter Tomigarchy's sage-green right arm raised and waving back and forth."""
         # Shoulder attaches on right bevel around (lx0+46, ly0+38); arm extends up-right & waves
         if frame in (0, 2):
@@ -382,7 +387,7 @@ class SpriteCanvas:
             self.rect(ax + 7, ay + 7, 5, 2, C_SCREEN)  # dark wrist cuff
             # Motion arc beside waving hand
             self.rect(ax + 16, ay + 3, 2, 2, C_WHITE)
-            self.rect(ax + 17, ay + 6, 2, 2, C_ATTN_EXCL)
+            self.rect(ax + 17, ay + 6, 2, 2, motion_color)
 
 
 # --- 17 Canonical Animation State Renderers ---
@@ -424,12 +429,121 @@ def render_idle_fidget(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
     c.rect(lx0 + bx, ly0 + by, 2, 2, C_WHITE)
 
 
+def render_idle_read(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
+    """Idle reading: CRT displays scrolling sage-green text lines with scanning highlight."""
+    lx0, ly0 = c.stamp_logo(
+        ox,
+        oy,
+        dy=1 if frame == 2 else 0,
+        clear_face=True,
+        antenna_shift_x=(0, 0, 1, 0)[frame],
+    )
+    # Focused half-lidded eyes glancing left-to-right across the text
+    scan_dx = (-1, 0, 1, 0)[frame]
+    c.rect(lx0 + 13 + scan_dx, ly0 + 27, 4, 2, C_IDLE_EYE)
+    c.rect(lx0 + 26 + scan_dx, ly0 + 27, 4, 2, C_IDLE_EYE)
+    c.pixel(lx0 + 14 + scan_dx, ly0 + 27, C_BODY_HI)
+    c.pixel(lx0 + 27 + scan_dx, ly0 + 27, C_BODY_HI)
+
+    # Three scrolling text lines along the lower CRT with a bright reading cursor
+    line_specs = (
+        (31, 14, 0),
+        (34, 18, 1),
+        (37, 12, 2),
+    )
+    active_line = frame % 3
+    for ly, lw, idx in line_specs:
+        col = C_IDLE_EYE if idx == active_line else C_SIDE_MID
+        c.rect(lx0 + 12, ly0 + ly, lw, 2, col)
+        # Subtle word gap
+        if lw > 8:
+            c.rect(lx0 + 18, ly0 + ly, 1, 2, C_SCREEN)
+    cursor_x = lx0 + 13 + (frame * 4)
+    cursor_y = ly0 + line_specs[active_line][0]
+    c.rect(cursor_x, cursor_y, 3, 2, C_WHITE)
+
+
+def render_idle_look(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
+    """Idle look-around: curious glances left, right, up, then back to center."""
+    antenna_shift = (-1, 1, 0, 0)[frame]
+    lx0, ly0 = c.stamp_logo(
+        ox,
+        oy,
+        dy=-1 if frame == 2 else 0,
+        antenna_color=C_BODY_HI if frame == 2 else None,
+        antenna_shift_x=antenna_shift,
+        clear_face=True,
+    )
+    if frame == 0:
+        c.eyes_open(lx0, ly0, C_IDLE_EYE, dx=-2)
+        c.mouth_smile(lx0, ly0, C_IDLE_EYE)
+    elif frame == 1:
+        c.eyes_open(lx0, ly0, C_IDLE_EYE, dx=2)
+        c.mouth_smile(lx0, ly0, C_IDLE_EYE)
+    elif frame == 2:
+        c.eyes_open(lx0, ly0, C_IDLE_EYE, dy=-1)
+        c.mouth_o(lx0, ly0, C_IDLE_EYE)
+    else:
+        c.eyes_open(lx0, ly0, C_IDLE_EYE)
+        c.mouth_smile(lx0, ly0, C_IDLE_EYE)
+
+
+def render_idle_music(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
+    """Idle music vibe: happy rhythmic head-bob with floating pixel music notes."""
+    bob = (0, -2, 0, -2)[frame]
+    lx0, ly0 = c.stamp_logo(
+        ox,
+        oy,
+        dy=bob,
+        antenna_color=C_BODY_HI if frame % 2 == 1 else C_IDLE_EYE,
+        antenna_shift_x=(-1, 1, -1, 1)[frame],
+        clear_face=True,
+        show_shadow=(bob < 0),
+    )
+    c.eyes_happy(lx0, ly0, C_IDLE_EYE)
+    if frame % 2 == 1:
+        c.mouth_big_grin(lx0, ly0, C_IDLE_EYE)
+    else:
+        c.mouth_smile(lx0, ly0, C_IDLE_EYE)
+    # Floating pixel music note bobbing beside the antenna
+    nx, ny = ((62, 16), (65, 11), (63, 14), (66, 8))[frame]
+    c.note_glyph(ox, oy, nx, ny, C_BODY_HI if frame % 2 == 1 else C_IDLE_EYE)
+    if frame in (1, 3):
+        c.star(ox, oy, 10, 16 if frame == 1 else 12, C_IDLE_EYE)
+
+
+def render_idle_stretch(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
+    """Idle stretch & hop: cozy crouch, energetic upward stretch with raised arm, soft landing."""
+    dy = (2, -3, -2, 0)[frame]
+    raised = frame in (1, 2)
+    lx0, ly0 = c.stamp_logo(
+        ox,
+        oy,
+        dy=dy,
+        antenna_color=C_BODY_HI if raised else None,
+        clear_face=True,
+        hide_right_arm=raised,
+        show_shadow=raised,
+    )
+    if frame == 0:
+        c.eyes_half(lx0, ly0, C_IDLE_EYE)
+        c.mouth_flat(lx0, ly0, C_IDLE_EYE)
+    elif raised:
+        c.draw_waving_right_arm(lx0, ly0, 1 if frame == 1 else 0, motion_color=C_IDLE_EYE)
+        c.eyes_happy(lx0, ly0, C_IDLE_EYE)
+        c.mouth_big_grin(lx0, ly0, C_IDLE_EYE)
+        c.star(ox, oy, 11, 10 if frame == 1 else 13, C_BODY_HI)
+    else:
+        c.eyes_open(lx0, ly0, C_IDLE_EYE)
+        c.mouth_smile(lx0, ly0, C_IDLE_EYE)
+
+
 def render_idle_sleep(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
     lx0, ly0 = c.stamp_logo(
         ox,
         oy,
         dy=2 if frame in (0, 1) else 3,
-        antenna_color=C_STALE_EYE,
+        antenna_color=C_SLEEP_ANTENNA,
         glint_color=C_SIDE_MID,
         clear_face=True,
         tuck_feet=True,
@@ -709,33 +823,6 @@ def render_failed_dizzy(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
     c.rect(ox + sx2, oy + sy2, 4, 4, C_FAIL_EYE)
 
 
-def render_stale(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
-    """Disconnected / offline: powered-down CRT with a slow-pulsing standby power icon."""
-    lx0, ly0 = c.stamp_logo(
-        ox,
-        oy,
-        dy=0,
-        antenna_color=C_SCREEN if frame in (2, 3) else C_STALE_EYE,
-        glint_color=C_SCREEN,
-        clear_face=True,
-    )
-    sx, sy, sw, sh = SCREEN_RECT
-    c.rect(lx0 + sx, ly0 + sy, sw, sh, C_SCREEN_DARK)
-    # Crisp standby power symbol (⏻) centered on CRT, gently pulsing dim/bright
-    col = C_STALE_ZZZ if frame in (0, 1) else C_STALE_EYE
-    px, py = lx0 + 18, ly0 + 28
-    # Open top ring (8x8)
-    c.rect(px + 1, py + 1, 1, 2, col)
-    c.rect(px + 6, py + 1, 1, 2, col)
-    c.rect(px, py + 2, 1, 5, col)
-    c.rect(px + 7, py + 2, 1, 5, col)
-    c.rect(px + 1, py + 7, 1, 1, col)
-    c.rect(px + 6, py + 7, 1, 1, col)
-    c.rect(px + 2, py + 8, 4, 1, col)
-    # Center vertical power stem
-    c.rect(px + 3, py, 2, 5, col)
-
-
 def render_pet_drag(c: SpriteCanvas, ox: int, oy: int, frame: int) -> None:
     """Picked up from behind: subtle forward lean with weightless drooping arms and dangling legs."""
     sway = (-2, -1, 1, 0)[frame]
@@ -801,7 +888,6 @@ STATE_SPECS: list[StateSpec] = [
     StateSpec("attention", {"fps": 5, "loop": True}, render_attention),
     StateSpec("unread_outcome", {"fps": 4, "loop": True}, render_unread_outcome, aliases=("unread",)),
     StateSpec("failed", {"fps": 3, "loop": True}, render_failed),
-    StateSpec("stale", {"fps": 2, "loop": True}, render_stale),
     StateSpec("idle:fidget", {"fps": 5, "loop": False, "next": "idle"}, render_idle_fidget),
     StateSpec("idle:sleep", {"fps": 2, "loop": True, "loopDelayMs": 400}, render_idle_sleep),
     StateSpec("idle:wake", {"frameDurations": [110, 90, 90, 120], "loop": False, "next": "idle"}, render_idle_wake),
@@ -817,6 +903,10 @@ STATE_SPECS: list[StateSpec] = [
     ),
     StateSpec("failed:dizzy", {"frameDurations": [110, 110, 110, 140], "loop": False, "next": "failed"}, render_failed_dizzy),
     StateSpec("pet:drag", {"fps": 6, "loop": True}, render_pet_drag),
+    StateSpec("idle:read", {"fps": 4, "loop": True}, render_idle_read),
+    StateSpec("idle:look", {"fps": 3, "loop": False, "next": "idle"}, render_idle_look),
+    StateSpec("idle:music", {"fps": 5, "loop": False, "next": "idle"}, render_idle_music),
+    StateSpec("idle:stretch", {"fps": 4, "loop": False, "next": "idle"}, render_idle_stretch),
 ]
 
 WIDTH = FRAMES_PER_ROW * FRAME_WIDTH

@@ -73,8 +73,7 @@ ShellRoot {
         running: { row: 1, frameCount: 4, fps: fpsVal, loop: true },
         attention: { row: 2, frameCount: 4, fps: fpsVal, loop: true },
         unread: { row: 3, frameCount: 4, fps: fpsVal, loop: true },
-        failed: { row: 4, frameCount: 4, fps: fpsVal, loop: true },
-        stale: { row: 5, frameCount: 4, fps: fpsVal, loop: true }
+        failed: { row: 4, frameCount: 4, fps: fpsVal, loop: true }
       }
     });
     var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', harness);
@@ -166,13 +165,13 @@ ShellRoot {
           harness.fail("Selecting custom preset must reveal custom controls");
         }
 
-        // Configure custom controls: Clean Vector, 128x128, 24 fps, 10+ Extended Rows
+        // Configure custom controls: Clean Vector, 128x128, 24 fps, 9+ Extended Rows
         var styleBtn = findByObjectName(tray, "avatarArtStyle_clean-vector");
         var frameSizeBtn = findByObjectName(tray, "avatarFrameSize_128");
         var fpsBtn = findByObjectName(tray, "avatarFps_24");
-        var rowSetBtn = findByObjectName(tray, "avatarRowSet_extended-10+");
+        var rowSetBtn = findByObjectName(tray, "avatarRowSet_extended-9+");
         if (!styleBtn || !frameSizeBtn || !fpsBtn || !rowSetBtn) {
-          harness.fail("Missing custom control chips (clean-vector, 128x128, 24fps, extended-10+)");
+          harness.fail("Missing custom control chips (clean-vector, 128x128, 24fps, extended-9+)");
           harness.finishAndExit();
           return;
         }

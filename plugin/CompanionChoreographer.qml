@@ -21,7 +21,8 @@ Item {
   property string _lastPriorityState: ""
   property bool _isSleeping: false
   property string _postWakeState: ""
-  property int _idleActivityToggle: 0
+  property int _idleActivityStep: 0
+  property string _activeLoopingIdleActivity: ""
   property int _runningCycleStep: 0
 
   readonly property string postWakeTarget: _postWakeState
@@ -49,11 +50,12 @@ Item {
   function stopTimers() {
     idleBlinkTimer.stop()
     idleFidgetTimer.stop()
-    idleReadEndTimer.stop()
+    idleActivityEndTimer.stop()
     idleSleepTimer.stop()
     runningMicroCycleTimer.stop()
     attentionBounceTimer.stop()
     attentionTapGlassTimer.stop()
+    choreo._activeLoopingIdleActivity = ""
   }
 
   function canRun(expectedTopState, requireAwake) {
@@ -77,7 +79,7 @@ Item {
   function emitEntryState(stateKey, emitSound, exactOnly) {
     var prev = choreo.currentRequestedState
     choreo.immediateClipRequested(stateKey)
-    if (emitSound && stateKey && stateKey !== prev && stateKey !== "stale") {
+    if (emitSound && stateKey && stateKey !== prev) {
       choreo.stateSoundTriggered(stateKey, exactOnly === true)
     }
   }
@@ -93,7 +95,7 @@ Item {
       return
     }
 
-    if (!skipWake && choreo._isSleeping && topState !== "idle" && topState !== "stale") {
+    if (!skipWake && choreo._isSleeping && topState !== "idle") {
       choreo._isSleeping = false
       if (Helpers.hasExplicitAnimation(choreo.manifest, "idle:wake")) {
         choreo._postWakeState = topState
@@ -107,9 +109,9 @@ Item {
     if (topState === "idle") {
       emitEntryState("idle", emitSound, false)
       scheduleIdleBlink()
-      idleFidgetTimer.interval = Math.max(10, timing("idleFidgetDelayMs", 15000))
+      idleFidgetTimer.interval = Math.max(10, timing("idleFidgetDelayMs", 60000))
       idleFidgetTimer.restart()
-      idleSleepTimer.interval = Math.max(10, timing("idleSleepDelayMs", 120000))
+      idleSleepTimer.interval = Math.max(10, timing("idleSleepDelayMs", 300000))
       idleSleepTimer.restart()
       return
     }
@@ -236,32 +238,29 @@ Item {
     repeat: false
     onTriggered: {
       if (!choreo.canRun("idle", true)) return
-      var hasFidget = Helpers.hasExplicitAnimation(choreo.manifest, "idle:fidget")
-      var hasRead = Helpers.hasExplicitAnimation(choreo.manifest, "idle:read")
-      if (!hasFidget && !hasRead) return
-      var chosen = ""
-      if (hasFidget && hasRead) {
-        chosen = (choreo._idleActivityToggle % 2 === 0) ? "idle:fidget" : "idle:read"
-        choreo._idleActivityToggle += 1
-      } else {
-        chosen = hasFidget ? "idle:fidget" : "idle:read"
-      }
+      var chosen = Helpers.nextIdleActivityState(choreo.manifest, choreo._idleActivityStep)
+      if (chosen === "") return
+      choreo._idleActivityStep += 1
       choreo.frameBoundaryClipRequested(chosen)
-      if (chosen === "idle:read") {
-        idleReadEndTimer.interval = Math.max(20, choreo.timing("idleReadDurationMs", 7000))
-        idleReadEndTimer.restart()
+      if (Helpers.isAnimationLooping(choreo.manifest, chosen)) {
+        choreo._activeLoopingIdleActivity = chosen
+        idleActivityEndTimer.interval = Math.max(20, choreo.timing("idleReadDurationMs", 7000))
+        idleActivityEndTimer.restart()
+      } else {
+        choreo._activeLoopingIdleActivity = ""
       }
-      idleFidgetTimer.interval = choreo.randomBetween(choreo.timing("idleFidgetMinIntervalMs", 10000), choreo.timing("idleFidgetMaxIntervalMs", 18000))
+      idleFidgetTimer.interval = choreo.randomBetween(choreo.timing("idleFidgetMinIntervalMs", 60000), choreo.timing("idleFidgetMaxIntervalMs", 120000))
       idleFidgetTimer.restart()
     }
   }
 
   Timer {
-    id: idleReadEndTimer
+    id: idleActivityEndTimer
     repeat: false
     onTriggered: {
       if (!choreo.canRun("idle", true)) return
-      if (choreo.currentRequestedState === "idle:read") {
+      if (choreo._activeLoopingIdleActivity !== "" && choreo.currentRequestedState === choreo._activeLoopingIdleActivity) {
+        choreo._activeLoopingIdleActivity = ""
         choreo.frameBoundaryClipRequested("idle")
         choreo.scheduleIdleBlink()
       }
@@ -275,7 +274,7 @@ Item {
       if (!choreo.canRun("idle", false)) return
       idleBlinkTimer.stop()
       idleFidgetTimer.stop()
-      idleReadEndTimer.stop()
+      idleActivityEndTimer.stop()
       choreo._isSleeping = true
       choreo.frameBoundaryClipRequested("idle:sleep")
     }

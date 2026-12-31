@@ -51,7 +51,7 @@ Tomigarchy divides responsibilities cleanly across three layers:
    - Dual-surface experience:
      - **Docked Tomigarchy**: Avatar and state badge embedded in the Omarchy top panel.
      - **Detached Tomigarchy**: Transparent, borderless layer-shell window displaying the animated character freely positioned and draggable on the desktop. Clicking opens the Tomigarchy card overlay; double-clicking or clicking "Dock" returns it to the panel.
-   - Priority state animations: `attention` > `failed` > `unread_outcome` > `running` > `idle` (or `stale`).
+   - Priority state animations: `attention` > `failed` > `unread_outcome` > `running` > `idle`.
 
 ### Retired Legacy Seams
 Foreign terminal window-focus jumping (`focus` capability), window-address tracking, and external CLI hook tracking from earlier explorations are completely retired. Thread capabilities are strictly: `acknowledge`, `prompt`, `stop`, `approve`, `answer`, `start`, and `resume`. (The earlier Python stdio bridge remains solely as an archival reference).
@@ -248,12 +248,6 @@ Each avatar pack directory contains:
       "frameCount": 2,
       "fps": 2,
       "loop": true
-    },
-    "stale": {
-      "row": 0,
-      "frameCount": 1,
-      "fps": 1,
-      "loop": true
     }
   }
 }
@@ -267,7 +261,6 @@ Tomigarchy evaluates all watched threads and animates the highest priority state
 3. **`unread_outcome`**: A thread completed work that has not yet been acknowledged by the user.
 4. **`running`**: An agent thread is actively executing a turn or tool call.
 5. **`idle`**: All active threads are quiet or waiting for new prompts.
-6. **`stale`**: Engine connection lost or subjects expired without live status.
 
 If an optional animation state is omitted from the pack, the renderer gracefully falls back to `idle`.
 

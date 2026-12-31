@@ -182,7 +182,7 @@ Item {
       clearPendingSubState()
       var prev = root.activeClipState
       applyClip(nextState)
-      if (nextState !== prev && nextState !== "stale") {
+      if (nextState !== prev) {
         root.stateSoundTriggered(nextState, true)
       }
       return
@@ -199,7 +199,7 @@ Item {
     clearPendingSubState()
     root.frameBoundarySwitchCount += 1
     applyClip(target)
-    if (target !== prev && target !== "stale") {
+    if (target !== prev) {
       root.stateSoundTriggered(target, true)
     }
     return true

@@ -43,7 +43,7 @@ describe("Tomigarchy Avatar Builder, presets, studio workspace provisioning, and
     expect(defaultSpec.preset).toBe("smooth-arcade");
     expect(defaultSpec.frameWidth).toBe(64);
     expect(defaultSpec.frameHeight).toBe(64);
-    expect(defaultSpec.rows).toHaveLength(10);
+    expect(defaultSpec.rows).toHaveLength(9);
     expect(defaultSpec.rows).toContain("completed");
     expect(defaultSpec.rows).toContain("dragging-left");
     expect(defaultSpec.rows).toContain("dragging-right");
@@ -54,7 +54,7 @@ describe("Tomigarchy Avatar Builder, presets, studio workspace provisioning, and
     const retro = resolveAvatarBuilderSpec({ prompt: "Retro bot", preset: "retro-pixel" });
     expect(retro.frameWidth).toBe(32);
     expect(retro.frameHeight).toBe(32);
-    expect(retro.rows).toEqual(["idle", "running", "attention", "unread", "failed", "stale"]);
+    expect(retro.rows).toEqual(["idle", "running", "attention", "unread", "failed"]);
     expect(retro.smooth).toBe(false);
     expect(retro.fps).toBe(8);
 
@@ -73,7 +73,7 @@ describe("Tomigarchy Avatar Builder, presets, studio workspace provisioning, and
       preset: "custom",
       artStyle: "hand-drawn",
       fps: 24,
-      rowSet: "core-6",
+      rowSet: "core-5",
       seedFromOmarchyTheme: true,
       themePalette: {
         background: "#111827",
@@ -85,7 +85,7 @@ describe("Tomigarchy Avatar Builder, presets, studio workspace provisioning, and
     expect(custom.preset).toBe("custom");
     expect(custom.artStyle).toBe("hand-drawn");
     expect(custom.fps).toBe(24);
-    expect(custom.rows).toHaveLength(6);
+    expect(custom.rows).toHaveLength(5);
     expect(custom.smooth).toBe(true);
     expect(custom.seedFromOmarchyTheme).toBe(true);
     expect(custom.themePalette).toEqual({
@@ -247,7 +247,7 @@ describe("Tomigarchy Avatar Builder, presets, studio workspace provisioning, and
       "--frame-width=128",
       "--frame-height=128",
       "--fps=24",
-      "--row-set=extended-10+",
+      "--row-set=extended-9+",
       "--seed-theme",
     ]);
     expect(parsedCli.ok).toBe(true);

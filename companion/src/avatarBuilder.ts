@@ -38,7 +38,7 @@ export const AVATAR_ART_STYLES = [
 ] as const;
 export type AvatarArtStyle = (typeof AVATAR_ART_STYLES)[number];
 
-export const AVATAR_ROW_SETS = ["core-6", "extended-10+"] as const;
+export const AVATAR_ROW_SETS = ["core-5", "extended-9+"] as const;
 export type AvatarRowSet = (typeof AVATAR_ROW_SETS)[number];
 
 export const CORE_AVATAR_ROWS = [
@@ -47,10 +47,9 @@ export const CORE_AVATAR_ROWS = [
   "attention",
   "unread",
   "failed",
-  "stale",
 ] as const;
 
-export const EXTENDED_10_AVATAR_ROWS = [
+export const EXTENDED_9_AVATAR_ROWS = [
   ...CORE_AVATAR_ROWS,
   "completed",
   "dragging-left",
@@ -59,7 +58,7 @@ export const EXTENDED_10_AVATAR_ROWS = [
 ] as const;
 
 export const HD_EXTENDED_AVATAR_ROWS = [
-  ...EXTENDED_10_AVATAR_ROWS,
+  ...EXTENDED_9_AVATAR_ROWS,
   "waving",
   "jumping",
 ] as const;
@@ -185,7 +184,7 @@ export function resolveAvatarBuilderSpec(request: AvatarBuilderRequest): Resolve
       fpsGuidance: "6-8 fps",
       framesPerRowGuidance: "4-6 frames/row",
       defaultFrameCount: 4,
-      rowSet: "core-6",
+      rowSet: "core-5",
       rows: CORE_AVATAR_ROWS,
       smooth: false,
       scalingMode: "pixel",
@@ -206,8 +205,8 @@ export function resolveAvatarBuilderSpec(request: AvatarBuilderRequest): Resolve
       fpsGuidance: "12-16 fps",
       framesPerRowGuidance: "8-12 frames/row",
       defaultFrameCount: 8,
-      rowSet: "extended-10+",
-      rows: EXTENDED_10_AVATAR_ROWS,
+      rowSet: "extended-9+",
+      rows: EXTENDED_9_AVATAR_ROWS,
       smooth: false,
       scalingMode: "pixel",
       seedFromOmarchyTheme,
@@ -227,7 +226,7 @@ export function resolveAvatarBuilderSpec(request: AvatarBuilderRequest): Resolve
       fpsGuidance: "16-24 fps",
       framesPerRowGuidance: "12-16 frames/row",
       defaultFrameCount: 12,
-      rowSet: "extended-10+",
+      rowSet: "extended-9+",
       rows: HD_EXTENDED_AVATAR_ROWS,
       smooth: true,
       scalingMode: "smooth",
@@ -238,7 +237,7 @@ export function resolveAvatarBuilderSpec(request: AvatarBuilderRequest): Resolve
 
   // Custom preset
   const artStyle: AvatarArtStyle = request.artStyle ?? "16-bit-sprite";
-  const rowSet: AvatarRowSet = request.rowSet ?? "extended-10+";
+  const rowSet: AvatarRowSet = request.rowSet ?? "extended-9+";
   const defaultDim =
     artStyle === "pixel-art" ? 32 : artStyle === "16-bit-sprite" ? 64 : 128;
   const frameWidth =
@@ -266,7 +265,7 @@ export function resolveAvatarBuilderSpec(request: AvatarBuilderRequest): Resolve
     typeof request.smooth === "boolean"
       ? request.smooth
       : artStyle === "clean-vector" || artStyle === "hand-drawn";
-  const rows = rowSet === "core-6" ? CORE_AVATAR_ROWS : HD_EXTENDED_AVATAR_ROWS;
+  const rows = rowSet === "core-5" ? CORE_AVATAR_ROWS : HD_EXTENDED_AVATAR_ROWS;
   const defaultFrameCount = fps >= 16 ? 12 : fps >= 8 ? 8 : 4;
   const framesPerRowGuidance =
     fps >= 16 ? "10-16 frames/row" : fps >= 8 ? "6-10 frames/row" : "4-6 frames/row";
@@ -504,7 +503,7 @@ Containing:
 - \`animations\`: map of state names to \`{ row, frameCount, fps?, loop?, rowSpan?, columnsPerRow?, frameDurations?, loopDelayMs?, next?, flipX? }\`
   - \`idle\` is mandatory.
   - \`completed\` defaults to \`loop: false\` (one-shot celebratory animation).
-  - Supported states: \`idle\`, \`running\`, \`attention\`, \`unread\`, \`failed\`, \`stale\`, \`completed\`, \`dragging\`, \`dragging-left\`, \`dragging-right\`, \`waving\`, \`jumping\`, \`sleeping\`.
+  - Supported states: \`idle\`, \`running\`, \`attention\`, \`unread\`, \`failed\`, \`completed\`, \`dragging\`, \`dragging-left\`, \`dragging-right\`, \`waving\`, \`jumping\`, \`sleeping\`.
   - Every animation's \`row\` and \`frameCount\` (and optional \`rowSpan\`/\`columnsPerRow\`) MUST fit inside \`sprites.png\`'s actual pixel dimensions (\`width >= maxCols * frameWidth\`, \`height >= maxRows * frameHeight\`).
 
 ## Reference Tools in This Workspace
@@ -748,9 +747,9 @@ def generate_example_pack(
     name: str = "Example Mascot",
     accent_hex: str = "#38bdf8",
 ) -> None:
-    """Generate a minimal valid 6-row (32x32, 4 frames/row) example avatar pack."""
+    """Generate a minimal valid 5-row (32x32, 4 frames/row) example avatar pack."""
     fw, fh, cols = 32, 32, 4
-    states = ["idle", "running", "attention", "unread", "failed", "stale"]
+    states = ["idle", "running", "attention", "unread", "failed"]
     width, height = fw * cols, fh * len(states)
     grid: list[list[tuple[int, int, int, int]]] = [
         [(0, 0, 0, 0) for _ in range(width)] for _ in range(height)
@@ -926,7 +925,7 @@ export type ParsedAvatarGenerateCliCommand =
   | { readonly ok: false; readonly error: string };
 
 const AVATAR_GENERATE_CLI_USAGE =
-  "Usage: tomigarchy [companion] avatars generate --prompt=TEXT [--name=NAME] [--preset=retro-pixel|smooth-arcade|hd-illustrated|custom] [--art-style=STYLE] [--frame-width=N] [--frame-height=N] [--fps=N] [--row-set=core-6|extended-10+] [--seed-theme] [--theme-palette=JSON]";
+  "Usage: tomigarchy [companion] avatars generate --prompt=TEXT [--name=NAME] [--preset=retro-pixel|smooth-arcade|hd-illustrated|custom] [--art-style=STYLE] [--frame-width=N] [--frame-height=N] [--fps=N] [--row-set=core-5|extended-9+] [--seed-theme] [--theme-palette=JSON]";
 
 export function parseAvatarGenerateCliArgs(
   restArgs: ReadonlyArray<string>,

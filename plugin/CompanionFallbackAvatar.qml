@@ -3,7 +3,7 @@ import qs.Commons as Commons
 import "AvatarLoader.js" as Helpers
 
 // Procedural fallback avatar rendered when no sprite sheet texture is active.
-// Owns idle eye-blink scheduling, sleeping/stale slit eyes (- -), and priority squash/stretch.
+// Owns idle eye-blink scheduling, sleeping slit eyes (- -), and priority squash/stretch.
 Rectangle {
   id: fallbackRoot
 
@@ -20,19 +20,16 @@ Rectangle {
   property int blinkCount: 0
 
   readonly property string topState: Helpers.normalizeTopLevelState(fallbackRoot.stateName)
-  readonly property bool isSleepingOrStale:
+  readonly property bool isSleeping:
     fallbackRoot.effectiveRequestedState === "idle:sleep" ||
     fallbackRoot.effectiveState === "idle:sleep" ||
-    fallbackRoot.stateName === "idle:sleep" ||
-    fallbackRoot.effectiveRequestedState === "stale" ||
-    fallbackRoot.effectiveState === "stale" ||
-    fallbackRoot.stateName === "stale"
+    fallbackRoot.stateName === "idle:sleep"
   readonly property bool isIdleAwake:
     fallbackRoot.topState === "idle" &&
-    !fallbackRoot.isSleepingOrStale &&
+    !fallbackRoot.isSleeping &&
     fallbackRoot.effectiveRequestedState !== "idle:wake"
   readonly property bool eyesClosed:
-    fallbackRoot.isSleepingOrStale ||
+    fallbackRoot.isSleeping ||
     fallbackRoot.blinkActive
   readonly property bool shouldBlink:
     fallbackRoot.hostVisible && fallbackRoot.visible && fallbackRoot.isIdleAwake && !fallbackRoot.reducedMotion
@@ -48,10 +45,8 @@ Rectangle {
     ? Commons.Color.urgent
     : (topState === "unread_outcome"
       ? Commons.Color.accent
-      : (topState === "stale"
-        ? Commons.Color.muted
-        : Commons.Color.foreground))
-  opacity: topState === "stale" ? 0.6 : (isSleepingOrStale ? 0.85 : 0.95)
+      : Commons.Color.foreground)
+  opacity: isSleeping ? 0.85 : 0.95
 
   function syncBlinkTimer() {
     if (!fallbackRoot.shouldBlink) {
@@ -116,7 +111,7 @@ Rectangle {
     color: Commons.Color.background
   }
 
-  // Expressive procedural eyes: circular dots when awake, horizontal slits (- -) when blinking or sleeping/stale
+  // Expressive procedural eyes: circular dots when awake, horizontal slits (- -) when blinking or sleeping
   Row {
     anchors.centerIn: parent
     spacing: Math.max(Commons.Style.space(2), Math.round(fallbackRoot.targetSize * 0.15))
