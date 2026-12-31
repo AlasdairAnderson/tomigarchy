@@ -33,7 +33,6 @@ export type AvatarState =
   | "unread_outcome"
   | "unread"
   | "failed"
-  | "stale"
   | ExtendedAvatarState;
 
 export type AvatarScalingMode = "pixel" | "smooth";

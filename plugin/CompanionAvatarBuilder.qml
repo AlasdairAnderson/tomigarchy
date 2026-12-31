@@ -13,7 +13,7 @@ Rectangle {
   property string customArtStyle: "16-bit-sprite"
   property int customFrameSize: 64
   property int customFps: 16
-  property string customRowSet: "extended-10+"
+  property string customRowSet: "extended-9+"
   property bool seedFromOmarchyTheme: false
 
   readonly property alias promptText: promptInput.text
@@ -72,8 +72,8 @@ Rectangle {
   readonly property var fpsOptions: [4, 8, 16, 24]
 
   readonly property var rowSetOptions: [
-    { id: "core-6", label: "6 Core Rows" },
-    { id: "extended-10+", label: "10+ Extended Rows" }
+    { id: "core-5", label: "5 Core Rows" },
+    { id: "extended-9+", label: "9+ Extended Rows" }
   ]
 
   readonly property string activePresetSummary: {

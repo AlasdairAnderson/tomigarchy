@@ -100,7 +100,6 @@
         "unread_outcome": { "$ref": "#/$defs/animationDef" },
         "unread": { "$ref": "#/$defs/animationDef" },
         "failed": { "$ref": "#/$defs/animationDef" },
-        "stale": { "$ref": "#/$defs/animationDef" },
         "completed": {
           "allOf": [{ "$ref": "#/$defs/animationDef" }],
           "properties": {

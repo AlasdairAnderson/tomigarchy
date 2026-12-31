@@ -50,28 +50,22 @@
       "fps": 3,
       "loop": true
     },
-    "stale": {
-      "row": 5,
-      "frameCount": 4,
-      "fps": 2,
-      "loop": true
-    },
     "idle:fidget": {
-      "row": 6,
+      "row": 5,
       "frameCount": 4,
       "fps": 5,
       "loop": false,
       "next": "idle"
     },
     "idle:sleep": {
-      "row": 7,
+      "row": 6,
       "frameCount": 4,
       "fps": 2,
       "loop": true,
       "loopDelayMs": 400
     },
     "idle:wake": {
-      "row": 8,
+      "row": 7,
       "frameCount": 4,
       "frameDurations": [
         110,
@@ -83,37 +77,37 @@
       "next": "idle"
     },
     "running:typing": {
-      "row": 9,
+      "row": 8,
       "frameCount": 4,
       "fps": 8,
       "loop": true
     },
     "running:searching": {
-      "row": 10,
+      "row": 9,
       "frameCount": 4,
       "fps": 6,
       "loop": true
     },
     "running:pondering": {
-      "row": 11,
+      "row": 10,
       "frameCount": 4,
       "fps": 4,
       "loop": true
     },
     "attention:wave": {
-      "row": 12,
+      "row": 11,
       "frameCount": 4,
       "fps": 6,
       "loop": true
     },
     "attention:bounce": {
-      "row": 13,
+      "row": 12,
       "frameCount": 4,
       "fps": 7,
       "loop": true
     },
     "unread_outcome:celebrate": {
-      "row": 14,
+      "row": 13,
       "frameCount": 4,
       "frameDurations": [
         100,
@@ -125,7 +119,7 @@
       "next": "unread_outcome"
     },
     "failed:dizzy": {
-      "row": 15,
+      "row": 14,
       "frameCount": 4,
       "frameDurations": [
         110,
@@ -137,10 +131,37 @@
       "next": "failed"
     },
     "pet:drag": {
-      "row": 16,
+      "row": 15,
       "frameCount": 4,
       "fps": 6,
       "loop": true
+    },
+    "idle:read": {
+      "row": 16,
+      "frameCount": 4,
+      "fps": 4,
+      "loop": true
+    },
+    "idle:look": {
+      "row": 17,
+      "frameCount": 4,
+      "fps": 3,
+      "loop": false,
+      "next": "idle"
+    },
+    "idle:music": {
+      "row": 18,
+      "frameCount": 4,
+      "fps": 5,
+      "loop": false,
+      "next": "idle"
+    },
+    "idle:stretch": {
+      "row": 19,
+      "frameCount": 4,
+      "fps": 4,
+      "loop": false,
+      "next": "idle"
     }
   }
 }

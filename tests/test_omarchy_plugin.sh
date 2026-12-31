@@ -654,14 +654,13 @@ if [[ "$fixture" == avatars_gallery_68_smoke.qml ]]; then
     "attention": { "row": 2, "frameCount": 4, "fps": 6, "loop": true },
     "unread_outcome": { "row": 3, "frameCount": 4, "fps": 6, "loop": true },
     "failed": { "row": 4, "frameCount": 4, "fps": 4, "loop": true },
-    "stale": { "row": 5, "frameCount": 4, "fps": 2, "loop": true },
-    "completed": { "row": 6, "frameCount": 8, "rowSpan": 2, "columnsPerRow": 4, "fps": 10 },
-    "dragging": { "row": 8, "frameCount": 4, "fps": 8, "loop": true },
-    "dragging-left": { "row": 9, "frameCount": 4, "fps": 8, "loop": true },
-    "dragging-right": { "row": 10, "frameCount": 4, "fps": 8, "loop": true },
-    "waving": { "row": 11, "frameCount": 4, "fps": 8, "loop": true },
-    "jumping": { "row": 12, "frameCount": 4, "fps": 12, "loop": true },
-    "sleeping": { "row": 13, "frameCount": 4, "fps": 2, "loop": true }
+    "completed": { "row": 5, "frameCount": 8, "rowSpan": 2, "columnsPerRow": 4, "fps": 10 },
+    "dragging": { "row": 7, "frameCount": 4, "fps": 8, "loop": true },
+    "dragging-left": { "row": 8, "frameCount": 4, "fps": 8, "loop": true },
+    "dragging-right": { "row": 9, "frameCount": 4, "fps": 8, "loop": true },
+    "waving": { "row": 10, "frameCount": 4, "fps": 8, "loop": true },
+    "jumping": { "row": 11, "frameCount": 4, "fps": 12, "loop": true },
+    "sleeping": { "row": 12, "frameCount": 4, "fps": 2, "loop": true }
   }
 }
 CUSTOM_MANIFEST
@@ -895,7 +894,7 @@ for expected in \
   "--frame-width=128" \
   "--frame-height=128" \
   "--fps=24" \
-  "--row-set=extended-10+" \
+  "--row-set=extended-9+" \
   "--seed-theme" \
   "--theme-palette="; do
   if ! grep -Fq -- "$expected" "$TEST_DIR/cli_calls.log"; then

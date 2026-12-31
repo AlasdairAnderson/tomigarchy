@@ -45,7 +45,6 @@ describe("Avatar pack manifest validation, animation resolution, and fallback sa
       attention: { row: 2, frameCount: 4, fps: 6, loop: true },
       unread: { row: 3, frameCount: 4, fps: 6, loop: true },
       failed: { row: 4, frameCount: 4, fps: 4, loop: true },
-      stale: { row: 5, frameCount: 2, fps: 2, loop: true },
     },
   };
 
@@ -134,10 +133,6 @@ describe("Avatar pack manifest validation, animation resolution, and fallback sa
     // When failed is requested but missing -> falls back to idle
     const failAnim = resolveAvatarAnimation(minimalManifest, "failed");
     expect(failAnim.effectiveState).toBe("idle");
-
-    // When stale is requested but missing -> falls back to idle
-    const staleAnim = resolveAvatarAnimation(minimalManifest, "stale");
-    expect(staleAnim.effectiveState).toBe("idle");
   });
 
   it("falls back to safe default if entire manifest or animations object is undefined", () => {
@@ -220,9 +215,12 @@ describe("Avatar pack manifest validation, animation resolution, and fallback sa
     const requiredStates = [
       "idle",
       "idle:fidget",
+      "idle:read",
+      "idle:look",
+      "idle:music",
+      "idle:stretch",
       "idle:sleep",
       "idle:wake",
-      "stale",
       "running",
       "running:typing",
       "running:searching",

@@ -48,48 +48,30 @@ function isSafeRelativePath(candidate) {
   return true;
 }
 
-function isSnapshotExpired(snapshot, ttlMs) {
-  if (!snapshot || !snapshot.generatedAt) return false;
-  var generatedMs = Date.parse(snapshot.generatedAt);
-  return !isNaN(generatedMs) && (Date.now() - generatedMs) > (ttlMs || 30000);
-}
+var DEFAULT_OFFLINE_SUMMARY = "Waiting for daemon";
 
 function resolveCompanionState(snapshot) {
   if (!snapshot || typeof snapshot !== "object") {
-    return "stale";
+    return "idle";
   }
 
   var engine = snapshot.engine || {};
   if (engine.connected === false) {
-    return "stale";
+    return "idle";
   }
 
   var agg = snapshot.aggregate || {};
-  if (agg.freshness === "stale") {
-    return "stale";
-  }
-
-  // TTL freshness check: if snapshot has not been updated within 30s, treat as stale
-  if (isSnapshotExpired(snapshot, 30000)) {
-    return "stale";
-  }
-
   var pri = agg.priority;
   if (pri === "attention") return "attention";
   if (pri === "failed") return "failed";
   if (pri === "unread_outcome" || pri === "unread") return "unread_outcome";
   if (pri === "running") return "running";
-  if (pri === "idle") return "idle";
-
-  return agg.freshness === "stale" ? "stale" : "idle";
+  return "idle";
 }
 
 function statusSummary(snapshot) {
   if (!snapshot || !snapshot.engine || snapshot.engine.connected === false) {
-    return "Offline · Stale";
-  }
-  if (isSnapshotExpired(snapshot, 30000)) {
-    return "Offline · Stale (Snapshot Expired)";
+    return DEFAULT_OFFLINE_SUMMARY;
   }
   var agg = snapshot.aggregate || {};
   var counts = agg.counts || {};
@@ -102,7 +84,7 @@ function statusSummary(snapshot) {
   if (priorityMap[agg.priority]) {
     return priorityMap[agg.priority];
   }
-  return counts.total > 0 ? counts.total + " Watched (" + counts.idle + " Idle)" : "Idle";
+  return counts.total > 0 ? counts.total + " Watched (" + (counts.idle || 0) + " Idle)" : "Idle";
 }
 
 function hasLiveAttention(subject) {

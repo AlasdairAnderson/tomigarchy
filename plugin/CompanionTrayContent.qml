@@ -29,8 +29,8 @@ FocusScope {
   readonly property bool inSessionDetailPage: root.inConversationView || root.inNewSessionView
 
   property var snapshot: shell ? shell.snapshot : (store ? store.snapshot : null)
-  readonly property string companionState: shell ? shell.companionState : "stale"
-  readonly property string companionSummary: shell ? shell.companionSummary : "Offline · Stale"
+  readonly property string companionState: shell ? shell.companionState : "idle"
+  readonly property string companionSummary: shell ? shell.companionSummary : SessionState.DEFAULT_OFFLINE_SUMMARY
   readonly property var activeAvatarManifest: avatars ? avatars.activeAvatarManifest : null
   readonly property var availablePacks: avatars ? avatars.availablePacks : []
   readonly property string selectedAvatarId: avatars ? avatars.selectedAvatarId : ""

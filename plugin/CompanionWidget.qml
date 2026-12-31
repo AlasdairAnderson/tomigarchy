@@ -37,9 +37,9 @@ Panel {
 
   // Presentation snapshot state
   property var snapshot: null
-  property string companionState: "stale"
+  property string companionState: "idle"
   property string companionActivityHint: ""
-  property string companionSummary: "Offline · Stale"
+  property string companionSummary: SessionState.DEFAULT_OFFLINE_SUMMARY
 
   // Focused-monitor & multi-monitor primary owner detection
   property string focusedMonitorOverride: ""
@@ -364,9 +364,9 @@ Panel {
       },
       subjects: []
     }
-    root.companionState = "stale"
+    root.companionState = "idle"
     root.companionActivityHint = ""
-    root.companionSummary = "Offline · Stale"
+    root.companionSummary = SessionState.DEFAULT_OFFLINE_SUMMARY
   }
 
   function parseSnapshot(rawText) {

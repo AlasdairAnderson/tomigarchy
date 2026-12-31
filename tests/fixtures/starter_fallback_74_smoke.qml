@@ -112,9 +112,12 @@ ShellRoot {
         var expectedStates = [
           "idle",
           "idle:fidget",
+          "idle:read",
+          "idle:look",
+          "idle:music",
+          "idle:stretch",
           "idle:sleep",
           "idle:wake",
-          "stale",
           "running",
           "running:typing",
           "running:searching",
@@ -157,6 +160,10 @@ ShellRoot {
           harness.fail("starter-tomigarchy idle must define loopDelayMs > 0");
         }
         var oneShotChains = [
+          { state: "idle:fidget", next: "idle" },
+          { state: "idle:look", next: "idle" },
+          { state: "idle:music", next: "idle" },
+          { state: "idle:stretch", next: "idle" },
           { state: "idle:wake", next: "idle" },
           { state: "unread_outcome:celebrate", next: "unread_outcome" },
           { state: "failed:dizzy", next: "failed" }
@@ -167,6 +174,66 @@ ShellRoot {
           if (starter.animLoop !== false || starter.animNext !== chain.next) {
             harness.fail("starter-tomigarchy " + chain.state + " must be loop:false, next:'" + chain.next + "'");
           }
+        }
+
+        // Issue #122: Verify idle activity rotation covers all 5 Starter Tomigarchy idle activities
+        var idleActivities = Helpers.availableIdleActivities(starter.manifest);
+        var expectedIdleActivities = ["idle:fidget", "idle:look", "idle:read", "idle:music", "idle:stretch"];
+        if (idleActivities.length !== expectedIdleActivities.length) {
+          harness.fail("Expected 5 Starter Tomigarchy idle activities, got " + JSON.stringify(idleActivities));
+        }
+        for (var ia = 0; ia < expectedIdleActivities.length; ia++) {
+          var nextAct = Helpers.nextIdleActivityState(starter.manifest, ia);
+          if (nextAct !== expectedIdleActivities[ia]) {
+            harness.fail("Expected idle activity[" + ia + "]=" + expectedIdleActivities[ia] + ", got " + nextAct);
+          }
+        }
+        if (Helpers.nextIdleActivityState(starter.manifest, expectedIdleActivities.length) !== expectedIdleActivities[0]) {
+          harness.fail("Idle activity rotation must wrap back to first activity");
+        }
+        if (!Helpers.isAnimationLooping(starter.manifest, "idle:read") || Helpers.isAnimationLooping(starter.manifest, "idle:fidget")) {
+          harness.fail("isAnimationLooping must return true for idle:read and false for one-shot idle:fidget");
+        }
+
+        // Issue #122: Verify resolveCompanionState & statusSummary stay in Idle and never contradict Connected badge
+        if (SessionState.resolveCompanionState(null) !== "idle") {
+          harness.fail("resolveCompanionState(null) must return 'idle'");
+        }
+        if (SessionState.statusSummary(null) !== "Waiting for daemon") {
+          harness.fail("statusSummary(null) must return 'Waiting for daemon'");
+        }
+        var offlineSnap = {
+          generatedAt: "2020-01-01T00:00:00.000Z",
+          engine: { connected: false },
+          aggregate: { priority: "attention", freshness: "stale", counts: { total: 1, attention: 1, idle: 0 } }
+        };
+        if (SessionState.resolveCompanionState(offlineSnap) !== "idle") {
+          harness.fail("Disconnected snapshot must stay in 'idle', got " + SessionState.resolveCompanionState(offlineSnap));
+        }
+        if (SessionState.statusSummary(offlineSnap) !== "Waiting for daemon") {
+          harness.fail("Disconnected snapshot summary must be 'Waiting for daemon', got " + SessionState.statusSummary(offlineSnap));
+        }
+        var oldConnectedIdleSnap = {
+          generatedAt: "2020-01-01T00:00:00.000Z",
+          engine: { connected: true },
+          aggregate: { priority: "idle", freshness: "current", counts: { total: 0, idle: 0 } }
+        };
+        if (SessionState.resolveCompanionState(oldConnectedIdleSnap) !== "idle") {
+          harness.fail("Old connected idle snapshot (>30s) must stay in 'idle', got " + SessionState.resolveCompanionState(oldConnectedIdleSnap));
+        }
+        if (SessionState.statusSummary(oldConnectedIdleSnap) !== "Idle") {
+          harness.fail("Old connected idle snapshot (>30s) must report 'Idle', got " + SessionState.statusSummary(oldConnectedIdleSnap));
+        }
+        var oldConnectedRunningSnap = {
+          generatedAt: "2020-01-01T00:00:00.000Z",
+          engine: { connected: true },
+          aggregate: { priority: "running", freshness: "stale", counts: { total: 2, running: 2, idle: 0 } }
+        };
+        if (SessionState.resolveCompanionState(oldConnectedRunningSnap) !== "running") {
+          harness.fail("Old connected running snapshot must stay in 'running', got " + SessionState.resolveCompanionState(oldConnectedRunningSnap));
+        }
+        if (SessionState.statusSummary(oldConnectedRunningSnap) !== "2 Running") {
+          harness.fail("Old connected running snapshot must report '2 Running', got " + SessionState.statusSummary(oldConnectedRunningSnap));
         }
 
         console.log("Issue #74: Verifying procedural fallbackAvatar blinks, reducedMotion, sleeping slits, and transition spring...");
@@ -185,13 +252,10 @@ ShellRoot {
         }
         var blinkCountWhenReduced = fb.fallbackBlinkCount;
 
-        // Verify idle:sleep and stale render closed horizontal slits (- -)
-        var slitStates = ["idle:sleep", "stale"];
-        for (var s = 0; s < slitStates.length; s++) {
-          fb.stateName = slitStates[s];
-          if (!fb.fallbackEyesClosed || fb.fallbackLeftEyeWidth <= fb.fallbackLeftEyeHeight) {
-            harness.fail("fallbackAvatar " + slitStates[s] + " must render closed horizontal slits, w=" + fb.fallbackLeftEyeWidth + ", h=" + fb.fallbackLeftEyeHeight);
-          }
+        // Verify idle:sleep renders closed horizontal slits (- -)
+        fb.stateName = "idle:sleep";
+        if (!fb.fallbackEyesClosed || fb.fallbackLeftEyeWidth <= fb.fallbackLeftEyeHeight) {
+          harness.fail("fallbackAvatar idle:sleep must render closed horizontal slits, w=" + fb.fallbackLeftEyeWidth + ", h=" + fb.fallbackLeftEyeHeight);
         }
 
         // Re-enable motion and verify top-level priority transition triggers squash/stretch spring on fallbackAvatar
