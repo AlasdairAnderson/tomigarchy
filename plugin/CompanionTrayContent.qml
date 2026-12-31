@@ -142,8 +142,18 @@ FocusScope {
 
   implicitHeight: root.inSessionDetailPage ? Commons.Style.space(560) : trayColumn.implicitHeight
 
+  function handleKey(key, modifiers) {
+    if (key === Qt.Key_Escape && root.settingsTabVisible && settingsView.handleEscape()) {
+      return true
+    }
+    if (root.chatsTabVisible && !root.inSessionDetailPage && chatsView.handleListKey(key, modifiers)) {
+      return true
+    }
+    return false
+  }
+
   Keys.onPressed: function(event) {
-    if (root.chatsTabVisible && !root.inSessionDetailPage && chatsView.handleListKey(event.key, event.modifiers)) {
+    if (root.handleKey(event.key, event.modifiers)) {
       event.accepted = true
     }
   }

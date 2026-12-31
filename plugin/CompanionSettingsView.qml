@@ -38,6 +38,20 @@ Item {
     root.customToolModeKeys = next
   }
 
+  function handleEscape() {
+    if (root.openToolDropdownKey !== "") {
+      root.openToolDropdownKey = ""
+      return true
+    }
+    return false
+  }
+
+  Keys.onEscapePressed: function(event) {
+    if (root.handleEscape()) {
+      event.accepted = true
+    }
+  }
+
   function requestToolDetectionRefresh() {
     if (root.shell && typeof root.shell.refreshDetectedDeveloperTools === "function") {
       root.shell.refreshDetectedDeveloperTools()
@@ -875,11 +889,14 @@ Item {
                 ? Commons.Color.accent
                 : Commons.Util.alpha(Commons.Color.foreground, 0.2)
               onClicked: {
-                root.openToolDropdownKey = toolRowRoot.dropdownOpen ? "" : toolRowRoot.modelData.key
+                var opening = !toolRowRoot.dropdownOpen
+                root.openToolDropdownKey = opening ? toolRowRoot.modelData.key : ""
+                if (opening) {
+                  dropdownTrigger.forceActiveFocus()
+                }
               }
               Keys.onEscapePressed: function(event) {
-                if (root.openToolDropdownKey !== "") {
-                  root.openToolDropdownKey = ""
+                if (root.handleEscape()) {
                   event.accepted = true
                 }
               }
@@ -960,8 +977,9 @@ Item {
                   }
                 }
                 Keys.onEscapePressed: function(event) {
-                  root.openToolDropdownKey = ""
-                  event.accepted = true
+                  if (root.handleEscape()) {
+                    event.accepted = true
+                  }
                 }
 
                 Row {
@@ -973,6 +991,7 @@ Item {
                   spacing: Commons.Style.space(6)
 
                   Text {
+                    id: defaultOptionCheck
                     anchors.verticalCenter: parent.verticalCenter
                     text: defaultOption.selected ? "✓" : " "
                     color: Commons.Color.accent
@@ -983,6 +1002,8 @@ Item {
                   }
 
                   Text {
+                    id: defaultOptionLabel
+                    objectName: "toolDropdownDefaultLabel_" + toolRowRoot.modelData.key
                     anchors.verticalCenter: parent.verticalCenter
                     text: toolRowRoot.modelData.defaultLabel
                     color: defaultOption.selected ? Commons.Color.accent : Commons.Color.foreground
@@ -1000,7 +1021,7 @@ Item {
                     font.family: root.uiFont
                     font.pixelSize: Commons.Style.font.caption
                     elide: Text.ElideRight
-                    width: Math.max(0, parent.width - Commons.Style.space(120))
+                    width: Math.max(0, parent.width - defaultOptionCheck.width - defaultOptionLabel.implicitWidth - parent.spacing * 2)
                   }
                 }
               }
@@ -1033,8 +1054,9 @@ Item {
                     }
                   }
                   Keys.onEscapePressed: function(event) {
-                    root.openToolDropdownKey = ""
-                    event.accepted = true
+                    if (root.handleEscape()) {
+                      event.accepted = true
+                    }
                   }
 
                   Row {
@@ -1089,8 +1111,9 @@ Item {
                   customInput.focusInput()
                 }
                 Keys.onEscapePressed: function(event) {
-                  root.openToolDropdownKey = ""
-                  event.accepted = true
+                  if (root.handleEscape()) {
+                    event.accepted = true
+                  }
                 }
 
                 Row {
