@@ -1751,6 +1751,19 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         };
       }
 
+      if (command.type === "authRespond") {
+        const handler = requireEngineHandler(
+          "authRespond",
+          "Cannot submit authentication response while the engine is disconnected.",
+          "No connected engine handler supports interactive provider authentication.",
+        );
+        const result = await handler(command);
+        return {
+          type: "auth_responded",
+          ...toProviderTarget(command, result.instanceId),
+        };
+      }
+
       if (command.type === "authCancel") {
         const handler = requireEngineHandler(
           "authCancel",

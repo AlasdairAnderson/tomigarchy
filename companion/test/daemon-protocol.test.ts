@@ -104,9 +104,9 @@ describe("daemonProtocol handleDaemonRequest in-process seam", () => {
     expect((ctxResp.context as any).scratchWorkspaceDir).toContain("tomigarchy");
   });
 
-  it("exposes all 37 daemon commands and preserves subject-ID error code distinctions", async () => {
+  it("exposes all 38 daemon commands and preserves subject-ID error code distinctions", async () => {
     const companion = createCompanion();
-    expect(DAEMON_COMMAND_NAMES).toHaveLength(37);
+    expect(DAEMON_COMMAND_NAMES).toHaveLength(38);
     expect(getDaemonCommandSpec("acknowledge")?.kind).toBe("dispatch");
     expect(getDaemonCommandSpec("getSnapshot")?.kind).toBe("query");
     expect(getDaemonCommandSpec("openArtifact")?.kind).toBe("action");
@@ -190,7 +190,7 @@ describe("daemonProtocol handleDaemonRequest in-process seam", () => {
     expect(parseCliSocketCommand("auth", ["toString"])).toEqual({
       ok: false,
       usage:
-        "Usage: tomigarchy [companion] auth <status|setup|login|cancel|logout> [--provider=ID] [--instance=ID]",
+        "Usage: tomigarchy [companion] auth <status|setup|login|respond|cancel|logout> [--provider=ID] [--instance=ID]",
     });
   });
 });

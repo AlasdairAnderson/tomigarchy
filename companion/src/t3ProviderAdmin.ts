@@ -14,6 +14,8 @@ import { inferProviderId, isProviderEnabled, resolveProviderAdminTarget, support
 import {
   type CompanionAuthMethod,
   CompanionCommandError,
+  type CompanionProviderAuthField,
+  type CompanionProviderAuthInteraction,
   type CompanionProviderModelStatus,
   type CompanionProviderSetupMode,
   type CompanionProviderStatus,
@@ -89,6 +91,12 @@ export interface T3ProviderAdminRpc {
     readonly reloadSecrets?: boolean;
   }): Promise<unknown>;
   authStart(input: { readonly instanceId: ProviderInstanceId }): Promise<unknown>;
+  authRespond?(input: {
+    readonly instanceId: ProviderInstanceId;
+    readonly flowId: string;
+    readonly interactionId: string;
+    readonly values: Readonly<Record<string, string>>;
+  }): Promise<unknown>;
   authSubscribe?(
     input: { readonly instanceId: ProviderInstanceId },
     callbacks: {
@@ -474,6 +482,7 @@ export function createT3ProviderAdmin(options: {
   const authSubscriptionsByInstance = new Map<string, () => void>();
   const installSubscriptionsByInstance = new Map<string, () => void>();
   const transientMessageByInstance = new Map<string, string>();
+  const authInteractionByInstance = new Map<string, CompanionProviderAuthInteraction>();
 
   let providerConfig: ProviderConfigSnapshot | undefined;
   let providerConfigVersion = 0;
@@ -506,15 +515,22 @@ export function createT3ProviderAdmin(options: {
     if (disposed || !providerConfig) return;
     const baseProviders = mapServerProvidersToCompanionStatuses(providerConfig);
     const providers =
-      transientMessageByInstance.size === 0
+      transientMessageByInstance.size === 0 && authInteractionByInstance.size === 0
         ? baseProviders
         : baseProviders.map((provider) => {
             if (!provider.enabled || provider.status === "ready" || provider.status === "rate_limited") {
               transientMessageByInstance.delete(provider.instanceId);
+              authInteractionByInstance.delete(provider.instanceId);
               return provider;
             }
             const overlay = transientMessageByInstance.get(provider.instanceId);
-            return overlay !== undefined ? { ...provider, message: overlay } : provider;
+            const authInteraction = authInteractionByInstance.get(provider.instanceId);
+            if (overlay === undefined && authInteraction === undefined) return provider;
+            return {
+              ...provider,
+              ...(overlay !== undefined ? { message: overlay } : {}),
+              ...(authInteraction !== undefined ? { authInteraction } : {}),
+            };
           });
     const currentProviders = getPublishedProviders();
     const shouldPublish =
@@ -540,6 +556,28 @@ export function createT3ProviderAdmin(options: {
   };
 
   const setTransientMessage = (instanceKey: string, message: string | undefined): void => {
+    if (message && message.trim().length > 0) {
+      transientMessageByInstance.set(instanceKey, message.trim());
+    } else {
+      transientMessageByInstance.delete(instanceKey);
+    }
+    publishProviderStatus("clock");
+  };
+
+  const setAuthInteraction = (
+    instanceKey: string,
+    interaction: CompanionProviderAuthInteraction | undefined,
+  ): void => {
+    if (interaction) {
+      authInteractionByInstance.set(instanceKey, interaction);
+    } else {
+      authInteractionByInstance.delete(instanceKey);
+    }
+    publishProviderStatus("clock");
+  };
+
+  const clearAuthUiState = (instanceKey: string, message?: string): void => {
+    authInteractionByInstance.delete(instanceKey);
     if (message && message.trim().length > 0) {
       transientMessageByInstance.set(instanceKey, message.trim());
     } else {
@@ -817,12 +855,57 @@ export function createT3ProviderAdmin(options: {
         : undefined;
   };
 
+  const extractProviderAuthInteraction = (
+    state: unknown,
+    fallbackFlowId?: string,
+  ): CompanionProviderAuthInteraction | undefined => {
+    if (!state || typeof state !== "object") return undefined;
+    const candidate = state as ProviderAuthStateLike;
+    if (candidate.phase !== "waiting") return undefined;
+    const raw = candidate.interaction;
+    if (!raw || typeof raw !== "object") return undefined;
+    const interaction = raw as {
+      readonly type?: unknown;
+      readonly id?: unknown;
+      readonly fields?: unknown;
+    };
+    if (interaction.type !== "credentials") return undefined;
+    const interactionId =
+      typeof interaction.id === "string" && interaction.id.trim().length > 0
+        ? interaction.id.trim()
+        : undefined;
+    if (!interactionId || !Array.isArray(interaction.fields)) return undefined;
+    const fields: CompanionProviderAuthField[] = [];
+    for (const rawField of interaction.fields) {
+      if (!rawField || typeof rawField !== "object") continue;
+      const field = rawField as { readonly name?: unknown; readonly label?: unknown; readonly secret?: unknown };
+      const name = typeof field.name === "string" ? field.name.trim() : "";
+      const label = typeof field.label === "string" ? field.label.trim() : "";
+      if (!name || !label) continue;
+      fields.push({
+        name,
+        label,
+        ...(typeof field.secret === "boolean" ? { secret: field.secret } : {}),
+      });
+    }
+    if (fields.length === 0) return undefined;
+    const flowId = extractFlowId(state) ?? fallbackFlowId ?? interactionId;
+    const authorizationUrl = extractProviderAuthUrl(state);
+    return {
+      type: "credentials",
+      flowId,
+      interactionId,
+      ...(authorizationUrl !== undefined ? { authorizationUrl } : {}),
+      fields,
+    };
+  };
+
   const startAuthFlow = async (
     resolvedInstanceId: string,
     instanceId: ProviderInstanceId,
   ): Promise<{ readonly authUrl?: string; readonly instanceId: string }> => {
     stopSubscription(authSubscriptionsByInstance, resolvedInstanceId);
-    setTransientMessage(resolvedInstanceId, undefined);
+    clearAuthUiState(resolvedInstanceId);
     const authState: any = await rpc.authStart({ instanceId });
     let authUrl: string | undefined;
     let launchedUrl: string | undefined;
@@ -838,6 +921,7 @@ export function createT3ProviderAdmin(options: {
         launchedUrl = authUrl;
         launchBrowser(authUrl);
       }
+      setAuthInteraction(resolvedInstanceId, extractProviderAuthInteraction(authState, flowId));
       if (isActiveAuthPhase(initialPhase) && typeof authState.message === "string" && authState.message.trim()) {
         setTransientMessage(resolvedInstanceId, authState.message);
       }
@@ -866,6 +950,10 @@ export function createT3ProviderAdmin(options: {
               launchBrowser(nextUrl);
             }
             if (isActiveAuthPhase(state.phase)) {
+              setAuthInteraction(
+                resolvedInstanceId,
+                extractProviderAuthInteraction(state, nextFlowId ?? authFlowIdsByInstance.get(resolvedInstanceId)),
+              );
               if (typeof state.message === "string" && state.message.trim()) {
                 setTransientMessage(resolvedInstanceId, state.message);
               }
@@ -878,13 +966,13 @@ export function createT3ProviderAdmin(options: {
                 state.phase === "failed" && typeof state.message === "string" && state.message.trim()
                   ? state.message.trim()
                   : undefined;
-              setTransientMessage(resolvedInstanceId, failMessage);
+              clearAuthUiState(resolvedInstanceId, failMessage);
               void refreshProviderStatus();
             }
           },
           onError: () => {
             stopSubscription(authSubscriptionsByInstance, resolvedInstanceId);
-            setTransientMessage(resolvedInstanceId, undefined);
+            clearAuthUiState(resolvedInstanceId);
             void refreshProviderStatus();
           },
           onComplete: () => {
@@ -1048,12 +1136,54 @@ export function createT3ProviderAdmin(options: {
     }
   };
 
+  const authRespond: NonNullable<ProviderAdminCommandHandlers["authRespond"]> = async (input) => {
+    const { resolvedInstanceId, instanceId } = resolveTargetInstance(input);
+    if (!rpc.authRespond) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        "Connected engine does not support interactive authentication responses.",
+      );
+    }
+    const activeInteraction = authInteractionByInstance.get(resolvedInstanceId);
+    const flowId = input.flowId?.trim() || activeInteraction?.flowId || authFlowIdsByInstance.get(resolvedInstanceId);
+    if (!flowId) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        "No active sign-in flow for this provider. Click Sign In again.",
+      );
+    }
+    const interactionId = input.interactionId?.trim() || activeInteraction?.interactionId || flowId;
+    try {
+      const nextState: any = await rpc.authRespond({
+        instanceId,
+        flowId,
+        interactionId,
+        values: input.values,
+      });
+      setAuthInteraction(resolvedInstanceId, undefined);
+      if (
+        nextState &&
+        typeof nextState === "object" &&
+        typeof nextState.message === "string" &&
+        nextState.message.trim()
+      ) {
+        setTransientMessage(resolvedInstanceId, nextState.message);
+      }
+      return { instanceId: resolvedInstanceId };
+    } catch (err: any) {
+      throw new CompanionCommandError(
+        "capability_unavailable",
+        err?.message || String(err) || "Could not submit authentication code.",
+      );
+    }
+  };
+
   const authCancel: NonNullable<ProviderAdminCommandHandlers["authCancel"]> = async (input) => {
     const { resolvedInstanceId, instanceId } = resolveTargetInstance(input);
     try {
       stopSubscription(authSubscriptionsByInstance, resolvedInstanceId);
       stopSubscription(installSubscriptionsByInstance, resolvedInstanceId);
-      setTransientMessage(resolvedInstanceId, undefined);
+      clearAuthUiState(resolvedInstanceId);
       const flowId = authFlowIdsByInstance.get(resolvedInstanceId);
       if (flowId) {
         await rpc.authCancel({ instanceId, flowId });
@@ -1073,7 +1203,7 @@ export function createT3ProviderAdmin(options: {
     try {
       stopSubscription(authSubscriptionsByInstance, resolvedInstanceId);
       stopSubscription(installSubscriptionsByInstance, resolvedInstanceId);
-      setTransientMessage(resolvedInstanceId, undefined);
+      clearAuthUiState(resolvedInstanceId);
       await rpc.authLogout({ instanceId });
       authFlowIdsByInstance.delete(resolvedInstanceId);
       await refreshProviderStatus();
@@ -1176,6 +1306,7 @@ export function createT3ProviderAdmin(options: {
     configureProvider,
     mutateProviderInstance,
     authStart,
+    authRespond,
     authCancel,
     authLogout,
     dispose: () => {
@@ -1183,6 +1314,7 @@ export function createT3ProviderAdmin(options: {
       clearAllSubscriptions(authSubscriptionsByInstance);
       clearAllSubscriptions(installSubscriptionsByInstance);
       transientMessageByInstance.clear();
+      authInteractionByInstance.clear();
       if (quotaResetTimer) {
         clearTimeout(quotaResetTimer);
         quotaResetTimer = undefined;

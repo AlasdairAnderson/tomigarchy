@@ -18,6 +18,70 @@ Item {
   property bool scratchCleanupExpanded: true
   property string openToolDropdownKey: ""
   property var customToolModeKeys: ({})
+  property var authCodeStates: ({})
+
+  function getAuthCodeState(instanceId, flowId) {
+    var entry = root.authCodeStates[instanceId]
+    if (!entry) return { flowId: flowId || "", draft: "", error: "", submitting: false }
+    if (flowId && entry.flowId && entry.flowId !== flowId) {
+      return { flowId: flowId, draft: "", error: "", submitting: false }
+    }
+    return entry
+  }
+
+  function updateAuthCodeState(instanceId, patch) {
+    var next = {}
+    for (var k in root.authCodeStates) {
+      if (Object.prototype.hasOwnProperty.call(root.authCodeStates, k)) {
+        next[k] = root.authCodeStates[k]
+      }
+    }
+    if (patch === null) {
+      delete next[instanceId]
+    } else {
+      var prev = next[instanceId] || { flowId: "", draft: "", error: "", submitting: false }
+      var merged = {
+        flowId: patch.flowId !== undefined ? patch.flowId : prev.flowId,
+        draft: patch.draft !== undefined ? patch.draft : prev.draft,
+        error: patch.error !== undefined ? patch.error : prev.error,
+        submitting: patch.submitting !== undefined ? patch.submitting : prev.submitting
+      }
+      if (!merged.draft && !merged.error && !merged.submitting) {
+        delete next[instanceId]
+      } else {
+        next[instanceId] = merged
+      }
+    }
+    root.authCodeStates = next
+  }
+
+  function pruneStaleAuthCodeStates(providers) {
+    var activeFlows = {}
+    for (var i = 0; i < providers.length; i++) {
+      var p = providers[i]
+      if (!p) continue
+      var id = p.instanceId || p.providerId || ""
+      var inter = p.authInteraction
+      if (id && inter && inter.type === "credentials" && inter.fields && inter.fields.length > 0) {
+        activeFlows[id] = inter.flowId || ""
+      }
+    }
+    var changed = false
+    var next = {}
+    for (var k in root.authCodeStates) {
+      if (!Object.prototype.hasOwnProperty.call(root.authCodeStates, k)) continue
+      var entry = root.authCodeStates[k]
+      var liveFlow = activeFlows[k]
+      if (liveFlow === undefined || (entry.flowId && liveFlow && entry.flowId !== liveFlow)) {
+        changed = true
+      } else {
+        next[k] = entry
+      }
+    }
+    if (changed) {
+      root.authCodeStates = next
+    }
+  }
 
   readonly property var detectedDeveloperTools: root.shell && root.shell.detectedDeveloperTools
     ? root.shell.detectedDeveloperTools
@@ -81,6 +145,7 @@ Item {
   readonly property var providersList: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers
     ? root.snapshot.engine.providers
     : []
+  onProvidersListChanged: root.pruneStaleAuthCodeStates(root.providersList)
   readonly property var sortedEnabledProviders: ProviderHelpers.sortProviders(root.providersList.filter(ProviderHelpers.isEnabled))
   readonly property var disabledProviders: root.providersList.filter(function(p) { return !ProviderHelpers.isEnabled(p) })
   property bool moreProvidersExpanded: false
@@ -332,7 +397,12 @@ Item {
             readonly property bool isInstalled: ProviderHelpers.isProviderInstalled(modelData)
             readonly property bool isDefault: root.defaultProviderInstanceId !== "" && modelData.instanceId === root.defaultProviderInstanceId
             readonly property string authMethodLabel: ProviderHelpers.formatAuthMethodLabel(modelData.authMethod)
-            readonly property bool canSignIn: modelData.status !== "ready" && modelData.status !== "rate_limited"
+            readonly property var authInteraction: modelData.authInteraction && modelData.authInteraction.type === "credentials" && modelData.authInteraction.fields && modelData.authInteraction.fields.length > 0
+              ? modelData.authInteraction
+              : null
+            readonly property bool hasCredentialsInteraction: provCard.authInteraction !== null
+            readonly property var authInteractionField: provCard.hasCredentialsInteraction ? provCard.authInteraction.fields[0] : null
+            readonly property bool canSignIn: !provCard.hasCredentialsInteraction && modelData.status !== "ready" && modelData.status !== "rate_limited"
             readonly property bool canSignOut: modelData.status === "ready" || modelData.status === "rate_limited"
             readonly property color statusToneColor: provCard.isAlert
               ? Commons.Color.urgent
@@ -511,6 +581,132 @@ Item {
               font.pixelSize: Commons.Style.font.caption
               wrapMode: Text.Wrap
               width: parent.width
+            }
+
+            // Interactive authentication code entry (e.g. Antigravity OAuth code)
+            Column {
+              id: providerAuthInteractionBox
+              objectName: "providerAuthInteraction_" + (modelData.instanceId || modelData.providerId || "")
+              visible: provCard.hasCredentialsInteraction && !!(root.snapshot && root.snapshot.engine && root.snapshot.engine.connected)
+              width: parent.width
+              spacing: Commons.Style.space(4)
+              readonly property string targetInstanceId: modelData.instanceId || modelData.providerId || ""
+              readonly property string targetProviderId: modelData.providerId || "codex"
+              readonly property string activeFlowId: provCard.authInteraction ? (provCard.authInteraction.flowId || "") : ""
+              readonly property var authState: root.getAuthCodeState(providerAuthInteractionBox.targetInstanceId, providerAuthInteractionBox.activeFlowId)
+              readonly property bool submitting: Boolean(providerAuthInteractionBox.authState.submitting)
+              readonly property string errorText: providerAuthInteractionBox.authState.error || ""
+
+              function submitAuthCode() {
+                if (providerAuthInteractionBox.submitting || !provCard.authInteractionField) return
+                var targetId = providerAuthInteractionBox.targetInstanceId
+                var targetProvId = providerAuthInteractionBox.targetProviderId
+                var flowId = providerAuthInteractionBox.activeFlowId
+                var codeValue = String(providerAuthCodeInput.text || "").trim()
+                if (!codeValue) {
+                  root.updateAuthCodeState(targetId, { flowId: flowId, error: "Paste the authentication code first." })
+                  return
+                }
+                if (!root.store || typeof root.store.authRespond !== "function") return
+                root.updateAuthCodeState(targetId, { flowId: flowId, error: "", submitting: true })
+                var dispatched = root.store.authRespond(
+                  {
+                    instanceId: targetId,
+                    providerId: targetProvId,
+                    fieldName: provCard.authInteractionField.name || "code",
+                    value: codeValue,
+                    flowId: flowId,
+                    interactionId: provCard.authInteraction.interactionId || ""
+                  },
+                  function(ok, errMsg) {
+                    if (ok) {
+                      root.updateAuthCodeState(targetId, null)
+                    } else {
+                      root.updateAuthCodeState(targetId, {
+                        flowId: flowId,
+                        submitting: false,
+                        error: errMsg || "Could not submit authentication code."
+                      })
+                    }
+                  }
+                )
+                if (dispatched === false) {
+                  root.updateAuthCodeState(targetId, { flowId: flowId, submitting: false })
+                }
+              }
+
+              CompanionTextInput {
+                id: providerAuthCodeInput
+                objectName: "providerAuthCodeInput_" + providerAuthInteractionBox.targetInstanceId
+                width: parent.width
+                placeholder: provCard.authInteractionField && provCard.authInteractionField.label
+                  ? provCard.authInteractionField.label
+                  : "Paste authentication code"
+                secret: !!(provCard.authInteractionField && provCard.authInteractionField.secret === true)
+                highlightOnFocus: true
+                uiFont: root.uiFont
+                Component.onCompleted: {
+                  var draft = providerAuthInteractionBox.authState.draft
+                  if (typeof draft === "string" && draft.length > 0) {
+                    providerAuthCodeInput.text = draft
+                  }
+                }
+                onTextEdited: {
+                  root.updateAuthCodeState(providerAuthInteractionBox.targetInstanceId, {
+                    flowId: providerAuthInteractionBox.activeFlowId,
+                    draft: providerAuthCodeInput.text,
+                    error: ""
+                  })
+                }
+                onSubmitted: providerAuthInteractionBox.submitAuthCode()
+              }
+
+              Text {
+                objectName: "providerAuthError_" + providerAuthInteractionBox.targetInstanceId
+                visible: providerAuthInteractionBox.errorText !== ""
+                text: providerAuthInteractionBox.errorText
+                color: Commons.Color.urgent
+                font.family: root.uiFont
+                font.pixelSize: Commons.Style.font.caption
+                wrapMode: Text.Wrap
+                width: parent.width
+              }
+
+              Row {
+                spacing: Commons.Style.space(6)
+
+                CompanionButton {
+                  objectName: "providerAuthSubmitBtn_" + providerAuthInteractionBox.targetInstanceId
+                  text: providerAuthInteractionBox.submitting ? "Submitting…" : "Submit Code"
+                  variant: "accent"
+                  compact: true
+                  enabled: !providerAuthInteractionBox.submitting && String(providerAuthCodeInput.text || "").trim() !== ""
+                  buttonHeight: Commons.Style.space(22)
+                  horizontalPadding: Commons.Style.space(12)
+                  buttonRadius: Commons.Style.space(4)
+                  uiFont: root.uiFont
+                  onClicked: providerAuthInteractionBox.submitAuthCode()
+                }
+
+                CompanionButton {
+                  objectName: "providerAuthCancelBtn_" + providerAuthInteractionBox.targetInstanceId
+                  text: "Cancel"
+                  variant: "subtle"
+                  compact: true
+                  enabled: !providerAuthInteractionBox.submitting
+                  buttonHeight: Commons.Style.space(22)
+                  horizontalPadding: Commons.Style.space(10)
+                  buttonRadius: Commons.Style.space(4)
+                  uiFont: root.uiFont
+                  onClicked: {
+                    root.updateAuthCodeState(providerAuthInteractionBox.targetInstanceId, null)
+                    providerAuthCodeInput.clear()
+                    if (root.store && typeof root.store.authCancel === "function") {
+                      root.store.authCancel(providerAuthInteractionBox.targetInstanceId, providerAuthInteractionBox.targetProviderId)
+                    }
+                  }
+                }
+              }
             }
 
             // Provider interactive actions

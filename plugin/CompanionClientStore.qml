@@ -1612,6 +1612,41 @@ QtObject {
     store.dispatchProviderAuth(["login"], instanceId, providerId)
   }
 
+  function authCancel(instanceId, providerId) {
+    store.dispatchProviderAuth(["cancel"], instanceId, providerId)
+  }
+
+  function authRespond(params, onResult) {
+    var opts = params && typeof params === "object" ? params : {}
+    var inst = typeof opts.instanceId === "string" ? opts.instanceId.trim() : ""
+    var prov = typeof opts.providerId === "string" ? opts.providerId.trim() : ""
+    var field = typeof opts.fieldName === "string" && opts.fieldName.trim() !== "" ? opts.fieldName.trim() : "code"
+    var val = typeof opts.value === "string" ? opts.value.trim() : ""
+    if (!val) {
+      if (typeof onResult === "function") onResult(false, "Paste the authentication code first.")
+      return false
+    }
+    var args = ["auth", "respond", "--field=" + field, "--value=" + val]
+    if (inst) args.push("--instance-id=" + inst)
+    if (prov) args.push("--provider-id=" + prov)
+    if (typeof opts.flowId === "string" && opts.flowId.trim() !== "") args.push("--flow-id=" + opts.flowId.trim())
+    if (typeof opts.interactionId === "string" && opts.interactionId.trim() !== "") args.push("--interaction-id=" + opts.interactionId.trim())
+    return store.dispatchAction({
+      subjectId: "global",
+      actionKey: "provider-auth-respond:" + (inst || prov || "default"),
+      tag: "provider-auth-respond",
+      args: args,
+      label: "Submitting code…",
+      fallbackError: "Could not submit authentication code",
+      suppressSuccessToast: true,
+      onDone: function(ok, errMsg, parsed) {
+        if (typeof onResult === "function") {
+          onResult(ok, errMsg, parsed)
+        }
+      }
+    })
+  }
+
   function authLogout(instanceId, providerId) {
     store.dispatchProviderAuth(["logout"], instanceId, providerId)
   }
