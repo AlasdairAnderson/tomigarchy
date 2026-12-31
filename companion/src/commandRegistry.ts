@@ -803,6 +803,41 @@ export const DAEMON_COMMANDS = {
     ...input,
   })),
   authStart: providerAuthSpec("authStart"),
+  authRespond: dispatchSpec(
+    (req) => {
+      const target = decodeProviderTargetInput(req);
+      const flowId = typeof req.flowId === "string" && req.flowId.trim() ? req.flowId.trim() : undefined;
+      const interactionId =
+        typeof req.interactionId === "string" && req.interactionId.trim()
+          ? req.interactionId.trim()
+          : undefined;
+      const values: Record<string, string> = {};
+      if (req.values && typeof req.values === "object" && !Array.isArray(req.values)) {
+        for (const [k, v] of Object.entries(req.values as Record<string, unknown>)) {
+          const key = k.trim();
+          if (!key || typeof v !== "string") continue;
+          const val = v.trim();
+          if (val) values[key] = val;
+        }
+      } else if (typeof req.code === "string" && req.code.trim()) {
+        values.code = req.code.trim();
+      }
+      if (Object.keys(values).length === 0) {
+        throw new Error("invalid_auth_response");
+      }
+      return {
+        target,
+        ...(flowId ? { flowId } : {}),
+        ...(interactionId ? { interactionId } : {}),
+        values,
+      };
+    },
+    ({ target, ...rest }, companion) => ({
+      type: "authRespond",
+      ...resolveTargetForCompanion(companion, target),
+      ...rest,
+    }),
+  ),
   authCancel: providerAuthSpec("authCancel"),
   authLogout: providerAuthSpec("authLogout"),
 
@@ -1182,6 +1217,10 @@ export function parseAuthCliArgs(
 
   let providerId: string | undefined;
   let instanceId: string | undefined;
+  let flowId: string | undefined;
+  let interactionId: string | undefined;
+  let fieldName: string | undefined;
+  let valueFlag: string | undefined;
   const positionalArgs: string[] = [];
 
   for (const arg of restArgs) {
@@ -1197,6 +1236,29 @@ export function parseAuthCliArgs(
       if (value) instanceId = value;
       continue;
     }
+    const rawFlow = readFlagValue(arg, ["--flow-id="]);
+    if (rawFlow !== undefined) {
+      const value = rawFlow.trim();
+      if (value) flowId = value;
+      continue;
+    }
+    const rawInteraction = readFlagValue(arg, ["--interaction-id="]);
+    if (rawInteraction !== undefined) {
+      const value = rawInteraction.trim();
+      if (value) interactionId = value;
+      continue;
+    }
+    const rawField = readFlagValue(arg, ["--field="]);
+    if (rawField !== undefined) {
+      const value = rawField.trim();
+      if (value) fieldName = value;
+      continue;
+    }
+    const rawValue = readFlagValue(arg, ["--value=", "--code="]);
+    if (rawValue !== undefined) {
+      valueFlag = rawValue.trim();
+      continue;
+    }
     if (arg) {
       positionalArgs.push(arg);
     }
@@ -1206,6 +1268,28 @@ export function parseAuthCliArgs(
     ...(providerId ? { providerId } : {}),
     ...(instanceId ? { instanceId } : {}),
   };
+
+  if (subcommand === "respond") {
+    const resolvedValue = (valueFlag ?? positionalArgs[0] ?? "").trim();
+    if (!resolvedValue) {
+      return {
+        ok: false,
+        usage:
+          "Usage: tomigarchy [companion] auth respond [--provider=ID] [--instance=ID] [--field=NAME] --value=<VALUE>",
+      };
+    }
+    const resolvedField = fieldName || "code";
+    return {
+      ok: true,
+      payload: {
+        command: "authRespond",
+        ...target,
+        ...(flowId ? { flowId } : {}),
+        ...(interactionId ? { interactionId } : {}),
+        values: { [resolvedField]: resolvedValue },
+      },
+    };
+  }
 
   if (subcommand === "setup") {
     if (providerId && !supportsSetupMode(providerId)) {
@@ -1242,7 +1326,7 @@ export function parseAuthCliArgs(
   return {
     ok: false,
     usage:
-      "Usage: tomigarchy [companion] auth <status|setup|login|cancel|logout> [--provider=ID] [--instance=ID]",
+      "Usage: tomigarchy [companion] auth <status|setup|login|respond|cancel|logout> [--provider=ID] [--instance=ID]",
   };
 }
 

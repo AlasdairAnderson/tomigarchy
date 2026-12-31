@@ -272,6 +272,18 @@ export async function startCompanionRuntime(
       refreshProviders: (input) =>
         Effect.runPromise(rpcClient["server.refreshProviders"](input)),
       authStart: (input) => Effect.runPromise(rpcClient["provider.auth.start"](input)),
+      authRespond: (input) =>
+        Effect.runPromise(
+          rpcClient["provider.auth.respond"]({
+            instanceId: input.instanceId,
+            flowId: input.flowId as any,
+            interactionId: input.interactionId as any,
+            response: {
+              type: "credentials",
+              values: input.values,
+            },
+          }),
+        ),
       authSubscribe: (input, callbacks) =>
         subscribeEffectStream(rpcClient["provider.auth.subscribe"](input), callbacks),
       authCancel: (input) =>
@@ -1066,6 +1078,7 @@ export async function startCompanionRuntime(
     configureProvider: providerAdmin.configureProvider,
     mutateProviderInstance: providerAdmin.mutateProviderInstance,
     authStart: providerAdmin.authStart,
+    authRespond: providerAdmin.authRespond,
     authCancel: providerAdmin.authCancel,
     authLogout: providerAdmin.authLogout,
 

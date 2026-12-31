@@ -81,6 +81,9 @@ Item {
       '  property var lastLaunchConfig: null\n' +
       '  property var toggleCalls: []\n' +
       '  property var authLoginCalls: []\n' +
+      '  property var authRespondCalls: []\n' +
+      '  property string authRespondMode: "ok"\n' +
+      '  property var authCancelCalls: []\n' +
       '  property var authLogoutCalls: []\n' +
       '  property string companionActivityHint: ""\n' +
       '  property string pendingFocusIntent: ""\n' +
@@ -98,6 +101,14 @@ Item {
       '  function discardNewSessionDraft() { newSessionDraft = null }\n' +
       '  function setProviderEnabled(inst, prov, en) { toggleCalls = toggleCalls.concat([{ instanceId: inst, providerId: prov, enabled: en }]) }\n' +
       '  function authLogin(inst, prov) { authLoginCalls = authLoginCalls.concat([{ instanceId: inst, providerId: prov }]) }\n' +
+      '  function authRespond(params, cb) {\n' +
+      '    authRespondCalls = authRespondCalls.concat([params])\n' +
+      '    if (authRespondMode === "suppress") return false\n' +
+      '    if (authRespondMode === "error") { if (typeof cb === "function") cb(false, "Invalid Antigravity code."); return true }\n' +
+      '    if (typeof cb === "function") cb(true, "")\n' +
+      '    return true\n' +
+      '  }\n' +
+      '  function authCancel(inst, prov) { authCancelCalls = authCancelCalls.concat([{ instanceId: inst, providerId: prov }]) }\n' +
       '  function authLogout(inst, prov) { authLogoutCalls = authLogoutCalls.concat([{ instanceId: inst, providerId: prov }]) }\n' +
       '  function clearPendingFocus() { pendingFocusIntent = ""; pendingFocusRequestId = "" }\n' +
       '}',
@@ -455,24 +466,161 @@ Item {
     }
     ctrl.newSessionOpen = false;
 
-    // 10. Real wiring check (CODING_STANDARDS.md): CompanionClientStore + CompanionWidget setProviderEnabled
+    // 10. Interactive provider auth code entry (Antigravity credentials interaction)
+    function makeAgSnapshot(rev, flowId, withInteraction) {
+      var prov = {
+        instanceId: "antigravity",
+        providerId: "antigravity",
+        label: "Antigravity",
+        enabled: true,
+        status: "unauthenticated",
+        installed: true,
+        authMethod: "oauth",
+        message: "Open the Google sign-in link, then paste the code from the Antigravity page here."
+      };
+      if (withInteraction) {
+        prov.authInteraction = {
+          type: "credentials",
+          flowId: flowId,
+          interactionId: flowId,
+          fields: [{ name: "code", label: "Code from the Antigravity page", secret: false }]
+        };
+      }
+      return {
+        schemaVersion: 1,
+        revision: rev,
+        generatedAt: "2026-12-03T21:34:00Z",
+        engine: { mode: "managed-headless", connected: true, providers: [prov] },
+        aggregate: ctrl.snapshot.aggregate,
+        subjects: [],
+        settings: {}
+      };
+    }
+
+    ctrl.snapshot = makeAgSnapshot(5, "ag-flow-ui", true);
+    ctrl.activeTab = "settings";
+    var agAuthBox = findByObjectName(tray, "providerAuthInteraction_antigravity");
+    var agCodeInput = findByObjectName(tray, "providerAuthCodeInput_antigravity");
+    var agErrorText = findByObjectName(tray, "providerAuthError_antigravity");
+    var agSubmitBtn = findByObjectName(tray, "providerAuthSubmitBtn_antigravity");
+    var agCancelBtn = findByObjectName(tray, "providerAuthCancelBtn_antigravity");
+    var agSignInBtn = findByObjectName(tray, "providerSignInBtn_antigravity");
+    if (!agAuthBox || !agAuthBox.visible || !agCodeInput || !agSubmitBtn || !agCancelBtn) {
+      fail("Antigravity credentials interaction must render inline code input, Submit Code, and Cancel buttons");
+    }
+    if (agSignInBtn && agSignInBtn.visible) {
+      fail("Sign In button should be hidden while interactive auth code input is active");
+    }
+    // 10a. Empty code: Submit button disabled, pressing Enter shows inline validation error
+    if (agSubmitBtn && agSubmitBtn.enabled) {
+      fail("Submit Code button must be disabled when input is empty");
+    }
+    if (agCodeInput) {
+      agCodeInput.triggerSubmit();
+      if (!agErrorText || !agErrorText.visible || agErrorText.text.indexOf("Paste") === -1) {
+        fail("Submitting empty auth code must show inline validation error");
+      }
+    }
+    // 10b. Draft survives snapshot refresh for the same flowId
+    if (agCodeInput) {
+      agCodeInput.text = "4/0DraftAcrossRefresh";
+      agCodeInput.textEdited();
+      ctrl.snapshot = makeAgSnapshot(6, "ag-flow-ui", true);
+      agCodeInput = findByObjectName(tray, "providerAuthCodeInput_antigravity");
+      agErrorText = findByObjectName(tray, "providerAuthError_antigravity");
+      agSubmitBtn = findByObjectName(tray, "providerAuthSubmitBtn_antigravity");
+      agCancelBtn = findByObjectName(tray, "providerAuthCancelBtn_antigravity");
+      if (!agCodeInput || agCodeInput.text !== "4/0DraftAcrossRefresh") {
+        fail("Draft must survive snapshot refresh for the same flowId; got " + (agCodeInput ? agCodeInput.text : "null"));
+      }
+    }
+    // 10c. Rejected submit shows inline error and re-enables buttons
+    ctrl.authRespondMode = "error";
+    if (agCodeInput) {
+      agCodeInput.triggerSubmit();
+      if (!agErrorText || !agErrorText.visible || agErrorText.text !== "Invalid Antigravity code.") {
+        fail("Rejected authRespond must show inline error; got " + (agErrorText ? agErrorText.text : "null"));
+      }
+      if (!agSubmitBtn || !agSubmitBtn.enabled || !agCancelBtn || !agCancelBtn.enabled) {
+        fail("Submit and Cancel buttons must remain enabled after rejected authRespond");
+      }
+    }
+    // 10d. Suppressed dispatch returning false must NOT stick buttons disabled
+    ctrl.authRespondMode = "suppress";
+    if (agCodeInput) {
+      agCodeInput.triggerSubmit();
+      if (!agSubmitBtn || !agSubmitBtn.enabled || !agCancelBtn || !agCancelBtn.enabled) {
+        fail("Suppressed authRespond returning false must not leave buttons disabled");
+      }
+    }
+    // 10e. New flowId prunes stale draft and error from previous flow
+    ctrl.snapshot = makeAgSnapshot(7, "ag-flow-ui-2", true);
+    agCodeInput = findByObjectName(tray, "providerAuthCodeInput_antigravity");
+    agErrorText = findByObjectName(tray, "providerAuthError_antigravity");
+    agCancelBtn = findByObjectName(tray, "providerAuthCancelBtn_antigravity");
+    if (!agCodeInput || agCodeInput.text !== "" || (agErrorText && agErrorText.visible)) {
+      fail("Changing flowId must clear stale draft and error");
+    }
+    // 10f. Valid submit invokes store.authRespond with options object
+    ctrl.authRespondMode = "ok";
+    ctrl.authRespondCalls = [];
+    if (agCodeInput) {
+      agCodeInput.text = "4/0Abco6UiTestCode";
+      agCodeInput.triggerSubmit();
+      if (ctrl.authRespondCalls.length !== 1 ||
+          ctrl.authRespondCalls[0].instanceId !== "antigravity" ||
+          ctrl.authRespondCalls[0].fieldName !== "code" ||
+          ctrl.authRespondCalls[0].value !== "4/0Abco6UiTestCode" ||
+          ctrl.authRespondCalls[0].flowId !== "ag-flow-ui-2") {
+        fail("Submitting Antigravity code must invoke store.authRespond with options object; got " + JSON.stringify(ctrl.authRespondCalls));
+      }
+    }
+    if (agCancelBtn) {
+      agCancelBtn.clicked();
+      if (ctrl.authCancelCalls.length !== 1 || ctrl.authCancelCalls[0].instanceId !== "antigravity") {
+        fail("Clicking Cancel must invoke store.authCancel; got " + JSON.stringify(ctrl.authCancelCalls));
+      }
+    }
+
+    // 11. Real wiring check (CODING_STANDARDS.md): CompanionClientStore + CompanionWidget setProviderEnabled, authRespond & authCancel
     var storeComp = Qt.createComponent("CompanionClientStore.qml");
     if (storeComp.status !== Component.Ready) {
       fail("Failed to load CompanionClientStore.qml: " + storeComp.errorString());
     } else {
       var enableCliCalls = [];
+      var authCliCalls = [];
       var realStore = storeComp.createObject(testRoot, {
         cliJsonOverride: function(tag, args, cb) {
           enableCliCalls.push({ tag: tag, args: args });
           if (typeof cb === "function") cb(0, { ok: true, result: { type: "provider_instance_mutated" } });
+        },
+        dispatchCliOverride: function(args) {
+          authCliCalls.push(args);
         }
       });
       realStore.setProviderEnabled("ready-inst", "codex", false);
       realStore.setProviderEnabled("ready-inst", "codex", true);
-      if (enableCliCalls.length !== 2 ||
+      realStore.authRespond({
+        instanceId: "antigravity",
+        providerId: "antigravity",
+        fieldName: "code",
+        value: "4/0Abco6StoreCode",
+        flowId: "ag-f",
+        interactionId: "ag-i"
+      });
+      realStore.authCancel("antigravity", "antigravity");
+      if (enableCliCalls.length !== 3 ||
           enableCliCalls[0].args.indexOf("--disabled") === -1 ||
-          enableCliCalls[1].args.indexOf("--enabled") === -1) {
-        fail("Real CompanionClientStore.setProviderEnabled must dispatch --disabled/--enabled; got " + JSON.stringify(enableCliCalls));
+          enableCliCalls[1].args.indexOf("--enabled") === -1 ||
+          enableCliCalls[2].args.indexOf("respond") === -1 ||
+          enableCliCalls[2].args.indexOf("--value=4/0Abco6StoreCode") === -1) {
+        fail("Real CompanionClientStore.setProviderEnabled/authRespond dispatch mismatch; got " + JSON.stringify(enableCliCalls));
+      }
+      if (authCliCalls.length !== 1 ||
+          authCliCalls[0].indexOf("auth") === -1 ||
+          authCliCalls[0].indexOf("cancel") === -1 ||
+          authCliCalls[0].indexOf("--instance-id=antigravity") === -1) {
+        fail("Real CompanionClientStore.authCancel dispatch mismatch; got " + JSON.stringify(authCliCalls));
       }
       realStore.destroy();
     }

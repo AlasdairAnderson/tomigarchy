@@ -36,6 +36,8 @@ it("routes auth CLI arguments to socket payloads without losing provider or inst
         payload: { command: "configureProvider", setupMode: "managed", instanceId: "work-profile", providerId: "codex" } },
       { args: ["setup", "cli"], payload: { command: "configureProvider", setupMode: "existing" } },
       { args: ["login", "--instance-id=personal-profile"], payload: { command: "authStart", instanceId: "personal-profile" } },
+      { args: ["respond", "--instance-id=antigravity", "--provider-id=antigravity", "--field=code", "--value=4/0Abco6Code", "--flow-id=f-1", "--interaction-id=i-1"],
+        payload: { command: "authRespond", instanceId: "antigravity", providerId: "antigravity", flowId: "f-1", interactionId: "i-1", values: { code: "4/0Abco6Code" } } },
       { args: ["logout", "--provider-id=claudeAgent", "--instance-id=work-profile"],
         payload: { command: "authLogout", providerId: "claudeAgent", instanceId: "work-profile" } },
       { args: ["login"], payload: { command: "authStart" } },
@@ -46,6 +48,8 @@ it("routes auth CLI arguments to socket payloads without losing provider or inst
       expect(received.at(-1)).toEqual(testCase.payload);
     }
     await expect(run(process.execPath, [executable, "companion", "auth", "unknown"], options))
+      .rejects.toMatchObject({ code: 1 });
+    await expect(run(process.execPath, [executable, "companion", "auth", "respond", "--instance-id=antigravity"], options))
       .rejects.toMatchObject({ code: 1 });
     await expect(run(process.execPath, [executable, "companion", "auth", "setup", "managed", "--provider=claudeAgent"], options))
       .rejects.toMatchObject({ code: 1 });

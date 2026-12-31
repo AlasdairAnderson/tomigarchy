@@ -714,6 +714,137 @@ describe("t3ProviderAdmin over in-memory Engine RPC seam", () => {
     admin.dispose();
   });
 
+  it("publishes credentials authInteraction for Antigravity code login and submits via authRespond", async () => {
+    const initialSnapshot: ProviderConfigSnapshot = {
+      providers: [
+        {
+          instanceId: "antigravity" as any,
+          driver: "antigravity" as any,
+          displayName: "Antigravity",
+          installed: true,
+          enabled: true,
+          status: "unauthenticated",
+          auth: { status: "unauthenticated", type: "oauth-personal", label: "Antigravity" },
+        } as any,
+      ],
+      settings: {
+        providerInstances: {
+          antigravity: { driver: "antigravity", enabled: true, config: { authMethod: "oauth-personal" } },
+        },
+      } as any,
+    };
+
+    const fake = makeFakeProviderRpc(initialSnapshot);
+    const launchedUrls: string[] = [];
+    const respondCalls: Array<Record<string, unknown>> = [];
+    const publishedHistory: Array<ReadonlyArray<CompanionProviderStatus>> = [];
+    let authListener: ((state: any) => void) | undefined;
+    let rejectNextRespond = true;
+
+    const rpc: T3ProviderAdminRpc = {
+      ...fake.rpc,
+      authStart: async (input) => {
+        fake.calls.push({ method: "authStart", input });
+        return {
+          instanceId: input.instanceId,
+          phase: "starting",
+          flowId: "ag-code-flow-1",
+          authorizationUrl: null,
+          message: "Starting Google sign-in.",
+        };
+      },
+      authRespond: async (input) => {
+        respondCalls.push(input as unknown as Record<string, unknown>);
+        if (rejectNextRespond) {
+          rejectNextRespond = false;
+          throw new Error("Paste the code from the Antigravity page, or that page's full URL.");
+        }
+        return {
+          instanceId: input.instanceId,
+          phase: "verifying",
+          flowId: input.flowId,
+          authorizationUrl: null,
+          message: "Waiting for Google to finish sign-in.",
+        };
+      },
+      authSubscribe: (_input, callbacks) => {
+        authListener = callbacks.onState;
+        return () => {
+          authListener = undefined;
+        };
+      },
+    };
+
+    const admin = createT3ProviderAdmin({
+      rpc,
+      getPublishedProviders: () => publishedHistory[publishedHistory.length - 1],
+      publishProviders: (next) => {
+        publishedHistory.push(next);
+      },
+      launchBrowser: (url) => {
+        launchedUrls.push(url);
+      },
+    });
+
+    await admin.refreshProviderStatus();
+    await admin.authStart!({ providerId: "antigravity", instanceId: "antigravity" });
+    expect(authListener).toBeDefined();
+
+    const googleUrl = "https://accounts.google.com/o/oauth2/v2/auth?state=code-login";
+    authListener!({
+      phase: "waiting",
+      flowId: "ag-code-flow-1",
+      authorizationUrl: googleUrl,
+      interaction: {
+        type: "credentials",
+        id: "ag-code-flow-1",
+        fields: [{ name: "code", label: "Code from the Antigravity page", secret: false }],
+      },
+      message: "Open the Google sign-in link, then paste the code from the Antigravity page here.",
+    });
+
+    expect(launchedUrls).toEqual([googleUrl]);
+    expect(publishedHistory[publishedHistory.length - 1]?.[0]?.authInteraction).toEqual({
+      type: "credentials",
+      flowId: "ag-code-flow-1",
+      interactionId: "ag-code-flow-1",
+      authorizationUrl: googleUrl,
+      fields: [{ name: "code", label: "Code from the Antigravity page", secret: false }],
+    });
+
+    // Rejected code keeps authInteraction active so user can retry
+    await expect(
+      admin.authRespond!({
+        providerId: "antigravity",
+        instanceId: "antigravity",
+        values: { code: "bad-code" },
+      }),
+    ).rejects.toThrow("Paste the code from the Antigravity page");
+    expect(publishedHistory[publishedHistory.length - 1]?.[0]?.authInteraction?.flowId).toBe(
+      "ag-code-flow-1",
+    );
+
+    // Valid code forwards flowId + interactionId + values and clears authInteraction
+    const respondRes = await admin.authRespond!({
+      providerId: "antigravity",
+      instanceId: "antigravity",
+      values: { code: "4/0Abco6ValidCode" },
+    });
+    expect(respondRes).toEqual({ instanceId: "antigravity" });
+    expect(respondCalls[1]).toEqual({
+      instanceId: "antigravity",
+      flowId: "ag-code-flow-1",
+      interactionId: "ag-code-flow-1",
+      values: { code: "4/0Abco6ValidCode" },
+    });
+    expect(publishedHistory[publishedHistory.length - 1]?.[0]?.authInteraction).toBeUndefined();
+    expect(publishedHistory[publishedHistory.length - 1]?.[0]?.message).toBe(
+      "Waiting for Google to finish sign-in.",
+    );
+
+    admin.dispose();
+  });
+
   it("enables and disables accounts without opening auth, logging out, or altering sibling profiles (Issue #148 AC1/AC2)", async () => {
     const initialSnapshot: ProviderConfigSnapshot = {
       providers: [

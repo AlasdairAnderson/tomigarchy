@@ -14,6 +14,7 @@ Rectangle {
   property string uiFont: Commons.Style.font.family
   property real backgroundAlpha: 0.6
   property bool highlightOnFocus: false
+  property bool secret: false
 
   property string _lastSubmittedText: ""
   property bool _hasSubmittedText: false
@@ -65,6 +66,7 @@ Rectangle {
     color: Commons.Color.foreground
     font.family: root.uiFont
     font.pixelSize: Commons.Style.font.caption
+    echoMode: root.secret ? TextInput.Password : TextInput.Normal
     clip: true
     focus: false
 

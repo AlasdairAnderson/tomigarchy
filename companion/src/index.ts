@@ -147,6 +147,8 @@ export {
   type CompanionLogEntry,
   type CompanionOptions,
   type CompanionPriorityState,
+  type CompanionProviderAuthField,
+  type CompanionProviderAuthInteraction,
   type CompanionProviderStatus,
   type CompanionProviderSetupMode,
   type CompanionProviderStatusKind,

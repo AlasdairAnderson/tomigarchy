@@ -214,6 +214,20 @@ export interface CompanionProviderModelStatus {
   readonly defaultThinking?: string;
 }
 
+export interface CompanionProviderAuthField {
+  readonly name: string;
+  readonly label: string;
+  readonly secret?: boolean;
+}
+
+export interface CompanionProviderAuthInteraction {
+  readonly type: "credentials";
+  readonly flowId: string;
+  readonly interactionId: string;
+  readonly authorizationUrl?: string;
+  readonly fields: ReadonlyArray<CompanionProviderAuthField>;
+}
+
 export interface CompanionProviderStatus {
   readonly instanceId: string;
   readonly providerId: string;
@@ -226,6 +240,7 @@ export interface CompanionProviderStatus {
   readonly authMethod?: CompanionAuthMethod;
   readonly accountLabel?: string;
   readonly message?: string;
+  readonly authInteraction?: CompanionProviderAuthInteraction;
   readonly rateLimitResetAt?: string;
   readonly defaultModel?: string;
   readonly models?: ReadonlyArray<CompanionProviderModelStatus>;
@@ -573,6 +588,12 @@ export type ProviderAdminCommand =
       readonly type: "authStart";
     })
   | (ProviderTarget & {
+      readonly type: "authRespond";
+      readonly flowId?: string;
+      readonly interactionId?: string;
+      readonly values: Readonly<Record<string, string>>;
+    })
+  | (ProviderTarget & {
       readonly type: "authCancel";
     })
   | (ProviderTarget & {
@@ -651,6 +672,9 @@ export type CompanionCommandResult =
       readonly authUrl?: string;
     })
   | (ProviderTarget & {
+      readonly type: "auth_responded";
+    })
+  | (ProviderTarget & {
       readonly type: "auth_cancelled";
     })
   | (ProviderTarget & {
@@ -708,6 +732,13 @@ export interface ProviderAdminCommandHandlers {
   readonly authStart?: (
     input: ProviderTarget,
   ) => Promise<{ authUrl?: string; instanceId?: string }>;
+  readonly authRespond?: (
+    input: ProviderTarget & {
+      readonly flowId?: string;
+      readonly interactionId?: string;
+      readonly values: Readonly<Record<string, string>>;
+    },
+  ) => Promise<{ instanceId?: string }>;
   readonly authCancel?: (input: ProviderTarget) => Promise<void>;
   readonly authLogout?: (input: ProviderTarget) => Promise<void>;
 }

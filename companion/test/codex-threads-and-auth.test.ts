@@ -2040,7 +2040,7 @@ describe("Codex threads, steering, attention requests, and provider configuratio
 
     expect(parseAuthCliArgs("unknown", [])).toMatchObject({
       ok: false,
-      usage: expect.stringContaining("auth <status|setup|login|cancel|logout>"),
+      usage: expect.stringContaining("auth <status|setup|login|respond|cancel|logout>"),
     });
   });
 
