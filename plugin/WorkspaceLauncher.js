@@ -102,16 +102,15 @@ var SHORTCUT_BUILDERS = {
       return ["bash", "-c", arrScript, "open-diff", ctx.workspaceDir].concat(cleanParts);
     }
     if (ctx.overrideStr === "") return [];
+    var binary = ctx.overrideStr.split(/\s+/)[0].split("/").pop();
+    // Shortcuts work before Settings loads. The launcher contract test checks every catalog entry.
+    var interactive = ["lazygit", "gitui", "tig"].indexOf(binary) !== -1;
     var strScript =
       'DIR="$1"; OV="$2"; TERM_OV="$3"; ' +
       DIR_GUARD +
-      TERMINAL_FALLBACK_HELPER +
-      'BIN="${OV%% *}"; BASE="${BIN##*/}"; ' +
-      'if [[ "$BASE" =~ ^(lazygit|gitui|tig)$ ]]; then ' +
-        'launch_in_term "$DIR" "$TERM_OV" bash -lc "$OV"; ' +
-      'else ' +
-        '(cd "$DIR" && setsid -f bash -lc "$OV" >/dev/null 2>&1); ' +
-      'fi';
+      (interactive
+        ? TERMINAL_FALLBACK_HELPER + 'launch_in_term "$DIR" "$TERM_OV" bash -lc "$OV"'
+        : '(cd "$DIR" && setsid -f bash -lc "$OV" >/dev/null 2>&1)');
     return ["bash", "-c", strScript, "open-diff", ctx.workspaceDir, ctx.overrideStr, ctx.terminalOverride];
   },
 

@@ -1357,6 +1357,8 @@ Item {
             syncExternalText: true
             externalText: toolRowRoot.selection.customText
             onSubmitted: function(val) {
+              // The displayed array is lossy. Enter alone must not turn it into shell text.
+              if (toolRowRoot.selection.isArrayValue && val === toolRowRoot.selection.customText) return
               var trimmed = String(val || "").trim()
               if (trimmed === "") {
                 root.setCustomToolMode(toolRowRoot.modelData.key, false)

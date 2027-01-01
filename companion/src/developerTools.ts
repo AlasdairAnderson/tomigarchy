@@ -42,12 +42,6 @@ export interface DetectDeveloperToolsOptions {
   readonly queryXdgFileManager?: () => string | undefined;
 }
 
-export const TUI_DIFF_BINARIES: ReadonlySet<string> = new Set([
-  "lazygit",
-  "gitui",
-  "tig",
-]);
-
 export const DEVELOPER_TOOL_CATALOG: Readonly<
   Record<DeveloperToolCategoryKey, ReadonlyArray<DeveloperToolCatalogEntry>>
 > = {
@@ -90,6 +84,10 @@ export const DEVELOPER_TOOL_CATALOG: Readonly<
     { id: "code", label: "VS Code", binaries: ["code"], commandForBinary: (bin) => `${bin} .` },
   ],
 };
+
+export const TUI_DIFF_BINARIES: ReadonlySet<string> = new Set(
+  DEVELOPER_TOOL_CATALOG.diffCommand.filter((tool) => tool.tui).flatMap((tool) => tool.binaries),
+);
 
 export function extractCommandBinaryBase(command: string): string {
   const trimmed = command.trim();

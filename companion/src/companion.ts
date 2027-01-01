@@ -17,8 +17,7 @@ import {
   launchDesktopArtifact,
   launchExternalDiffCommand,
   normalizeWorkspaceRelativePath,
-  readDiffCommandFromUserConfig,
-  readTerminalCommandFromUserConfig,
+  readDiffLauncherSettings,
   relativePathWithinRoot,
   sanitizeThreadArtifacts,
 } from "./launchers.ts";
@@ -2352,7 +2351,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
         input.subjectKey,
         "open external diff",
       );
-      const diffCommand = readDiffCommandFromUserConfig(options.settingsFile);
+      const { diffCommand, terminalCommand } = readDiffLauncherSettings(options.settingsFile);
       if (!diffCommand) {
         throw new CompanionCommandError(
           "capability_unavailable",
@@ -2363,10 +2362,7 @@ export function createCompanion(options: CompanionOptions = {}): Companion {
       if (options.launchers?.openDiff) {
         await options.launchers.openDiff(diffCommand, realWorkspaceDir);
       } else {
-        const terminalCommand = readTerminalCommandFromUserConfig(options.settingsFile);
-        await launchExternalDiffCommand(diffCommand, realWorkspaceDir, {
-          ...(terminalCommand !== undefined ? { terminalCommand } : {}),
-        });
+        await launchExternalDiffCommand(diffCommand, realWorkspaceDir, { terminalCommand });
       }
       emitLog("info", "Launched external diff command", {
         subjectId,

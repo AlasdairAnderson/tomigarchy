@@ -181,6 +181,8 @@ CONTRACT_CHECK
 echo "=== 2. Testing Quickshell dual-surface compilation, instantiation, and transitions ==="
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf -- "$TEST_DIR"' EXIT
+mkdir "$TEST_DIR/launcher"
+node "$REPO_DIR/tests/developer_tool_launchers.mjs" "$TEST_DIR/launcher"
 
 mkdir -m 700 "$TEST_DIR/runtime"
 mkdir -p "$TEST_DIR/bin"

@@ -121,7 +121,7 @@ Item {
     }
 
     // 2. WorkspaceLauncher TUI diff wrapping & direct GUI/array parity (Issue #170 AC2)
-    var tuiCases = ["lazygit", "gitui", "tig", "/usr/bin/gitui --watcher", "tig status"];
+    var tuiCases = ["lazygit", "gitui", "tig", "/usr/bin/gitui --watcher", "tig status", "tig\t--all"];
     for (var ti = 0; ti < tuiCases.length; ti++) {
       var tuiCmd = tuiCases[ti];
       var tuiDiffCmd = WorkspaceLauncher.buildWorkspaceShortcutCommand("open_diff", {
@@ -134,7 +134,6 @@ Item {
         tuiDiffCmd[0] !== "bash" ||
         tuiDiffCmd[1] !== "-c" ||
         tuiDiffCmd[2].indexOf("launch_in_term") === -1 ||
-        tuiDiffCmd[2].indexOf("^(lazygit|gitui|tig)$") === -1 ||
         tuiDiffCmd[4] !== "/tmp/repo" ||
         tuiDiffCmd[5] !== tuiCmd ||
         tuiDiffCmd[6] !== "ghostty"
@@ -414,6 +413,20 @@ Item {
     }
     if (!Array.isArray(ctrl.userSettings.diffCommand) || ctrl.userSettings.diffCommand.length !== 3) {
       fail("Array diffCommand in userSettings must remain intact until edited");
+    }
+
+    ctrl.userSettings = { diffCommand: ["meld", "folder one", "folder two"] };
+    var diffEditor = findInnerTextInput(diffInput);
+    diffEditor.accepted();
+    diffEditor.editingFinished();
+    if (ctrl.overrideCalls.length !== beforeCalls) {
+      fail("Enter and blur must preserve an unchanged argument array");
+    }
+    diffEditor.text = "meld --newtab .";
+    diffEditor.accepted();
+    diffEditor.editingFinished();
+    if (ctrl.overrideCalls.length !== beforeCalls + 1 || ctrl.diffCommand !== "meld --newtab .") {
+      fail("An intentional array edit must save the replacement command once");
     }
 
     // AC2 (real wiring): Mount CompanionTrayContent on Settings tab and verify Escape key routing closes open dropdown
