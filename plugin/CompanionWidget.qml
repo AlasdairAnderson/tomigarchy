@@ -172,7 +172,6 @@ Panel {
   property string fileManagerCommand: ""
   property string diffCommand: ""
   property var detectedDeveloperTools: ({})
-  property bool detectedDeveloperToolsLoaded: false
   property bool _detectToolsInFlight: false
   property int petX: -1
   property int petY: -1
@@ -491,7 +490,6 @@ Panel {
       root._detectToolsInFlight = false
       if (code === 0 && parsed && parsed.ok === true && parsed.categories && typeof parsed.categories === "object") {
         root.detectedDeveloperTools = parsed.categories
-        root.detectedDeveloperToolsLoaded = true
       }
     })
     if (!ok) {

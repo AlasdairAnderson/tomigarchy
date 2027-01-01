@@ -70,6 +70,8 @@ QtObject {
   property int _settingsSavedSeq: 0
   property bool _settingsSaveActive: false
   property bool _settingsSaveQueued: false
+  property var _pendingDiffSubjects: []
+  property bool _settingsSaveFailed: false
   readonly property bool settingsSaveInFlight: settingsSaveDebounceTimer.running || _settingsSaveActive || _settingsSaveQueued || _settingsSaveSeq > _settingsSavedSeq
 
   // Action lifecycle, inline errors, and overlay toast state (Issue #104 / #106)
@@ -595,7 +597,15 @@ QtObject {
         return
       }
       if (!settingsSaveDebounceTimer.running && store._settingsSaveSeq <= store._settingsSavedSeq) {
-        store.reloadSettings()
+        store._settingsSaveFailed = code !== 0
+        var subjects = store._pendingDiffSubjects
+        store._pendingDiffSubjects = []
+        if (code === 0) {
+          store.reloadSettings()
+          for (var i = 0; i < subjects.length; i++) store.openDiff(subjects[i])
+        } else if (subjects.length) {
+          store.showToast("Could not save settings. Diff was not opened.", "error", "auto")
+        }
       }
     })
     proc.running = true
@@ -922,6 +932,14 @@ QtObject {
     if (!subjectId) return
     if (!store.hasDiffCommand) {
       store.showToast("No diff tool configured in Settings", "error", "auto")
+      return
+    }
+    // The daemon reads both commands from disk. Wait for the last queued write.
+    if (store.settingsPath && (store.settingsSaveInFlight || store._settingsSaveFailed)) {
+      if (store._pendingDiffSubjects.indexOf(subjectId) === -1) {
+        store._pendingDiffSubjects = store._pendingDiffSubjects.concat([subjectId])
+      }
+      if (!store._settingsSaveActive) store.performSaveSettings()
       return
     }
     store.dispatchAction({

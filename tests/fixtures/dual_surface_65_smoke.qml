@@ -12,10 +12,22 @@ ShellRoot {
     id: ipcWidgetComponent
     CompanionWidget {
       property var dispatchedCommands: []
+      property int detectionCalls: 0
+      property var finishDetection: null
+      property int diffLaunches: 0
       function dispatchCli(args) {
         dispatchedCommands = dispatchedCommands.concat([args]);
       }
       function runCliJson(tag, args, onDone) {
+        if (tag === "detect-tools") {
+          detectionCalls++;
+          finishDetection = onDone;
+          return true;
+        }
+        if (tag === "open-diff") {
+          if (store.settingsSaveInFlight) harness.fail("Open Diff raced a settings write");
+          diffLaunches++;
+        }
         if (tag !== "history" && tag !== "detail" && tag !== "new-thread-context" && tag !== "historical") {
           dispatchedCommands = dispatchedCommands.concat([args]);
         }
@@ -128,6 +140,11 @@ ShellRoot {
     interval: 250
     repeat: false
     onTriggered: {
+      if (harness.instance1Ref.store.settingsSaveInFlight) {
+        finishTimer.restart();
+        return;
+      }
+      if (harness.instance1Ref.diffLaunches !== 1) harness.fail("Expected one launch after settings saved");
       if (harness.trayRef) harness.trayRef.destroy();
       if (harness.instance1Ref) harness.instance1Ref.destroy();
 
@@ -297,6 +314,20 @@ ShellRoot {
       fail("Clicking Settings tab must show Providers, Sound Chime, and Developer Tools");
     }
 
+    // The real widget must share an outstanding probe and retain successful results on error.
+    instance1.refreshDetectedDeveloperTools();
+    if (instance1.detectionCalls !== 1) fail("Overlapping detection requests");
+    instance1.finishDetection(0, {ok: true, categories: {
+      terminalCommand: {defaultHint: "Kitty", tools: [{id: "kitty", label: "Kitty", command: "kitty"}]}
+    }});
+    if (!findByObjectName(tray, "toolDropdownOption_terminalCommand_kitty")) fail("Missing detected Kitty option");
+    avatarsTabMouse.clicked(null);
+    settingsTabMouse.clicked(null);
+    if (instance1.detectionCalls !== 2) fail("Settings reopen did not refresh");
+    if (!findByObjectName(tray, "toolDropdownOption_terminalCommand_kitty")) fail("Cache lost during refresh");
+    instance1.finishDetection(1, null);
+    if (!findByObjectName(tray, "toolDropdownOption_terminalCommand_kitty")) fail("Cache lost after failure");
+
     // Toggle sound chime & set tool overrides (verify external reload does not break binding after edit)
     var soundMouse = findByObjectName(tray, "soundToggleMouseArea");
     if (!soundMouse) fail("missing soundToggleMouseArea");
@@ -372,7 +403,11 @@ ShellRoot {
       }
     }
     instance1.snapshot = makeSnapshot("ready", null);
+    instance1.setToolOverride("diffCommand", "tig");
+    instance1.store.openDiff("env:agent-thread:codex:main:thread-1");
     instance1.setToolOverride("diffCommand", "meld");
+    instance1.store.openDiff("env:agent-thread:codex:main:thread-1");
+    if (instance1.diffLaunches !== 0) fail("Open Diff must wait for persisted tool choices");
 
     // Switch back to Chats tab
     var chatsTabMouse = findByObjectName(tray, "tabMouseArea_chats");
@@ -549,7 +584,7 @@ ShellRoot {
     }
     instance1.setSoundEnabled(true);
 
-    // Flush settings synchronously before finishTimer shuts down
+    // Queue the final state while the first tool choice is still being written.
     instance1.store.performSaveSettings();
     finishTimer.start();
   }

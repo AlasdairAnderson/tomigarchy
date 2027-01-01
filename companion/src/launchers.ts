@@ -112,34 +112,34 @@ export function normalizeDiffCommand(raw: unknown): DiffCommandSpec | undefined 
   return undefined;
 }
 
-export function readDiffCommandFromUserConfig(
-  userSettingsFile: string | undefined,
-): DiffCommandSpec | undefined {
-  if (!userSettingsFile || !FS.existsSync(userSettingsFile)) return undefined;
+export function readDiffLauncherSettings(userSettingsFile: string | undefined): {
+  diffCommand?: DiffCommandSpec | undefined;
+  terminalCommand?: string | undefined;
+} {
+  if (!userSettingsFile) return {};
   try {
     const parsed = JSON.parse(FS.readFileSync(userSettingsFile, "utf8")) as {
       diffCommand?: unknown;
+      terminalCommand?: unknown;
     };
-    return normalizeDiffCommand(parsed?.diffCommand);
+    return {
+      diffCommand: normalizeDiffCommand(parsed?.diffCommand),
+      terminalCommand: typeof parsed?.terminalCommand === "string"
+        ? parsed.terminalCommand.trim() || undefined
+        : undefined,
+    };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
-export function readTerminalCommandFromUserConfig(
-  userSettingsFile: string | undefined,
-): string | undefined {
-  if (!userSettingsFile || !FS.existsSync(userSettingsFile)) return undefined;
-  try {
-    const parsed = JSON.parse(FS.readFileSync(userSettingsFile, "utf8")) as {
-      terminalCommand?: unknown;
-    };
-    if (typeof parsed?.terminalCommand !== "string") return undefined;
-    const trimmed = parsed.terminalCommand.trim();
-    return trimmed.length > 0 ? trimmed : undefined;
-  } catch {
-    return undefined;
-  }
+// Preserve the individual readers exported by the Companion package.
+export function readDiffCommandFromUserConfig(userSettingsFile: string | undefined) {
+  return readDiffLauncherSettings(userSettingsFile).diffCommand;
+}
+
+export function readTerminalCommandFromUserConfig(userSettingsFile: string | undefined) {
+  return readDiffLauncherSettings(userSettingsFile).terminalCommand;
 }
 
 function spawnDetachedVerified(

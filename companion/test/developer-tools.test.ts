@@ -291,7 +291,8 @@ describe("developerTools detection & TUI diff wrapping", () => {
 
     try {
       // 1. TUI diff commands (lazygit, gitui, tig) wrap inside configured terminalCommand with workspace cwd
-      for (const [idx, tuiCmd] of ["lazygit", "gitui", "tig"].entries()) {
+      const tuiCommands = ["lazygit", "gitui", "tig", "tig\t--all"];
+      for (const [idx, tuiCmd] of tuiCommands.entries()) {
         FS.writeFileSync(
           settingsFile,
           JSON.stringify({ terminalCommand: fakeTerm, diffCommand: tuiCmd }),
@@ -311,9 +312,10 @@ describe("developerTools detection & TUI diff wrapping", () => {
         "utf8",
       );
       await companion.openDiff({ subjectKey });
-      const gnomeLines = await waitForLines(termLogFile, 4);
-      expect(gnomeLines).toHaveLength(4);
-      expect(gnomeLines[3]).toBe(`${realWorkspaceDir}|-- bash -lc lazygit`);
+      const expectedLaunches = tuiCommands.length + 1;
+      const gnomeLines = await waitForLines(termLogFile, expectedLaunches);
+      expect(gnomeLines).toHaveLength(expectedLaunches);
+      expect(gnomeLines.at(-1)).toBe(`${realWorkspaceDir}|-- bash -lc lazygit`);
 
       // 2. GUI diff string command launches directly without terminal wrapping even when terminalCommand is set
       FS.writeFileSync(
@@ -342,7 +344,7 @@ describe("developerTools detection & TUI diff wrapping", () => {
       ]);
 
       // Confirm fakeTerm was NEVER invoked for GUI string or array diff commands
-      expect(readLogLines(termLogFile)).toHaveLength(4);
+      expect(readLogLines(termLogFile)).toHaveLength(expectedLaunches);
 
       // 4. Rejects cleanly with capability_unavailable when TUI diff tool has no terminal emulator available
       await expect(
