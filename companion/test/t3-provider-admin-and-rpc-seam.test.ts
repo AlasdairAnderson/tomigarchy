@@ -1,9 +1,13 @@
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderAuthInteraction } from "@t3tools/contracts/providerSetup";
+import * as Schema from "effect/Schema";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  PROVIDER_AUTH_INTERACTION_HANDLING,
   createT3ProviderAdmin,
+  extractProviderAuthInteraction,
   mapServerProviderToCompanionStatus,
   type CompanionProviderStatus,
   type ProviderAuthStateLike,
@@ -1176,5 +1180,166 @@ describe("t3ProviderAdmin over in-memory Engine RPC seam", () => {
     });
 
     admin.dispose();
+  });
+
+  it("exhaustively handles every upstream ProviderAuthInteraction kind defined by the vendored T3 Code Engine", async () => {
+    // 1. Discover every runtime union member kind from the vendored Effect Schema
+    const unionAst = ProviderAuthInteraction.ast as {
+      readonly _tag?: string;
+      readonly types?: ReadonlyArray<{
+        readonly propertySignatures?: ReadonlyArray<{
+          readonly name?: unknown;
+          readonly type?: { readonly literal?: unknown };
+        }>;
+      }>;
+    };
+    expect(unionAst._tag).toBe("Union");
+    const schemaKinds = (unionAst.types ?? [])
+      .map((member) => {
+        const typeProp = member.propertySignatures?.find((prop) => prop.name === "type");
+        return typeProp?.type?.literal;
+      })
+      .filter((kind): kind is string => typeof kind === "string")
+      .sort();
+
+    expect(schemaKinds.length).toBeGreaterThan(0);
+    expect(Object.keys(PROVIDER_AUTH_INTERACTION_HANDLING).sort()).toEqual(schemaKinds);
+
+    // 2. Compile-time exhaustive fixture table keyed by ProviderAuthInteraction["type"]
+    const fixtures: Record<ProviderAuthInteraction["type"], ProviderAuthInteraction> = {
+      browser: {
+        type: "browser",
+        id: "interaction-browser-1",
+        url: "https://auth.example.test/browser",
+        requiresConsent: true,
+        acceptsCallback: true,
+        callbackKind: "url",
+      },
+      deviceCode: {
+        type: "deviceCode",
+        id: "interaction-device-1",
+        url: "https://auth.example.test/device",
+        userCode: "ABCD-1234",
+      },
+      terminal: {
+        type: "terminal",
+        id: "interaction-terminal-1",
+        output: "Follow the login instructions in terminal.",
+        outputOffset: 0,
+      },
+      credentials: {
+        type: "credentials",
+        id: "interaction-credentials-1",
+        fields: [{ name: "code", label: "Authorization code", secret: false }],
+      },
+      plaintextStorage: {
+        type: "plaintextStorage",
+        id: "interaction-plaintext-1",
+      },
+    };
+
+    const decodeInteraction = Schema.decodeUnknownSync(ProviderAuthInteraction);
+    expect(Object.keys(fixtures).sort()).toEqual(schemaKinds);
+
+    // 3. Exercise every variant through the real createT3ProviderAdmin authStart + authSubscribe seam
+    for (const kind of schemaKinds as ReadonlyArray<ProviderAuthInteraction["type"]>) {
+      const interaction = decodeInteraction(fixtures[kind]);
+      const initialSnapshot: ProviderConfigSnapshot = {
+        providers: [
+          {
+            instanceId: "antigravity" as any,
+            driver: "antigravity" as any,
+            displayName: "Antigravity",
+            installed: true,
+            enabled: true,
+            status: "unauthenticated",
+            auth: { status: "unauthenticated", type: "oauth-personal", label: "Antigravity" },
+          } as any,
+        ],
+        settings: {
+          providerInstances: {
+            antigravity: { driver: "antigravity", enabled: true, config: { authMethod: "oauth-personal" } },
+          },
+        } as any,
+      };
+
+      const fake = makeFakeProviderRpc(initialSnapshot);
+      const launchedUrls: string[] = [];
+      const publishedHistory: Array<ReadonlyArray<CompanionProviderStatus>> = [];
+      let authListener: ((state: ProviderAuthStateLike) => void) | undefined;
+
+      const rpc: T3ProviderAdminRpc = {
+        ...fake.rpc,
+        authStart: async (input) => ({
+          instanceId: input.instanceId,
+          phase: "starting",
+          flowId: `flow-${kind}`,
+          authorizationUrl: null,
+          message: `Starting ${kind} auth.`,
+        }),
+        authSubscribe: (_input, callbacks) => {
+          authListener = callbacks.onState;
+          return () => {
+            authListener = undefined;
+          };
+        },
+      };
+
+      const admin = createT3ProviderAdmin({
+        rpc,
+        getPublishedProviders: () => publishedHistory[publishedHistory.length - 1],
+        publishProviders: (next) => {
+          publishedHistory.push(next);
+        },
+        launchBrowser: (url) => {
+          launchedUrls.push(url);
+        },
+      });
+
+      await admin.refreshProviderStatus();
+      await admin.authStart!({ providerId: "antigravity", instanceId: "antigravity" });
+      expect(authListener).toBeDefined();
+
+      const waitingState: ProviderAuthStateLike = {
+        phase: "waiting",
+        flowId: `flow-${kind}`,
+        authorizationUrl: kind === "credentials" ? "https://auth.example.test/credentials" : null,
+        interaction,
+        message: `Waiting on ${kind} interaction.`,
+      };
+      authListener!(waitingState);
+
+      const latestProvider = publishedHistory[publishedHistory.length - 1]?.[0];
+      expect(latestProvider?.message).toBe(`Waiting on ${kind} interaction.`);
+
+      const handling = PROVIDER_AUTH_INTERACTION_HANDLING[kind];
+      switch (handling) {
+        case "browser_url":
+          expect(launchedUrls).toEqual([(interaction as { url: string }).url]);
+          expect(latestProvider?.authInteraction).toBeUndefined();
+          expect(extractProviderAuthInteraction(waitingState)).toBeUndefined();
+          break;
+        case "credentials_form":
+          expect(launchedUrls).toEqual(["https://auth.example.test/credentials"]);
+          expect(latestProvider?.authInteraction).toEqual({
+            type: "credentials",
+            flowId: `flow-${kind}`,
+            interactionId: interaction.id,
+            authorizationUrl: "https://auth.example.test/credentials",
+            fields: [{ name: "code", label: "Authorization code", secret: false }],
+          });
+          expect(extractProviderAuthInteraction(waitingState)).toEqual(
+            latestProvider?.authInteraction,
+          );
+          break;
+        case "passive_status":
+          expect(launchedUrls).toEqual([]);
+          expect(latestProvider?.authInteraction).toBeUndefined();
+          expect(extractProviderAuthInteraction(waitingState)).toBeUndefined();
+          break;
+      }
+
+      admin.dispose();
+    }
   });
 });
