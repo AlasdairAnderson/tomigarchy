@@ -9,6 +9,16 @@ All runtime, UI, and end-to-end verification in this repository MUST run inside 
 - **Never** use real host provider credentials (`codex` / `claude`) during verification unless the user explicitly authorizes `--live-provider <provider>`.
 - **Never** patch `vendor/t3code/` to stub providers; use the sandbox's `PATH`-level fake `codex` shim.
 
+## Fresh-worktree prerequisite
+
+Before running any Verification Sandbox command or test suite in a fresh git worktree, install the vendored T3 Code workspace dependencies:
+
+```bash
+npm run install:workspace
+```
+
+Fresh worktrees do not carry `vendor/t3code/node_modules`, so skipping this step causes Companion daemon and Verification Sandbox runs to fail with missing-package errors.
+
 ## Running verification journeys
 
 ### Multi-step interactive & visual verification (preferred for `verify-implementation`)

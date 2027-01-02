@@ -663,8 +663,14 @@ for _ in {1..30}; do
 done
 
 # Simulate desktop restart / theme switches:
-# 1) reload shell and run Quickshell smoke tests concurrently
-WAYLAND_DISPLAY="$HOST_WAYLAND" ./tests/test_omarchy_plugin.sh >/dev/null 2>&1
+# 1) reload shell via a single fast dual-surface Quickshell reload smoke fixture
+if ! WAYLAND_DISPLAY="$HOST_WAYLAND" "$REPO_DIR/tests/test_omarchy_plugin.sh" dual_surface_65_smoke.qml > "$DAEMON_DIR/reload_smoke.log" 2>&1; then
+  echo "FAIL: Quickshell dual-surface reload smoke fixture failed"
+  cat "$DAEMON_DIR/reload_smoke.log"
+  kill -TERM "$DAEMON_PID2" 2>/dev/null || true
+  wait "$DAEMON_PID2" 2>/dev/null || true
+  exit 1
+fi
 
 # 2) verify daemon is still alive and responsive after graphical restarts
 kill -0 "$DAEMON_PID2" 2>/dev/null || { echo "FAIL: daemon died during desktop restart/theme switch"; exit 1; }
