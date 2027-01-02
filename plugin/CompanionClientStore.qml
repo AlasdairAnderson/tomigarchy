@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "ListHelpers.js" as ListHelpers
 import "SessionState.js" as SessionState
 import "ChatListHelpers.js" as ChatHelpers
 import "ProviderHelpers.js" as ProviderHelpers
@@ -127,7 +128,7 @@ QtObject {
         return
       }
       var conf = SessionState.safeJsonParse(text(), {})
-      var parsed = (conf && typeof conf === "object" && !Array.isArray(conf)) ? conf : ({})
+      var parsed = (conf && typeof conf === "object" && !ListHelpers.isList(conf)) ? conf : ({})
       store.userSettings = parsed
       if (!store.newSessionDraftTouchedLocally) {
         store.newSessionDraft = SessionState.normalizeNewSessionDraft(parsed.newSessionDraft)
@@ -293,7 +294,7 @@ QtObject {
   }
 
   function _isConfirmedActionReflectedInSnapshot(entry) {
-    if (!entry || !store.snapshot || !Array.isArray(store.snapshot.subjects)) return false
+    if (!entry || !store.snapshot || !ListHelpers.isList(store.snapshot.subjects)) return false
     var subj = SessionState.findSubjectById(store.snapshot.subjects, entry.subjectId)
     if (!subj) return true
     var ak = String(entry.actionKey || "")
@@ -310,7 +311,7 @@ QtObject {
       return !(subj.unreadOutcome && subj.unreadOutcome.unread === true)
     }
     if (ak === "resume") {
-      return !Array.isArray(subj.capabilities) || subj.capabilities.indexOf("resume") === -1
+      return ListHelpers.toList(subj.capabilities).indexOf("resume") === -1
     }
     if (ak === "snooze") {
       return Boolean(subj.snooze && (subj.snooze.status === "active" || subj.snooze.status === "sending"))
@@ -347,7 +348,7 @@ QtObject {
   }
 
   function reconcileSentAutoSendFromSnapshot() {
-    if (!store.snapshot || !Array.isArray(store.snapshot.subjects)) return
+    if (!store.snapshot || !ListHelpers.isList(store.snapshot.subjects)) return
     var nextCleared = null
     for (var i = 0; i < store.snapshot.subjects.length; i++) {
       var subj = store.snapshot.subjects[i]
@@ -445,7 +446,7 @@ QtObject {
     timeoutTimer.start()
 
     var tag = opts.tag ? String(opts.tag) : actionKey
-    var args = Array.isArray(opts.args) ? opts.args : []
+    var args = ListHelpers.toList(opts.args)
     var fallbackError = opts.fallbackError ? String(opts.fallbackError) : "Action failed"
 
     procRef = store.runCliJson(tag, args, function(code, parsed) {
@@ -582,7 +583,7 @@ QtObject {
     var proc = Qt.createQmlObject('import Quickshell.Io; Process {}', store)
     var script = 'mkdir -m 700 -p "$(dirname "$0")" 2>/dev/null && chmod 700 "$(dirname "$0")" 2>/dev/null && ' +
       'if command -v node >/dev/null 2>&1; then ' +
-      'node -e \'const fs=require("node:fs");const p=process.argv[1],u=JSON.parse(process.argv[2]),r=JSON.parse(process.argv[3]);let c={};try{const d=JSON.parse(fs.readFileSync(p,"utf8"));if(d&&typeof d==="object"&&!Array.isArray(d))c=d;}catch{}const m=Object.assign({},c,u);for(const k of r)delete m[k];const t=p+"."+process.pid+".tmp";fs.writeFileSync(t,JSON.stringify(m)+"\\n",{mode:0o600});fs.renameSync(t,p);\' "$0" "$1" "$2"; ' +
+      'node -e \'const fs=require("node:fs");const p=process.argv[1],u=JSON.parse(process.argv[2]),r=JSON.parse(process.argv[3]);let c={};try{const d=JSON.parse(fs.readFileSync(p,"utf8"));if(Object.prototype.toString.call(d)==="[object Object]")c=d;}catch{}const m=Object.assign({},c,u);for(const k of r)delete m[k];const t=p+"."+process.pid+".tmp";fs.writeFileSync(t,JSON.stringify(m)+"\\n",{mode:0o600});fs.renameSync(t,p);\' "$0" "$1" "$2"; ' +
       'else (umask 077 && printf \'%s\\n\' "$3" > "$0"); fi'
     proc.command = ["bash", "-c", script, store.settingsPath, updatesPayload, retiredPayload, fallbackPayload]
     proc.onExited.connect(function(code) {
@@ -711,7 +712,7 @@ QtObject {
   function autoAcknowledgeIfUnread(subjectId) {
     var id = subjectId ? String(subjectId) : ""
     if (id === "") return false
-    if (!store.snapshot || !Array.isArray(store.snapshot.subjects)) return false
+    if (!store.snapshot || !ListHelpers.isList(store.snapshot.subjects)) return false
     var subj = SessionState.findSubjectById(store.snapshot.subjects, id)
     if (!subj || !subj.unreadOutcome || subj.unreadOutcome.unread !== true) return false
     store.acknowledgeSubject(id)
@@ -794,7 +795,7 @@ QtObject {
     store.runCliJson("history", args, function(code, parsed) {
       var nextMap = SessionState.cloneObj(store.historyBySubjectId)
       var prevState = nextMap[subjectId] || { entries: [], nextCursor: null, hasMore: false, olderLoaded: false, loading: false, loadingOlder: false, error: "" }
-      if (parsed && parsed.ok === true && parsed.history && Array.isArray(parsed.history.entries)) {
+      if (parsed && parsed.ok === true && parsed.history && ListHelpers.isList(parsed.history.entries)) {
         var prevEntries = prevState.entries || []
         var olderWasLoaded = Boolean(appendOlder || prevState.olderLoaded)
         var merged = SessionState.mergeHistoryEntries(
@@ -1128,7 +1129,7 @@ QtObject {
       if (typeof onResult === "function") onResult(false, "Session unavailable.")
       return
     }
-    var subj = (store.snapshot && Array.isArray(store.snapshot.subjects))
+    var subj = (store.snapshot && ListHelpers.isList(store.snapshot.subjects))
       ? SessionState.findSubjectById(store.snapshot.subjects, subjectId)
       : null
     var isAutoSend = Boolean(subj && subj.snooze && subj.snooze.mode === "auto_send")
@@ -1565,9 +1566,7 @@ QtObject {
         store.scratchWorkspaceDir = typeof parsed.context.scratchWorkspaceDir === "string"
           ? parsed.context.scratchWorkspaceDir
           : ""
-        store.historicalSearchResults = Array.isArray(parsed.context.historicalThreads)
-          ? parsed.context.historicalThreads
-          : []
+        store.historicalSearchResults = ListHelpers.toList(parsed.context.historicalThreads)
         return true
       },
       "Could not load launch options"
@@ -1579,8 +1578,8 @@ QtObject {
       "historical",
       query,
       function(parsed) {
-        if (!parsed.historical || !Array.isArray(parsed.historical.threads)) return false
-        store.historicalSearchResults = parsed.historical.threads
+        if (!parsed.historical || !ListHelpers.isList(parsed.historical.threads)) return false
+        store.historicalSearchResults = ListHelpers.toList(parsed.historical.threads)
         return true
       },
       "Search failed"

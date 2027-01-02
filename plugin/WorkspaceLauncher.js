@@ -1,6 +1,6 @@
 // Pure JS helpers for plugin-local workspace developer shortcut command generation.
 .pragma library
-.import "SessionState.js" as SessionState
+.import "ListHelpers.js" as ListHelpers
 
 var DIR_GUARD = '[[ -n "$DIR" && -d "$DIR" ]] || exit 1; ';
 
@@ -87,8 +87,8 @@ var SHORTCUT_BUILDERS = {
 
   open_diff: function(ctx) {
     var raw = ctx.rawOverride;
-    if (raw && typeof raw === "object" && (Array.isArray(raw) || typeof raw.length === "number")) {
-      var parts = SessionState.toList(raw);
+    if (ListHelpers.isList(raw)) {
+      var parts = ListHelpers.toList(raw);
       var cleanParts = [];
       for (var p = 0; p < parts.length; p++) {
         if (typeof parts[p] === "string" && parts[p].trim() !== "") {

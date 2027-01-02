@@ -1,12 +1,14 @@
 // Pure JS helpers for Speech Bubble lifecycle, urgency routing, DND chimes, and global hotkey resolution.
 .pragma library
+.import "ListHelpers.js" as ListHelpers
 .import "SessionState.js" as SessionState
 .import "ProviderHelpers.js" as ProviderHelpers
 
 function notificationSubjects(snapshot) {
-  if (!snapshot || !Array.isArray(snapshot.subjects)) return [];
+  var subjects = snapshot ? ListHelpers.toList(snapshot.subjects) : [];
+  if (subjects.length === 0) return [];
   var providers = snapshot.engine && snapshot.engine.providers;
-  return snapshot.subjects.filter(function(subject) {
+  return subjects.filter(function(subject) {
     return subject && !SessionState.isHistoricSession(subject) && !ProviderHelpers.isSubjectProviderDisabled(providers, subject);
   });
 }
@@ -16,7 +18,7 @@ function collectLiveAttentionIds(snapshot) {
   var subjects = notificationSubjects(snapshot);
   for (var i = 0; i < subjects.length; i++) {
     var subj = subjects[i];
-    if (!Array.isArray(subj.attention)) continue;
+    if (!ListHelpers.isList(subj.attention)) continue;
     var live = SessionState.filterLiveAttention(subj.attention);
     for (var j = 0; j < live.length; j++) {
       if (live[j].requestId) {
@@ -28,16 +30,16 @@ function collectLiveAttentionIds(snapshot) {
 }
 
 function findAddedKeys(prevKeys, nextKeys) {
-  if (!Array.isArray(nextKeys) || nextKeys.length === 0) return [];
+  var next = ListHelpers.toList(nextKeys);
+  if (next.length === 0) return [];
   var prevSet = {};
-  if (Array.isArray(prevKeys)) {
-    for (var i = 0; i < prevKeys.length; i++) {
-      prevSet[String(prevKeys[i])] = true;
-    }
+  var prev = ListHelpers.toList(prevKeys);
+  for (var i = 0; i < prev.length; i++) {
+    prevSet[String(prev[i])] = true;
   }
   var added = [];
-  for (var j = 0; j < nextKeys.length; j++) {
-    var key = String(nextKeys[j]);
+  for (var j = 0; j < next.length; j++) {
+    var key = String(next[j]);
     if (!prevSet[key]) {
       added.push(key);
     }
@@ -144,7 +146,7 @@ function collectSnapshotUnresolvedEntries(snapshot) {
     var subjId = String(subj.id);
     var obsMs = parseTimestampMs(subj.observedAt);
 
-    if (Array.isArray(subj.attention)) {
+    if (ListHelpers.isList(subj.attention)) {
       var liveAttn = SessionState.filterLiveAttention(subj.attention);
       for (var j = 0; j < liveAttn.length; j++) {
         var attn = liveAttn[j];
@@ -325,7 +327,7 @@ function collectLiveAttentionEvents(snapshot) {
   var subjects = notificationSubjects(snapshot);
   for (var i = 0; i < subjects.length; i++) {
     var subj = subjects[i];
-    if (!subj.id || !Array.isArray(subj.attention)) continue;
+    if (!subj.id || !ListHelpers.isList(subj.attention)) continue;
     var live = SessionState.filterLiveAttention(subj.attention);
     for (var j = 0; j < live.length; j++) {
       var attn = live[j];
@@ -386,8 +388,8 @@ function collectUnreadOutcomeEvents(snapshot) {
 function collectNotifiedSnoozeEvents(snapshot) {
   var events = [];
   var subjects = notificationSubjects(snapshot);
-  var providers = snapshot && snapshot.engine && Array.isArray(snapshot.engine.providers)
-    ? snapshot.engine.providers
+  var providers = snapshot && snapshot.engine
+    ? ListHelpers.toList(snapshot.engine.providers)
     : [];
   for (var i = 0; i < subjects.length; i++) {
     var subj = subjects[i];

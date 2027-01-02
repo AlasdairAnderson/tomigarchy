@@ -8,10 +8,14 @@ import { runInNewContext } from "node:vm";
 import { DEVELOPER_TOOL_CATALOG } from "../companion/src/developerTools.ts";
 
 const workspaceDir = process.argv[2];
+const listHelpersSource = readFileSync(new URL("../plugin/ListHelpers.js", import.meta.url), "utf8");
+const ListHelpers = runInNewContext(
+  listHelpersSource.replace(/^\.(pragma|import) .*$/gm, "") + "\n({ isList, toList })",
+);
 const source = readFileSync(new URL("../plugin/WorkspaceLauncher.js", import.meta.url), "utf8");
 const build = runInNewContext(
   source.replace(/^\.(pragma|import) .*$/gm, "") + "\nbuildWorkspaceShortcutCommand",
-  { SessionState: { toList: Array.from } },
+  { ListHelpers },
 );
 const log = join(workspaceDir, "launch");
 const terminalOverride = join(workspaceDir, "terminal");

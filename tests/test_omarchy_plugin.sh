@@ -178,6 +178,104 @@ if (errors.length > 0) {
 console.log(`QML direct store/notifications/avatars/shell contracts verified (${storeMembers.size} store, ${notifMembers.size} notif, ${avatarMembers.size} avatar, ${shellMembers.size} shell members).`);
 CONTRACT_CHECK
 
+echo "=== 1d. Verifying QVariantList-safe list handling (no raw Array.isArray outside ListHelpers.js) ==="
+node - <<'QVARIANTLIST_CHECK'
+const fs = require('node:fs');
+const path = require('node:path');
+
+const pluginDir = path.join(process.cwd(), 'plugin');
+const allowedFile = 'ListHelpers.js';
+
+function collectPluginSourceFiles(dir, relPrefix = '') {
+  const results = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const rel = relPrefix ? path.posix.join(relPrefix, entry.name) : entry.name;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...collectPluginSourceFiles(full, rel));
+    } else if (entry.isFile() && (entry.name.endsWith('.qml') || entry.name.endsWith('.js'))) {
+      results.push({ rel, full });
+    }
+  }
+  return results;
+}
+
+function stripCommentsPreservingLines(src) {
+  let out = '';
+  let i = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let inTemplate = false;
+  while (i < src.length) {
+    const ch = src[i];
+    const next = src[i + 1];
+    if (inSingle) {
+      out += ch;
+      if (ch === '\\' && i + 1 < src.length) { out += next; i += 2; continue; }
+      if (ch === "'") inSingle = false;
+      i += 1;
+      continue;
+    }
+    if (inDouble) {
+      out += ch;
+      if (ch === '\\' && i + 1 < src.length) { out += next; i += 2; continue; }
+      if (ch === '"') inDouble = false;
+      i += 1;
+      continue;
+    }
+    if (inTemplate) {
+      out += ch;
+      if (ch === '\\' && i + 1 < src.length) { out += next; i += 2; continue; }
+      if (ch === '`') inTemplate = false;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      while (i < src.length && src[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) {
+        if (src[i] === '\n') out += '\n';
+        i += 1;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === "'") inSingle = true;
+    else if (ch === '"') inDouble = true;
+    else if (ch === '`') inTemplate = true;
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+const files = collectPluginSourceFiles(pluginDir);
+const violations = [];
+for (const { rel, full } of files) {
+  if (rel === allowedFile) continue;
+  const raw = fs.readFileSync(full, 'utf8');
+  const rawLines = raw.split(/\r?\n/);
+  const strippedLines = stripCommentsPreservingLines(raw).split(/\r?\n/);
+  strippedLines.forEach((line, idx) => {
+    if (/\bArray\.isArray\s*\(/.test(line)) {
+      violations.push(`plugin/${rel}:${idx + 1}: ${rawLines[idx].trim()}`);
+    }
+  });
+}
+
+if (violations.length > 0) {
+  console.error(
+    `Raw Array.isArray() calls found outside plugin/${allowedFile} (use ListHelpers.isList / ListHelpers.toList instead):\n` +
+    violations.join('\n')
+  );
+  process.exit(1);
+}
+console.log(`QVariantList-safe list handling verified across ${files.length} plugin QML/JS files (0 raw Array.isArray calls outside plugin/${allowedFile}).`);
+QVARIANTLIST_CHECK
+
 echo "=== 2. Testing Quickshell dual-surface compilation, instantiation, and transitions ==="
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf -- "$TEST_DIR"' EXIT
@@ -611,7 +709,7 @@ ln -s "$OMARCHY_PATH/shell/Commons" "$TEST_DIR/Commons"
 ln -s "$OMARCHY_PATH/shell/Ui" "$TEST_DIR/Ui"
 cp -r "$REPO_DIR/plugin"/* "$TEST_DIR/"
 
-ALL_FIXTURES=(dual_surface_smoke.qml dual_surface_65_smoke.qml issue_66_smoke.qml chat_urgency_shortcuts_67_smoke.qml pet_physics_73_smoke.qml speech_bubbles_62_smoke.qml choreographer_72_smoke.qml global_hotkey_63_smoke.qml avatars_gallery_68_smoke.qml avatar_builder_69_smoke.qml starter_fallback_74_smoke.qml multi_account_59_smoke.qml docked_bar_sizing_101_smoke.qml ui_interaction_feedback_104_smoke.qml settings_ux_130_smoke.qml workspace_launch_smoke.qml new_session_128_smoke.qml new_session_pickers_127_smoke.qml workspace_model_overrides_159_smoke.qml developer_tools_132_smoke.qml session_status_hover_157_smoke.qml session_filter_sort_158_smoke.qml promote_scratch_160_smoke.qml scratch_cleanup_161_smoke.qml handoff_149_smoke.qml handoff_150_smoke.qml snooze_151_smoke.qml snooze_152_smoke.qml)
+ALL_FIXTURES=(dual_surface_smoke.qml dual_surface_65_smoke.qml issue_66_smoke.qml chat_urgency_shortcuts_67_smoke.qml pet_physics_73_smoke.qml speech_bubbles_62_smoke.qml choreographer_72_smoke.qml global_hotkey_63_smoke.qml avatars_gallery_68_smoke.qml avatar_builder_69_smoke.qml starter_fallback_74_smoke.qml multi_account_59_smoke.qml docked_bar_sizing_101_smoke.qml ui_interaction_feedback_104_smoke.qml settings_ux_130_smoke.qml workspace_launch_smoke.qml new_session_128_smoke.qml new_session_pickers_127_smoke.qml workspace_model_overrides_159_smoke.qml developer_tools_132_smoke.qml session_status_hover_157_smoke.qml session_filter_sort_158_smoke.qml promote_scratch_160_smoke.qml scratch_cleanup_161_smoke.qml handoff_149_smoke.qml handoff_150_smoke.qml snooze_151_smoke.qml snooze_152_smoke.qml qvariantlist_221_smoke.qml)
 if [[ $# -gt 0 ]]; then
   FIXTURES=("$@")
 else

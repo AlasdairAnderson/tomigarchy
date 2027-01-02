@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Dialogs
 import Quickshell
 import qs.Commons as Commons
+import "ListHelpers.js" as ListHelpers
 import "ProviderHelpers.js" as ProviderHelpers
 
 Column {
@@ -140,7 +141,7 @@ Column {
       root.store.clearPendingWorkspaceEdit()
     }
     root.expanded = true
-    if (!Array.isArray(registry.entries)) return
+    if (!ListHelpers.isList(registry.entries)) return
     for (var i = 0; i < registry.entries.length; i++) {
       var entry = registry.entries[i]
       if (entry && entry.id === targetId) {

@@ -1,5 +1,6 @@
 // Pure JS helpers for multi-account provider status, badges, auth labels, and rate-limit countdowns.
 .pragma library
+.import "ListHelpers.js" as ListHelpers
 
 function capitalizeWord(word) {
   var s = String(word || "").trim();
@@ -85,7 +86,7 @@ function normalizeFavouriteModels(raw) {
 }
 
 function normalizeDefaultThinkingByModel(raw) {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  if (!raw || typeof raw !== "object" || ListHelpers.isList(raw)) return {};
   var out = {};
   for (var k in raw) {
     if (!Object.prototype.hasOwnProperty.call(raw, k)) continue;
@@ -245,7 +246,7 @@ function resolveEffectiveThinkingForModel(provider, modelSlug, defaultThinkingBy
 }
 
 function isInstanceDisabled(providers, instanceId) {
-  return !!instanceId && Array.isArray(providers) && providers.some(function(provider) {
+  return !!instanceId && ListHelpers.toList(providers).some(function(provider) {
     return provider && provider.instanceId === instanceId && !isEnabled(provider);
   });
 }
@@ -268,7 +269,7 @@ function isProviderAlert(provider) {
 }
 
 function unhealthyProviders(providers) {
-  if (!Array.isArray(providers)) return [];
+  if (!ListHelpers.isList(providers)) return [];
   var out = [];
   for (var i = 0; i < providers.length; i++) {
     if (isProviderAlert(providers[i])) {
@@ -309,7 +310,7 @@ function formatIssueCountBadge(count) {
 }
 
 function sortProviders(providers) {
-  if (!Array.isArray(providers) || providers.length === 0) return [];
+  if (!ListHelpers.isList(providers) || providers.length === 0) return [];
   var indexed = [];
   for (var i = 0; i < providers.length; i++) {
     indexed.push({ item: providers[i], index: i });
@@ -500,7 +501,7 @@ function formatShortModelName(modelSlug, providerId) {
 }
 
 function isList(val) {
-  return !!val && typeof val === "object" && typeof val.length === "number";
+  return ListHelpers.isList(val);
 }
 
 function defaultModelForProvider(provider) {
@@ -694,7 +695,7 @@ function resolveHandoffState(subject, providers, defaultProviderInstanceId) {
     blockedReason: "",
     offerOpenSettings: false
   };
-  if (!subject || !subject.key || !providers || typeof providers.length !== "number" || providers.length === 0) {
+  if (!subject || !subject.key || !isList(providers) || providers.length === 0) {
     return empty;
   }
 

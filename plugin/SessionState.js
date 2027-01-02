@@ -1,6 +1,7 @@
 // Pure JS helpers for companion snapshot status, session sorting/filtering, history merging,
 // drafts, settings state, pending actions, inline errors, and attention request dispatch.
 .pragma library
+.import "ListHelpers.js" as ListHelpers
 .import "ProviderHelpers.js" as ProviderHelpers
 
 function safeJsonParse(text, fallback) {
@@ -23,18 +24,12 @@ function cloneObj(src) {
   return out;
 }
 
-// Converts JS arrays and Qt6 QML QVariantList/sequence objects (where Array.isArray returns false) to a plain JS array.
+function isList(raw) {
+  return ListHelpers.isList(raw);
+}
+
 function toList(raw) {
-  if (!raw) return [];
-  if (Array.isArray(raw)) return raw;
-  if (typeof raw === "object" && typeof raw.length === "number" && raw.length >= 0) {
-    var out = [];
-    for (var i = 0; i < raw.length; i++) {
-      out.push(raw[i]);
-    }
-    return out;
-  }
-  return [];
+  return ListHelpers.toList(raw);
 }
 
 function isSafeRelativePath(candidate) {
@@ -150,8 +145,9 @@ function historicSortTimestamp(subject) {
 }
 
 function sortHistoricSessions(subjects) {
-  if (!Array.isArray(subjects) || subjects.length === 0) return [];
-  var copy = subjects.slice();
+  var list = toList(subjects);
+  if (list.length === 0) return [];
+  var copy = list.slice();
   copy.sort(function(a, b) {
     var ta = historicSortTimestamp(a);
     var tb = historicSortTimestamp(b);
@@ -176,7 +172,7 @@ function canRestoreSubject(subject) {
 }
 
 function sortActiveChats(subjects) {
-  if (!Array.isArray(subjects)) return [];
+  if (!isList(subjects)) return [];
   var tagged = [];
   for (var i = 0; i < subjects.length; i++) {
     tagged.push({ item: subjects[i], rank: chatPriorityRank(subjects[i]), index: i });
@@ -193,7 +189,7 @@ function sortActiveChats(subjects) {
 }
 
 function sortSessions(subjects) {
-  if (!Array.isArray(subjects)) return [];
+  if (!isList(subjects)) return [];
   var active = [];
   var historic = [];
   for (var i = 0; i < subjects.length; i++) {
@@ -207,7 +203,7 @@ function sortSessions(subjects) {
 }
 
 function getActiveChats(snapshot) {
-  if (!snapshot || !Array.isArray(snapshot.subjects)) return [];
+  if (!snapshot || !isList(snapshot.subjects)) return [];
   var active = [];
   for (var i = 0; i < snapshot.subjects.length; i++) {
     if (isActiveChat(snapshot.subjects[i])) {
@@ -218,7 +214,7 @@ function getActiveChats(snapshot) {
 }
 
 function getHistoricSessions(snapshot) {
-  if (!snapshot || !Array.isArray(snapshot.subjects)) return [];
+  if (!snapshot || !isList(snapshot.subjects)) return [];
   var historic = [];
   for (var i = 0; i < snapshot.subjects.length; i++) {
     if (isHistoricSession(snapshot.subjects[i])) {
@@ -229,7 +225,7 @@ function getHistoricSessions(snapshot) {
 }
 
 function getSessionsByFilter(snapshot, filterMode) {
-  if (!snapshot || !Array.isArray(snapshot.subjects)) return [];
+  if (!snapshot || !isList(snapshot.subjects)) return [];
   var mode = filterMode === "historic" || filterMode === "all" ? filterMode : "active";
   if (mode === "historic") return getHistoricSessions(snapshot);
   if (mode === "all") return sortSessions(snapshot.subjects);
@@ -237,8 +233,8 @@ function getSessionsByFilter(snapshot, filterMode) {
 }
 
 function mergeHistoryEntries(existing, incoming, prependOlder, preserveDisjointOlder) {
-  var prev = Array.isArray(existing) ? existing : [];
-  var next = Array.isArray(incoming) ? incoming : [];
+  var prev = toList(existing);
+  var next = toList(incoming);
   if (prev.length === 0) return next.slice();
   if (next.length === 0) return prev.slice();
 
@@ -289,7 +285,7 @@ function mergeHistoryEntries(existing, incoming, prependOlder, preserveDisjointO
 }
 
 function nextWrappedChatId(chats, currentId, delta) {
-  if (!Array.isArray(chats) || chats.length === 0) return "";
+  if (!isList(chats) || chats.length === 0) return "";
   var step = typeof delta === "number" && delta !== 0 ? (delta > 0 ? 1 : -1) : 1;
   var idx = -1;
   for (var i = 0; i < chats.length; i++) {
@@ -327,7 +323,7 @@ function isNonEmptyDiffCommand(raw) {
   if (typeof raw === "string") {
     return raw.trim().length > 0;
   }
-  if (raw && typeof raw === "object" && (Array.isArray(raw) || typeof raw.length === "number")) {
+  if (isList(raw)) {
     var parts = toList(raw);
     var hasNonEmpty = false;
     for (var i = 0; i < parts.length; i++) {
@@ -369,19 +365,19 @@ function withToggledKey(existingMap, key) {
 
 function mergeSettingsPayload(existingSettings, updates, retiredKeys) {
   var out = {};
-  if (existingSettings && typeof existingSettings === "object" && !Array.isArray(existingSettings)) {
+  if (existingSettings && typeof existingSettings === "object" && !isList(existingSettings)) {
     var existingKeys = Object.keys(existingSettings);
     for (var i = 0; i < existingKeys.length; i++) {
       out[existingKeys[i]] = existingSettings[existingKeys[i]];
     }
   }
-  if (updates && typeof updates === "object" && !Array.isArray(updates)) {
+  if (updates && typeof updates === "object" && !isList(updates)) {
     var updateKeys = Object.keys(updates);
     for (var j = 0; j < updateKeys.length; j++) {
       out[updateKeys[j]] = updates[updateKeys[j]];
     }
   }
-  if (Array.isArray(retiredKeys)) {
+  if (isList(retiredKeys)) {
     for (var r = 0; r < retiredKeys.length; r++) {
       delete out[retiredKeys[r]];
     }
@@ -390,7 +386,7 @@ function mergeSettingsPayload(existingSettings, updates, retiredKeys) {
 }
 
 function findSubjectById(subjects, subjectId) {
-  if (!Array.isArray(subjects) || !subjectId) return null;
+  if (!isList(subjects) || !subjectId) return null;
   for (var i = 0; i < subjects.length; i++) {
     if (subjects[i] && subjects[i].id === subjectId) {
       return subjects[i];
@@ -552,7 +548,7 @@ function findInlineError(inlineErrorsMap, subjectId, scopeKey) {
 }
 
 function normalizeLastLaunchConfig(raw) {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (!raw || typeof raw !== "object" || isList(raw)) return null;
   var cwd = typeof raw.cwd === "string" ? raw.cwd.trim() : "";
   var providerId = typeof raw.providerId === "string" ? raw.providerId.trim() : "";
   if (!providerId) return null;
@@ -587,7 +583,7 @@ function formatLaunchSummary(lastLaunch) {
 }
 
 function normalizeNewSessionDraft(raw) {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (!raw || typeof raw !== "object" || isList(raw)) return null;
   return {
     prompt: typeof raw.prompt === "string" ? raw.prompt : "",
     workspaceId: typeof raw.workspaceId === "string" ? raw.workspaceId.trim() : "",
