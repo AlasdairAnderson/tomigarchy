@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import qs.Commons as Commons
+import "ListHelpers.js" as ListHelpers
 import "ProviderHelpers.js" as ProviderHelpers
 import "DeveloperToolHelpers.js" as DeveloperToolHelpers
 
@@ -1033,7 +1034,7 @@ Item {
               if (root.shell && root.shell.diffCommand && root.shell.diffCommand !== "") {
                 return root.shell.diffCommand
               }
-              if (root.store && root.store.userSettings && Array.isArray(root.store.userSettings.diffCommand)) {
+              if (root.store && root.store.userSettings && ListHelpers.isList(root.store.userSettings.diffCommand)) {
                 return root.store.userSettings.diffCommand
               }
               return root.shell ? (root.shell.diffCommand || "") : ""

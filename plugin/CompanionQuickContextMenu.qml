@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import qs.Commons as Commons
+import "ListHelpers.js" as ListHelpers
 
 Column {
   id: menuRoot
@@ -17,7 +18,7 @@ Column {
   signal closeRequested()
 
   readonly property bool soundEnabled: shell ? !!shell.soundEnabled : false
-  readonly property var availablePacks: avatars && Array.isArray(avatars.availablePacks) ? avatars.availablePacks : []
+  readonly property var availablePacks: avatars ? ListHelpers.toList(avatars.availablePacks) : []
   readonly property string selectedAvatarId: avatars && typeof avatars.selectedAvatarId === "string" ? avatars.selectedAvatarId : ""
   readonly property bool showNextMonitor: menuRoot.detached && menuRoot.screenCount > 1
   readonly property int itemRadius: Commons.Style.cornerRadius > 0

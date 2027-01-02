@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Quickshell
 import qs.Commons as Commons
+import "ListHelpers.js" as ListHelpers
 import "SessionState.js" as SessionState
 import "ChatListHelpers.js" as ChatHelpers
 import "SessionPresentation.js" as SessionPresentation
@@ -79,7 +80,7 @@ Item {
   readonly property bool hasDiffCommand: root.store ? Boolean(root.store.hasDiffCommand) : false
 
   readonly property var selectedSubject: SessionState.findSubjectById(root.subjectsList, root.selectedSubjectId)
-    || SessionState.findSubjectById(root.snapshot && Array.isArray(root.snapshot.subjects) ? root.snapshot.subjects : [], root.selectedSubjectId)
+    || SessionState.findSubjectById(root.snapshot ? ListHelpers.toList(root.snapshot.subjects) : [], root.selectedSubjectId)
   readonly property bool inConversationView: root.selectedSubjectId !== ""
   readonly property bool inDetailOrDraftView: root.inConversationView || root.inNewSessionView
   readonly property var providersList: root.snapshot && root.snapshot.engine && root.snapshot.engine.providers

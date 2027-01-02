@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons as Commons
+import "ListHelpers.js" as ListHelpers
 import "ProviderHelpers.js" as ProviderHelpers
 import "SessionPresentation.js" as Presentation
 
@@ -38,11 +39,9 @@ FocusScope {
   signal openSettingsRequested()
   signal openWorkspaceSettingsRequested(string workspaceId)
 
-  readonly property var pickerProviders: Array.isArray(root.providersList)
-    ? root.providersList.filter(ProviderHelpers.isPickerVisibleProvider)
-    : []
-  readonly property var favouriteModelsList: root.store && Array.isArray(root.store.favouriteModels)
-    ? root.store.favouriteModels
+  readonly property var pickerProviders: ListHelpers.toList(root.providersList).filter(ProviderHelpers.isPickerVisibleProvider)
+  readonly property var favouriteModelsList: root.store
+    ? ListHelpers.toList(root.store.favouriteModels)
     : []
   readonly property var defaultThinkingMap: root.store && root.store.defaultThinkingByModel
     ? root.store.defaultThinkingByModel
@@ -70,7 +69,7 @@ FocusScope {
   readonly property bool accountMissing: {
     var id = root.selectedInstanceId.trim()
     if (!id) return false
-    if (!Array.isArray(root.providersList) || root.providersList.length === 0) return false
+    if (!ListHelpers.isList(root.providersList) || root.providersList.length === 0) return false
     return root.selectedProviderObj === null
   }
   readonly property bool accountUnavailable: {
@@ -80,7 +79,7 @@ FocusScope {
     return st === "unavailable"
   }
   readonly property bool accountErrored: root.selectedProviderObj !== null && ProviderHelpers.isProviderErrorStatus(root.selectedProviderObj)
-  readonly property bool noEnabledAccounts: Array.isArray(root.providersList) && root.providersList.length > 0 && root.pickerProviders.length === 0
+  readonly property bool noEnabledAccounts: ListHelpers.isList(root.providersList) && root.providersList.length > 0 && root.pickerProviders.length === 0
   readonly property var selectedModelEntry: root.selectedProviderObj
     ? ProviderHelpers.findModelEntry(root.selectedProviderObj, root.selectedModel)
     : null
@@ -104,7 +103,7 @@ FocusScope {
   }
 
   readonly property var matchedWorkspaceEntry: {
-    if (!Array.isArray(workspaces.entries)) return null
+    if (!ListHelpers.isList(workspaces.entries)) return null
     var id = root.workspaceId.trim()
     if (id) {
       for (var j = 0; j < workspaces.entries.length; j++) {
@@ -232,7 +231,7 @@ FocusScope {
 
   function findProviderByInstanceId(instanceId) {
     var id = String(instanceId || "").trim()
-    if (!id || !Array.isArray(root.providersList)) return null
+    if (!id || !ListHelpers.isList(root.providersList)) return null
     for (var i = 0; i < root.providersList.length; i++) {
       var p = root.providersList[i]
       if (p && (p.instanceId === id || p.providerId === id)) return p
@@ -260,7 +259,7 @@ FocusScope {
   }
 
   function findWorkspaceEntry(id, path) {
-    if (!Array.isArray(workspaces.entries)) return null
+    if (!ListHelpers.isList(workspaces.entries)) return null
     var cleanId = String(id || "").trim()
     if (cleanId) {
       for (var j = 0; j < workspaces.entries.length; j++) {

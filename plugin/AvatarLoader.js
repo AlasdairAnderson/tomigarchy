@@ -1,5 +1,6 @@
 // Pure JS helpers for avatar manifests, sprite-sheet frame math, animation choreography, and pack sound resolution.
 .pragma library
+.import "ListHelpers.js" as ListHelpers
 
 var DEFAULT_FALLBACK_AVATAR_ID = "starter-tomigarchy";
 var DEFAULT_FALLBACK_AVATAR_NAME = "Starter Tomigarchy";
@@ -36,19 +37,6 @@ var DEFAULT_ANIMATION = {
   effectiveState: "idle"
 };
 
-function toNumberList(raw) {
-  if (!raw) return [];
-  if (Array.isArray(raw)) return raw;
-  if (typeof raw === "object" && typeof raw.length === "number" && raw.length >= 0) {
-    var out = [];
-    for (var i = 0; i < raw.length; i++) {
-      out.push(raw[i]);
-    }
-    return out;
-  }
-  return [];
-}
-
 function resolveTimingMs(timings, key, fallback) {
   if (timings && typeof timings === "object") {
     var val = timings[key];
@@ -77,7 +65,7 @@ function hasPlayableAnimationDef(def) {
   return Boolean(
     def &&
     typeof def === "object" &&
-    !Array.isArray(def) &&
+    !ListHelpers.isList(def) &&
     typeof def.row === "number" &&
     isFinite(def.row) &&
     def.row >= 0 &&
@@ -258,7 +246,7 @@ function formatResolvedAnimation(def, effectiveState, packFps, overrideFlipX) {
     effectiveState: effectiveState
   };
   if (def.frameDurations !== undefined) {
-    resolved.frameDurations = toNumberList(def.frameDurations).slice();
+    resolved.frameDurations = ListHelpers.toList(def.frameDurations).slice();
   }
   if (def.next !== undefined) {
     resolved.next = def.next;
@@ -384,7 +372,7 @@ function resolveAnimationDurationMs(manifest, stateKey, fallbackMs) {
     return fallback;
   }
   var anim = manifest.animations[stateKey];
-  var durations = toNumberList(anim.frameDurations);
+  var durations = ListHelpers.toList(anim.frameDurations);
   if (durations.length > 0) {
     var total = 0;
     for (var i = 0; i < durations.length; i++) {

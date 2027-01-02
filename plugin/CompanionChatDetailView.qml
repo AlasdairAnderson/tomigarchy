@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import qs.Ui
 import qs.Commons as Commons
+import "ListHelpers.js" as ListHelpers
 import "SessionState.js" as SessionState
 import "ProviderHelpers.js" as ProviderHelpers
 
@@ -664,7 +665,7 @@ FocusScope {
   readonly property var selectedSubject: root.subject
 
   readonly property int activeChatIndex: {
-    if (!root.effectiveSelectedChatId || !Array.isArray(root.activeChats)) return -1
+    if (!root.effectiveSelectedChatId || !ListHelpers.isList(root.activeChats)) return -1
     for (var i = 0; i < root.activeChats.length; i++) {
       if (root.activeChats[i] && root.activeChats[i].id === root.effectiveSelectedChatId) {
         return i
@@ -684,10 +685,10 @@ FocusScope {
   }
 
   readonly property var unrenderedLiveAttention: {
-    if (!root.selectedSubject || !Array.isArray(root.selectedSubject.attention)) return []
+    if (!root.selectedSubject || !ListHelpers.isList(root.selectedSubject.attention)) return []
     var renderedLiveIds = {}
-    var entries = root.selectedHistoryState && Array.isArray(root.selectedHistoryState.entries)
-      ? root.selectedHistoryState.entries
+    var entries = root.selectedHistoryState
+      ? ListHelpers.toList(root.selectedHistoryState.entries)
       : []
     for (var i = 0; i < entries.length; i++) {
       var e = entries[i]
@@ -1404,8 +1405,8 @@ FocusScope {
         // Loading / error / empty notices
         Text {
           visible: {
-            var entries = root.selectedHistoryState && Array.isArray(root.selectedHistoryState.entries)
-              ? root.selectedHistoryState.entries
+            var entries = root.selectedHistoryState
+              ? ListHelpers.toList(root.selectedHistoryState.entries)
               : []
             return entries.length === 0
           }
@@ -1426,8 +1427,8 @@ FocusScope {
         // History Entries
         Repeater {
           id: historyRepeater
-          model: root.selectedHistoryState && Array.isArray(root.selectedHistoryState.entries)
-            ? root.selectedHistoryState.entries
+          model: root.selectedHistoryState
+            ? ListHelpers.toList(root.selectedHistoryState.entries)
             : []
 
           Item {

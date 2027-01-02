@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell.Io
 import "AvatarLoader.js" as Helpers
+import "ListHelpers.js" as ListHelpers
 import "SessionState.js" as SessionState
 
 QtObject {
@@ -280,7 +281,7 @@ QtObject {
     registry._scanInFlight = true
     registry.runCliJsonFn("list-avatars", ["avatars"], function(code, parsed) {
       var collected = []
-      if (code === 0 && Array.isArray(parsed)) {
+      if (code === 0 && ListHelpers.isList(parsed)) {
         for (var i = 0; i < parsed.length; i++) {
           var hydrated = registry.hydrateCliPack(parsed[i])
           if (hydrated) {

@@ -1,5 +1,6 @@
 // Pure JS helpers for Developer Tools dropdown state and display in Settings.
 .pragma library
+.import "ListHelpers.js" as ListHelpers
 
 var DEVELOPER_TOOL_CATEGORIES = [
   {
@@ -40,17 +41,18 @@ function getCategoryInfo(detectedMap, key) {
   if (!entry || typeof entry !== "object") {
     return { defaultHint: "", tools: [] };
   }
-  var tools = Array.isArray(entry.tools) ? entry.tools : [];
+  var tools = ListHelpers.toList(entry.tools);
   var hint = typeof entry.defaultHint === "string" ? entry.defaultHint.trim() : "";
   return { defaultHint: hint, tools: tools };
 }
 
 function normalizeSavedValue(rawValue) {
-  if (Array.isArray(rawValue)) {
+  if (ListHelpers.isList(rawValue)) {
+    var items = ListHelpers.toList(rawValue);
     var parts = [];
-    for (var i = 0; i < rawValue.length; i++) {
-      if (typeof rawValue[i] === "string" && rawValue[i].trim() !== "") {
-        parts.push(rawValue[i].trim());
+    for (var i = 0; i < items.length; i++) {
+      if (typeof items[i] === "string" && items[i].trim() !== "") {
+        parts.push(items[i].trim());
       }
     }
     var joined = parts.join(" ");
@@ -76,7 +78,7 @@ function normalizeSavedValue(rawValue) {
 }
 
 function findMatchingTool(tools, savedTrimmed) {
-  if (!savedTrimmed || !Array.isArray(tools)) return null;
+  if (!savedTrimmed || !ListHelpers.isList(tools)) return null;
   for (var i = 0; i < tools.length; i++) {
     var tool = tools[i];
     if (!tool || typeof tool !== "object") continue;
@@ -89,7 +91,7 @@ function findMatchingTool(tools, savedTrimmed) {
 
 function resolveSelectionState(categoryDef, categoryInfo, rawValue, forcedCustom) {
   var saved = normalizeSavedValue(rawValue);
-  var tools = categoryInfo && Array.isArray(categoryInfo.tools) ? categoryInfo.tools : [];
+  var tools = categoryInfo ? ListHelpers.toList(categoryInfo.tools) : [];
 
   if (forcedCustom) {
     return {
