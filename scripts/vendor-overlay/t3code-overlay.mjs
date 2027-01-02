@@ -38,9 +38,10 @@ export const TOMIGARCHY_OVERLAY_SUMMARY = [
 ];
 
 export class OverlayConflictError extends Error {
-  constructor(message) {
+  constructor(message, conflicts = []) {
     super(message);
     this.name = "OverlayConflictError";
+    this.conflicts = conflicts;
   }
 }
 
@@ -1000,26 +1001,81 @@ function countOccurrences(haystack, needle) {
   return count;
 }
 
-function applyExactReplacement(filePath, content, find, replace, expectedCount, description) {
+function formatOverlayConflicts(conflicts) {
+  const header = `Overlay conflict: ${conflicts.length} Vendor Overlay rule mismatch(es) detected:`;
+  const lines = [header];
+  for (let index = 0; index < conflicts.length; index += 1) {
+    const conflict = conflicts[index];
+    lines.push(
+      `\n  ${index + 1}. [${conflict.tier}] ${conflict.file} (${conflict.description})`,
+      `     ${conflict.message}`,
+    );
+    if (conflict.anchor !== undefined) {
+      const indentedAnchor = conflict.anchor
+        .split("\n")
+        .map((line) => `       ${line}`)
+        .join("\n");
+      lines.push("     Anchor:", indentedAnchor);
+    }
+  }
+  return lines.join("\n");
+}
+
+function applyExactReplacement(rule, content, find, replace, expectedCount, conflicts) {
   const actualCount = countOccurrences(content, find);
   if (actualCount !== expectedCount) {
-    throw new OverlayConflictError(
-      `Overlay conflict in ${filePath} (${description}): expected ${expectedCount} match(es) for anchor, found ${actualCount}.\nAnchor:\n${find}`,
-    );
+    conflicts.push({
+      tier: rule.tier,
+      file: rule.file,
+      description: rule.description,
+      kind: "anchor_mismatch",
+      expectedCount,
+      actualCount,
+      anchor: find,
+      message: `Expected ${expectedCount} match(es) for anchor, found ${actualCount}.`,
+    });
+    return content;
   }
   return content.split(find).join(replace);
 }
 
-function rewriteRootPackageJson(targetDir) {
-  const pkgPath = path.join(targetDir, "package.json");
+function stageRootPackageJson(targetDir, rule, stagedWrites, conflicts) {
+  const pkgPath = path.join(targetDir, rule.file);
   if (!fs.existsSync(pkgPath)) {
-    throw new OverlayConflictError(`Overlay conflict: missing ${pkgPath}`);
+    conflicts.push({
+      tier: rule.tier,
+      file: rule.file,
+      description: rule.description,
+      kind: "missing_file",
+      message: `Target file missing in upstream checkout: ${rule.file}.`,
+    });
+    return;
   }
-  const upstreamPkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+
+  let upstreamPkg;
+  try {
+    upstreamPkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+  } catch (error) {
+    conflicts.push({
+      tier: rule.tier,
+      file: rule.file,
+      description: rule.description,
+      kind: "structural",
+      message: `Failed to parse JSON in ${rule.file}: ${error instanceof Error ? error.message : String(error)}.`,
+    });
+    return;
+  }
+
   if (!upstreamPkg.packageManager || !upstreamPkg.devDependencies?.["@effect/tsgo"]) {
-    throw new OverlayConflictError(
-      `Overlay conflict in package.json: expected upstream packageManager and @effect/tsgo devDependency`,
-    );
+    conflicts.push({
+      tier: rule.tier,
+      file: rule.file,
+      description: rule.description,
+      kind: "structural",
+      message:
+        "Expected upstream packageManager and @effect/tsgo devDependency in root package.json.",
+    });
+    return;
   }
 
   const headlessPkg = {
@@ -1045,15 +1101,22 @@ function rewriteRootPackageJson(targetDir) {
     packageManager: upstreamPkg.packageManager,
   };
 
-  fs.writeFileSync(pkgPath, `${JSON.stringify(headlessPkg, null, 2)}\n`, "utf8");
+  stagedWrites.set(rule.file, `${JSON.stringify(headlessPkg, null, 2)}\n`);
 }
 
-function rewriteWorkspaceYaml(targetDir) {
-  const wsPath = path.join(targetDir, "pnpm-workspace.yaml");
+function stageWorkspaceYaml(targetDir, rule, stagedWrites, conflicts) {
+  const wsPath = path.join(targetDir, rule.file);
   if (!fs.existsSync(wsPath)) {
-    throw new OverlayConflictError(`Overlay conflict: missing ${wsPath}`);
+    conflicts.push({
+      tier: rule.tier,
+      file: rule.file,
+      description: rule.description,
+      kind: "missing_file",
+      message: `Target file missing in upstream checkout: ${rule.file}.`,
+    });
+    return;
   }
-  let content = fs.readFileSync(wsPath, "utf8");
+  const content = fs.readFileSync(wsPath, "utf8");
   const packagesAnchor = `packages:
   - apps/*
   - apps/mobile-nitro/Modules/*
@@ -1063,19 +1126,18 @@ function rewriteWorkspaceYaml(targetDir) {
   - packages/*
   - scripts
 `;
-  content = applyExactReplacement(
-    "pnpm-workspace.yaml",
+  const updated = applyExactReplacement(
+    rule,
     content,
     packagesAnchor,
     "packages:\n  - apps/*\n  - packages/*\n  - ../../companion\n\nallowUnusedPatches: true\n",
     1,
-    "Replace monorepo packages list with headless scope + ../../companion and allowUnusedPatches",
+    conflicts,
   );
-  fs.writeFileSync(wsPath, content, "utf8");
+  stagedWrites.set(rule.file, updated);
 }
 
-function writeHeadlessViteConfig(targetDir) {
-  const vitePath = path.join(targetDir, "vite.config.ts");
+function stageHeadlessViteConfig(_targetDir, rule, stagedWrites) {
   const content = `import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
 import * as NodeURL from "node:url";
@@ -1131,7 +1193,7 @@ export default defineConfig({
   },
 });
 `;
-  fs.writeFileSync(vitePath, content, "utf8");
+  stagedWrites.set(rule.file, content);
 }
 
 const STRUCTURAL_OVERLAY_RULES = [
@@ -1139,19 +1201,19 @@ const STRUCTURAL_OVERLAY_RULES = [
     tier: "workspace",
     file: "package.json",
     description: "Rewrite root package.json for headless workspace scripts and devDependencies",
-    apply: rewriteRootPackageJson,
+    stage: stageRootPackageJson,
   },
   {
     tier: "workspace",
     file: "pnpm-workspace.yaml",
     description: "Replace monorepo packages list with headless scope + ../../companion",
-    apply: rewriteWorkspaceYaml,
+    stage: stageWorkspaceYaml,
   },
   {
     tier: "workspace",
     file: "vite.config.ts",
     description: "Write headless vite.config.ts test workspace configuration",
-    apply: writeHeadlessViteConfig,
+    stage: stageHeadlessViteConfig,
   },
 ];
 
@@ -1160,32 +1222,54 @@ export const STRUCTURAL_OVERLAY_TARGETS = STRUCTURAL_OVERLAY_RULES.map(
 );
 
 export function applyVendorOverlay(targetDir) {
+  const conflicts = [];
+  const stagedWrites = new Map();
   let appliedCount = 0;
+
   for (const structuralRule of STRUCTURAL_OVERLAY_RULES) {
-    structuralRule.apply(targetDir);
+    structuralRule.stage(targetDir, structuralRule, stagedWrites, conflicts);
     appliedCount += 1;
   }
 
   for (const rule of TEXT_OVERLAY_RULES) {
     const absPath = path.join(targetDir, rule.file);
-    if (!fs.existsSync(absPath)) {
-      throw new OverlayConflictError(
-        `Overlay conflict: target file missing in upstream checkout: ${rule.file} (${rule.description})`,
-      );
+    let content = stagedWrites.get(rule.file);
+    if (content === undefined) {
+      if (!fs.existsSync(absPath)) {
+        conflicts.push({
+          tier: rule.tier,
+          file: rule.file,
+          description: rule.description,
+          kind: "missing_file",
+          message: `Target file missing in upstream checkout: ${rule.file}.`,
+        });
+        continue;
+      }
+      content = fs.readFileSync(absPath, "utf8");
     }
-    let content = fs.readFileSync(absPath, "utf8");
+
     for (const replacement of rule.replacements) {
       content = applyExactReplacement(
-        rule.file,
+        rule,
         content,
         replacement.find,
         replacement.replace,
         replacement.count ?? 1,
-        rule.description,
+        conflicts,
       );
     }
-    fs.writeFileSync(absPath, content, "utf8");
+    stagedWrites.set(rule.file, content);
     appliedCount += 1;
+  }
+
+  if (conflicts.length > 0) {
+    throw new OverlayConflictError(formatOverlayConflicts(conflicts), conflicts);
+  }
+
+  for (const [relPath, content] of stagedWrites.entries()) {
+    const absPath = path.join(targetDir, relPath);
+    fs.mkdirSync(path.dirname(absPath), { recursive: true });
+    fs.writeFileSync(absPath, content, "utf8");
   }
 
   return { appliedCount };
