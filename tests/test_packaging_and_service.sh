@@ -26,7 +26,8 @@ export XDG_CONFIG_HOME="$SANDBOX_DIR/home/.config"
 export XDG_DATA_HOME="$SANDBOX_DIR/home/.local/share"
 export XDG_STATE_HOME="$SANDBOX_DIR/home/.local/state"
 export XDG_RUNTIME_DIR="$SANDBOX_DIR/runtime"
-mkdir -m 700 -p "$XDG_RUNTIME_DIR" "$SANDBOX_DIR/home/.local/bin"
+mkdir -p "$XDG_RUNTIME_DIR" "$SANDBOX_DIR/home/.local/bin"
+chmod 700 "$XDG_RUNTIME_DIR" "$SANDBOX_DIR/home/.local/bin"
 
 # 2.1 Test validation action
 "$REPO_DIR/install-omarchy-plugin.sh" --validate
@@ -615,14 +616,15 @@ export XDG_CONFIG_HOME="$DAEMON_DIR/home/.config"
 export XDG_DATA_HOME="$DAEMON_DIR/home/.local/share"
 export XDG_STATE_HOME="$DAEMON_DIR/home/.local/state"
 export XDG_RUNTIME_DIR="$DAEMON_DIR/runtime"
-mkdir -m 700 -p "$XDG_RUNTIME_DIR" "$XDG_STATE_HOME/tomigarchy" "$DAEMON_DIR/home/.local/bin"
+mkdir -p "$XDG_RUNTIME_DIR" "$XDG_STATE_HOME/tomigarchy" "$DAEMON_DIR/home/.local/bin"
+chmod 700 "$XDG_RUNTIME_DIR" "$XDG_STATE_HOME/tomigarchy" "$DAEMON_DIR/home/.local/bin"
 
 # Start companion daemon in background via `tomigarchy companion serve`
 "$REPO_DIR/bin/tomigarchy" companion serve > "$DAEMON_DIR/daemon.log" 2>&1 &
 DAEMON_PID=$!
 
 # Wait for socket and snapshot creation
-for i in {1..30}; do
+for _ in {1..30}; do
   if [[ -S "$XDG_RUNTIME_DIR/tomigarchy/companion.sock" && -f "$XDG_STATE_HOME/tomigarchy/snapshot.json" ]]; then
     break
   fi
@@ -653,7 +655,7 @@ echo "=== 5. Testing companion survival during desktop restarts and theme switch
 "$REPO_DIR/bin/tomigarchy" companion serve > "$DAEMON_DIR/daemon2.log" 2>&1 &
 DAEMON_PID2=$!
 
-for i in {1..30}; do
+for _ in {1..30}; do
   if [[ -S "$XDG_RUNTIME_DIR/tomigarchy/companion.sock" ]]; then
     break
   fi

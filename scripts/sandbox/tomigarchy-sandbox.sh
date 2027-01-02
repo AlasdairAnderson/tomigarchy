@@ -80,7 +80,8 @@ seed_sandbox_env() {
   local s_logs="$sandbox_dir/logs"
   local s_shots="$sandbox_dir/screenshots"
 
-  mkdir -m 700 -p "$s_runtime"
+  mkdir -p "$s_runtime"
+  chmod 700 "$s_runtime"
   mkdir -p "$s_home/.local/bin" "$s_config" "$s_data" "$s_state" "$s_cache" "$s_bin" "$s_workspace" "$s_logs" "$s_shots"
 
   # Initialize an empty git repo in the sandbox workspace for provider tools
@@ -215,7 +216,13 @@ EOF
         cat "$s_logs/compositor.log" >&2
         return 1
       fi
-      ws=$(ls "$s_runtime" 2>/dev/null | grep '^wayland-' | grep -v '\.lock$' | head -1 || true)
+      ws=""
+      for candidate in "$s_runtime"/wayland-*; do
+        if [[ -e "$candidate" && "$candidate" != *.lock ]]; then
+          ws=$(basename "$candidate")
+          break
+        fi
+      done
       ss=$(ls "$s_runtime"/sway-ipc.*.sock 2>/dev/null | head -1 || true)
       if [[ -n "$ws" && -n "$ss" ]]; then
         break
@@ -264,7 +271,13 @@ EOF
         cat "$s_logs/compositor.log" >&2
         return 1
       fi
-      ws=$(ls "$s_runtime" 2>/dev/null | grep '^wayland-' | grep -v '\.lock$' | head -1 || true)
+      ws=""
+      for candidate in "$s_runtime"/wayland-*; do
+        if [[ -e "$candidate" && "$candidate" != *.lock ]]; then
+          ws=$(basename "$candidate")
+          break
+        fi
+      done
       sig=$(ls "$s_runtime/hypr" 2>/dev/null | head -1 || true)
       if [[ -n "$ws" && -n "$sig" ]]; then
         break
