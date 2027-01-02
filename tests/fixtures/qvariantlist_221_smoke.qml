@@ -87,6 +87,7 @@ Item {
     assertEqual(ListHelpers.isList({ length: NaN }), false, "isList(NaN length)")
     assertEqual(ListHelpers.isList({ length: Infinity }), false, "isList(Infinity length)")
     assertEqual(ListHelpers.isList({ length: 1.5 }), false, "isList(float length)")
+    assertEqual(ListHelpers.isList({ length: 3 }), false, "isList(non-indexed object with numeric length)")
     assertEqual(ListHelpers.isList(function(a, b) { return a + b }), false, "isList(function)")
 
     var normJs = ListHelpers.toList(jsArr)
