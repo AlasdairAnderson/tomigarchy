@@ -21,10 +21,14 @@ import {
   EXCLUDED_PATHS,
   HEADLESS_ROOT_ENTRIES,
   HEADLESS_SCOPE,
+  IGNORED_WORKSPACE_DIRS,
   TOMIGARCHY_OVERLAY_SUMMARY,
   UPSTREAM_REPO_URL,
   applyVendorOverlay,
 } from "./vendor-overlay/t3code-overlay.mjs";
+import { assertNoVendorLeaks } from "./vendor-overlay/leak-audit.mjs";
+
+const IGNORED_WORKSPACE_DIR_SET = new Set(IGNORED_WORKSPACE_DIRS);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -126,10 +130,7 @@ function copyEntry(src, dest) {
     recursive: true,
     dereference: false,
     force: true,
-    filter: (sourcePath) => {
-      const base = path.basename(sourcePath);
-      return base !== "node_modules" && base !== ".git" && base !== "dist" && base !== ".vite-plus";
-    },
+    filter: (sourcePath) => !IGNORED_WORKSPACE_DIR_SET.has(path.basename(sourcePath)),
   });
 }
 
@@ -215,6 +216,12 @@ function main() {
     console.log("[sync-vendor] Applying tracked Vendor Overlay (Workspace + Tier 1 + Tier 2)...");
     const { appliedCount } = applyVendorOverlay(stageDir);
     console.log(`[sync-vendor] Applied ${appliedCount} Vendor Overlay rules cleanly.`);
+
+    console.log("[sync-vendor] Running post-overlay upstream leak audit...");
+    const { scannedFileCount } = assertNoVendorLeaks(stageDir);
+    console.log(
+      `[sync-vendor] Post-overlay leak audit passed cleanly (${scannedFileCount} files scanned).`,
+    );
 
     writeUpstreamManifest(stageDir, releaseTag, commitSha);
 
