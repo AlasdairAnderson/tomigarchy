@@ -1,4 +1,5 @@
 export declare const UPSTREAM_REPO_URL: string;
+export declare const IGNORED_WORKSPACE_DIRS: readonly string[];
 export declare const HEADLESS_ROOT_ENTRIES: readonly string[];
 export declare const HEADLESS_SCOPE: readonly string[];
 export declare const EXCLUDED_PATHS: readonly string[];

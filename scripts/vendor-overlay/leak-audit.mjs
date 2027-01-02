@@ -1,6 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import { IGNORED_WORKSPACE_DIRS } from "./t3code-overlay.mjs";
+
 /**
  * Post-overlay leak audit for vendor/t3code (ADR-0009, Spec #218 / Issue #220).
  *
@@ -13,7 +15,7 @@ export const LEAK_PATTERNS = [
   {
     category: "xdg-path",
     label: "Upstream .t3 XDG / dot-directory path",
-    regex: /(?:^|["'`~/\\\s])(\.t3)(?=$|["'`/\\\s),:;])/g,
+    regex: /(?:^|["'`~/\\\s=])(\.t3)(?=$|["'`/\\\s),:;])/g,
   },
   {
     category: "branding",
@@ -27,7 +29,10 @@ export const LEAK_PATTERNS = [
   },
 ];
 
-const SKIPPED_DIRECTORY_NAMES = new Set(["node_modules", ".git", "dist", ".vite-plus"]);
+const SKIPPED_DIRECTORY_NAMES = new Set(IGNORED_WORKSPACE_DIRS);
+
+const JS_TS_EXT_RE = /\.[cm]?[jt]sx?$/i;
+const HTML_EXT_RE = /\.html?$/i;
 
 const BINARY_OR_NON_TEXT_EXT_RE =
   /\.(?:png|jpe?g|webp|ico|woff2?|ttf|sqlite|bin|gz|zip|wasm|pdf|mp3|ogg|wav)$/i;
@@ -66,12 +71,14 @@ export const LEAK_AUDIT_EXCLUDED_PREFIXES = [
 
 /**
  * Explicit, category-scoped allowlist of intentional or unpatched upstream
- * references in the currently pinned T3 Code stable release.
+ * files outside active Vendor Overlay targets in the currently pinned T3 Code
+ * stable release.
  *
  * Keeping this per-file and per-category ensures:
  * - Any newly added upstream file with `.t3`, `T3 Code`, or `t3://`/`t3code://` fails loudly.
  * - Any `.t3` or `t3://` leak introduced into a `branding`-only allowlisted file fails loudly.
- * - Any regression in a Vendor Overlay target file fails loudly.
+ * - Active Vendor Overlay target files are NOT whole-file allowlisted (any narrow
+ *   unpatched lines in overlay targets live in `LEAK_AUDIT_LINE_ALLOWLIST` below).
  */
 export const LEAK_AUDIT_ALLOWLIST = {
   "xdg-path": [
@@ -89,7 +96,6 @@ export const LEAK_AUDIT_ALLOWLIST = {
     "apps/server/src/cli/acpMcpBridge.ts",
     "apps/server/src/cli/app.ts",
     "apps/server/src/cli/automaticPort.ts",
-    "apps/server/src/cli/browser.ts",
     "apps/server/src/cli/connect.ts",
     "apps/server/src/cli/connectRequest.ts",
     "apps/server/src/cli/doctor.ts",
@@ -124,7 +130,6 @@ export const LEAK_AUDIT_ALLOWLIST = {
     "apps/server/src/feedback/FeedbackReport.ts",
     "apps/server/src/httpResponseErrorGuard.ts",
     "apps/server/src/issue/IssueService.ts",
-    "apps/server/src/mcp/AcpMcpStdioBridge.ts",
     "apps/server/src/mcp/McpGatewayHttp.ts",
     "apps/server/src/mcp/McpInvocationContext.ts",
     "apps/server/src/mcp/McpSignInNotices.ts",
@@ -263,6 +268,24 @@ export const LEAK_AUDIT_ALLOWLIST = {
   ],
 };
 
+/**
+ * Line-scoped allowlist for active Vendor Overlay target files that retain a
+ * specific unpatched upstream message. Using substring-scoped entries instead
+ * of whole-file allowlisting ensures regressions in overlaid rules still fail.
+ */
+export const LEAK_AUDIT_LINE_ALLOWLIST = [
+  {
+    file: "apps/server/src/cli/browser.ts",
+    category: "branding",
+    substring: "Opened in T3 Code's browser. If the page does not load, use this URL:",
+  },
+  {
+    file: "apps/server/src/mcp/AcpMcpStdioBridge.ts",
+    category: "branding",
+    substring: "This command reaches only T3 Code's own tools;",
+  },
+];
+
 export class VendorLeakAuditError extends Error {
   constructor(message, findings = []) {
     super(message);
@@ -275,13 +298,86 @@ function normalizeRelPath(rootDir, absPath) {
   return path.relative(rootDir, absPath).split(path.sep).join("/");
 }
 
-function isCommentLine(trimmedLine) {
-  return (
-    trimmedLine.startsWith("//") ||
-    trimmedLine.startsWith("*") ||
-    trimmedLine.startsWith("/*") ||
-    trimmedLine.startsWith("*/")
-  );
+/**
+ * Strips JS/TS `//` and `/* ... *\/` comments while preserving string literals
+ * (including `t3://` and `https://` inside quotes) and preserving line numbers.
+ */
+function stripJsTsComments(source) {
+  let out = "";
+  let i = 0;
+  let quote = null;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+
+    if (inLineComment) {
+      if (ch === "\n") {
+        inLineComment = false;
+        out += "\n";
+      }
+      i += 1;
+      continue;
+    }
+
+    if (inBlockComment) {
+      if (ch === "*" && next === "/") {
+        inBlockComment = false;
+        i += 2;
+      } else {
+        if (ch === "\n") out += "\n";
+        i += 1;
+      }
+      continue;
+    }
+
+    if (quote !== null) {
+      out += ch;
+      if (ch === "\\" && i + 1 < source.length) {
+        out += next;
+        i += 2;
+        continue;
+      }
+      if (ch === quote || (ch === "\n" && quote !== "`")) {
+        quote = null;
+      }
+      i += 1;
+      continue;
+    }
+
+    if (ch === "/" && next === "/") {
+      inLineComment = true;
+      i += 2;
+      continue;
+    }
+
+    if (ch === "/" && next === "*") {
+      inBlockComment = true;
+      i += 2;
+      continue;
+    }
+
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+    }
+
+    out += ch;
+    i += 1;
+  }
+
+  return out;
+}
+
+function stripCommentsForFile(relPath, content) {
+  if (JS_TS_EXT_RE.test(relPath)) {
+    return stripJsTsComments(content);
+  }
+  if (HTML_EXT_RE.test(relPath)) {
+    return content.replace(/<!--[\s\S]*?-->/g, (block) => block.replace(/[^\n]/g, ""));
+  }
+  return content;
 }
 
 function buildAllowlistSets(allowlist) {
@@ -290,6 +386,13 @@ function buildAllowlistSets(allowlist) {
     branding: new Set(allowlist.branding ?? []),
     "deep-link": new Set(allowlist["deep-link"] ?? []),
   };
+}
+
+function isLineAllowlisted(lineAllowlist, relPath, category, line) {
+  return lineAllowlist.some(
+    (entry) =>
+      entry.file === relPath && entry.category === category && line.includes(entry.substring),
+  );
 }
 
 function collectScannableFiles(targetDir, excludedFilesSet, excludedPrefixes) {
@@ -328,6 +431,7 @@ export function auditVendorLeaks(targetDir, options = {}) {
   }
 
   const allowlistSets = buildAllowlistSets(options.allowlist ?? LEAK_AUDIT_ALLOWLIST);
+  const lineAllowlist = options.lineAllowlist ?? LEAK_AUDIT_LINE_ALLOWLIST;
   const excludedFilesSet = new Set(options.excludedFiles ?? LEAK_AUDIT_EXCLUDED_FILES);
   const excludedPrefixes = options.excludedPrefixes ?? LEAK_AUDIT_EXCLUDED_PREFIXES;
 
@@ -335,16 +439,18 @@ export function auditVendorLeaks(targetDir, options = {}) {
   const findings = [];
 
   for (const { relPath, absPath } of files) {
-    const content = fs.readFileSync(absPath, "utf8");
-    const lines = content.split(/\r?\n/);
+    const rawContent = fs.readFileSync(absPath, "utf8");
+    const scannableContent = stripCommentsForFile(relPath, rawContent);
+    const lines = scannableContent.split(/\r?\n/);
 
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index];
       const trimmed = line.trim();
-      if (!trimmed || isCommentLine(trimmed)) continue;
+      if (!trimmed) continue;
 
       for (const pattern of LEAK_PATTERNS) {
         if (allowlistSets[pattern.category].has(relPath)) continue;
+        if (isLineAllowlisted(lineAllowlist, relPath, pattern.category, line)) continue;
 
         pattern.regex.lastIndex = 0;
         const seenMatches = new Set();

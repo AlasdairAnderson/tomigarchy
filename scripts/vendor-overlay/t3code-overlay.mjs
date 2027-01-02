@@ -3,6 +3,8 @@ import * as path from "node:path";
 
 export const UPSTREAM_REPO_URL = "https://github.com/pingdotgg/t3code";
 
+export const IGNORED_WORKSPACE_DIRS = ["node_modules", ".git", "dist", ".vite-plus"];
+
 export const HEADLESS_ROOT_ENTRIES = [
   ".gitignore",
   ".pnpmfile.cjs",
@@ -1039,9 +1041,9 @@ function applyExactReplacement(rule, content, find, replace, expectedCount, conf
   return content.split(find).join(replace);
 }
 
-function stageRootPackageJson(targetDir, rule, stagedWrites, conflicts) {
-  const pkgPath = path.join(targetDir, rule.file);
-  if (!fs.existsSync(pkgPath)) {
+function readTargetFileOrConflict(targetDir, rule, conflicts) {
+  const absPath = path.join(targetDir, rule.file);
+  if (!fs.existsSync(absPath)) {
     conflicts.push({
       tier: rule.tier,
       file: rule.file,
@@ -1049,12 +1051,18 @@ function stageRootPackageJson(targetDir, rule, stagedWrites, conflicts) {
       kind: "missing_file",
       message: `Target file missing in upstream checkout: ${rule.file}.`,
     });
-    return;
+    return null;
   }
+  return fs.readFileSync(absPath, "utf8");
+}
+
+function stageRootPackageJson(targetDir, rule, stagedWrites, conflicts) {
+  const rawPkg = readTargetFileOrConflict(targetDir, rule, conflicts);
+  if (rawPkg === null) return;
 
   let upstreamPkg;
   try {
-    upstreamPkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+    upstreamPkg = JSON.parse(rawPkg);
   } catch (error) {
     conflicts.push({
       tier: rule.tier,
@@ -1105,18 +1113,8 @@ function stageRootPackageJson(targetDir, rule, stagedWrites, conflicts) {
 }
 
 function stageWorkspaceYaml(targetDir, rule, stagedWrites, conflicts) {
-  const wsPath = path.join(targetDir, rule.file);
-  if (!fs.existsSync(wsPath)) {
-    conflicts.push({
-      tier: rule.tier,
-      file: rule.file,
-      description: rule.description,
-      kind: "missing_file",
-      message: `Target file missing in upstream checkout: ${rule.file}.`,
-    });
-    return;
-  }
-  const content = fs.readFileSync(wsPath, "utf8");
+  const content = readTargetFileOrConflict(targetDir, rule, conflicts);
+  if (content === null) return;
   const packagesAnchor = `packages:
   - apps/*
   - apps/mobile-nitro/Modules/*
@@ -1232,20 +1230,10 @@ export function applyVendorOverlay(targetDir) {
   }
 
   for (const rule of TEXT_OVERLAY_RULES) {
-    const absPath = path.join(targetDir, rule.file);
     let content = stagedWrites.get(rule.file);
     if (content === undefined) {
-      if (!fs.existsSync(absPath)) {
-        conflicts.push({
-          tier: rule.tier,
-          file: rule.file,
-          description: rule.description,
-          kind: "missing_file",
-          message: `Target file missing in upstream checkout: ${rule.file}.`,
-        });
-        continue;
-      }
-      content = fs.readFileSync(absPath, "utf8");
+      content = readTargetFileOrConflict(targetDir, rule, conflicts);
+      if (content === null) continue;
     }
 
     for (const replacement of rule.replacements) {

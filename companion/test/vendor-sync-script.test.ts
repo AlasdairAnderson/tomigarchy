@@ -443,11 +443,27 @@ describe("Vendor post-overlay leak audit (scripts/vendor-overlay/leak-audit.mjs)
       "apps/server/src/newFeature.test.ts",
       'expect("T3 Code ~/.t3 t3://test").toBeTruthy();\n',
     );
-    // Comments are not user-visible branding strings
+    // Comments (standalone, trailing, and multi-line) are not user-visible branding strings,
+    // while code following an inline block comment MUST still be scanned.
     writeFile(
       fixtureDir,
       "apps/server/src/commentOnly.ts",
-      "// Upstream T3 Code note\nexport const ok = true;\n",
+      [
+        "// Upstream T3 Code note",
+        'export const ok = true; // T3 Code trailing comment',
+        '/* inline note */ export const hiddenLeak = "t3://after-comment";',
+        'export const envLeak = "HOME=.t3/state";',
+      ].join("\n") + "\n",
+    );
+    // Active overlay target with line-scoped allowlist: known unpatched line passes,
+    // but a branding regression in the same file MUST be flagged.
+    writeFile(
+      fixtureDir,
+      "apps/server/src/mcp/AcpMcpStdioBridge.ts",
+      [
+        'const allowed = "This command reaches only T3 Code\'s own tools;";',
+        'const regression = "T3 Code MCP bridge request failed:";',
+      ].join("\n") + "\n",
     );
     // Category-scoped allowlist: apps/server/src/cli/app.ts is allowlisted for branding only, NOT xdg-path
     writeFile(
@@ -466,12 +482,20 @@ describe("Vendor post-overlay leak audit (scripts/vendor-overlay/leak-audit.mjs)
     expect(summary).toContain("apps/server/src/newFeature.ts:branding:T3 Code");
     expect(summary).toContain("apps/server/src/newFeature.ts:deep-link:t3://");
     expect(summary).toContain("apps/server/src/newFeature.ts:deep-link:t3code://");
+    expect(summary).toContain("apps/server/src/commentOnly.ts:deep-link:t3://");
+    expect(summary).toContain("apps/server/src/commentOnly.ts:xdg-path:.t3");
+    expect(summary).toContain("apps/server/src/mcp/AcpMcpStdioBridge.ts:branding:T3 Code");
     expect(summary).toContain("apps/server/src/cli/app.ts:xdg-path:.t3");
 
-    // Allowlisted items are not reported
+    // Allowlisted items and comments are not reported
     expect(findings.some((f) => f.file === "README.md")).toBe(false);
     expect(findings.some((f) => f.file === "apps/server/src/newFeature.test.ts")).toBe(false);
-    expect(findings.some((f) => f.file === "apps/server/src/commentOnly.ts")).toBe(false);
+    expect(
+      findings.some((f) => f.file === "apps/server/src/commentOnly.ts" && f.category === "branding"),
+    ).toBe(false);
+    expect(
+      findings.filter((f) => f.file === "apps/server/src/mcp/AcpMcpStdioBridge.ts"),
+    ).toHaveLength(1);
     expect(
       findings.some((f) => f.file === "apps/server/src/cli/app.ts" && f.category === "branding"),
     ).toBe(false);

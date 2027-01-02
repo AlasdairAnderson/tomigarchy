@@ -20,7 +20,10 @@ function parseArgs(argv) {
   };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
-    if (flag === "--target" && argv[i + 1]) {
+    if (flag === "--target") {
+      if (!argv[i + 1]) {
+        throw new Error("Missing value for --target");
+      }
       args.target = path.resolve(argv[++i]);
     } else if (flag === "--help" || flag === "-h") {
       console.log(`Usage: node scripts/audit-vendor-leaks.mjs [options]
