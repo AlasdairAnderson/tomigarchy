@@ -88,12 +88,16 @@ export {
 } from "./t3Projection.ts";
 export { resolveProviderAdminTarget } from "./providerIdentity.ts";
 export {
+  PROVIDER_AUTH_INTERACTION_HANDLING,
   SUPPORTED_START_PROVIDERS,
   createT3ProviderAdmin,
+  extractProviderAuthInteraction,
   extractProviderAuthUrl,
   mapServerProviderToCompanionStatus,
   mapServerProvidersToCompanionStatuses,
   resolveDefaultModelForProvider,
+  type CompanionProviderAuthInteractionHandling,
+  type ProviderAuthInteractionKind,
   type ProviderConfigSnapshot,
   type ProviderModelDescriptor,
   type T3ProviderAdmin,

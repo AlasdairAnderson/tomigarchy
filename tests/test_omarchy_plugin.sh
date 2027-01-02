@@ -669,7 +669,8 @@ CUSTOM_MANIFEST
 fi
 if [[ "$fixture" == pet_physics_73_smoke.qml ]]; then
   # Pre-seed legacy companion-settings.json with retired keys to verify they are ignored on load and pruned on save
-  mkdir -m 700 -p "$TEST_DIR/home/.config/tomigarchy"
+  mkdir -p "$TEST_DIR/home/.config/tomigarchy"
+  chmod 700 "$TEST_DIR/home/.config/tomigarchy"
   cat > "$TEST_DIR/home/.config/tomigarchy/companion-settings.json" <<'LEGACY_SETTINGS'
 {"petLocked":true,"petPhysicsMode":"perch","petPerchedEdge":"bottom","petStrollEnabled":true,"customUserKey":"keep-me"}
 LEGACY_SETTINGS
@@ -692,7 +693,6 @@ display=${WAYLAND_DISPLAY:-wayland-1}
 [[ $display == /* ]] || display="${XDG_RUNTIME_DIR:-/run/user/$UID}/$display"
 
 mkdir -p "$TEST_DIR/projects/tomigarchy"
-status=0
 env HOME="$TEST_DIR/home" XDG_CONFIG_HOME="$TEST_DIR/home/.config" \
   XDG_STATE_HOME="$TEST_DIR/home/.local/state" XDG_DATA_HOME="$TEST_DIR/home/.local/share" \
   XDG_CACHE_HOME="$TEST_DIR/cache" XDG_RUNTIME_DIR="$TEST_DIR/runtime" \
@@ -701,7 +701,7 @@ env HOME="$TEST_DIR/home" XDG_CONFIG_HOME="$TEST_DIR/home/.config" \
   TOMIGARCHY_PLUGIN_SMOKE_FIXTURE=1 \
   WAYLAND_DISPLAY="$display" QT_QPA_PLATFORM=wayland QT_QPA_PLATFORMTHEME=none \
   TOMIGARCHY_DISABLE_AUDIO="$DISABLE_AUDIO_VAL" \
-  timeout 25 quickshell -p "$TEST_DIR" --no-color >"$TEST_DIR/log" 2>&1 || status=$?
+  timeout 25 quickshell -p "$TEST_DIR" --no-color >"$TEST_DIR/log" 2>&1 || true
 
 cat "$TEST_DIR/log"
 

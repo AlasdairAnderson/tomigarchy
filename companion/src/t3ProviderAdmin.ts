@@ -4,6 +4,7 @@ import {
   ProviderInstanceEnvironmentVariableName,
   ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
+import type { ProviderAuthInteraction } from "@t3tools/contracts/providerSetup";
 import type { ServerConfig as EngineServerConfig } from "@t3tools/contracts/server";
 import { isReasoningSelect, selectableProviderOptionChoices } from "@t3tools/client-runtime/model-traits";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
@@ -210,6 +211,94 @@ function resolveTargetInstance(input: ProviderTarget): {
       "identity_mismatch",
       `Invalid provider instanceId "${resolvedInstanceId}": ${err?.message || String(err)}`,
     );
+  }
+}
+
+export type ProviderAuthInteractionKind = ProviderAuthInteraction["type"];
+
+export type CompanionProviderAuthInteractionHandling =
+  | "browser_url"
+  | "credentials_form"
+  | "passive_status";
+
+export const PROVIDER_AUTH_INTERACTION_HANDLING: Readonly<
+  Record<ProviderAuthInteractionKind, CompanionProviderAuthInteractionHandling>
+> = {
+  browser: "browser_url",
+  deviceCode: "browser_url",
+  credentials: "credentials_form",
+  terminal: "passive_status",
+  plaintextStorage: "passive_status",
+};
+
+function extractAuthFlowId(state: unknown): string | undefined {
+  if (!state || typeof state !== "object") return undefined;
+  const candidate = state as { flowId?: unknown; operationId?: unknown };
+  return typeof candidate.flowId === "string"
+    ? candidate.flowId
+    : typeof candidate.operationId === "string"
+      ? candidate.operationId
+      : undefined;
+}
+
+export function extractProviderAuthInteraction(
+  state: unknown,
+  fallbackFlowId?: string,
+): CompanionProviderAuthInteraction | undefined {
+  if (!state || typeof state !== "object") return undefined;
+  const candidate = state as ProviderAuthStateLike;
+  if (candidate.phase !== "waiting") return undefined;
+  const raw = candidate.interaction;
+  if (!raw || typeof raw !== "object") return undefined;
+  const typed = raw as Partial<ProviderAuthInteraction>;
+  if (
+    typeof typed.type !== "string" ||
+    !Object.hasOwn(PROVIDER_AUTH_INTERACTION_HANDLING, typed.type)
+  ) {
+    return undefined;
+  }
+  const interaction = raw as ProviderAuthInteraction;
+  switch (interaction.type) {
+    case "credentials": {
+      const interactionId =
+        typeof interaction.id === "string" && interaction.id.trim().length > 0
+          ? interaction.id.trim()
+          : undefined;
+      if (!interactionId || !Array.isArray(interaction.fields)) return undefined;
+      const fields: CompanionProviderAuthField[] = [];
+      for (const rawField of interaction.fields) {
+        if (!rawField || typeof rawField !== "object") continue;
+        const field = rawField as { readonly name?: unknown; readonly label?: unknown; readonly secret?: unknown };
+        const name = typeof field.name === "string" ? field.name.trim() : "";
+        const label = typeof field.label === "string" ? field.label.trim() : "";
+        if (!name || !label) continue;
+        fields.push({
+          name,
+          label,
+          ...(typeof field.secret === "boolean" ? { secret: field.secret } : {}),
+        });
+      }
+      if (fields.length === 0) return undefined;
+      const flowId = extractAuthFlowId(state) ?? fallbackFlowId ?? interactionId;
+      const authorizationUrl = extractProviderAuthUrl(state);
+      return {
+        type: "credentials",
+        flowId,
+        interactionId,
+        ...(authorizationUrl !== undefined ? { authorizationUrl } : {}),
+        fields,
+      };
+    }
+    case "browser":
+    case "deviceCode":
+    case "terminal":
+    case "plaintextStorage":
+      return undefined;
+    default: {
+      const _exhaustive: never = interaction;
+      void _exhaustive;
+      return undefined;
+    }
   }
 }
 
@@ -845,61 +934,6 @@ export function createT3ProviderAdmin(options: {
   const isTerminalAuthPhase = (phase: unknown): boolean =>
     phase === "succeeded" || phase === "failed" || phase === "cancelled";
 
-  const extractFlowId = (state: unknown): string | undefined => {
-    if (!state || typeof state !== "object") return undefined;
-    const candidate = state as { flowId?: unknown; operationId?: unknown };
-    return typeof candidate.flowId === "string"
-      ? candidate.flowId
-      : typeof candidate.operationId === "string"
-        ? candidate.operationId
-        : undefined;
-  };
-
-  const extractProviderAuthInteraction = (
-    state: unknown,
-    fallbackFlowId?: string,
-  ): CompanionProviderAuthInteraction | undefined => {
-    if (!state || typeof state !== "object") return undefined;
-    const candidate = state as ProviderAuthStateLike;
-    if (candidate.phase !== "waiting") return undefined;
-    const raw = candidate.interaction;
-    if (!raw || typeof raw !== "object") return undefined;
-    const interaction = raw as {
-      readonly type?: unknown;
-      readonly id?: unknown;
-      readonly fields?: unknown;
-    };
-    if (interaction.type !== "credentials") return undefined;
-    const interactionId =
-      typeof interaction.id === "string" && interaction.id.trim().length > 0
-        ? interaction.id.trim()
-        : undefined;
-    if (!interactionId || !Array.isArray(interaction.fields)) return undefined;
-    const fields: CompanionProviderAuthField[] = [];
-    for (const rawField of interaction.fields) {
-      if (!rawField || typeof rawField !== "object") continue;
-      const field = rawField as { readonly name?: unknown; readonly label?: unknown; readonly secret?: unknown };
-      const name = typeof field.name === "string" ? field.name.trim() : "";
-      const label = typeof field.label === "string" ? field.label.trim() : "";
-      if (!name || !label) continue;
-      fields.push({
-        name,
-        label,
-        ...(typeof field.secret === "boolean" ? { secret: field.secret } : {}),
-      });
-    }
-    if (fields.length === 0) return undefined;
-    const flowId = extractFlowId(state) ?? fallbackFlowId ?? interactionId;
-    const authorizationUrl = extractProviderAuthUrl(state);
-    return {
-      type: "credentials",
-      flowId,
-      interactionId,
-      ...(authorizationUrl !== undefined ? { authorizationUrl } : {}),
-      fields,
-    };
-  };
-
   const startAuthFlow = async (
     resolvedInstanceId: string,
     instanceId: ProviderInstanceId,
@@ -911,7 +945,7 @@ export function createT3ProviderAdmin(options: {
     let launchedUrl: string | undefined;
     let initialPhase: string | undefined;
     if (authState && typeof authState === "object") {
-      const flowId = extractFlowId(authState);
+      const flowId = extractAuthFlowId(authState);
       if (flowId) {
         authFlowIdsByInstance.set(resolvedInstanceId, flowId);
       }
@@ -940,7 +974,7 @@ export function createT3ProviderAdmin(options: {
               stopSubscription(authSubscriptionsByInstance, resolvedInstanceId);
               return;
             }
-            const nextFlowId = extractFlowId(state);
+            const nextFlowId = extractAuthFlowId(state);
             if (nextFlowId) {
               authFlowIdsByInstance.set(resolvedInstanceId, nextFlowId);
             }

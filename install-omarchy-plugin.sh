@@ -256,9 +256,11 @@ install_core_artifacts() {
   echo "  ✓ Linked tomigarchy in $BIN_DIR"
 
   # 2. XDG Data Avatar directory and starter pack
-  mkdir -m 700 -p "$AVATARS_DATA_DIR"
+  mkdir -p "$AVATARS_DATA_DIR"
+  chmod 700 "$AVATARS_DATA_DIR"
   if [[ -d "$AVATARS_SRC_DIR/starter" ]]; then
-    mkdir -m 700 -p "$AVATARS_DATA_DIR/starter"
+    mkdir -p "$AVATARS_DATA_DIR/starter"
+    chmod 700 "$AVATARS_DATA_DIR/starter"
     cp -u "$AVATARS_SRC_DIR/starter/avatar.json" "$AVATARS_DATA_DIR/starter/" 2>/dev/null || cp "$AVATARS_SRC_DIR/starter/avatar.json" "$AVATARS_DATA_DIR/starter/"
     cp -u "$AVATARS_SRC_DIR/starter/sprites.png" "$AVATARS_DATA_DIR/starter/" 2>/dev/null || cp "$AVATARS_SRC_DIR/starter/sprites.png" "$AVATARS_DATA_DIR/starter/"
     echo "  ✓ Installed starter avatar pack to $AVATARS_DATA_DIR/starter"
