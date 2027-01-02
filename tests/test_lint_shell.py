@@ -1,4 +1,5 @@
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -55,11 +56,12 @@ class ShellLintTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="tomigarchy-lint-nosc-") as tmp:
             clean_script = Path(tmp) / "clean.sh"
             clean_script.write_text("#!/usr/bin/env bash\nset -euo pipefail\necho ok\n", encoding="utf-8")
-            # Build a minimal PATH with bash/find/etc. but no shellcheck
+            # Build a minimal PATH with core tools but no shellcheck
             bin_dir = Path(tmp) / "bin"
             bin_dir.mkdir()
-            for tool in ("bash", "env", "find", "grep", "head", "sort"):
-                resolved = subprocess.run(["which", tool], capture_output=True, text=True, check=True).stdout.strip()
+            for tool in ("bash", "env", "find", "sort"):
+                resolved = shutil.which(tool)
+                self.assertIsNotNone(resolved, msg=f"Expected {tool} on PATH")
                 os.symlink(resolved, bin_dir / tool)
 
             env = {**os.environ, "PATH": str(bin_dir)}

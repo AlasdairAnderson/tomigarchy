@@ -1194,7 +1194,8 @@ describe("t3ProviderAdmin over in-memory Engine RPC seam", () => {
       }>;
     };
     expect(unionAst._tag).toBe("Union");
-    const schemaKinds = (unionAst.types ?? [])
+    const unionTypes = unionAst.types ?? [];
+    const schemaKinds = unionTypes
       .map((member) => {
         const typeProp = member.propertySignatures?.find((prop) => prop.name === "type");
         return typeProp?.type?.literal;
@@ -1203,7 +1204,15 @@ describe("t3ProviderAdmin over in-memory Engine RPC seam", () => {
       .sort();
 
     expect(schemaKinds.length).toBeGreaterThan(0);
+    expect(schemaKinds).toHaveLength(unionTypes.length);
     expect(Object.keys(PROVIDER_AUTH_INTERACTION_HANDLING).sort()).toEqual(schemaKinds);
+    expect(
+      extractProviderAuthInteraction({
+        phase: "waiting",
+        flowId: "flow-proto",
+        interaction: { type: "toString" },
+      }),
+    ).toBeUndefined();
 
     // 2. Compile-time exhaustive fixture table keyed by ProviderAuthInteraction["type"]
     const fixtures: Record<ProviderAuthInteraction["type"], ProviderAuthInteraction> = {

@@ -251,7 +251,10 @@ export function extractProviderAuthInteraction(
   const raw = candidate.interaction;
   if (!raw || typeof raw !== "object") return undefined;
   const typed = raw as Partial<ProviderAuthInteraction>;
-  if (typeof typed.type !== "string" || !(typed.type in PROVIDER_AUTH_INTERACTION_HANDLING)) {
+  if (
+    typeof typed.type !== "string" ||
+    !Object.hasOwn(PROVIDER_AUTH_INTERACTION_HANDLING, typed.type)
+  ) {
     return undefined;
   }
   const interaction = raw as ProviderAuthInteraction;
@@ -293,7 +296,8 @@ export function extractProviderAuthInteraction(
       return undefined;
     default: {
       const _exhaustive: never = interaction;
-      return _exhaustive;
+      void _exhaustive;
+      return undefined;
     }
   }
 }

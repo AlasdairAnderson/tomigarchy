@@ -24,6 +24,10 @@ while [ "$#" -gt 0 ]; do
         shift
       done
       ;;
+    -*)
+      echo "ERROR: Unknown option: $1" >&2
+      exit 2
+      ;;
     *)
       TARGETS+=("$1")
       shift
@@ -67,7 +71,7 @@ STATUS=0
 echo "Running bash -n on ${#TARGETS[@]} shell script(s):"
 for script in "${TARGETS[@]}"; do
   echo "  - $script"
-  if ! bash -n "$script"; then
+  if ! bash -n -- "$script"; then
     echo "FAIL: bash -n failed for $script" >&2
     STATUS=1
   fi
@@ -75,7 +79,7 @@ done
 
 if command -v shellcheck >/dev/null 2>&1; then
   echo "Running shellcheck -S warning on ${#TARGETS[@]} shell script(s)..."
-  if ! shellcheck -S warning "${TARGETS[@]}"; then
+  if ! shellcheck -S warning -- "${TARGETS[@]}"; then
     STATUS=1
   fi
 else
