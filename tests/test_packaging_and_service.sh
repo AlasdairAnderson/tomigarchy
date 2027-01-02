@@ -609,7 +609,18 @@ echo "  ✓ tomigarchy service lifecycle command routes to systemctl --user (iso
 
 echo "=== 4. Testing companion daemon lifecycle, socket binding, and SIGTERM ==="
 DAEMON_DIR=$(mktemp -d /tmp/tg-d-XXXXXX)
-trap 'rm -rf -- "$SANDBOX_DIR" "$DAEMON_DIR"' EXIT
+DAEMON_PID=""
+DAEMON_PID2=""
+cleanup_packaging_test() {
+  for pid in "$DAEMON_PID" "$DAEMON_PID2"; do
+    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+      kill -TERM "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+    fi
+  done
+  rm -rf -- "$SANDBOX_DIR" "$DAEMON_DIR"
+}
+trap cleanup_packaging_test EXIT
 
 export HOME="$DAEMON_DIR/home"
 export XDG_CONFIG_HOME="$DAEMON_DIR/home/.config"
@@ -667,8 +678,6 @@ done
 if ! WAYLAND_DISPLAY="$HOST_WAYLAND" "$REPO_DIR/tests/test_omarchy_plugin.sh" dual_surface_65_smoke.qml > "$DAEMON_DIR/reload_smoke.log" 2>&1; then
   echo "FAIL: Quickshell dual-surface reload smoke fixture failed"
   cat "$DAEMON_DIR/reload_smoke.log"
-  kill -TERM "$DAEMON_PID2" 2>/dev/null || true
-  wait "$DAEMON_PID2" 2>/dev/null || true
   exit 1
 fi
 
